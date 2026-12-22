@@ -35,6 +35,8 @@ import { useCopyText } from '../lib/clipboard.js';
 import { docsUrl } from '../lib/docs.js';
 import { ago } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, inputClass, Select } from '../ui/Field.js';
 import { Explore, type Integration } from '../ui/IntegrationCatalogue.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
@@ -68,8 +70,6 @@ import { EventSubscriptions } from './settings/event-subscriptions.js';
 
 const message = (err: unknown): string =>
   err instanceof Error ? err.message : 'That did not go through.';
-const inputClass =
-  'w-full rounded-control border border-rule bg-ground px-3 py-2 text-cell text-ink';
 const EVENTS_DOCS = docsUrl('self-hosting/profiles', 'event-delivery');
 
 type Destination = NonNullable<ReturnType<typeof useDestinations>['data']>['destinations'][number];
@@ -349,11 +349,10 @@ export function Destinations() {
                   <p className="text-cell text-muted">No destinations yet.</p>
                 )}
                 {archivedDestinations.length + archivedSinks.length > 0 && (
-                  <details className="flex flex-col gap-2.5">
-                    <summary className="cursor-pointer text-fine text-muted">
-                      Archived · {archivedDestinations.length + archivedSinks.length}
-                    </summary>
-                    <div className="mt-2.5 flex flex-col divide-y divide-rule rounded-panel border border-rule">
+                  <Disclosure
+                    title={`Archived · ${archivedDestinations.length + archivedSinks.length}`}
+                  >
+                    <div className="flex flex-col divide-y divide-rule rounded-panel border border-rule">
                       {archivedSinks.map((s) => (
                         <SinkRow key={`sink-${s.id}`} sink={s} isOwner={isOwner} />
                       ))}
@@ -367,7 +366,7 @@ export function Destinations() {
                         />
                       ))}
                     </div>
-                  </details>
+                  </Disclosure>
                 )}
               </div>
               {isOwner && secret === null && (
@@ -1158,20 +1157,18 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         if (!running) onClose();
       }}
     >
-      <label className="text-cell">
-        Replay from
-        <select
-          aria-label="Replay range"
+      <Field label="Replay from">
+        <Select
+          label="Replay range"
           disabled={running}
           value={preset}
           onChange={(e) => setPreset(e.target.value)}
-          className={inputClass}
         >
           <option value="all">All waiting</option>
           <option value="week">Last 7 days</option>
           <option value="custom">Custom</option>
-        </select>
-      </label>
+        </Select>
+      </Field>
       {preset === 'custom' && (
         <input
           aria-label="Replay from"
@@ -1181,7 +1178,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           value={custom}
           disabled={running}
           onChange={(e) => setCustom(e.target.value)}
-          className={inputClass}
+          className={cx(inputClass, 'w-full')}
         />
       )}
       {preset === 'custom' && custom && !customSince && (

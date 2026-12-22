@@ -4,10 +4,13 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
+import { localMidnight } from '../lib/since.js';
 import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { Workflow, wording } from './Attention.js';
+import './attention.css';
+import './outbox.css';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
 function resultLabel(kind: string, state: string) {
@@ -53,7 +56,7 @@ export function Actions({
   const [evidence, source] = useState<Query['evidence']>();
   const filter = {
     record_type: outcomes ? ('member_event' as const) : ('intervention' as const),
-    ...(since ? { since: new Date(since).toISOString() } : {}),
+    ...(since ? { since: localMidnight(since) } : {}),
     ...(actor ? { actor } : {}),
     ...(!member && memberFilter ? { member_id: memberFilter } : {}),
     ...(member ? { member_id: member } : {}),
@@ -257,10 +260,16 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
     </>
   );
 }
-export function MemberHistory({ member }: { member: string }) {
+export function MemberHistory({
+  member,
+  record,
+}: {
+  member: string;
+  /** One type of record; everything when left out. */
+  record?: 'member_event';
+}) {
   const session = useSession().data;
   const [id, setId] = useState('');
-  const [record, setRecord] = useState<'' | 'member_event' | 'intervention' | 'contribution'>('');
   const history = useInfiniteQuery({
     queryKey: ['community-actions', session?.activeWorkspaceId, 'timeline', member, record],
     initialPageParam: '',
@@ -283,31 +292,12 @@ export function MemberHistory({ member }: { member: string }) {
   const rows = history.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <div className="work-panel">
-      <div className="ob-tabs">
-        {(
-          [
-            ['', 'All'],
-            ['contribution', 'Contributions'],
-            ['member_event', 'Milestones & events'],
-            ['intervention', 'Actions'],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={record === value}
-            onClick={() => setRecord(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
       {history.isPending ? (
         <p>Loading history…</p>
       ) : history.isError ? (
         <Control onClick={() => void history.refetch()}>Couldn’t load history. Retry</Control>
       ) : !rows.length ? (
-        <p>No visible contributions or actions.</p>
+        <p>{record ? 'No milestones or events.' : 'No visible contributions or actions.'}</p>
       ) : null}
       {rows.map((r) =>
         r.type === 'action' ? (

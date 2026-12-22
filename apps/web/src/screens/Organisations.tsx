@@ -35,8 +35,9 @@ import {
 } from '../lib/segment-filter.js';
 import { shortAgo } from '../lib/since.js';
 import { BulkBar } from '../ui/BulkBar.js';
+import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { SearchInput } from '../ui/Field.js';
+import { Field, SearchInput, Select } from '../ui/Field.js';
 import { useMemberSelection } from '../ui/MemberBulk.js';
 import { useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
@@ -48,6 +49,7 @@ import { SourceIcon } from '../ui/SourceIcon.js';
 import { LineSparkline } from '../ui/Sparkline.js';
 import { StatusWord } from '../ui/StatusWord.js';
 import { SwipeActions } from '../ui/SwipeActions.js';
+import { Table } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
@@ -357,17 +359,15 @@ export function Organisations() {
             <span>Change</span>
           </div>
         )}
-        <table className="w-full md:min-w-[660px] table-fixed border-collapse">
-          <caption className="sr-only">
-            Organizations derived from non-enrichment corporate email domains and GitHub org
-            memberships.
-          </caption>
+        <Table
+          label="Organizations derived from non-enrichment corporate email domains and GitHub org memberships."
+          className="md:min-w-[660px]"
+        >
           <thead className="hidden md:table-header-group">
             <tr className="h-thead border-b border-rule text-left">
-              <th className="w-10 pl-4">
-                <input
+              <th className="w-[52px] pl-6">
+                <Checkbox
                   ref={checkbox}
-                  type="checkbox"
                   aria-label="Select loaded organizations"
                   checked={all}
                   onChange={(e) =>
@@ -460,9 +460,8 @@ export function Organisations() {
                   selection.ids.has(o.key ?? o.id) && 'bg-accent-wash',
                 )}
               >
-                <td className="hidden md:table-cell pl-4">
-                  <input
-                    type="checkbox"
+                <td className="hidden md:table-cell pl-6">
+                  <Checkbox
                     data-row-select
                     aria-label={`Select ${o.name ?? o.id}`}
                     checked={selection.ids.has(o.key ?? o.id)}
@@ -646,7 +645,7 @@ export function Organisations() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
       {phone && owner && organisations.length > 0 && (
         <p className="px-4 py-3 text-fine text-muted">
@@ -1009,9 +1008,8 @@ function OrganisationSelectionBar({
       )}
       {mode === 'send' && ids.length > 0 && (
         <Overlay title="Send to CRM" onClose={() => !busy && reset()} width="max-w-[480px]">
-          <label className="flex flex-col gap-2 text-base">
-            Destination
-            <select
+          <Field label="Destination">
+            <Select
               value={sinkId}
               disabled={!!busy}
               onChange={(e) => {
@@ -1019,15 +1017,14 @@ function OrganisationSelectionBar({
                 sending.reset();
                 setRequestId(crypto.randomUUID());
               }}
-              className="rounded-control border border-input-rule bg-ground p-2"
             >
               {available.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.mapping})
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
           {sending.data?.plan && (
             <p className="text-base">
               Write {companyCount(sending.data.plan.count)} to {sending.data.plan.name} (

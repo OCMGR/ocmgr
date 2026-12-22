@@ -245,7 +245,6 @@ export function DestinationCatalogue({
               <IntegrationTile
                 key={item.kind}
                 item={item}
-                compact={!!filter}
                 filtered={!!filter}
                 onSelect={() => onSelect(item)}
               />

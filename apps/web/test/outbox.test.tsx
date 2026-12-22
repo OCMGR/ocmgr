@@ -1,6 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { routineLabel, routinePage } from '../src/lib/claude-routine.js';
+import { agentSessionHref } from '../src/lib/href.js';
+import { agentSendToast } from '../src/screens/member/send-card.js';
 import { mountAt } from './render.js';
 import { reset, server, setAuth } from './server.js';
 
@@ -194,6 +197,36 @@ it('surfaces a workflow failure while preserving the successful receipt and with
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
 
+it('narrows a member’s history with one row of choices', async () => {
+  setAuth({ workflows: true });
+  const types: (string | null)[] = [];
+  server.use(
+    http.get('/v1/members/:id/timeline', ({ request }) => {
+      types.push(new URL(request.url).searchParams.get('record_type'));
+      return HttpResponse.json({ items: [], nextCursor: null });
+    }),
+    http.get('/v1/community-actions', () => HttpResponse.json({ actions: [], nextCursor: null })),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const choices = within(await screen.findByRole('group', { name: 'History type' }));
+  expect(choices.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'All',
+    'Contributions',
+    'Milestones & events',
+    'Actions',
+  ]);
+  expect(await screen.findByText('No visible contributions or actions.')).toBeVisible();
+  // Nothing below repeats the choice.
+  expect(screen.getAllByRole('button', { name: 'Milestones & events' })).toHaveLength(1);
+  await user.click(choices.getByRole('button', { name: 'Milestones & events' }));
+  expect(await screen.findByText('No milestones or events.')).toBeVisible();
+  expect(types).toEqual([null, 'member_event']);
+  await user.click(choices.getByRole('button', { name: 'Actions' }));
+  expect(await screen.findByText('No recorded actions in this view.')).toBeVisible();
+  await user.click(choices.getByRole('button', { name: 'Contributions' }));
+  expect(await screen.findByRole('link', { name: 'Activity filters' })).toBeInTheDocument();
+});
+
 it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
   setAuth({ workflows: true });
   const filters: (string | null)[] = [];
@@ -302,12 +335,65 @@ it('filters automation runs and opens a failed Slack execution without a member 
   const { user } = mountAt('/automations');
   await user.selectOptions(await screen.findByLabelText('Origin'), 'slack');
   await waitFor(() => expect(source).toHaveBeenCalledWith('slack'));
-  const pending = await screen.findByRole('link', { name: /Invite volunteers/ });
+  const pending = await screen.findByRole('row', { name: /Invite volunteers/ });
   expect(pending).toHaveTextContent('No final result');
   expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
+  expect(within(pending).getByText('Slack', { selector: 'td' })).toBeVisible();
   await user.click(await screen.findByRole('link', { name: /Newcomer welcome/ }));
   expect(await screen.findByText(/Step 2 result/)).toBeVisible();
   expect(screen.queryByText('View member')).toBeNull();
+});
+
+it('tells a missing run apart from one that did not load', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000105';
+  let missing = false;
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      missing
+        ? HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'No run' } }, { status: 404 })
+        : HttpResponse.json({ error: { code: 'DATABASE', message: 'Down' } }, { status: 503 }),
+    ),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load this run.');
+  missing = true;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/This run is unavailable/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('opens the run, not the issue, from a run that needs attention', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            type: 'run',
+            origin: 'datum',
+            executor: 'Hermes',
+            at,
+            name: 'Community digest',
+            state: 'waiting',
+            reason: 'approval_required',
+            attention: { id: '018f0000-0000-7000-8000-000000000104', kind: 'request' },
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  const { user, router } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: 'Review request →' }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ run: id }));
+  expect(router.state.location.pathname).toBe('/automations');
 });
 
 it('refreshes an open request by receipt ID without losing the selection or the filter', async () => {
@@ -393,3 +479,375 @@ it.each([true, false])(
     expect(!!panel.queryByLabelText(/Notify with comment/)).toBe(shared);
   },
 );
+
+it('filters automation runs and agent actions by the local dates shown in the list', async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv('TZ', 'America/New_York');
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  setAuth({ workflows: true });
+  const runs = vi.fn();
+  const actions = vi.fn();
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      runs(query.get('since'), query.get('until'));
+      return HttpResponse.json({ runs: [], nextCursor: null });
+    }),
+    http.get('/v1/community-actions', ({ request }) => {
+      actions(new URL(request.url).searchParams.get('since'));
+      return HttpResponse.json({ actions: [], nextCursor: null });
+    }),
+  );
+  // The clock moves forward on this day in New York. The next midnight
+  // can be less than 24 hours from the first.
+  const { user } = mountAt('/automations?since=2024-03-10&until=2024-03-10');
+  const from = new Date(2024, 2, 10).toISOString();
+  const to = new Date(2024, 2, 11).toISOString();
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(from, to));
+  await user.click(screen.getByRole('button', { name: 'Agent actions' }));
+  fireEvent.change(await screen.findByLabelText('From'), { target: { value: '2024-03-10' } });
+  await waitFor(() => expect(actions).toHaveBeenCalledWith(from));
+});
+
+it('does not assume every held sync needs a reconnect', async () => {
+  server.use(
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [{ ...failed, status: 'held', nextAttemptAt: null }],
+        remoteThrough: at,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  expect(screen.getByText(/Review the destination to see why this sync is on hold/)).toBeVisible();
+  expect(screen.queryByText('Next attempt')).toBeNull();
+  expect(screen.queryByText('Retry delivery')).toBeNull();
+});
+
+it('names a Claude routine and links its page, never the Fire URL', async () => {
+  const fire = 'https://api.anthropic.com/v1/claude_code/routines/trig_WELCOME/fire';
+  const routine = {
+    id: 'cr_1',
+    type: 'claude_routine',
+    target: fire,
+    config: { url: fire, instructions: 'Welcome new members\nUse get_member first.' },
+    disabledAt: null,
+  };
+  const bare = { ...routine, id: 'cr_2', config: { url: fire } };
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [routine, bare] }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            ...receipt,
+            destinationId: 'cr_1',
+            sessionUrl: 'https://claude.ai/code/session_TEST',
+          },
+          { ...receipt, id: 'r3', destinationId: 'cr_2', subject: 'Sam', status: 'failed' },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome new members/ }));
+  const open = within(screen.getByRole('complementary', { name: 'Receipt' }));
+  const session = open.getByRole('link', { name: /Open this session in Claude/ });
+  const page = open.getByRole('link', { name: /Open routine in Claude/ });
+  expect(session).toHaveAttribute('href', 'https://claude.ai/code/session_TEST');
+  expect(page).toHaveAttribute('href', 'https://claude.ai/code/routines/trig_WELCOME');
+  for (const link of [session, page]) {
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  session.focus();
+  await user.tab();
+  expect(page).toHaveFocus();
+
+  await user.click(screen.getByRole('button', { name: /Sam.*Routine trig_WELCOME/ }));
+  const failure = within(screen.getByRole('complementary', { name: 'Receipt' }));
+  expect(failure.queryByRole('link', { name: /Open this session/ })).toBeNull();
+  expect(failure.getByRole('link', { name: /Open routine in Claude/ })).toBeVisible();
+
+  await user.selectOptions(screen.getByLabelText('Destination'), 'cr_1');
+  expect(await screen.findByRole('button', { name: 'Clear destination filter' })).toBeVisible();
+  expect(document.body.textContent).not.toContain(fire);
+});
+
+it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap history', async () => {
+  setAuth({ workflows: true });
+  const run = '00000000-0000-4000-8000-000000000001';
+  const execution = 'https://n8n.example.com/workflow/abc/executions/231';
+  const read = vi.fn(({ params }: { params: { id?: string | readonly string[] } }) =>
+    HttpResponse.json({
+      id: params.id,
+      state: 'completed',
+      sequence: 1,
+      name: 'Welcome in Slack',
+      plan: [],
+      updates: [],
+      link: execution,
+    }),
+  );
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', read),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [
+          { id: 'n', type: 'n8n', target: 'n8n.example.com', config: { workflow: 'Welcome' } },
+          { id: 'z', type: 'zapier', target: 'Zapier', config: { workflow: 'Newsletter' } },
+        ],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [
+          { ...receipt, destinationId: 'z', runId: run },
+          { ...receipt, id: 'r3', destinationId: 'n', subject: 'Sam' },
+          { ...receipt, id: 'r4', destinationId: 'n', subject: 'Ada', runId: run },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Newsletter/ }));
+  const history = screen.getByRole('link', { name: /Open Zap history in Zapier/ });
+  expect(history).toHaveAttribute('href', 'https://zapier.com/app/history');
+  expect(history).toHaveAttribute('target', '_blank');
+  expect(history).toHaveAttribute('rel', 'noopener noreferrer');
+  await user.click(screen.getByRole('button', { name: /Sam.*Welcome/ }));
+  expect(screen.queryByRole('link', { name: /in n8n|in Zapier/ })).toBeNull();
+  // Neither receipt has an execution to look up.
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: /Ada.*Welcome/ }));
+  const direct = await screen.findByRole('link', { name: /Open this execution in n8n/ });
+  expect(direct).toHaveAttribute('href', execution);
+  expect(direct).toHaveAttribute('target', '_blank');
+  expect(direct).toHaveAttribute('rel', 'noopener noreferrer');
+  const view = screen.getByRole('link', { name: /View run/ });
+  expect(view).toHaveAttribute('href', `/automations?run=${run}`);
+  await user.click(view);
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
+  const original = await panel.findByRole('link', { name: /Open original run/ });
+  expect(original).toHaveAttribute('href', execution);
+  expect(original).toHaveAttribute('target', '_blank');
+  expect(original).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
+it('shows a rejected n8n execution link as text and keeps the in-app run link', async () => {
+  setAuth({ workflows: true });
+  const runId = '00000000-0000-4000-8000-000000000002';
+  const link = 'javascript:alert(1)';
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'n', type: 'n8n', config: { workflow: 'Welcome' } }],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: 'n', runId }] }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id: runId, state: 'completed', link }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome/ }));
+  const panel = within(screen.getByRole('complementary', { name: 'Receipt' }));
+  expect((await panel.findByText(link)).closest('a')).toBeNull();
+  expect(panel.queryByRole('link', { name: /in n8n/ })).toBeNull();
+  expect(panel.getByRole('link', { name: /View run/ })).toHaveAttribute(
+    'href',
+    `/automations?run=${runId}`,
+  );
+});
+
+it('links a ChatGPT conversation from its receipt and automation run', async () => {
+  setAuth({ workflows: true });
+  const runId = '018f0000-0000-7000-8000-000000000101';
+  const sessionUrl = 'https://chatgpt.com/c/aB-12_3';
+  server.use(
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId, sessionUrl }] }),
+    ),
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({
+        name: 'Greeting',
+        state: 'completed',
+        updates: [],
+        session_url: sessionUrl,
+        link: 'javascript:alert(1)',
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya/ }));
+  const name = /Open conversation in ChatGPT/;
+  expect(screen.getByRole('link', { name })).toHaveAttribute('href', sessionUrl);
+  await user.click(screen.getByRole('link', { name: /View run/ }));
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await panel.findByRole('link', { name: /Open in ChatGPT/ })).toHaveAttribute(
+    'href',
+    sessionUrl,
+  );
+  expect(panel.getByText('javascript:alert(1)').closest('a')).toBeNull();
+  expect(panel.queryByRole('link', { name: /Open original run/ })).toBeNull();
+});
+
+it.each([
+  '',
+  null,
+  'javascript:alert(1)',
+  'data:text/html,example',
+  '//claude.ai/code/session_A',
+  'http://claude.ai/code/session_A',
+  'https://claude.ai.example.com/code/session_A',
+  'https://claude.ai@evil.example/code/session_A',
+  'https://claude.ai/code/session_',
+  'https://claude.ai/code/session_A%2Fother',
+  'https://claude.ai/code/session_A?token=secret',
+  'https://chatgpt.com/c/A#fragment',
+  'https://chatgpt.com/c/../settings',
+  'https://chatgpt.com/c/A\n',
+  `https://claude.ai/code/session_${'x'.repeat(201)}`,
+  `https://chatgpt.com/c/${'x'.repeat(129)}`,
+])('rejects invalid session URL %s', (raw) => {
+  expect(agentSessionHref(raw)).toBeUndefined();
+});
+
+const fireBase = 'https://api.anthropic.com/v1/claude_code/routines/';
+it.each([
+  null,
+  'javascript:/routines/trig_A/fire',
+  'https://evil.example/routines/trig_A/fire',
+  `${fireBase}trig_/fire`,
+  `${fireBase}trig_A%2FB/fire`,
+  `${fireBase}trig_A/fire?key=x`,
+  `${fireBase}trig_A/fire#fragment`,
+  `${fireBase}trig_A/fire/extra`,
+])('keeps invalid routine target %s as a plain label', (target) => {
+  expect(routinePage({ target })).toBeUndefined();
+  expect(routineLabel({ target })).toBe('Claude routine');
+});
+
+it('keeps a bad session and a lookalike Fire URL out of receipt links and send actions', async () => {
+  const target = 'https://api.anthropic.com.evil.example/v1/claude_code/routines/trig_A/fire';
+  const sessionUrl = 'https://evil.example/code/session_A';
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'cr_1', type: 'claude_routine', target, config: {} }],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: 'cr_1', sessionUrl }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Claude routine/ }));
+  const panel = screen.getByRole('complementary', { name: 'Receipt' });
+  expect(within(panel).getByText('Claude routine')).toBeVisible();
+  expect(within(panel).getByText('Session link unavailable.')).toBeVisible();
+  expect(panel.querySelector('a[target="_blank"]')).toBeNull();
+  expect(agentSendToast('Ada', 'cr_1', { sent: true, sessionUrl }).action).toBeUndefined();
+  expect(
+    agentSendToast('Ada', 'cr_1', { sent: true, sessionUrl: 'https://claude.ai/code/session_A' })
+      .action?.label,
+  ).toBe('Open run');
+});
+
+it.each([
+  ['member.tagged', 'Member tagged'],
+  ['segment.member_entered', 'Segment member entered'],
+  ['organisation.created', 'Organization created'],
+  ['member.sent', 'Sent by hand'],
+  ['commonroom.contact', 'Common Room contact'],
+])('asks for input rather than an approval, on a run started by %s', async (trigger, started) => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000102';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'waiting',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: { id, kind: 'request' },
+            evidence: 'agent_report',
+            trigger,
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'waiting', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: /Answer needed/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Answer in n8n')).toBeVisible();
+  expect(run.queryByText(/approve|decision|review/i)).toBeNull();
+  expect(run.getByText(started)).toBeVisible();
+});
+
+it('stops asking for an answer once the run has moved on', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'completed',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'completed', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  const row = within(await screen.findByRole('row', { name: /Plan a meetup/ }));
+  expect(row.getByText('Venue')).toBeVisible();
+  expect(row.queryByText(/Answer needed/)).toBeNull();
+  await user.click(row.getByRole('link', { name: 'Plan a meetup' }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(run.queryByText('Answer in n8n')).toBeNull();
+  expect(run.queryByText('Needs input')).toBeNull();
+});

@@ -35,11 +35,11 @@ import {
   safeAgentNote,
 } from '@ocmgr/events';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { erasedGuard } from './erasedGuard.js';
 import { AgentSendCooldownError, RequestRefusedError } from './errors.js';
 import { idempotentPost } from './idempotency.js';
-import { resolveMemberId } from './member-resolution.js';
+import { latestMemberClaim, resolveMemberId } from './member-resolution.js';
 import {
   communityAtMost,
   type SendableOrganisation,
@@ -315,20 +315,23 @@ async function routineCooldown(
   now: Date,
 ) {
   const since = new Date(now.getTime() - AGENT_SEND_COOLDOWN_SECONDS * 1000);
-  const [recent] = await tx
-    .select({ at: d.createdAt })
+  const query = tx
+    .select({ memberId: d.memberId, at: d.createdAt })
     .from(d)
     .where(
       and(
         eq(d.destinationId, destinationId),
-        subject.kind === 'member' ? eq(d.memberId, subject.id) : eq(d.organisationId, subject.id),
+        subject.kind === 'member' ? isNotNull(d.memberId) : eq(d.organisationId, subject.id),
         sql`${d.createdAt} > ${since.toISOString()}::timestamptz`,
         // A refusal that names something to fix sent nothing and costs nothing.
         sql`not (${d.status} = 'failed' and ${d.errorCode} ~ '^http_4' and ${d.errorCode} <> 'http_429')`,
       ),
     )
-    .orderBy(desc(d.createdAt))
-    .limit(1);
+    .orderBy(desc(d.createdAt));
+  const recent =
+    subject.kind === 'member'
+      ? await latestMemberClaim(tx, subject.id, await query)
+      : (await query.limit(1))[0];
   if (recent)
     throw new AgentSendCooldownError(
       Math.max(
@@ -635,14 +638,13 @@ async function subscriptionCooldown(
   now: Date,
 ) {
   const action = SENT_ACTION[kind];
-  const key = kind === 'member' ? 'memberId' : 'organisationId';
   const since = new Date(now.getTime() - AGENT_SEND_COOLDOWN_SECONDS * 1000);
-  const recent = await tx.execute<{ at: Date | string }>(sql`
-    select c.created_at as at from audit_events c
+  const claims = await tx.execute<{ memberId: string | null; at: Date | string }>(sql`
+    select c.subjects->>'memberId' as "memberId", c.created_at as at from audit_events c
     where c.action = ${action}
       and c.after->>'status' = 'sending'
       and c.subjects->>'destinationId' = ${subscriptionId}
-      and c.subjects->>${key} = ${subjectId}
+      ${kind === 'organisation' ? sql`and c.subjects->>'organisationId' = ${subjectId}` : sql``}
       and c.created_at > ${since.toISOString()}::timestamptz
       and not exists (
         select 1 from audit_events o
@@ -651,8 +653,10 @@ async function subscriptionCooldown(
           and o.subjects->>'eventId' = c.subjects->>'eventId'
           and o.after->>'status' = 'failed'
       )
-    order by c.created_at desc limit 1`);
-  const at = recent.rows[0]?.at;
+    order by c.created_at desc ${kind === 'organisation' ? sql`limit 1` : sql``}`);
+  const at = (
+    kind === 'member' ? await latestMemberClaim(tx, subjectId, claims.rows) : claims.rows[0]
+  )?.at;
   if (at !== undefined)
     throw new AgentSendCooldownError(
       Math.max(

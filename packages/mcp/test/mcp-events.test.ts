@@ -46,7 +46,11 @@ const attempt = (
 });
 // Honor the real query contract, including filters before pagination. Finite
 // histories let the same semantic assertions run against main's full walk.
-function history(rows: Subscription[], entries: Record<string, Attempt[]> = {}) {
+function history(
+  rows: Subscription[],
+  entries: Record<string, Attempt[]> = {},
+  states = rows.map(({ id }) => ({ id, authorized: true, reporting: false })),
+) {
   vi.mocked(listMcpSubscriptions).mockResolvedValue(rows);
   const attempts = vi.fn<EventsClient['attempts']>(async (tenant, options) => {
     const selected = (entries[tenant] ?? [])
@@ -64,7 +68,7 @@ function history(rows: Subscription[], entries: Record<string, Attempt[]> = {}) 
     };
   });
   const tx = {
-    execute: async () => ({ rows: rows.map(({ id }) => ({ id, allowed: true })) }),
+    execute: async () => ({ rows: states }),
     select: () => ({
       from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => [] }) }) }),
     }),
@@ -82,6 +86,23 @@ const tenant = mcpTenantId(workspaceId, 'api:owner');
 beforeEach(() => vi.clearAllMocks());
 
 describe('subscription latest retained delivery', () => {
+  it('matches reporting plans by subscription independently of access and delivery history', async () => {
+    const { read } = history(
+      [subscription('quiet'), subscription('received'), subscription('revoked')],
+      { [tenant]: [attempt('received')] },
+      [
+        { id: 'received', authorized: true, reporting: false },
+        { id: 'revoked', authorized: false, reporting: true },
+        { id: 'quiet', authorized: true, reporting: true },
+      ],
+    );
+    expect((await read()).subscriptions).toMatchObject([
+      { id: 'quiet', active: true, reporting: true, lastDeliveryAt: null },
+      { id: 'received', active: true, reporting: false, lastDeliveryAt: latest },
+      { id: 'revoked', active: false, reporting: true },
+    ]);
+  });
+
   it.each(['none', 'failed', 'undated'])(
     'returns null with %s attempts and preserves subscription metadata',
     async (kind) => {

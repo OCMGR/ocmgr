@@ -10,9 +10,14 @@ import {
 } from '../../db/test/harness.js';
 import { mcpLiveEventId, mcpTenantId } from '../src/mcp-tenant.js';
 import { listOutbox, OutboxQuery, outboxStatement, triggerCounts } from '../src/outbox.js';
+
 import { publishTracked } from '../src/outbox-publish.js';
 import { expireOutbox, syncOutboxPage } from '../src/outbox-sync.js';
 import type { EventsClient } from '../src/outpost.js';
+
+const owner = { principal: 'user:owner', client: '', owner: true, human: true, operator: false };
+
+const memberNames = async (ids: string[]) => new Map(ids.map((id) => [id, id]));
 
 const perf = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 describe.skipIf(databaseUrl() === null)('Outbox', () => {
@@ -25,7 +30,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   });
   it('shows native sink writes during outages and never treats a matched publication as an acknowledgement', async () => {
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: true };
+    const scope = { workspace, agents: [], memberNames, reader: owner };
     const sink = randomUUID(),
       event = randomUUID(),
       member = randomUUID();
@@ -71,6 +76,41 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       { channel: 'sink', status: 'saved' },
     ]);
   });
+  it('distinguishes sink holds from scheduled retries in receipts and attention filters', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], reader: owner };
+    const sink = randomUUID();
+    const member = randomUUID();
+    const connection = await t.db.tenant(workspace, (tx) => seedConnection(tx));
+    await t.superuser.query(
+      `insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values ($1,$2,'Contacts','crm','hubspot',$3)`,
+      [sink, workspace, connection],
+    );
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [
+      member,
+      workspace,
+    ]);
+    const retry = new Date(Date.now() + 60000).toISOString();
+    await t.superuser.query(
+      `insert into sink_deliveries(workspace_id,sink_id,event_id,member_id,status,next_attempt_at,last_error) values
+       ($1,$2,$3,$4,'pending','9999-12-31T00:00:00Z','The sink connection changed; run sink verify again.'),
+       ($1,$2,$5,$4,'pending',$6,'Vendor busy')`,
+      [workspace, sink, randomUUID(), member, randomUUID(), retry],
+    );
+    for (const filter of [
+      { status: 'held' },
+      { attention: 'delivery' },
+      { attention: 'any' },
+      { status: 'attention' },
+    ] as const) {
+      const page = await t.db.tenant(workspace, (tx) => listOutbox(tx, filter, scope));
+      expect(page.deliveries).toMatchObject([{ status: 'held', nextAttemptAt: null }]);
+    }
+    const waiting = await t.db.tenant(workspace, (tx) =>
+      listOutbox(tx, { status: 'waiting' }, scope),
+    );
+    expect(waiting.deliveries).toMatchObject([{ status: 'waiting', nextAttemptAt: retry }]);
+  });
   it('groups successes across pages, isolates subscriptions and never exposes a callback body', async () => {
     const workspace = await seedWorkspace(t.system);
     const tenant = mcpTenantId(workspace, 'user:one');
@@ -107,7 +147,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
               nextCursor: 'more',
             },
     } as unknown as EventsClient;
-    const scope = { workspace, agents: [{ tenant, destination }], names: true };
+    const scope = { workspace, agents: [{ tenant, destination }], memberNames, reader: owner };
     const read = () => t.db.tenant(workspace, (tx) => listOutbox(tx, {}, scope));
     expect(await syncOutboxPage(t.db, client, workspace, tenant, now)).toBe(true);
     expect((await read()).remoteThrough).toBeNull();
@@ -152,6 +192,25 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       ).rows,
     ).toEqual([]);
   });
+  it('keeps the full precision of both ends of an implicit seven-day window', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], reader: owner };
+    await t.db.tenant(workspace, async (tx) => {
+      await tx.execute(sql`
+        insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+        select ${workspace}, 'des_date', label, label, stamp, stamp, 'received'
+        from (values
+          ('before', '2024-01-01T00:00:00.123456Z'::timestamptz),
+          ('first', '2024-01-01T00:00:00.123457Z'::timestamptz),
+          ('last', '2024-01-08T00:00:00.123456Z'::timestamptz),
+          ('after', '2024-01-08T00:00:00.123457Z'::timestamptz)
+        ) rows(label, stamp)
+      `);
+      const until = '2024-01-08T01:00:00.1234561+01:00';
+      const page = await listOutbox(tx, { until }, scope);
+      expect(page.deliveries.map((d) => d.eventId)).toEqual(['last', 'first']);
+    });
+  });
   it('refuses unknown filters and unbounded windows, and reads older history with until alone', async () => {
     expect(OutboxQuery.safeParse({ destination: 'typo' }).success).toBe(false);
     const day = 86400000;
@@ -160,7 +219,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     expect(OutboxQuery.safeParse({ since: old(40), until: old(10) }).success).toBe(true);
     expect(OutboxQuery.safeParse({ since: old(30) }).success).toBe(true);
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: false, webhookReports: true };
+    const scope = { workspace, agents: [], webhookReports: true, reader: owner };
     await t.superuser.query(
       `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state)
  values ($1::uuid,$1::uuid::text,'des_old','old','old',now()-interval '10 days',now()-interval '10 days','received')`,
@@ -175,7 +234,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     'filters sparse failed runs without reading half a million transitions',
     async () => {
       const workspace = await seedWorkspace(t.system);
-      const scope = { workspace, agents: [], names: false, webhookReports: true };
+      const scope = { workspace, agents: [], webhookReports: true, reader: owner };
       vi.stubEnv('OCMGR_WORKFLOWS', 'on');
       try {
         await t.superuser.query(
@@ -227,7 +286,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   );
   it('uses bounded index walks for a deep cursor, destination, topic and sparse failures', async () => {
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: true };
+    const scope = { workspace, agents: [], memberNames, reader: owner };
     const count = perf ? 100000 : 2000;
     await t.superuser.query(
       `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state,topic)

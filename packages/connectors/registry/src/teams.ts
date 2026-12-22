@@ -1,6 +1,7 @@
 import {
   type Connector,
   type ConnectorContext,
+  connectorRetryAfterMs,
   MessageDeliveryError,
   type MessagePost,
   type MessagePoster,
@@ -69,14 +70,14 @@ function graph(token: string, signal?: AbortSignal, request = fetchGraph) {
       });
       const { status } = response;
       if (!response.ok) {
-        await response.body?.cancel();
+        void response.body?.cancel().catch(() => undefined);
         if (status === 429) {
-          const seconds = Number(response.headers.get('retry-after'));
+          const wait = connectorRetryAfterMs(response.headers.get('retry-after'), Date.now());
           throw new MessageDeliveryError(
             'ratelimited',
             'Microsoft Graph rate limit.',
             true,
-            Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 60,
+            Math.max(1, Math.ceil((wait ?? 60_000) / 1000)),
           );
         }
         if (status === 401) throw invalid('teams_reconnect');

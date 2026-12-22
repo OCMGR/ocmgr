@@ -11,7 +11,9 @@ import type { operations } from '../api/schema.js';
 import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
 import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
+import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { useCopyText } from '../lib/clipboard.js';
+import { agentSessionHref, webHref, zapHistory } from '../lib/href.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
@@ -25,7 +27,7 @@ import {
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 
-import { wording } from './Attention.js';
+import { useWorkflowRun, wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
 import {
   attemptOutcome,
@@ -36,11 +38,20 @@ import {
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
+import './attention.css';
 import './outbox.css';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
 type Query = NonNullable<operations['list_outbox_deliveries']['parameters']['query']>;
-type Target = { name: string; purpose?: string | null | undefined; icon: ReactNode };
+type Target = {
+  name: string;
+  purpose?: string | null | undefined;
+  /** Where the destination lives in its own app. */
+  page?: { href: string; label: string } | undefined;
+  /** What to call a link to the exact run, for an app whose runs carry one. */
+  runLabel?: string | undefined;
+  icon: ReactNode;
+};
 const labels: Record<Delivery['status'], string> = {
   received: 'Received',
   saved: 'Saved',
@@ -348,13 +359,24 @@ function Deliveries({
     targets.set(
       d.id,
       d.type === 'claude_routine'
-        ? { name: 'Claude', purpose: d.target, icon: logo(claudeLogo) }
+        ? {
+            name: 'Claude',
+            purpose: routineLabel(d),
+            page: routinePage(d),
+            icon: logo(claudeLogo),
+          }
         : d.type === 'chatgpt_workspace_agent'
           ? { name: 'ChatGPT', purpose: d.config.workflow, icon: logo(openaiLogo) }
           : d.type === 'n8n' || d.type === 'zapier'
             ? {
                 name: d.type === 'n8n' ? 'n8n' : 'Zapier',
                 purpose: d.config.workflow,
+                // Zapier publishes no address for a single run, so its history is the closest page.
+                // An n8n execution opens at the address an admin gave the destination, the
+                // same link as "Open original run". A reporting run cannot change that address.
+                ...(d.type === 'n8n'
+                  ? { runLabel: 'Open this execution in n8n ↗' }
+                  : { page: { href: zapHistory, label: 'Open Zap history in Zapier ↗' } }),
                 icon: <DestinationsIcon />,
               }
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
@@ -720,8 +742,8 @@ function Deliveries({
           <div className="flex items-center gap-2 min-w-0">
             <span className="min-w-0 truncate">
               {sink?.name ??
-                destination?.target ??
                 targets.get(query.destinationId)?.purpose ??
+                destination?.target ??
                 targets.get(query.destinationId)?.name ??
                 query.destinationId}
             </span>
@@ -900,6 +922,9 @@ function Receipt({
     },
     onError: () => setConfirm(false),
   });
+  const session = agentSessionHref(row.sessionUrl);
+  const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
+  const execution = webHref(run.data?.link);
   const received = row.status === 'received';
   const note = received
     ? row.runId
@@ -911,7 +936,7 @@ function Receipt({
       ? 'The destination confirmed the write.'
       : row.status === 'held'
         ? row.channel === 'sink'
-          ? 'Reconnect the account in Settings to resume deliveries.'
+          ? 'Review the destination to see why this sync is on hold.'
           : 'Delivery is paused. Review this destination in Settings.'
         : row.status === 'rejected'
           ? row.code === '410'
@@ -952,26 +977,47 @@ function Receipt({
         {target.icon}
         {target.name}
       </h2>
-      {row.issueId && (
-        <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
-          {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
-        </Link>
-      )}
-      {row.runId ? (
-        <Link className="text-accent" to="/automations" search={{ run: row.runId }}>
-          View run · {wording(row.workflow ?? 'running')} →
-        </Link>
-      ) : row.workflow === 'no_update' ? (
-        <p>No update from the agent yet. The receipt only confirms delivery.</p>
-      ) : null}
-      {row.sessionUrl && (
-        <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
-          {row.sessionUrl.startsWith('https://chatgpt.com/')
-            ? 'Open conversation in ChatGPT ↗'
-            : 'Session created · Open in Claude ↗'}
-        </a>
-      )}
-      <Result status={row.status} />
+      <div className="ob-links">
+        {row.issueId && (
+          <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
+            {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
+          </Link>
+        )}
+        {row.runId ? (
+          <Link className="text-accent-text" to="/automations" search={{ run: row.runId }}>
+            View run · {wording(row.workflow ?? 'running')} →
+          </Link>
+        ) : row.workflow === 'no_update' ? (
+          <p>No update from the agent yet. The receipt only confirms delivery.</p>
+        ) : null}
+        {session ? (
+          <a
+            className="block w-fit text-accent-text"
+            target="_blank"
+            rel="noopener noreferrer"
+            href={session}
+          >
+            {session.startsWith('https://chatgpt.com/')
+              ? 'Open conversation in ChatGPT ↗'
+              : 'Open this session in Claude ↗'}
+          </a>
+        ) : row.sessionUrl ? (
+          <p>Session link unavailable.</p>
+        ) : null}
+        {target.runLabel && execution ? (
+          <a
+            className="block w-fit text-accent-text"
+            target="_blank"
+            rel="noopener noreferrer"
+            href={execution}
+          >
+            {target.runLabel}
+          </a>
+        ) : target.runLabel && run.data?.link ? (
+          <p>{run.data.link}</p>
+        ) : null}
+        <Result status={row.status} />
+      </div>
       <p>{note}</p>
       <dl>
         <dt>Event</dt>
@@ -985,7 +1031,19 @@ function Receipt({
         {target.purpose && (
           <>
             <dt>Destination</dt>
-            <dd>{target.purpose}</dd>
+            <dd>
+              {target.purpose}
+              {target.page && (
+                <a
+                  className="mt-1 block w-fit text-accent-text"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  href={target.page.href}
+                >
+                  {target.page.label}
+                </a>
+              )}
+            </dd>
           </>
         )}
         {row.providerReceipt && (

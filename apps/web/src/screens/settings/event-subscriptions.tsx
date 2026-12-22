@@ -1,8 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, useLocation, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../../api/client.js';
-import { subscriptionConnector, useEventSubscriptions } from '../../api/event-subscriptions.js';
+import {
+  subscriptionAgent,
+  subscriptionConnector,
+  useEventSubscriptions,
+} from '../../api/event-subscriptions.js';
 import { useAllTags } from '../../api/queries/tags.js';
 import { useSegments } from '../../api/segments.js';
 import { useApiKeys, useConnectors } from '../../api/session.js';
@@ -95,6 +99,7 @@ export function EventSubscriptions({
 }) {
   const cache = useQueryClient();
   const search = useSearch({ strict: false });
+  const hash = useLocation({ select: (location) => location.hash });
   const subscriptions = useEventSubscriptions();
   const connectors = useConnectors();
   const keys = useApiKeys(false);
@@ -188,19 +193,7 @@ export function EventSubscriptions({
       {rows?.map((subscription) => {
         const { connector, keyName, client, failures } = describe(subscription);
         const domain = connector && domainOf(connector);
-        const label =
-          connector?.name ??
-          keyName ??
-          (() => {
-            try {
-              return (
-                new URL((subscription.clientId ?? '').replace(/^oauth:/, '')).hostname ||
-                'Unknown client'
-              );
-            } catch {
-              return 'Unknown client';
-            }
-          })();
+        const label = subscriptionAgent(subscription, connector, keyName);
         const logo =
           domain === 'claude.ai' ? claudeLogo : domain === 'chatgpt.com' ? openaiLogo : undefined;
         return (
@@ -224,7 +217,14 @@ export function EventSubscriptions({
           >
             <div className="grid gap-6 min-[1280px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
               <div className="min-w-0 space-y-3">
-                {owner && <Reporting id={subscription.id} />}
+                {owner && subscription.active && (
+                  <Reporting
+                    id={subscription.id}
+                    linked={
+                      hash === 'workflow-reporting' && search.subscription === subscription.id
+                    }
+                  />
+                )}
                 <div className="text-fine text-muted">Purpose</div>
                 <p className="whitespace-pre-wrap break-words">
                   {subscription.purpose || 'No description provided.'}

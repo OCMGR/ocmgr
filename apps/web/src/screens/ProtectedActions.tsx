@@ -5,6 +5,7 @@ import { type Gateway, useGateways } from '../api/gateways.js';
 import { useApiKeys, useSession } from '../api/session.js';
 import { CONTACT_FIELDS } from '../lib/gateway-fields.js';
 import { Control } from '../ui/primitives.js';
+import './attention.css';
 
 type Rules = Json200<'get_gateway_request'>['rules'];
 function Actions({ rules }: { rules: Rules }) {
@@ -118,14 +119,31 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
     </div>
   );
 }
-export function ProtectedActions({ gateway }: { gateway: Gateway }) {
-  const enabled = useSession().data?.workflows;
-  const [open, setOpen] = useState(gateway.policy.version === 2);
-  const [rules, setRules] = useState<Rules>(gateway.policy.rules ?? []);
+export const proposalKey = (id: string) => ['gateway-proposal', id] as const;
+
+export function ProtectedActions({
+  gateway,
+  enabled,
+  rules: draft,
+  setRules: updateDraft,
+  dirty,
+  sending,
+  onSubmitted,
+}: {
+  gateway: Gateway;
+  enabled: boolean;
+  rules: Rules;
+  setRules: (rules: Rules) => void;
+  dirty: boolean;
+  sending: boolean;
+  onSubmitted: () => void;
+}) {
+  const [editing, setOpen] = useState(dirty);
+  const open = editing || gateway.policy.version === 2;
   const client = useQueryClient();
   const list = useQuery({
     queryKey: ['catalogue', gateway.id, gateway.policy_revision],
-    enabled: !!enabled && open && gateway.connected,
+    enabled: enabled && open && gateway.connected,
     retry: false,
     queryFn: async () =>
       unwrap(
@@ -133,19 +151,30 @@ export function ProtectedActions({ gateway }: { gateway: Gateway }) {
       ),
   });
   const send = useMutation({
-    mutationFn: async () =>
+    mutationKey: proposalKey(gateway.id),
+    mutationFn: async ({ rules, revision }: { rules: Rules; revision: number }) =>
       unwrap(
         await api.POST('/v1/gateway-servers/{id}/requests', {
           params: { path: { id: gateway.id } },
-          body: {
-            revision: list.data?.revision ?? 0,
-            rules,
-            reason: gateway.policy.version ? 'setup' : 'migration',
-          },
+          body: { revision, rules, reason: gateway.policy.version ? 'setup' : 'migration' },
         }),
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['attention'] }),
+    // Capture the draft at submission. Hook callbacks also run after a tab switch.
+    onMutate: () => onSubmitted,
+    onSuccess: (_, _variables, clearSubmitted) => {
+      clearSubmitted?.();
+      return client.invalidateQueries({ queryKey: ['attention'] });
+    },
   });
+  // Keep the submitted selection visible only for this review.
+  const rules =
+    !dirty && send.data && send.data.revision === gateway.policy_revision ? send.data.rules : draft;
+  function setRules(next: Rules) {
+    if (send.data) send.reset();
+    updateDraft(next);
+  }
+  const revision = gateway.policy_revision;
+  const current = revision !== undefined && list.data?.revision === revision;
   if (!enabled)
     return gateway.policy.version ? (
       <p>Protected access is enforced. Editing is disabled.</p>
@@ -232,16 +261,28 @@ export function ProtectedActions({ gateway }: { gateway: Gateway }) {
           );
         })
       )}
-      {send.data ? (
+      {send.data && !dirty ? (
         <ReviewAccess id={send.data.id} owner />
       ) : (
         <>
           <h3>Preview · sample member</h3>
           <Actions rules={rules} />
           <p>Only the fields listed above can be filled from Datum. No sample data will be sent.</p>
-          <Control disabled={!list.data || send.isPending} onClick={() => send.mutate()}>
+          <Control
+            disabled={!current || sending}
+            onClick={() => {
+              if (current) send.mutate({ rules, revision });
+            }}
+          >
             Review replacement
           </Control>
+          {list.data && !current && (
+            <Control
+              onClick={() => void client.invalidateQueries({ queryKey: ['gateway-servers'] })}
+            >
+              Refresh gateway
+            </Control>
+          )}
           {send.isError && (
             <p role="alert">Couldn’t prepare this request. Refresh the action list.</p>
           )}
@@ -250,7 +291,19 @@ export function ProtectedActions({ gateway }: { gateway: Gateway }) {
     </section>
   );
 }
-export function Reporting({ id, webhook = false }: { id: string; webhook?: boolean }) {
+/** A link to this panel arrives before the list has loaded, so the browser cannot scroll to it. */
+const reveal = (panel: HTMLDetailsElement | null) => panel?.scrollIntoView?.({ block: 'center' });
+export function Reporting({
+  id,
+  webhook = false,
+  linked = false,
+}: {
+  id: string;
+  webhook?: boolean;
+  /** Opened by a link to this panel. */
+  linked?: boolean;
+}) {
+  const cache = useQueryClient();
   const [key, setKey] = useState('');
   const [executionLink, setLink] = useState('');
   const [trace, trust] = useState(false);
@@ -280,10 +333,11 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
           },
         }),
       ),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['event-subscriptions'] }),
   });
   if (!enabled) return null;
   return (
-    <details>
+    <details open={linked || undefined} ref={linked ? reveal : undefined}>
       <summary>Workflow reporting</summary>
       <div className="work-panel">
         {webhook ? (
@@ -310,8 +364,8 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
           </>
         ) : (
           <p>
-            Ask the agent to start a run using the full delivery ID. It must report each step for
-            progress to appear in Outbox.
+            Reporting applies to future deliveries. Ask the agent to start a run using the full
+            delivery ID and report each step so you can follow its progress in Automations.
           </p>
         )}
         <label>

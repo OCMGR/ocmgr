@@ -25,7 +25,7 @@ export const SCOPE_SETS: {
   {
     label: 'Workflow reports only',
     scopes: ['report'],
-    what: 'Report progress for a paired workflow. No access to member data.',
+    what: 'Report progress and member actions on paired runs. No member read access.',
   },
 ];
 

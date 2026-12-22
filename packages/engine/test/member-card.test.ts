@@ -32,6 +32,7 @@ import {
   freshDatabase,
   linkPair,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
@@ -43,6 +44,7 @@ import {
   loadMemberCard,
   MemberCardDestinationError,
   MemberErasedError,
+  mergeMembers,
   RoutingDestinationNotTeamError,
   RoutingTestCooldownError,
   redactMember,
@@ -855,6 +857,42 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
       wire(),
     );
     expect(sent.sent).toBe(true);
+  });
+
+  it('reports the newest card claim across the survivor and its aliases', async () => {
+    const start = Date.parse('2026-09-09T12:00:00Z');
+    await dbx.db.tenant(ws, async (tx) => {
+      const other = await seedIdentity(tx, source, { activity: 3 });
+      await claimMemberCard(tx, memberId, new Date(start));
+      await claimMemberCard(tx, other.memberId, new Date(start + 30_000));
+      const merged = await mergeMembers(tx, { memberId, otherMemberId: other.memberId });
+      expect(merged.memberId).toBe(other.memberId);
+      await expect(
+        claimMemberCard(tx, other.memberId, new Date(start + 40_000)),
+      ).rejects.toMatchObject({ retryAfterSeconds: 50 });
+    });
+  });
+
+  it('keeps the minute across a merge: a card for one id holds the member it merged into', async () => {
+    const now = new Date('2026-09-09T12:00:00.000Z');
+    // More activity, so this member survives and the claim above is the absorbed id's.
+    const other = (await dbx.db.tenant(ws, (tx) => seedIdentity(tx, source, { activity: 3 })))
+      .memberId;
+    await dbx.db.tenant(ws, (tx) => claimMemberCard(tx, memberId, now));
+    const merged = await dbx.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: other, otherMemberId: memberId, reason: 'same person' }),
+    );
+    expect(merged.memberId).toBe(other);
+    for (const id of [merged.memberId, memberId, other]) {
+      const refusal = await dbx.db
+        .tenant(ws, (tx) => claimMemberCard(tx, id, new Date(now.getTime() + 20_000)))
+        .catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(RoutingTestCooldownError);
+      expect((refusal as RoutingTestCooldownError).retryAfterSeconds).toBe(40);
+    }
+    await expect(
+      dbx.db.tenant(ws, (tx) => claimMemberCard(tx, other, new Date(now.getTime() + 61_000))),
+    ).resolves.toMatchObject({ memberId: merged.memberId });
   });
 
   it('allows one card per person per minute, and says how long to wait', async () => {

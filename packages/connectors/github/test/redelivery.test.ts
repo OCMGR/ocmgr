@@ -161,3 +161,17 @@ describe('GitHub App redelivery', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+it('counts an accepted redelivery even if releasing the response fails', async () => {
+  const cancel = vi.fn(async () => {
+    throw new Error('stream closed');
+  });
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json([row(1)]))
+    .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 202 }));
+  expect(
+    await redeliverGitHubFailures({ ...base, fetch: fetcher, claim: async () => true }),
+  ).toMatchObject({ requested: 1, failed: 0 });
+  expect(cancel).toHaveBeenCalledOnce();
+});

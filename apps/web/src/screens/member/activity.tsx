@@ -3,7 +3,10 @@ import { useState } from 'react';
 import { type SourceKind, useActivityFeed, useStats } from '../../api/queries.js';
 import { activityHref, displayUrl } from '../../lib/href.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
+import { localMidnight } from '../../lib/since.js';
+import { inputClass } from '../../ui/Field.js';
 import { ViaTag } from '../../ui/LinkVia.js';
+import { LoadError } from '../../ui/LoadError.js';
 import { Control, cx, FilterChip, Lane, Menu, MenuItem, Panel } from '../../ui/primitives.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
 import { eventVerb, typeOptions, workspaceSources } from '../Activity.js';
@@ -18,7 +21,7 @@ export function ActivityTab({ memberId }: { memberId: string }) {
     memberId,
     source,
     type,
-    since: since ? new Date(`${since}T00:00:00`).toISOString() : undefined,
+    since: since ? localMidnight(since) : undefined,
   });
   const shown = query.data?.pages.flatMap((p) => p.events) ?? [];
   const sources = Object.keys(stats.data?.identities.bySource ?? {}) as SourceKind[];
@@ -98,12 +101,18 @@ export function ActivityTab({ memberId }: { memberId: string }) {
             type="date"
             value={since}
             onChange={(e) => setSince(e.target.value)}
-            className="rounded-control border border-rule bg-panel px-2 py-1 text-ink"
+            className={inputClass}
           />
         </label>
       </div>
       {query.isPending && <p className="text-base text-muted">Reading…</p>}
-      {query.isError && <p role="alert">{query.error.message}</p>}
+      {query.isError && (
+        <LoadError
+          what="activity"
+          reason={query.error.message}
+          onRetry={() => void query.refetch()}
+        />
+      )}
       {/* A failed read is said above; it is no evidence of an empty history. */}
       {!query.isPending && !query.isError && shown.length === 0 && (
         <p className="text-base text-muted">Nothing recorded yet.</p>

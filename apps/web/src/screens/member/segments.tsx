@@ -3,6 +3,7 @@ import type { Member } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
+import { Select } from '../../ui/Field.js';
 import { Menu, MenuItem, SegmentsIcon, TagIcon } from '../../ui/primitives.js';
 import { StatusChip } from '../../ui/StatusChip.js';
 import { PanelHeader, PanelRow, panelAction, panelFooter, profileCard } from './parts.js';
@@ -200,10 +201,9 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
       {canWrite && (
         <div className={panelFooter}>
           {adding ? (
-            <select
-              // biome-ignore lint/a11y/noAutofocus: opened by the button beside it.
+            <Select
               autoFocus
-              aria-label="Add to a segment"
+              label="Add to a segment"
               value=""
               onChange={(e) => {
                 const id = e.target.value;
@@ -215,7 +215,7 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
                   .then(() => toast({ message: `Added to “${name}”.` }), refused);
               }}
               onBlur={() => setAdding(false)}
-              className="min-w-0 max-w-full rounded-chip border border-rule bg-ground px-[7px] py-[2px] text-badge text-ink"
+              className="max-w-full"
             >
               <option value="">Choose a segment…</option>
               {candidates.map((s) => (
@@ -223,7 +223,7 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
                   {s.name}
                 </option>
               ))}
-            </select>
+            </Select>
           ) : (
             <button type="button" onClick={() => setAdding(true)} className={panelAction}>
               + Segment

@@ -2890,7 +2890,7 @@ export async function telemetryCheck(env: NodeJS.ProcessEnv): Promise<CheckResul
         {},
         2_000,
       );
-      await response.body?.cancel();
+      void response.body?.cancel().catch(() => undefined);
       if (response.status !== 200) problems.push('The local metrics listener did not answer 200');
     } catch {
       problems.push('The local metrics listener is unreachable');
@@ -2914,7 +2914,7 @@ export async function telemetryCheck(env: NodeJS.ProcessEnv): Promise<CheckResul
         },
         2_000,
       );
-      await response.body?.cancel();
+      void response.body?.cancel().catch(() => undefined);
       if (!response.ok) problems.push(`The OTLP endpoint refused an empty ${signal} export`);
     } catch {
       problems.push(`The OTLP ${signal} export could not be sent (http/protobuf required)`);

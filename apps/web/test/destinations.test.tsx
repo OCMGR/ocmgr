@@ -120,7 +120,11 @@ it('opens a filtered destination grid from Sources and starts the selected mappi
     'page',
   );
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('button', { name: /^Storage / }));
+  const storage = await screen.findByRole('button', { name: /^Storage / });
+  const tile = () => screen.getByRole('button', { name: 'Snowflake' }).className;
+  const size = tile();
+  await user.click(storage);
+  expect(tile()).toBe(size);
   expect(screen.queryByRole('button', { name: 'Salesforce' })).toBeNull();
   await user.type(screen.getByRole('searchbox', { name: 'Search destinations' }), 'snow');
   expect(screen.queryByRole('button', { name: 'BigQuery' })).toBeNull();
@@ -1105,7 +1109,7 @@ it('sends a routine test and opens the Claude session from its filtered receipt'
   await user.click(link);
   await user.click(await screen.findByRole('button', { name: /Direct send/ }));
   expect(screen.queryByText(/Attempt log/)).toBeNull();
-  expect(screen.getByRole('link', { name: /Session created · Open in Claude/ })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: /Open this session in Claude/ })).toHaveAttribute(
     'href',
     'https://claude.ai/code/session_TEST',
   );

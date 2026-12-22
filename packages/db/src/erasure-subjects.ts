@@ -232,7 +232,7 @@ export function membershipRecord(action: string, subjects: unknown): MembershipR
     return out;
   }
   if (action === 'cache.rebuilt') {
-    out.died.push(...strings(s.tombstoned));
+    out.died = strings(s.tombstoned);
     if (!Array.isArray(s.moves)) {
       out.legacy = { kind: 'rebuild', repointed: strings(s.repointed) };
       return out;

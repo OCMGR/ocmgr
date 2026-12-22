@@ -44,7 +44,7 @@ export const LIVE_TRIGGERS = [
   'apps/web/src/screens/OutboxHistory.tsx',
   'apps/web/src/screens/outbox.css',
   'apps/web/src/screens/Automations.tsx',
-  'apps/web/src/screens/automations.css',
+  'apps/web/src/screens/RunDetail.tsx',
   'apps/web/src/screens/Attention.tsx',
   'apps/web/src/screens/attention.css',
   'apps/web/src/screens/NotificationSettings.tsx',

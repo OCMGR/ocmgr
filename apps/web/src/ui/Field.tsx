@@ -1,5 +1,15 @@
-import type { InputHTMLAttributes, ReactNode, Ref } from 'react';
-import { cx, SearchIcon } from './primitives.js';
+import {
+  type AriaAttributes,
+  cloneElement,
+  type InputHTMLAttributes,
+  isValidElement,
+  type ReactNode,
+  type Ref,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+  useId,
+} from 'react';
+import { ChevronDown, cx, describedBy, SearchIcon } from './primitives.js';
 
 /**
  * The one text box (DESIGN.md, "Field"): 32px tall, the same
@@ -9,6 +19,8 @@ import { cx, SearchIcon } from './primitives.js';
  */
 export const inputClass =
   'h-control rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted';
+
+const CONTROLS = new Set(['input', 'select', 'textarea']);
 
 /**
  * A label above its control: 12px muted, 6px above the box. Fields in one form
@@ -28,11 +40,28 @@ export function Field({
   /** `div` when the field holds more than one control, which a label cannot name. */
   as?: 'label' | 'div';
 }) {
+  const hintId = useId();
+  // The hint describes the control rather than joining its name. That needs the
+  // control itself as the child: around a wrapper element the hint stays part
+  // of the label, so it is never hidden without being announced.
+  const describe =
+    As === 'label' &&
+    hint != null &&
+    isValidElement<AriaAttributes>(children) &&
+    (typeof children.type !== 'string' || CONTROLS.has(children.type));
   return (
     <As className={cx('flex min-w-0 flex-col gap-1.5', className)}>
       <span className="text-fine font-medium text-muted">{label}</span>
-      {children}
-      {hint !== undefined && <span className="text-fine text-muted">{hint}</span>}
+      {describe
+        ? cloneElement(children, {
+            'aria-describedby': describedBy(children.props['aria-describedby'], hintId),
+          })
+        : children}
+      {hint != null && (
+        <span id={hintId} aria-hidden={describe || undefined} className="text-fine text-muted">
+          {hint}
+        </span>
+      )}
     </As>
   );
 }
@@ -74,5 +103,74 @@ export function SearchInput({
         className="min-w-0 grow bg-transparent text-base text-ink outline-none placeholder:text-muted"
       />
     </label>
+  );
+}
+
+/**
+ * The one select (DESIGN.md, "Select"): the field's box with a muted chevron
+ * at the right. It stays a native `<select>`, so the phone's own picker and
+ * every keyboard behaviour come for free. A screen adds a width and nothing
+ * else; `label` is what a screen reader hears when no `Field` names it.
+ */
+export function Select({
+  label,
+  className,
+  children,
+  ref,
+  ...props
+}: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'className'> & {
+  label?: string;
+  /** Width and layout only: `w-[180px]`, `grow`. */
+  className?: string;
+  ref?: Ref<HTMLSelectElement>;
+}) {
+  return (
+    <span className={cx('relative inline-flex min-w-0', className)}>
+      <select
+        {...props}
+        ref={ref}
+        aria-label={label ?? props['aria-label']}
+        className={cx(
+          inputClass,
+          'w-full min-w-0 cursor-pointer appearance-none truncate pr-7 disabled:cursor-not-allowed',
+        )}
+      >
+        {children}
+      </select>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted"
+      >
+        <ChevronDown />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The one multi-line box: the field's border, radius and type, 8px of
+ * vertical padding, and `rows` lines tall (three by default). It grows only
+ * when the person drags it.
+ */
+export function Textarea({
+  className,
+  rows = 3,
+  ref,
+  ...props
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'className'> & {
+  /** Width and layout only. */
+  className?: string;
+  ref?: Ref<HTMLTextAreaElement>;
+}) {
+  return (
+    <textarea
+      {...props}
+      ref={ref}
+      rows={rows}
+      className={cx(
+        'min-w-0 resize-y rounded-control border border-input-rule bg-ground px-2.5 py-2 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted',
+        className,
+      )}
+    />
   );
 }

@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
-import { listOutbox, mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
-import { sql } from 'drizzle-orm';
+import { createDb, rebuildMemberCache, schema, unlink } from '@ocmgr/db';
+import { listOutbox, mcpLiveEventId, mcpTenantId, recordEvent } from '@ocmgr/events';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   databaseUrl,
   freshDatabase,
+  linkPair,
+  memberOf,
   seedConnection,
+  seedIdentity,
   seedWorkspace,
   seedWorkspaceWithOrganisation,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import {
   reportingReference,
@@ -30,11 +35,14 @@ import {
   listAttention,
   listAutomations,
   memberTimeline,
+  mergeMembers,
   openAttention,
   operationsAccess,
   recoverAttention,
+  redactMember,
   reportAction,
   reportProgress,
+  resolveMemberIds,
   runInput,
   startRun,
   summariseAttention,
@@ -43,6 +51,7 @@ import {
 import { readPieceStore } from '../src/piece-store.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
 import { claimSources, projectSources } from '../src/source-attention.js';
+import { measurePool } from './measure-pool.js';
 
 it('binds every protected reference to a tool, exact pointer and live generation', () => {
   const schema = {
@@ -78,6 +87,38 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   });
   const owner = operationsAccess({ type: 'user', id: 'gareth' }, true, true);
   const other = operationsAccess({ type: 'user', id: 'ana' }, false, true);
+  it('opens fresh source issues in bulk and still journals and notifies once per item', async () => {
+    const ws = await seedWorkspace(t.system);
+    const batch = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_preferences(recipient,settings)
+        values ('workspace','{"events":["opened"]}'),('user:other','{"events":["opened"]}')`);
+      await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.opened'],'{}',true)`);
+      await tx.execute(sql`insert into connections(kind,name,status)
+        select 'generic','Source '||n,'needs_reauth' from generate_series(1,50)n`);
+      return claimSources(tx);
+    });
+    const meter = measurePool(t.pool);
+    await createDb(meter.pool).tenant(ws, (tx) => projectSources(tx, {}, batch));
+    expect(
+      meter.statements.filter((q) => /insert into "attention_items"/i.test(q.text)),
+    ).toHaveLength(1);
+    await t.db.tenant(ws, async (tx) => {
+      await projectSources(tx, {}, batch);
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='opened'`)).rows,
+      ).toHaveLength(50);
+      expect((await tx.execute(sql`select recipient from attention_notifications`)).rows).toEqual(
+        Array(50).fill({ recipient: 'workspace' }),
+      );
+      expect(
+        (
+          await tx.execute(sql`select 1 from signal_deliveries where topic='attention.opened'
+        and data->>'source'='source_connection' and data->>'affected_count'='1'`)
+        ).rows,
+      ).toHaveLength(50);
+    });
+  });
   it('keeps source work independent of workflow reporting and verifies recovery before closing', async () => {
     const ws = await seedWorkspace(t.system);
     vi.stubEnv('OCMGR_WORKFLOWS', 'off');
@@ -210,6 +251,17 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       const action = (await listActions(tx, other, { provider: 'slack-workflows', limit: 10 }))
         .actions[0];
       if (!action) throw Error('Missing workflow');
+      // Both feeds expose the same event. The cutoff is just after it, even
+      // though a direct timestamptz cast would round back onto the event.
+      const cutoff = '2026-12-15T01:00:01.0000001+01:00';
+      const before = { limit: 10, until: cutoff };
+      const after = { limit: 10, since: cutoff };
+      expect({
+        actionsBefore: (await listActions(tx, other, before)).actions.length,
+        actionsAfter: (await listActions(tx, other, after)).actions.length,
+        runsBefore: (await listAutomations(tx, other, before)).runs.length,
+        runsAfter: (await listAutomations(tx, other, after)).runs.length,
+      }).toEqual({ actionsBefore: 1, actionsAfter: 0, runsBefore: 1, runsAfter: 0 });
       expect((await listAutomations(tx, other, { limit: 10 })).runs).toMatchObject([
         { type: 'provider_execution', state: 'failed', id: action.id, receipt: null },
       ]);
@@ -339,6 +391,67 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       [ws],
     );
     await expect(t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).rejects.toThrow();
+  });
+  it('bounds statements for a page of failures and recoveries of one destination', async () => {
+    const ws = await seedWorkspace(t.system);
+    const meter = measurePool(t.pool);
+    const db = createDb(meter.pool);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(
+        sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+        select ${ws},'hook',n::text,n::text,now(),now(),'failed' from generate_series(1,100)n`,
+      ),
+    );
+    expect(await db.tenant(ws, projectAttention)).toBe(100);
+    const opened = meter.statements.length;
+    expect((await t.db.tenant(ws, (tx) => summariseAttention(tx, owner))).items[0]?.impact).toBe(
+      100,
+    );
+    await t.db.tenant(ws, (tx) => tx.execute(sql`update outbox_deliveries set state='received'`));
+    meter.statements.length = 0;
+    expect(await db.tenant(ws, projectAttention)).toBe(100);
+    const recovered = meter.statements.length;
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (await tx.execute(sql`select impact,state,version from attention_items`)).rows,
+      ).toEqual([{ impact: 0, state: 'resolved', version: 200 }]);
+      expect(
+        (await tx.execute(sql`select action from attention_activity order by action`)).rows,
+      ).toEqual([{ action: 'opened' }, { action: 'resolved' }]);
+      expect(await projectAttention(tx)).toBe(0);
+    });
+    expect.soft(opened).toBeLessThan(25);
+    expect(recovered).toBeLessThan(25);
+  });
+  it('closes the previous episode before grouping new failures and keeps uncertain sends separate', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+        values ('remote','first','hook','failed','open')`);
+      await projectAttention(tx);
+      await tx.execute(sql`update attention_signals set state='recovered',pending=true,updated_at=now()
+        where delivery='first'`);
+      await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state,updated_at)
+        select 'remote',n::text,'hook',case when n<=2 then 'failed' else 'uncertain' end,
+          'open',now()+n*interval '1 second' from generate_series(1,4)n`);
+      expect(await projectAttention(tx)).toBe(5);
+      expect(
+        (
+          await tx.execute(sql`select source_key,episode,impact,version from attention_items
+          where closed_at is null order by source_key`)
+        ).rows,
+      ).toEqual([
+        { source_key: 'hook:failed', episode: 2, impact: 2, version: 4 },
+        { source_key: 'hook:uncertain:3', episode: 1, impact: 1, version: 1 },
+        { source_key: 'hook:uncertain:4', episode: 1, impact: 1, version: 1 },
+      ]);
+      expect(
+        (
+          await tx.execute(sql`select operation,state,episode from issue_occurrences
+          where delivery_id='first'`)
+        ).rows,
+      ).toEqual([{ operation: 'remote:first:1', state: 'recovered', episode: 1 }]);
+    });
   });
   it('coalesces delivery signals, alerts once, recovers and prunes only expired items', async () => {
     const ws = await seedWorkspace(t.system);
@@ -720,6 +833,9 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         sql`insert into routine_destinations(id,url,topics,token_enc) values(${subscription},'https://example.invalid','{}','test')`,
       );
       await tx.execute(
+        sql`insert into outbound_events(id,topic,payload,occurred_at) values(${event},'member.tagged','{}',now())`,
+      );
+      await tx.execute(
         sql`insert into routine_deliveries(id,destination_id,event_id,status,manual,session_url) values(${delivery},${subscription},${event},'success',true,'https://claude.ai/code/session_valid')`,
       );
       expect(await routineReportContext(tx, subscription, event, delivery)).toBe('');
@@ -737,6 +853,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           type: 'pending_dispatch',
           receipt: delivery,
           session_url: 'https://claude.ai/code/session_valid',
+          trigger: 'member.tagged',
         },
       ]);
       const run = await startRun(tx, reporter, {
@@ -747,12 +864,41 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect(run).not.toHaveProperty('session_url');
       expect((await listAutomations(tx, other, { limit: 10 })).runs).toEqual([]);
       expect((await listAutomations(tx, owner, { limit: 10 })).runs).toMatchObject([
-        { type: 'run', id: run.id, receipt: delivery },
+        { type: 'run', id: run.id, receipt: delivery, trigger: 'member.tagged' },
       ]);
       await tx.execute(
         sql`update routine_deliveries set session_url='https://claude.ai.example.invalid/code/session_fake' where id=${delivery}`,
       );
       expect((await listAutomations(tx, owner, { limit: 10 })).runs[0]?.session_url).toBeNull();
+      const created = randomUUID(),
+        erased = randomUUID();
+      await tx.execute(
+        sql`insert into outbound_events(id,topic,payload,occurred_at,redacted_at) values(${created},'member.created','{}',now(),null),(${erased},'member.created','{}',now(),now())`,
+      );
+      for (const [key, trigger] of [
+        [created, 'member.created'],
+        [`${created}.commonroom`, 'commonroom.contact'],
+        [`${created}.other`, null],
+        [erased, null],
+      ] as const) {
+        const send = `rd_${randomUUID()}`;
+        await tx.execute(
+          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${send},${subscription},${key},'success',true)`,
+        );
+        await reserveDispatch(tx, 'routine', subscription, key, send);
+        const { runs } = await listAutomations(tx, owner, { limit: 20 });
+        expect(runs.find((r) => r.receipt === send)).toMatchObject({ trigger });
+      }
+      for (const sent of ['member', 'organisation']) {
+        const byHand = `rd_${randomUUID()}`,
+          sentEvent = `${sent}_${randomUUID()}`;
+        await tx.execute(
+          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${byHand},${subscription},${sentEvent},'success',true)`,
+        );
+        await routineReportContext(tx, subscription, sentEvent, byHand);
+        const { runs } = await listAutomations(tx, owner, { limit: 10 });
+        expect(runs.find((r) => r.receipt === byHand)?.trigger).toBe(`${sent}.sent`);
+      }
     });
     await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [key]);
     await expect(
@@ -777,6 +923,57 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     );
     return { ws, actor, tenant, sub, id };
   }
+  it('bounds recovery queries for a full workflow update and closes only matching steps', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const event = randomUUID();
+    const delivery = mcpLiveEventId(ws, event, tenant, sub);
+    const keys = Array.from({ length: 21 }, (_, i) => `step_${i}`);
+    const run = await t.db.tenant(ws, async (tx) => {
+      await configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: { name: 'Batch', steps: keys.map((key) => ({ key, label: key, optional: false })) },
+      });
+      await reportingReference(tx, tenant, sub, event, delivery);
+      const r = await startRun(tx, actor, { delivery, subscription: sub, execution_key: 'first' });
+      await reportProgress(tx, actor, {
+        run_id: r.id,
+        update_id: 'one',
+        sequence: 1,
+        state: 'waiting',
+        steps: [
+          { key: 'step_0', attempt: 1, state: 'waiting', reason: 'approval_required' },
+          { key: 'step_1', attempt: 1, state: 'failed' },
+          { key: 'step_20', attempt: 1, state: 'waiting', reason: 'input_required' },
+        ],
+      });
+      return r;
+    });
+    const meter = measurePool(t.pool);
+    await createDb(meter.pool).tenant(ws, (tx) =>
+      reportProgress(tx, actor, {
+        run_id: run.id,
+        update_id: 'two',
+        sequence: 2,
+        state: 'running',
+        steps: keys.slice(0, 20).map((key) => ({ key, attempt: 2, state: 'completed' })),
+      }),
+    );
+    expect(
+      (
+        await t.db.tenant(ws, (tx) =>
+          tx.execute(sql`select operation,state from issue_occurrences order by operation`),
+        )
+      ).rows,
+    ).toEqual([
+      { operation: `${run.id}:step_0:1:request`, state: 'decided' },
+      { operation: `${run.id}:step_1:1:failure`, state: 'recovered' },
+      { operation: `${run.id}:step_20:1:request`, state: 'open' },
+    ]);
+    expect(
+      meter.statements.filter((q) => /from issue_occurrences where state='open'/i.test(q.text)),
+    ).toHaveLength(2);
+  });
   it('checks the host and plan before recording any part of a plugin update', async () => {
     const { ws, actor, tenant, sub } = await testSubscription();
     const setup = (keys: string[], host: 'OpenClaw' | 'Hermes' = 'OpenClaw') =>
@@ -938,7 +1135,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           await listOutbox(
             tx,
             { attention: 'input' },
-            { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+            { workspace: ws, agents: [{ tenant, destination: sub }], reader: actor },
           )
         ).deliveries[0],
       ).toMatchObject({
@@ -947,6 +1144,14 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         workflow: 'waiting',
         result: 'needs_input',
       });
+      const scope = { workspace: ws, agents: [{ tenant, destination: sub }], reader: actor };
+      const [receipt] = (await listOutbox(tx, { attention: 'input' }, scope)).deliveries;
+      if (!receipt) throw new Error('Missing receipt');
+      const cutoff = receipt.createdAt.replace(/Z$/, '1Z');
+      expect({
+        before: (await listOutbox(tx, { until: cutoff }, scope)).deliveries.length,
+        after: (await listOutbox(tx, { since: cutoff }, scope)).deliveries.length,
+      }).toEqual({ before: 1, after: 0 });
       expect((await summariseAttention(tx, other)).requests).toBe(0);
       expect((await summariseAttention(tx, actor)).requests).toBe(1);
       await openAttention(
@@ -972,7 +1177,11 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
             await listOutbox(
               tx,
               { attention },
-              { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+              {
+                workspace: ws,
+                agents: [{ tenant, destination: sub }],
+                reader: actor,
+              },
             )
           ).deliveries,
         ).toMatchObject([
@@ -1258,6 +1467,320 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await listAttention(tx, actor, { state: 'closed', limit: 10 })).items).toEqual([]);
     });
   });
+  it('shows Outbox issue details to an agent only while its subscription and grant are live', async () => {
+    const { ws, actor, tenant, sub, id } = await testSubscription();
+    const definition = randomUUID(),
+      dispatch = randomUUID(),
+      event = randomUUID();
+    const item = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into workflow_definitions(id,principal,client_id,subscription_id,revision,enabled)
+        values(${definition},${actor.principal},${actor.client},${sub},1,true)`);
+      await tx.execute(sql`insert into workflow_dispatches(id,definition_id,tenant,destination_id,event_key,transport_id)
+        values(${dispatch},${definition},${tenant},${sub},${event},${event})`);
+      await tx.execute(
+        sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)values(${tenant},${sub},${event},${event},now(),now(),'received')`,
+      );
+      return openAttention(
+        tx,
+        {
+          source: 'workflow',
+          key: `${definition}:failed`,
+          service: 'Welcome',
+          reason: 'workflow_failed',
+          principal: actor.principal,
+          client: actor.client,
+        },
+        { operation: event, dispatchId: dispatch },
+      );
+    });
+    const read = (reader: typeof owner, query = {}) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listOutbox(tx, query, {
+          workspace: ws,
+          agents: [{ tenant, destination: sub }],
+          reader,
+        });
+        return page.deliveries.map((d) => ({
+          issueId: d.issueId,
+          issueKind: d.issueKind,
+          result: d.result,
+          attention_reasons: d.attention_reasons,
+        }));
+      });
+    const shown = [
+      {
+        issueId: item.id,
+        issueKind: 'issue',
+        result: 'workflow_failed',
+        attention_reasons: ['workflow'],
+      },
+    ];
+    const hidden = [{ issueId: null, issueKind: null, result: 'no_update', attention_reasons: [] }];
+    expect(await read(actor)).toEqual(shown);
+    expect(await read(owner)).toEqual(shown);
+    expect(await read(other)).toEqual(hidden);
+
+    // A revoked grant hides the issue, and the workflow filter no longer matches.
+    await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [id]);
+    expect(await read(actor)).toEqual(hidden);
+    expect(await read(actor, { attention: 'workflow' })).toEqual([]);
+    expect(await read(owner)).toEqual(shown);
+    await t.superuser.query('update api_keys set revoked_at=null where id=$1', [id]);
+    expect(await read(actor)).toEqual(shown);
+
+    // So do an expired and a cancelled subscription.
+    await t.superuser.query('update mcp_subscriptions set expires_at=now() where id=$1', [sub]);
+    expect(await read(actor)).toEqual(hidden);
+    expect(await read(owner)).toEqual(shown);
+    await t.superuser.query('delete from mcp_subscriptions where id=$1', [sub]);
+    expect(await read(actor)).toEqual(hidden);
+    expect(await read(owner)).toEqual(shown);
+  });
+  async function memberOutbox() {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+    await t.db.tenant(ws, (tx) =>
+      configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: { name: 'Welcome', agent: 'Hermes', steps: [] },
+      }),
+    );
+    const seed = (activity = 0) =>
+      t.db.tenant(ws, (tx) => seedIdentity(tx, connection, { activity }));
+    const name = (member: string, value: string) =>
+      t.db.tenant(ws, (tx) =>
+        tx.execute(sql`
+        insert into member_profiles(member_id,attrs) values(${member},jsonb_build_object('name',${value}::text))
+        on conflict (workspace_id,member_id) do update set attrs=excluded.attrs`),
+      );
+    const send = async (member: string) => {
+      const eventId = randomUUID();
+      const run = await t.db.tenant(ws, async (tx) => {
+        await reserveDispatch(tx, tenant, sub, eventId, eventId);
+        await tx.execute(sql`insert into agent_member_sends(id,subscription_id,principal,member_id)
+          values(${eventId},${sub},${actor.principal},${member})`);
+        await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
+          values(${tenant},${sub},${eventId},${eventId},${eventId},now(),now(),'received')`);
+        return startRun(tx, actor, {
+          subscription: sub,
+          delivery: eventId,
+          execution_key: 'first',
+        });
+      });
+      return () =>
+        t.db.tenant(ws, async (tx) => {
+          const page = await listOutbox(
+            tx,
+            { eventId, channel: 'agent' },
+            {
+              workspace: ws,
+              agents: [{ tenant, destination: sub }],
+              memberNames: (ids) => resolveMemberIds(tx, ids, 'omit'),
+              reader: actor,
+            },
+          );
+          expect(page.deliveries).toHaveLength(1);
+          expect(JSON.stringify(page)).not.toContain(member);
+          const subject = page.deliveries[0]?.subject;
+          const detail = await listAutomations(tx, owner, { id: run.id, limit: 1 });
+          expect(detail.runs).toMatchObject([{ id: run.id, subject }]);
+          expect(JSON.stringify(detail)).not.toContain(member);
+          return subject;
+        });
+    };
+    return { ws, seed, name, send, actor, tenant, sub };
+  }
+
+  it('resolves automation subjects on event deliveries before and after reporting, respecting privacy and erasure', async () => {
+    const { ws, seed, name, actor, tenant, sub } = await memberOutbox();
+    const a = await seed(),
+      b = await seed(4);
+    const delivery = await t.db.tenant(ws, async (tx) => {
+      const { id } = await recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: a.memberId, sources: ['github'] },
+      });
+      const transport = mcpLiveEventId(ws, id, tenant, sub);
+      await reserveDispatch(tx, tenant, sub, id, transport);
+      await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
+        values(${tenant},${sub},${id},${id},${transport},now(),now(),'received')`);
+      return transport;
+    });
+    await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId, reason: 'Duplicate' }),
+    );
+    await name(b.memberId, 'Bea Survivor');
+    const read = (access: typeof owner) =>
+      t.db.tenant(ws, (tx) => listAutomations(tx, access, { limit: 10 }));
+    expect((await read(owner)).runs).toMatchObject([
+      { type: 'pending_dispatch', subject: 'Bea Survivor' },
+    ]);
+    await t.db.tenant(ws, (tx) =>
+      startRun(tx, actor, { subscription: sub, delivery, execution_key: 'first' }),
+    );
+    expect((await read(owner)).runs).toMatchObject([{ type: 'run', subject: 'Bea Survivor' }]);
+    const agent = await read(actor);
+    expect(agent.runs).toMatchObject([{ subject: null }]);
+    expect(JSON.stringify(agent)).not.toContain(a.memberId);
+    expect(JSON.stringify(agent)).not.toContain(b.memberId);
+    await redactMember(t.db, ws, { memberId: b.memberId, reason: 'Erase' });
+    expect((await read(owner)).runs).toEqual([]);
+  });
+
+  it('names the same surviving member in Outbox and Automations after successive merges', async () => {
+    const { ws, seed, name, send } = await memberOutbox();
+    const a = await seed(),
+      b = await seed(2),
+      c = await seed(5);
+    await name(a.memberId, 'Ada');
+    const before = await send(a.memberId);
+    expect(await before()).toBe('Ada');
+    const merge = (memberId: string, otherMemberId: string) =>
+      t.db.tenant(ws, (tx) => mergeMembers(tx, { memberId, otherMemberId, reason: 'test' }));
+    expect((await merge(a.memberId, b.memberId)).memberId).toBe(b.memberId);
+    await name(b.memberId, 'Bea Survivor');
+    expect(await before()).toBe('Bea Survivor');
+    expect((await merge(b.memberId, c.memberId)).memberId).toBe(c.memberId);
+    await name(c.memberId, 'Cy Survivor');
+    expect(await before()).toBe('Cy Survivor');
+    const active = await send(c.memberId);
+    expect(await active()).toBe('Cy Survivor');
+
+    const legacy = randomUUID();
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.members).values({
+        id: legacy,
+        status: 'tombstone',
+        mergedInto: c.memberId,
+      }),
+    );
+    const old = await send(legacy);
+    expect(await old()).toBe('Cy Survivor');
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`insert into audit_events(actor_type,action,subjects)
+        values('system','member.split',jsonb_build_object('from',${c.memberId}::text))`),
+    );
+    expect(await old()).toBeNull();
+    expect(await before()).toBe('Cy Survivor');
+  });
+
+  it('ignores a stale Outbox anchor after an activity-driven rebuild and automatic merge', async () => {
+    const { ws, seed, name, send } = await memberOutbox();
+    const a = await seed(1),
+      b = await seed(),
+      c = await seed(5);
+    const separate = await t.db.tenant(ws, async (tx) => {
+      const { linkId } = await linkPair(tx, a.id, b.id);
+      await tx.insert(schema.activityEvents).values(
+        ['one', 'two'].map((externalId) => ({
+          connectionId: b.connectionId,
+          identityId: b.id,
+          externalId,
+          type: 'message',
+          occurredAt: new Date(),
+        })),
+      );
+      await tx
+        .update(schema.links)
+        .set({ removedAt: new Date(), removedByType: 'user' })
+        .where(eq(schema.links.id, linkId));
+      await rebuildMemberCache(tx, ws, { apply: true });
+      expect(await memberOf(tx, b.id)).toBe(a.memberId);
+      return memberOf(tx, a.id);
+    });
+    expect(separate).not.toBe(a.memberId);
+    const subject = await send(a.memberId);
+    await t.db.tenant(ws, (tx) => linkPair(tx, b.id, c.id));
+    await name(separate, 'Ada');
+    await name(c.memberId, 'Cy');
+    const current = await t.db.tenant(ws, async (tx) => {
+      const [alias] = await tx
+        .select()
+        .from(schema.members)
+        .where(eq(schema.members.id, a.memberId));
+      expect(alias).toMatchObject({ anchorIdentityId: a.id, mergedInto: c.memberId });
+      return resolveMemberIds(tx, [a.memberId], 'omit');
+    });
+    expect(current.get(a.memberId)).toBe(c.memberId);
+    expect(await subject()).toBe('Cy');
+  });
+
+  it.each([true, false])(
+    'checks the split on the raw Outbox redirect chain (moved=%s)',
+    async (moved) => {
+      const { ws, seed, name, send } = await memberOutbox();
+      const u = await seed(),
+        b = await seed(1),
+        a = await seed(5);
+      const subject = await send(u.memberId);
+      const separate = await t.db.tenant(ws, async (tx) => {
+        // Legacy U → B had no cached representative.
+        const linkId = randomUUID();
+        await tx.insert(schema.links).values({
+          id: linkId,
+          aIdentityId: u.id < b.id ? u.id : b.id,
+          bIdentityId: u.id < b.id ? b.id : u.id,
+          method: 'manual',
+          confidence: 1,
+          createdByType: 'user',
+        });
+        await tx
+          .update(schema.identities)
+          .set({ memberId: b.memberId })
+          .where(eq(schema.identities.id, u.id));
+        await tx
+          .update(schema.members)
+          .set({ status: 'tombstone', mergedInto: b.memberId })
+          .where(eq(schema.members.id, u.memberId));
+        await tx.insert(schema.auditEvents).values({
+          actorType: 'user',
+          action: 'member.merged',
+          subjects: {
+            linkId,
+            loser: u.memberId,
+            survivor: b.memberId,
+            ...(moved ? { moved: [u.id] } : {}),
+          },
+        });
+        await tx
+          .update(schema.members)
+          .set({ anchorIdentityId: b.id })
+          .where(eq(schema.members.id, b.memberId));
+        await linkPair(tx, u.id, a.id);
+        await unlink(tx, linkId, { by: userActor });
+        expect(await memberOf(tx, u.id)).toBe(a.memberId);
+        return memberOf(tx, b.id);
+      });
+      expect(separate).not.toBe(a.memberId);
+      await name(separate, 'Bea');
+      await name(a.memberId, 'Ada');
+      const current = await t.db.tenant(ws, (tx) => resolveMemberIds(tx, [u.memberId], 'omit'));
+      expect(current.get(u.memberId)).toBe(moved ? a.memberId : undefined);
+      expect(await subject()).toBe(current.has(u.memberId) ? 'Ada' : null);
+    },
+  );
+
+  it('names the Outbox survivor after restoring a singleton merge from decisions', async () => {
+    const { ws, seed, name, send } = await memberOutbox();
+    const a = await seed(3),
+      b = await seed();
+    await name(a.memberId, 'Ada');
+    await name(b.memberId, 'Bea');
+    const subject = await send(b.memberId);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.links).values({
+        aIdentityId: a.id < b.id ? a.id : b.id,
+        bIdentityId: a.id < b.id ? b.id : a.id,
+        method: 'manual',
+        confidence: 1,
+        createdByType: 'user',
+        evidence: { members: [a.memberId, b.memberId], representatives: [a.id, b.id] },
+      });
+      expect((await rebuildMemberCache(tx, ws, { apply: true })).tombstoned).toEqual([b.memberId]);
+    });
+    expect(await subject()).toBe('Ada');
+  });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),
       id = randomUUID(),
@@ -1330,8 +1853,25 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       const ws = await seedWorkspace(t.system);
       await t.superuser.query(
         `with plan as (insert into workflow_definitions(workspace_id,principal,subscription_id,revision,enabled,plan) values($1,'workspace','welcome',1,true,'{"name":"Welcome","agent":"OpenClaw","steps":[]}') returning id),
- d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',n::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
+ d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',gen_random_uuid()::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
  insert into workflow_runs(workspace_id,dispatch_id,principal,execution_key,state,created_at) select $1,id,'workspace','initial','completed',now() from d`,
+        [ws],
+      );
+      // Exercise profile resolution on every measured page, with a distinct
+      // retired reference for each send. The other runs stay outside the page.
+      await t.superuser.query(
+        `with sample as materialized (
+          select r.id as run,d.event_key::uuid as send,gen_random_uuid() as retired,gen_random_uuid() as current_id
+          from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id
+          where r.workspace_id=$1 order by r.created_at desc,r.id desc limit 440
+        ), survivors as (
+          insert into members(workspace_id,id) select $1,current_id from sample
+        ), aliases as (
+          insert into members(workspace_id,id,status,merged_into) select $1,retired,'tombstone',current_id from sample
+        ), profiles as (
+          insert into member_profiles(workspace_id,member_id,attrs) select $1,current_id,jsonb_build_object('name','Profile '||run) from sample
+        ) insert into agent_member_sends(workspace_id,id,subscription_id,principal,member_id)
+          select $1,send,'welcome','workspace',retired from sample`,
         [ws],
       );
       await t.superuser.query('analyze workflow_runs; analyze workflow_dispatches');
@@ -1344,6 +1884,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           listAutomations(tx, owner, { limit: 40, cursor, executor: 'OpenClaw' }),
         );
         expect(page.runs).toHaveLength(40);
+        expect(page.runs.every((run) => run.subject === `Profile ${run.id}`)).toBe(true);
         for (const run of page.runs) seen.add(run.id);
         cursor = page.nextCursor ?? undefined;
         if (i) durations.push(performance.now() - start);

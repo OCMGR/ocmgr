@@ -8,6 +8,7 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type ReactElement,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
   useCallback,
@@ -23,6 +24,14 @@ import { usePopover } from './usePopover.js';
 
 export function cx(...parts: (string | false | undefined | null)[]): string {
   return parts.filter((p) => typeof p === 'string' && p !== '').join(' ');
+}
+
+export function textTitle(value: ReactNode) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
+export function describedBy(...ids: (string | undefined)[]) {
+  return ids.filter(Boolean).join(' ') || undefined;
 }
 
 /** A key cap: `M`, `⌘K`, `J K`. Mono, boxed only when it stands alone. */
@@ -92,6 +101,41 @@ export function Control({
   return (
     <button type="button" className={cx(controlClass(variant, isStatic), className)} {...rest}>
       {children}
+    </button>
+  );
+}
+
+/**
+ * A 32px square button holding one icon: ⋯, close, refresh, columns
+ * (DESIGN.md, "Icon button"). `label` is required, because the icon says
+ * nothing to a screen reader; it also becomes the tooltip.
+ */
+export function IconButton({
+  label,
+  icon,
+  variant = 'outline',
+  className,
+  ...rest
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'children'> & {
+  label: string;
+  icon: ReactNode;
+  variant?: 'outline' | 'ghost';
+  ref?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <button
+      {...rest}
+      type="button"
+      aria-label={label}
+      title={label}
+      className={cx(
+        'pressable inline-flex size-control shrink-0 items-center justify-center rounded-control text-muted hover:text-ink',
+        'disabled:cursor-not-allowed disabled:opacity-45',
+        variant === 'outline' ? 'border border-rule hover:bg-wash' : 'hover:bg-wash',
+        className,
+      )}
+    >
+      {icon}
     </button>
   );
 }
@@ -597,6 +641,31 @@ export function Avatar({
 }
 
 /**
+ * Arrow keys, Home and End move between a menu's rows. A `disabled` row is
+ * skipped. An `aria-disabled` one is not: its tooltip says why it is off, and a
+ * keyboard has to reach it to read that. From a search box above the rows, the
+ * down arrow goes to the first one. Other fields keep their own arrow keys, and
+ * so does a menu opened from inside this one.
+ */
+export function moveInMenu(event: ReactKeyboardEvent, menu: HTMLElement | null) {
+  const from = event.target;
+  if (event.defaultPrevented || !(from instanceof HTMLElement) || !menu?.contains(from)) return;
+  const search = from.matches('input[type="search"]');
+  if (search ? event.key !== 'ArrowDown' : from.matches('input, select, textarea')) return;
+  const rows = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])')];
+  const at = rows.indexOf(from);
+  const next = {
+    ArrowDown: at + 1,
+    ArrowUp: at < 0 ? rows.length - 1 : at - 1,
+    Home: 0,
+    End: rows.length - 1,
+  }[event.key];
+  if (next === undefined || rows.length === 0) return;
+  event.preventDefault();
+  rows[(next + rows.length) % rows.length]?.focus();
+}
+
+/**
  * A menu that hangs off a control: the sort picker and the columns picker.
  *
  * Dismissal is on `mousedown` and on Escape, and the trigger carries
@@ -633,20 +702,20 @@ export function Menu({
     setOpen(false);
     trigger.current?.focus();
   }, []);
+  const focusFirst = useCallback(() => {
+    // Some callers render forms, others choices. Keep any focus a child
+    // already took, otherwise enter at the first enabled control.
+    if (menu.current?.contains(document.activeElement)) return;
+    const first = menu.current?.querySelector<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])',
+    );
+    (first ?? menu.current)?.focus();
+  }, []);
   useEffect(() => {
-    if (!open) return;
-    if (keyboardOpen.current) {
-      keyboardOpen.current = false;
-      // Some callers render forms, others choices. Keep any focus a child
-      // already took, otherwise enter at the first enabled control.
-      if (!menu.current?.contains(document.activeElement)) {
-        const first = menu.current?.querySelector<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])',
-        );
-        (first ?? menu.current)?.focus();
-      }
-    }
-  }, [open]);
+    if (!open || !keyboardOpen.current) return;
+    keyboardOpen.current = false;
+    focusFirst();
+  }, [open, focusFirst]);
   return (
     <div className="relative" ref={ref}>
       {renderTrigger(
@@ -659,8 +728,11 @@ export function Menu({
             else setOpen(true);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' && !open) {
-              e.preventDefault();
+            if (e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            // Already open from a click, so the focus is still on the trigger.
+            if (open) focusFirst();
+            else {
               keyboardOpen.current = true;
               setOpen(true);
             }
@@ -688,6 +760,7 @@ export function Menu({
             ref={menu}
             role="menu"
             tabIndex={-1}
+            onKeyDown={(e) => moveInMenu(e, menu.current)}
             style={
               {
                 ...position,
@@ -739,33 +812,46 @@ export function MoreMenu({
   );
 }
 
-/** One row in a `Menu`, with a tick when it is the current choice. */
+/**
+ * One row in a `Menu`. A choice passes `selected` and gets a tick after its
+ * label; an action leaves it out and is announced as an action. The tick sits on the right so every label
+ * starts at the same edge, whether or not anything is picked. A count goes in
+ * `trailing`, which stays at the row's right edge.
+ */
 export function MenuItem({
   children,
-  selected = false,
+  selected,
+  trailing,
   onClick,
 }: {
   children: ReactNode;
   selected?: boolean;
+  trailing?: ReactNode;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      role="menuitemradio"
-      aria-checked={selected}
+      {...(selected === undefined
+        ? { role: 'menuitem' }
+        : { role: 'menuitemradio', 'aria-checked': selected })}
       onClick={onClick}
       className={cx(
-        'flex items-center gap-2 px-3 py-1.5 text-left text-base hover:bg-wash',
+        'flex items-center gap-2 px-3 py-[7px] text-left text-base hover:bg-wash',
         selected ? 'font-semibold text-ink' : 'text-muted',
       )}
     >
-      <span className="w-3.5 shrink-0 text-accent">
-        <span className="icon-swap" data-shown={selected}>
-          <TickIcon />
+      <span className="min-w-0 grow">{children}</span>
+      {selected !== undefined && (
+        <span className="flex w-3.5 shrink-0 text-accent">
+          <span className="icon-swap" data-shown={selected}>
+            <TickIcon />
+          </span>
         </span>
-      </span>
-      <span className="grow">{children}</span>
+      )}
+      {trailing != null && trailing !== false && (
+        <span className="shrink-0 font-normal text-muted">{trailing}</span>
+      )}
     </button>
   );
 }

@@ -11,7 +11,9 @@ import {
   sourceName,
 } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
+import { Disclosure } from '../../ui/Disclosure.js';
 import { Avatar, Control, Panel, Pill } from '../../ui/primitives.js';
+import { SectionHeading } from '../../ui/SectionHeading.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import type { Confirmation } from './confirmation.js';
 import { LinkRow } from './history.js';
@@ -55,9 +57,12 @@ export function LinkedAccounts({
   }
   return (
     <section className="flex flex-col rounded-panel border border-rule">
-      <header className="flex items-baseline gap-3 border-b border-rule px-4 py-3">
-        <h2 className="text-base font-semibold text-ink">Linked accounts</h2>
-      </header>
+      <SectionHeading
+        level="card"
+        as="h2"
+        title="Linked accounts"
+        className="border-b border-rule px-4 py-3"
+      />
       {identities.map((identity) => {
         const attached = byAccount.get(identity.identityId) ?? [];
         const credit =
@@ -115,12 +120,12 @@ export function LinkedAccounts({
                 </span>
               )}
               {identity.quizResults && (
-                <details className="text-fine text-muted">
-                  <summary className="cursor-pointer">
-                    Latest quiz results ({identity.quizResults.records.length}
-                    {identity.quizResults.hasMore ? '+' : ''})
-                  </summary>
-                  <ul className="mt-2 space-y-1">
+                <Disclosure
+                  title="Latest quiz results"
+                  meta={`${identity.quizResults.records.length}${identity.quizResults.hasMore ? '+' : ''}`}
+                  className="text-fine text-muted"
+                >
+                  <ul className="space-y-1">
                     {identity.quizResults.records.map((quiz) => (
                       <li key={`${quiz.courseId}:${quiz.quizId}`}>
                         Course {quiz.courseId} · quiz {quiz.quizId}:{' '}
@@ -128,13 +133,13 @@ export function LinkedAccounts({
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-2">
+                  <p>
                     Current provider results, not completion history.
                     {identity.quizResults.hasMore
                       ? ' Showing the 100 most recently observed results.'
                       : ''}
                   </p>
-                </details>
+                </Disclosure>
               )}
             </div>
             {canWrite && (
@@ -225,9 +230,7 @@ export function AccountsTab({
         onSplit={(identityId, label) => setConfirm({ kind: 'split', identityId, label })}
       />
       <section className="flex flex-col gap-3">
-        <div className="flex items-baseline gap-3">
-          <h2 className="text-nav font-semibold text-ink">Why these are one person</h2>
-        </div>
+        <SectionHeading title="Why these are one person" />
         {explainPending && <p className="text-base text-muted">Reading the links…</p>}
         {explainError != null && (
           <p role="alert" className="text-base text-ink">

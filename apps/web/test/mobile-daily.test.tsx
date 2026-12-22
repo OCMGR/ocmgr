@@ -54,7 +54,7 @@ it('keeps member metadata and the sorted figure in the same row and lends select
   expect(screen.queryByRole('navigation', { name: 'Phone navigation' })).toBeNull();
   await user.click(within(toolbar).getByRole('button', { name: 'Tag' }));
   await user.type(screen.getByRole('textbox', { name: 'New tag' }), 'phone-tag');
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Create tag “phone-tag”' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Create tag “phone-tag”' }));
   await waitFor(() =>
     expect(
       recorded.some(

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { schema } from '@ocmgr/db';
+import { createDb, schema } from '@ocmgr/db';
 import type { EventsClient, PublishInput } from '@ocmgr/events';
 import { recordEvent } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
@@ -30,6 +30,7 @@ import {
   signalSubject,
   webhookInput,
 } from '../src/signal-webhooks.js';
+import { measurePool } from './measure-pool.js';
 
 describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
   let t: TestDatabase;
@@ -95,13 +96,94 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         sql`insert into activity_events(connection_id,identity_id,type,external_id,occurred_at) select connection_id,identity_id,type,'reply',now()-interval '36 hours' from activity_events limit 1`,
       );
       await evaluateOutcomes(tx);
-      expect((await outcomeReport(tx, { id: p.id, limit: 10 }, true)).counts.met).toBe(1);
+      const query = { id: p.id, limit: 10, measured: 'yes' as const };
+      expect((await outcomeReport(tx, query, true)).counts).toMatchObject({
+        met: 1,
+        withoutReport: 1,
+      });
+      for (const [offset, timing, total] of [
+        [-1, 'after', 'afterReport'],
+        [0, 'same', 'sameTime'],
+        [1, 'before', 'beforeReport'],
+      ] as const) {
+        await tx.execute(
+          sql`update outcome_cases set action_at=observed_at+${offset}::int*interval '1 microsecond'`,
+        );
+        const report = await outcomeReport(tx, { ...query, timing }, true);
+        expect(report.counts[total]).toBe(1);
+        expect(report.entries[0]?.timing).toBe(timing);
+        expect(
+          (await outcomeReport(tx, { ...query, timing: 'unreported' }, true)).entries,
+        ).toHaveLength(0);
+      }
     });
     await expect(
       t.db.tenant(await seedWorkspace(t.system), (tx) =>
         outcomeReport(tx, { id: p.id, limit: 1 }, true),
       ),
     ).rejects.toThrow();
+  });
+  it('shares activity and first-contribution work across plans while preserving their filters', async () => {
+    const ws = await seedWorkspace(t.system);
+    const activities = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const m = await seedIdentity(tx, connectionId);
+      await tx.execute(sql`insert into outcome_plans(name,request_key,state,since,definition)
+        select 'Plan '||n, n::text, case when n=13 then 'paused' else 'active' end,
+          case when n=10 then '2026-01-02T00:00:00Z' else '2026-01-01T00:00:00Z' end::timestamptz,
+          '{"goal":"contribution","audience":[],"hours":24,"once":true}'::jsonb ||
+          case when n<=6 then '{"start":"first"}'::jsonb
+               when n=11 then '{"start":"activity","startActivity":"reaction"}'::jsonb
+               when n=12 then '{"start":"activity","startActivity":"message","startSource":"slack"}'::jsonb
+               else '{"start":"activity","startActivity":"message","startSource":"github"}'::jsonb end
+        from generate_series(1,13) n`);
+      // Input order must not decide which event consumes a once-only plan.
+      // Plan 10 starts at the later event, so the earlier one cannot enrol it.
+      const ids = [];
+      for (const day of ['2026-01-02', '2026-01-01']) {
+        const [a] = await tx
+          .insert(schema.activityEvents)
+          .values({
+            connectionId,
+            identityId: m.id,
+            externalId: day,
+            type: 'message',
+            occurredAt: new Date(day),
+          })
+          .returning();
+        if (!a) throw Error('Missing activity');
+        ids.push(a.id);
+        await recordEvent(tx, {
+          topic: 'activity.created',
+          data: {
+            member_id: m.memberId,
+            identity_id: m.id,
+            activity_id: a.id,
+            connection_id: connectionId,
+            source: 'github',
+            type: 'message',
+            ref: null,
+            activity_at: a.occurredAt.toISOString(),
+          },
+        });
+      }
+      return ids;
+    });
+    const meter = measurePool(t.pool);
+    await createDb(meter.pool).tenant(ws, (tx) => enrolActivities(tx, activities));
+    const enrolled = await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`select request_key::int n, c.activity_id
+      from outcome_cases c join outcome_plans p on p.id=c.plan_id order by n`),
+    );
+    expect(enrolled.rows).toEqual(
+      Array.from({ length: 10 }, (_, i) => ({
+        n: i + 1,
+        activity_id: activities[i === 9 ? 0 : 1],
+      })),
+    );
+    expect(
+      meter.statements.filter((q) => q.text.includes('enrol_outcome_for_holder')),
+    ).toHaveLength(2);
   });
   it('freezes tag eligibility at entry and preserves the cohort across a pause', async () => {
     const ws = await seedWorkspace(t.system);
@@ -196,6 +278,37 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         candidates: 3,
         eligible: 1,
       });
+      await tx.execute(
+        sql`insert into member_profiles(member_id,attrs) values(${m.memberId},'{"name":"Ada"}'::jsonb) on conflict(workspace_id,member_id) do update set attrs=excluded.attrs`,
+      );
+      const scoped = {
+        definition: {
+          ...d,
+          audience: [...d.audience, { type: 'segment' as const, id: seg.id, exclude: false }],
+        },
+      };
+      const summary = await previewOutcome(tx, scoped);
+      expect(summary).not.toHaveProperty('examples');
+      expect(summary.breakdown).toEqual([
+        { reason: 'condition:0', count: 2 },
+        { reason: 'condition:1', count: 1 },
+      ]);
+      expect((await previewOutcome(tx, scoped, true)).examples?.[0]?.name).toBe('Ada');
+      // With "any", an exclusion failed every condition rather than the first.
+      expect(
+        await previewOutcome(tx, { definition: { ...scoped.definition, match: 'any' } }),
+      ).toMatchObject({
+        breakdown: [
+          { reason: 'included', count: 1 },
+          { reason: 'unmatched', count: 2 },
+        ],
+      });
+      expect(
+        (await previewOutcome(tx, { definition: { ...d, audience: [], once: true } })).breakdown,
+      ).toEqual([
+        { reason: 'included', count: 1 },
+        { reason: 'repeat', count: 2 },
+      ]);
       const exclude = { type: 'segment' as const, id: seg.id, exclude: true };
       expect(
         (

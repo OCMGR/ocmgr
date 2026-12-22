@@ -8,10 +8,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GatewayPolicy } from '../src/api/gateways.js';
 import { fieldGroups, fieldLabel } from '../src/lib/gateway-fields.js';
 import { ACTION_MAPPINGS, previewVerdict } from '../src/screens/settings/gateway-sheet.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { bodyOf, recorded, reset, SETTINGS, server, setAuth } from './server.js';
 
 beforeEach(reset);
@@ -243,6 +244,424 @@ describe('gateways', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Run preview' }));
     expect(await within(dialog).findByText('Would be refused: 1 not allowed.')).toBeVisible();
     expect(bodies[0]).toEqual({ tool: 'create_order', arguments: { to: '{{datum:0b7e.email}}' } });
+  });
+});
+
+async function openGateway(policy: GatewayPolicy = POLICY, delay?: Promise<void>) {
+  withPrivacy('pseudonymous');
+  const saved = gateway({ policy, policy_revision: 1 });
+  withGateways([saved]);
+  const writes: unknown[] = [];
+  async function save({ request }: { request: Request }) {
+    const body = await request.json();
+    writes.push(body);
+    await delay;
+    Object.assign(saved, body);
+    return HttpResponse.json(saved);
+  }
+  server.use(
+    http.put('/v1/gateway-servers/:id/policy', save),
+    http.patch('/v1/gateway-servers/:id', save),
+  );
+  const { user, queryClient, router } = mountAt('/settings?section=agents');
+  await user.click(await screen.findByRole('button', { name: 'Open Swag store' }));
+  const dialog = await screen.findByRole('dialog');
+  const sheet = within(dialog);
+  const button = (name: string) => sheet.getByRole('button', { name });
+  const refetch = async (nextPolicy = policy) => {
+    Object.assign(saved, { display_name: 'Remote shop', policy: nextPolicy, policy_revision: 2 });
+    await queryClient.refetchQueries({ queryKey: ['gateway-servers'] });
+    await sheet.findByRole('heading', { name: 'Remote shop' });
+  };
+  return { user, sheet, button, refetch, writes, queryClient, router };
+}
+
+describe('gateway sheet tabs', () => {
+  it('sends the reduced fields after a refetch while editing only members per call', async () => {
+    const { user, sheet, button, refetch, writes } = await openGateway();
+    const limit = sheet.getByLabelText('Members per call');
+    await user.clear(limit);
+    await user.type(limit, '20');
+    const reduced = { ...POLICY, fields: ['custom.plan'] };
+    await refetch(reduced);
+    await user.click(button('Save'));
+    await screen.findByText(/^Saved\./);
+    expect(writes).toEqual([{ policy: { ...reduced, max_members_per_call: 20 } }]);
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it('merges local field and tool edits with remote revocations and additions', async () => {
+    const { user, sheet, button, refetch, writes } = await openGateway({
+      ...POLICY,
+      fields: ['email', 'name'],
+      tools: ['lookup', 'refund'],
+    });
+    await user.click(sheet.getByRole('checkbox', { name: 'Name' }));
+    await user.click(sheet.getByRole('checkbox', { name: 'Company' }));
+    await user.click(button('Remove refund'));
+    await user.type(sheet.getByLabelText('Add tool'), 'create_order{Enter}');
+    await refetch({ ...POLICY, fields: ['name', 'title'], tools: ['refund', 'ship'] });
+    await user.click(button('Save'));
+    await screen.findByText(/^Saved\./);
+    expect(writes).toEqual([
+      { policy: { ...POLICY, fields: ['title', 'company'], tools: ['ship', 'create_order'] } },
+    ]);
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it('patches only the edited slug after a remote rename', async () => {
+    const { user, sheet, button, refetch, writes } = await openGateway();
+    await user.click(button('Settings'));
+    await user.type(sheet.getByLabelText('Slug'), '-shop');
+    await refetch();
+    await user.click(button('Save'));
+    await screen.findByText('Saved.');
+    expect(writes).toEqual([{ slug: 'swag-shop' }]);
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it('keeps both forms clean when a refetch changes untouched values', async () => {
+    const { user, sheet, button, refetch } = await openGateway();
+    await refetch({ ...POLICY, fields: [], max_members_per_call: 15 });
+    expect(button('Save')).toBeDisabled();
+    expect(sheet.getByLabelText('Members per call')).toHaveValue(15);
+    expect(sheet.getByRole('checkbox', { name: 'Email' })).not.toBeChecked();
+    await user.click(button('Settings'));
+    expect(button('Save')).toBeDisabled();
+    expect(sheet.getByLabelText('Display name')).toHaveValue('Remote shop');
+    await user.click(button('Close dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('opens Preview with the saved tool and no old verdict after saving Data access', async () => {
+    const { user, sheet, button } = await openGateway({ ...POLICY, tools: ['lookup'] });
+    server.use(
+      http.post('/v1/gateway-servers/:id/preview', () =>
+        HttpResponse.json({ references: [], would_call: true, distinct_members: 0, reason: null }),
+      ),
+    );
+    await user.click(button('Preview'));
+    await user.click(sheet.getByLabelText('Example arguments'));
+    await user.paste('{}');
+    await user.click(button('Run preview'));
+    const verdict = 'Would go through. No references to resolve.';
+    expect(await sheet.findByText(verdict)).toBeVisible();
+    await user.click(button('Data access'));
+    await user.click(button('Remove lookup'));
+    await user.type(sheet.getByLabelText('Add tool'), 'ship{Enter}');
+    await user.click(button('Save'));
+    await screen.findByText(/^Saved\./);
+    await user.click(button('Preview'));
+    expect(sheet.queryByText(verdict)).toBeNull();
+    expect(sheet.getByLabelText('Tool')).toHaveValue('ship');
+  });
+
+  it('closes immediately when a save finishes', async () => {
+    const response = deferredResponse();
+    const { user, sheet, button } = await openGateway(POLICY, response.promise);
+    await user.click(sheet.getByRole('checkbox', { name: 'Company' }));
+    await user.click(button('Save'));
+    const saving = await sheet.findByRole('button', { name: 'Saving…' });
+    const close = button('Close dialog');
+    // Click on the first DOM update back to Save, before another user-event tick.
+    const observer = new MutationObserver(() => {
+      if (saving.textContent === 'Save') {
+        observer.disconnect();
+        close.click();
+      }
+    });
+    observer.observe(saving, { characterData: true, childList: true, subtree: true });
+    response.resolve();
+    await screen.findByText(/^Saved\./);
+    await waitFor(() => expect(close).not.toBeInTheDocument());
+  });
+
+  it('keeps unsaved settings when you switch tabs, and asks before closing', async () => {
+    withPrivacy('pseudonymous');
+    withGateways([gateway()]);
+    const { user } = mountAt('/settings?section=agents');
+    await user.click(await screen.findByRole('button', { name: 'Open Swag store' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Settings' }));
+    const name = within(dialog).getByLabelText('Display name');
+    await user.clear(name);
+    await user.type(name, 'Swag shop');
+    await user.click(within(dialog).getByRole('button', { name: 'Data access' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Settings' }));
+    expect(within(dialog).getByLabelText('Display name')).toHaveValue('Swag shop');
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+  });
+});
+
+type Rules = NonNullable<GatewayPolicy['rules']>;
+const lookup = { tool: 'lookup', fingerprint: 'a'.repeat(64), inputs: { '/to': ['email'] } };
+const ship = { tool: 'ship', fingerprint: 'b'.repeat(64), inputs: { '/recipient': ['name'] } };
+const refund = { tool: 'refund', fingerprint: 'c'.repeat(64), inputs: {} };
+
+function protectedPolicy(rules: Rules): GatewayPolicy {
+  return {
+    ...POLICY,
+    fields: [],
+    version: 2,
+    generation: 1,
+    tools: rules.map((r) => r.tool),
+    rules,
+  };
+}
+
+async function openActions(policy: GatewayPolicy = POLICY, revision = 1) {
+  setAuth({ workflows: true });
+  const catalogue: Rules = [lookup, ship, refund];
+  const actions = catalogue.map(({ tool, fingerprint, inputs }) => ({
+    tool,
+    fingerprint,
+    supported: true,
+    inputs: Object.entries(inputs).map(([path, fields]) => ({
+      path,
+      type: 'string',
+      required: false,
+      suggested: fields[0],
+    })),
+  }));
+  let catalogueCalls = 0;
+  const proposals: unknown[] = [];
+  const review = { id: 'request', server: gateway().id, state: 'pending', rules: [] };
+  server.use(
+    http.get('/v1/gateway-servers/:id/actions', () => {
+      catalogueCalls++;
+      return HttpResponse.json({ id: gateway().id, revision, actions });
+    }),
+    http.post('/v1/gateway-servers/:id/requests', async ({ request }) => {
+      const body = await request.json();
+      proposals.push(body);
+      Object.assign(review, body);
+      return HttpResponse.json(review);
+    }),
+    http.get('/v1/gateway-requests/:id', () => HttpResponse.json(review)),
+  );
+  const view = await openGateway(policy);
+  const { user, sheet, button } = view;
+  if (!policy.version) await user.click(button('Choose actions and protected inputs'));
+  const tool = (name: string) => sheet.findByRole('checkbox', { name });
+  await tool('lookup');
+  return {
+    ...view,
+    tool,
+    proposals,
+    calls: () => catalogueCalls,
+    refetch: async (rules: Rules) => {
+      revision = 2;
+      await view.refetch(protectedPolicy(rules));
+    },
+  };
+}
+
+describe('gateway protected actions', () => {
+  it('reopens a shared-list draft with its tool and input edits after switching tabs', async () => {
+    const { user, sheet, button, tool } = await openActions();
+    await user.click(await tool('lookup'));
+    await user.selectOptions(sheet.getByLabelText('to'), 'company');
+    await user.click(button('Preview'));
+    await user.click(button('Data access'));
+    expect(await tool('lookup')).toBeChecked();
+    expect(sheet.getByLabelText('to')).toHaveValue('company');
+  });
+
+  it('asks once for rule edits alone and closes on discard', async () => {
+    const { user, button, tool } = await openActions();
+    await user.click(await tool('lookup'));
+    await user.click(button('Close dialog'));
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+    await user.click(button('Discard changes'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('asks once for all three forms and discards them together', async () => {
+    const { user, sheet, button, tool } = await openActions();
+    await user.click(await tool('lookup'));
+    await user.click(sheet.getByRole('checkbox', { name: 'Company' }));
+    await user.click(button('Settings'));
+    await user.type(sheet.getByLabelText('Slug'), '-new');
+    await user.keyboard('{Escape}');
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+    await user.click(button('Stay here'));
+    await user.click(button('Data access'));
+    expect(await tool('lookup')).toBeChecked();
+    await user.click(button('Close dialog'));
+    await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('guards backdrop and route changes while rules are hidden', async () => {
+    const { user, button, tool, router } = await openActions();
+    // Memory history registers unload protection but doesn't dispatch browser events.
+    const block = vi.spyOn(router.history, 'block');
+    await user.click(await tool('ship'));
+    await user.click(button('Settings'));
+    expect(block).toHaveBeenLastCalledWith(expect.objectContaining({ enableBeforeUnload: true }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+    await user.click(button('Stay here'));
+    void router.navigate({ to: '/members' });
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+    await user.click(button('Discard changes'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/members'));
+  });
+
+  it('closes without asking once the replacement is submitted', async () => {
+    const { user, sheet, button, tool } = await openActions();
+    await user.click(await tool('ship'));
+    await user.click(button('Review replacement'));
+    await sheet.findByText('Proposed replacement');
+    await user.click(button('Close dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('returns to the saved rules without the previous review on remount', async () => {
+    const { user, sheet, button, tool } = await openActions(protectedPolicy([lookup]));
+    await user.click(await tool('ship'));
+    await user.click(button('Review replacement'));
+    await sheet.findByText('Proposed replacement');
+    await user.click(button('Settings'));
+    await user.click(button('Data access'));
+    expect(await tool('ship')).not.toBeChecked();
+    expect(sheet.queryByText('Proposed replacement')).toBeNull();
+  });
+
+  it.each([true, false])(
+    'guards a hidden send and keeps edits only on failure (success=%s)',
+    async (success) => {
+      const { user, button, tool, queryClient, sheet } = await openActions(protectedPolicy([]));
+      const response = deferredResponse();
+      server.use(
+        http.post('/v1/gateway-servers/:id/requests', async () => {
+          await response.promise;
+          return success
+            ? HttpResponse.json({ id: 'request' })
+            : new HttpResponse(null, { status: 409 });
+        }),
+      );
+      await user.click(await tool('lookup'));
+      await user.click(button('Review replacement'));
+      await user.click(button('Settings'));
+      await user.click(button('Close dialog'));
+      try {
+        expect(await screen.findAllByText('Please wait')).toHaveLength(1);
+        await user.click(button('Stay here'));
+      } finally {
+        response.resolve();
+      }
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      await user.click(button('Data access'));
+      expect(await tool('lookup')).toHaveProperty('checked', !success);
+      expect(sheet.queryByRole('alert')).toBeNull();
+      await user.click(button('Close dialog'));
+      if (success) await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      else expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+    },
+  );
+
+  it('keeps edits made after a request started', async () => {
+    const { user, button, tool, queryClient } = await openActions(protectedPolicy([]));
+    const response = deferredResponse();
+    server.use(
+      http.post('/v1/gateway-servers/:id/requests', async () => {
+        await response.promise;
+        return HttpResponse.json({ id: 'request', rules: [lookup], revision: 1 });
+      }),
+    );
+    await user.click(await tool('lookup'));
+    await user.click(button('Review replacement'));
+    await user.click(await tool('ship'));
+    response.resolve();
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(await tool('ship')).toBeChecked();
+    await user.click(button('Close dialog'));
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+  });
+
+  it('does not guard a reordered selection', async () => {
+    const { user, button, tool } = await openActions(protectedPolicy([lookup, ship]));
+    await user.click(await tool('lookup'));
+    await user.click(await tool('lookup'));
+    await user.click(button('Close dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('closes after deletion even with rule edits', async () => {
+    const { user, button, tool } = await openActions();
+    server.use(http.delete('/v1/gateway-servers/:id', () => HttpResponse.json({ deleted: true })));
+    await user.click(await tool('lookup'));
+    await user.click(button('Settings'));
+    await user.click(button('Delete'));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete Swag store?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('sends only local input edits over new rules and their revision', async () => {
+    const initial = { ...ship, inputs: { ...ship.inputs, '/note': ['title'] } };
+    const { user, sheet, button, refetch, proposals } = await openActions(
+      protectedPolicy([lookup, initial, refund]),
+    );
+    await user.selectOptions(sheet.getByLabelText('recipient'), 'company');
+    const updated = { ...refund, fingerprint: 'd'.repeat(64), inputs: { '/id': ['name'] } };
+    await refetch([{ ...ship, inputs: {} }, updated]);
+    await sheet.findByLabelText('recipient');
+    await user.click(button('Review replacement'));
+    await waitFor(() => expect(proposals).toHaveLength(1));
+    expect(proposals).toEqual([
+      {
+        revision: 2,
+        reason: 'setup',
+        rules: [{ ...ship, inputs: { '/recipient': ['company'] } }, updated],
+      },
+    ]);
+  });
+
+  it('drops a revoked tool even when one of its inputs was edited', async () => {
+    const { user, sheet, button, tool, refetch } = await openActions(protectedPolicy([lookup]));
+    await user.selectOptions(sheet.getByLabelText('to'), 'name');
+    await refetch([]);
+    expect(await tool('lookup')).not.toBeChecked();
+    await user.click(button('Close dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('follows a refetch without dirtying an untouched draft', async () => {
+    const { user, button, refetch, tool } = await openActions(protectedPolicy([lookup]));
+    await refetch([ship]);
+    expect(await tool('lookup')).not.toBeChecked();
+    expect(await tool('ship')).toBeChecked();
+    await user.click(button('Close dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('does not pair a newer catalogue revision with old rules', async () => {
+    const { button } = await openActions(protectedPolicy([lookup]), 2);
+    expect(button('Review replacement')).toBeDisabled();
+  });
+
+  it('opens the editor when a shared list becomes a protected policy', async () => {
+    setAuth({ workflows: true });
+    const { sheet, refetch } = await openGateway();
+    server.use(
+      http.get('/v1/gateway-servers/:id/actions', () =>
+        HttpResponse.json({ revision: 2, actions: [] }),
+      ),
+    );
+    await refetch(protectedPolicy([]));
+    expect(sheet.getByText('Protected actions')).toBeVisible();
+  });
+
+  it('makes no catalogue requests while the tab is hidden', async () => {
+    const { user, button, refetch, queryClient, calls } = await openActions(protectedPolicy([]));
+    expect(calls()).toBe(1);
+    await user.click(button('Settings'));
+    await refetch([lookup]);
+    await queryClient.invalidateQueries({ queryKey: ['catalogue'] });
+    expect(calls()).toBe(1);
   });
 });
 

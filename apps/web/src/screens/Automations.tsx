@@ -1,91 +1,162 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
-import { Overlay } from '../ui/Overlay.js';
-import { Control } from '../ui/primitives.js';
-import { PageHeader } from '../ui/Shell.js';
+import { dayKey, localDate, localMidnight } from '../lib/since.js';
+import { inputClass, Select } from '../ui/Field.js';
+import { LoadError } from '../ui/LoadError.js';
+import { Control, controlClass, cx } from '../ui/primitives.js';
+import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import {
+  CellAnchor,
+  GroupHead,
+  Table,
+  TableBody,
+  TableFooter,
+  TableHead,
+  TableRow,
+  Td,
+  Th,
+} from '../ui/Table.js';
+import { Tab, TabBar } from '../ui/Tabs.js';
+import { Toolbar } from '../ui/Toolbar.js';
+import { useRowLinks } from '../ui/useRowLinks.js';
 import { ActionDrawer, Actions } from './Actions.js';
-import { Workflow, wording } from './Attention.js';
+import { wording } from './Attention.js';
 import { AutomationsEmpty } from './empty-states.js';
-import './outbox.css';
-import './automations.css';
+import { clock, Executor, ExecutorIcon, RunDetail, RunState, textLink } from './RunDetail.js';
 
 type Filter = NonNullable<operations['list_automations']['parameters']['query']>;
 type Page = Json200<'list_automations'>;
-type Run = Page['runs'][number];
+export type Run = Page['runs'][number];
+
 const status = (s: string) =>
   s === 'no_update' ? 'No update yet' : s === 'unknown' ? 'No final result' : wording(s);
-const when = (at: string) =>
-  new Date(at).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-function Row({ row }: { row: Run }) {
+const zone = () =>
+  new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+    .formatToParts(new Date())
+    .find((p) => p.type === 'timeZoneName')?.value ?? 'local';
+function Row({ row: r, phone }: { row: Run; phone: boolean }) {
   const search = useSearch({ from: '/automations' });
-  const content = (
-    <>
-      <time dateTime={row.at}>{when(row.at)}</time>
-      <strong>{row.name}</strong>
-      <span>{row.origin === 'datum' ? 'Datum' : 'Slack'}</span>
-      <span>{row.executor}</span>
-      <span>
-        {row.step ? wording(row.step) : row.type === 'pending_dispatch' ? 'Awaiting report' : '—'}
-      </span>
-      <span
-        className="work-state"
-        data-state={
-          row.state === 'failed'
-            ? 'open'
-            : row.state === 'completed'
-              ? 'resolved'
-              : row.state === 'waiting'
-                ? 'needs_input'
-                : row.state
-        }
-      >
-        {row.evidence === 'provider' && row.origin === 'datum' && row.state === 'completed'
-          ? 'Run completed'
-          : status(row.state)}
-      </span>
-    </>
+  const detail =
+    r.type === 'pending_dispatch'
+      ? { dispatch: r.id }
+      : r.type === 'run'
+        ? { run: r.id }
+        : { item: r.id };
+  const at = new Date(r.at);
+  const note =
+    r.reason === 'connection'
+      ? (r.step ? wording(r.step) + ' · ' : '') + 'Connection problem'
+      : r.state === 'waiting' && r.reason === 'approval_required'
+        ? 'Review request'
+        : r.state === 'waiting' && r.reason === 'input_required'
+          ? 'Answer needed'
+          : r.step
+            ? wording(r.step)
+            : r.type === 'pending_dispatch'
+              ? r.executor === 'Zapier'
+                ? 'Check Zap History'
+                : 'Awaiting report'
+              : r.type === 'provider_execution'
+                ? 'Independent run'
+                : 'No step reports';
+  const subject = r.subject ?? (r.origin === 'slack' ? 'Slack' : undefined);
+  const time = (
+    <time dateTime={r.at} title={at.toLocaleString()}>
+      {clock(r.at)}
+    </time>
   );
-  return row.type === 'pending_dispatch' ? (
-    <Link className="automation-row" to="/outbox" search={{ delivery: row.receipt ?? row.id }}>
-      {content}
-    </Link>
-  ) : (
-    <Link
-      className="automation-row"
-      to="/automations"
-      search={{ ...search, ...(row.type === 'run' ? { run: row.id } : { item: row.id }) }}
-    >
-      {content}
-    </Link>
+  return (
+    <TableRow density={phone ? 'row' : 'compact'} className="cursor-pointer">
+      {!phone && <Td kind="meta">{time}</Td>}
+      <Td kind="anchor" className="max-md:py-2.5">
+        <CellAnchor
+          lead={phone && <ExecutorIcon name={r.executor} size={18} />}
+          secondary={
+            phone ? (
+              <>
+                <span className="block truncate">
+                  {r.executor}
+                  {subject && ` · ${subject}`}
+                </span>
+                <span className="block truncate">
+                  {r.origin === 'slack' ? 'No linked delivery' : 'Triggered by Datum'}
+                </span>
+              </>
+            ) : undefined
+          }
+        >
+          <Link to="/automations" search={{ ...search, ...detail }} data-row-link>
+            {r.name}
+          </Link>
+        </CellAnchor>
+      </Td>
+      {phone ? (
+        <Td align="right">
+          <span className="flex justify-end">
+            <RunState state={r.state} row={r} />
+          </span>
+          <span className="block text-fine tabular-nums text-muted">{time}</span>
+        </Td>
+      ) : (
+        <>
+          <Td>
+            <Executor name={r.executor} />
+          </Td>
+          <Td title={subject}>{subject ?? '—'}</Td>
+          <Td>
+            <span className="flex">
+              <RunState state={r.state} row={r} />
+            </span>
+          </Td>
+          <Td kind="meta" title={note}>
+            {r.attention ? (
+              <Link className={textLink} to="/automations" search={{ ...search, ...detail }}>
+                {note} →
+              </Link>
+            ) : (
+              note
+            )}
+          </Td>
+        </>
+      )}
+    </TableRow>
   );
 }
 export function Automations() {
   const session = useSession().data;
   const search = useSearch({ from: '/automations' });
   const navigate = useNavigate();
-  const { item, run, view, ...filters } = search;
+  const { item, run, dispatch, view, ...filters } = search;
+  const phone = usePhone();
+  const [expanded, expand] = useState(false);
+  const rowLinks = useRowLinks();
+  const today = new Date();
+  const presets = [7, 14, 30, 90].map((days) => {
+    const start = new Date(today);
+    start.setDate(start.getDate() - days + 1);
+    return { days, since: localDate(start) };
+  });
+  const range = filters.until
+    ? 'custom'
+    : (presets.find((p) => p.since === filters.since)?.since ?? (filters.since ? 'custom' : ''));
+
+  const detail = run ?? dispatch;
   const actions = view === 'actions';
   const params: Filter = {
     ...(filters.state ? { state: filters.state as NonNullable<Filter['state']> } : {}),
     ...(filters.origin ? { origin: filters.origin as NonNullable<Filter['origin']> } : {}),
     ...(filters.workflow ? { workflow: filters.workflow } : {}),
     ...(filters.executor ? { executor: filters.executor } : {}),
-    ...(filters.since ? { since: new Date(filters.since).toISOString() } : {}),
-    ...(filters.until
-      ? { until: new Date(Date.parse(filters.until) + 86400000).toISOString() }
-      : {}),
+    ...(filters.since ? { since: localMidnight(filters.since) } : {}),
+    ...(filters.until ? { until: localMidnight(filters.until, true) } : {}),
   };
   const results = useInfiniteQuery({
     queryKey: ['automations', session?.activeWorkspaceId, session?.user?.id, params],
-    enabled: !!session?.workflows && !actions,
+    enabled: !!session?.workflows && !actions && !detail,
     initialPageParam: '',
     getNextPageParam: (page: Page) => page.nextCursor,
     refetchInterval: (q) => (q.state.data?.pages.length === 1 && !run && !item ? 60000 : false),
@@ -99,6 +170,8 @@ export function Automations() {
   });
   const close = () => void navigate({ to: '/automations', search: filters, replace: true });
   const rows = results.data?.pages.flatMap((p) => p.runs) ?? [];
+  const days = new Map<string, Run[]>();
+  for (const r of rows) days.set(dayKey(r.at), [...(days.get(dayKey(r.at)) ?? []), r]);
   const apply = (name: string, value: string) =>
     void navigate({
       to: '/automations',
@@ -106,6 +179,7 @@ export function Automations() {
       replace: true,
     });
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
+  if (detail) return <RunDetail id={detail} key={detail} pending={!run} filters={filters} />;
   // Only owners see workspace-wide runs. Actions and deep links are independent.
   const firstRun =
     activeWorkspace(session)?.role === 'owner' &&
@@ -118,53 +192,98 @@ export function Automations() {
     (results.fetchStatus === 'idle' || results.isFetchedAfterMount) &&
     !results.hasNextPage &&
     !rows.length;
+  const filtered = Object.keys(params).length > 0;
+  const showFilters = !actions && !firstRun;
+  const columns = phone ? 2 : 6;
   return (
     <>
       <PageHeader
         title="Automations"
-        summary="Follow runs and actions across your connected tools"
+        summary="Follow work across tools"
+        phoneSummary={null}
+        inlinePhoneActions
+        phoneActions={
+          showFilters ? (
+            <Control onClick={() => expand(!expanded)} aria-expanded={expanded}>
+              Filters{filtered ? ' •' : ''}
+            </Control>
+          ) : null
+        }
         actions={
-          <>
-            <Link className="mr-4 text-accent-text" to="/outcomes">
-              Outcomes
-            </Link>
-            <Link className="text-accent-text" to="/outbox">
-              View deliveries →
-            </Link>
-          </>
+          <Link className={controlClass()} to="/destinations" hash="agent-subscriptions">
+            Reporting settings
+          </Link>
         }
       />
-      <div className="ob">
-        <div className="ob-tools">
-          <div className="ob-tabs">
-            <button
-              type="button"
-              aria-pressed={!actions}
-              onClick={() => void navigate({ to: '/automations' })}
-            >
-              Runs
-            </button>
-            <button
-              type="button"
-              aria-pressed={actions}
-              onClick={() => void navigate({ to: '/automations', search: { view: 'actions' } })}
-            >
-              Agent actions
-            </button>
-          </div>
-          {!actions && !firstRun && (
+      <TabBar label="Automation views" className="px-4 md:px-6">
+        <Tab selected={!actions} onClick={() => void navigate({ to: '/automations' })}>
+          Runs
+        </Tab>
+        <Tab
+          selected={actions}
+          onClick={() => void navigate({ to: '/automations', search: { view: 'actions' } })}
+        >
+          Agent actions
+        </Tab>
+      </TabBar>
+      {showFilters && (
+        <Toolbar label="Run filters">
+          <Select
+            label="Run period"
+            className="w-[130px]"
+            value={range}
+            onChange={(e) => {
+              if (e.target.value === 'custom') {
+                expand(true);
+                return;
+              }
+              const next = { ...filters };
+              delete next.until;
+              delete next.since;
+              if (e.target.value) next.since = e.target.value;
+              void navigate({ to: '/automations', search: next, replace: true });
+            }}
+          >
+            <option value="">All dates</option>
+            {presets.map((p) => (
+              <option key={p.days} value={p.since}>
+                Last {p.days} days
+              </option>
+            ))}
+            <option value="custom">Custom dates…</option>
+          </Select>
+          {(!phone || expanded) && (
             <>
-              <select
-                aria-label="Origin"
+              <input
+                list="run-workflows"
+                className={cx(inputClass, 'w-[150px]')}
+                key={`workflow${filters.workflow}`}
+                aria-label="Workflow"
+                defaultValue={filters.workflow}
+                placeholder="Workflow"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                onBlur={(e) => apply('workflow', e.target.value.trim())}
+              />
+              <datalist id="run-workflows">
+                {Array.from(new Set(rows.map((r) => r.name))).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <Select
+                label="Origin"
+                className="w-[140px]"
                 value={filters.origin ?? ''}
                 onChange={(e) => apply('origin', e.target.value)}
               >
                 <option value="">All origins</option>
                 <option value="datum">Triggered by Datum</option>
                 <option value="slack">Independent Slack runs</option>
-              </select>
-              <select
-                aria-label="Run status"
+              </Select>
+              <Select
+                label="Run status"
+                className="w-[130px]"
                 value={filters.state ?? ''}
                 onChange={(e) => apply('state', e.target.value)}
               >
@@ -182,79 +301,136 @@ export function Automations() {
                     {status(s)}
                   </option>
                 ))}
-              </select>
-              {(['workflow', 'executor'] as const).map((k) => (
-                <input
-                  className="ob-find"
-                  key={k + filters[k]}
-                  aria-label={wording(k)}
-                  defaultValue={filters[k]}
-                  placeholder={wording(k)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                  }}
-                  onBlur={(e) => apply(k, e.target.value.trim())}
-                />
-              ))}
-              {(['since', 'until'] as const).map((k) => (
-                <label key={k}>
-                  {k === 'since' ? 'From' : 'To'}{' '}
+              </Select>
+              {!phone && (
+                <Control aria-expanded={expanded} onClick={() => expand(!expanded)}>
+                  More filters{filters.executor || range === 'custom' ? ' •' : ''}
+                </Control>
+              )}
+              {expanded && (
+                <>
                   <input
-                    type="date"
-                    value={filters[k] ?? ''}
-                    onChange={(e) => apply(k, e.target.value)}
+                    className={cx(inputClass, 'w-[140px]')}
+                    key={`executor${filters.executor}`}
+                    aria-label="Runs in"
+                    defaultValue={filters.executor}
+                    placeholder="Runs in"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                    onBlur={(e) => apply('executor', e.target.value.trim())}
                   />
-                </label>
-              ))}
-              <Link to="/automations">Clear filters</Link>
+                  {(['since', 'until'] as const).map((k) => (
+                    <label key={k} className="flex items-center gap-2 text-fine text-muted">
+                      {k === 'since' ? 'From' : 'To'}
+                      <input
+                        type="date"
+                        className={inputClass}
+                        value={filters[k] ?? ''}
+                        onChange={(e) => apply(k, e.target.value)}
+                      />
+                    </label>
+                  ))}
+                </>
+              )}
+              {filtered && (
+                <Link className={controlClass('ghost')} to="/automations">
+                  Clear filters
+                </Link>
+              )}
             </>
           )}
-        </div>
+        </Toolbar>
+      )}
+      <ScrollPage>
         {actions ? (
-          <div className="overflow-auto p-5">
+          <div className="px-4 py-5 md:px-6">
             <Actions initial={item} />
           </div>
         ) : firstRun ? (
-          <div className="grow overflow-y-auto">
-            <AutomationsEmpty />
-          </div>
+          <AutomationsEmpty />
         ) : (
-          <>
-            <div className="automation-row automation-head">
-              {['Started', 'Workflow', 'Origin', 'Executor', 'Latest step', 'Status'].map((s) => (
-                <span key={s}>{s}</span>
-              ))}
-            </div>
-            <div className="ob-scroll">
-              {results.isError ? (
-                <Control onClick={() => void results.refetch()}>Couldn’t load runs. Retry</Control>
-              ) : results.isPending ? (
-                <p className="p-5">Checking for runs…</p>
-              ) : !rows.length ? (
-                <p className="p-5">
-                  No matching runs. Enable reporting on a workflow to follow it here.
-                </p>
-              ) : (
-                rows.map((r) => <Row key={r.type + r.id} row={r} />)
-              )}
-              {results.hasNextPage && (
-                <Control
-                  disabled={results.isFetchingNextPage}
-                  onClick={() => void results.fetchNextPage()}
-                >
-                  Older runs
-                </Control>
-              )}
-            </div>
-            {run && (
-              <Overlay title="Automation run" mobile="fullscreen" side onClose={close}>
-                <Workflow id={run} />
-              </Overlay>
+          <Table
+            label="Automation runs"
+            ref={rowLinks}
+            className="max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4"
+          >
+            {phone ? (
+              <>
+                <colgroup>
+                  <col />
+                  <col className="w-[140px]" />
+                </colgroup>
+                <thead className="sr-only">
+                  <tr>
+                    <th scope="col">Workflow</th>
+                    <th scope="col">Status and time</th>
+                  </tr>
+                </thead>
+              </>
+            ) : (
+              <TableHead sticky>
+                <Th className="w-[124px]" sorted="descending">
+                  Time ({zone()})
+                </Th>
+                <Th>Workflow</Th>
+                <Th width="w-[12%]">Runs in</Th>
+                <Th width="w-[13%]">Subject</Th>
+                <Th width="w-[14%]">Status</Th>
+                <Th width="w-[22%] xl:w-[25%]">Latest update</Th>
+              </TableHead>
             )}
-            {item && !run && <ActionDrawer id={item} setId={close} />}
-          </>
+            {results.isPending || results.isError || !rows.length ? (
+              <TableBody>
+                <tr>
+                  <td colSpan={columns} className="px-4 py-6 text-base text-muted md:px-6">
+                    {results.isError ? (
+                      <LoadError what="runs" onRetry={() => void results.refetch()} />
+                    ) : results.isPending ? (
+                      'Checking for runs…'
+                    ) : (
+                      'No matching runs. Enable reporting on a workflow to follow it here.'
+                    )}
+                  </td>
+                </tr>
+              </TableBody>
+            ) : (
+              Array.from(days, ([day, group]) => (
+                <TableBody key={day}>
+                  <GroupHead label={day} colSpan={columns} />
+                  {group.map((r) => (
+                    <Row key={r.type + r.id} row={r} phone={phone} />
+                  ))}
+                </TableBody>
+              ))
+            )}
+            <TableFooter
+              colSpan={columns}
+              action={
+                <span className="flex items-center gap-4">
+                  <Link className={textLink} to="/outcomes">
+                    Outcomes
+                  </Link>
+                  <Link className={textLink} to="/outbox">
+                    View deliveries →
+                  </Link>
+                  {results.hasNextPage && (
+                    <Control
+                      disabled={results.isFetchingNextPage}
+                      onClick={() => void results.fetchNextPage()}
+                    >
+                      Older runs
+                    </Control>
+                  )}
+                </span>
+              }
+            >
+              Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}
+            </TableFooter>
+          </Table>
         )}
-      </div>
+      </ScrollPage>
+      {item && !run && !actions && <ActionDrawer id={item} setId={close} />}
     </>
   );
 }

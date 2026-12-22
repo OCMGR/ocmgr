@@ -6,5 +6,5 @@
     "types": ["node", "vite/client"],
     "noEmit": true
   },
-  "include": ["scripts"]
+  "include": ["scripts", "visual"]
 }

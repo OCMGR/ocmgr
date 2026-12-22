@@ -1,4 +1,4 @@
-import { TONE_CONFIDENT, ToneLabel, transientBody } from '@ocmgr/core';
+import { TONE_CONFIDENT, ToneLabel, textPrefix, transientBody } from '@ocmgr/core';
 import type { JudgmentQuestion } from '@ocmgr/judgment';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -42,7 +42,7 @@ export function toneState(event: ToneEvent): z.infer<typeof ToneState> | null {
     source: event.source,
     type: event.type,
     is_root: event.isRoot,
-    ...(title === undefined ? {} : { title: title.slice(0, 500) }),
+    ...(title === undefined ? {} : { title: textPrefix(title, 500) }),
     ...transientBody(body),
   });
   // transientBody folds whitespace and truncates; title slicing can also turn

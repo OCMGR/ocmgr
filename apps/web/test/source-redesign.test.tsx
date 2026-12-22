@@ -74,6 +74,17 @@ beforeEach(() => {
 });
 
 it.each([
+  ['', 'Overview'],
+  ['?tab=runs', 'Runs'],
+  ['?tab=intake', 'Intake log'],
+  ['?tab=settings&team=true', 'Settings'],
+])('marks only the current source tab for /sources/c1%s', async (search, label) => {
+  mountAt(`/sources/c1${search}`);
+  const nav = await screen.findByRole('navigation', { name: 'Source sections' });
+  expect(within(nav).getByRole('link', { current: 'page' })).toHaveAccessibleName(label);
+});
+
+it.each([
   ['circle', 'Presence snapshot'],
   ['piece:posthog', 'Presence push'],
 ])('labels %s presence runs by their collection method', async (kind, label) => {
@@ -261,7 +272,10 @@ it('verifies every filtered source even if an earlier check fails', async () => 
   );
   const { user } = mountAt('/sources');
   await screen.findByTestId('source-c1');
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Source kind' }), 'slack');
+  const filter = screen.getByRole('combobox', { name: 'Filter' });
+  await user.click(screen.getByText('Filter'));
+  expect(filter).toHaveFocus();
+  await user.selectOptions(filter, 'slack');
   await user.click(screen.getByRole('button', { name: 'Verify all' }));
   await waitFor(() => expect(ids).toEqual(['c2', 'c1']));
   const alert = await screen.findByRole('alert');
@@ -557,11 +571,11 @@ it('keeps neighboring regions when stats/runs fail and retries them', async () =
   await within(fed).findByRole('alert');
   expect(screen.getByRole('button', { name: 'Grant email scope' })).toBeVisible();
   server.use(http.get('/v1/connections/:id/stats', () => HttpResponse.json(stats)));
-  await user.click(within(fed).getByRole('button', { name: 'Retry' }));
+  await user.click(within(fed).getByRole('button', { name: 'Try again' }));
   expect(await within(fed).findByText('1,500')).toBeVisible();
   expect(
     within(screen.getByRole('region', { name: 'Recent runs' })).getByRole('alert'),
-  ).toHaveTextContent("Couldn't load runs");
+  ).toHaveTextContent('Couldn’t load runs');
 });
 
 it('shows aggregate skeletons while their requests are pending', async () => {

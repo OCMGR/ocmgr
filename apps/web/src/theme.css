@@ -1369,11 +1369,12 @@ select:not([multiple]):not(.appearance-none):disabled {
 /*
  * A settings tab (DESIGN.md, the settings form): each section is two lanes,
  * its heading on the left and its controls on the right, separated by space
- * rather than rules (rule 4). The connector panels each render a
- * `<section>` with an `<h3>` first, so the lanes are drawn here rather than
- * in twenty components. Below 900px the lanes stack. Unlayered on purpose:
+ * rather than rules (rule 4). SettingsSection supplies two lane wrappers.
+ * Older connector panels start with a direct h3 followed by the controls.
+ * Below 900px the lanes stack. Unlayered on purpose:
  * the sections carry `flex` utilities, which a layered rule cannot outrank.
  */
+.settings-section,
 .settings-sections > section,
 .settings-sections > div > section {
   @media (min-width: 900px) {
@@ -1382,15 +1383,15 @@ select:not([multiple]):not(.appearance-none):disabled {
     column-gap: 40px;
     row-gap: 0;
     align-items: start;
-    & > h3 {
+    &:not(.settings-section) > h3 {
       grid-column: 1;
       grid-row: 1 / span 40;
     }
-    & > :not(h3) {
+    &:not(.settings-section) > :not(h3) {
       grid-column: 2;
     }
     /* biome-ignore lint/style/noDescendingSpecificity: the spacing rule for the lane is meant to sit after the lane rule. */
-    & > :not(h3) + :not(h3) {
+    &:not(.settings-section) > :not(h3) + :not(h3) {
       margin-top: 12px;
     }
   }

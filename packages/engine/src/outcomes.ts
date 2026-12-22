@@ -65,7 +65,6 @@ export const outcomeDefinition = z
         message: 'Choose a compatible goal distinct from the starting event.',
       });
   });
-type Definition = z.infer<typeof outcomeDefinition>;
 export const saveOutcomeInput = z.strictObject({
   id: z.uuid().optional(),
   revision: z.int().positive().optional(),
@@ -212,8 +211,8 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
 // The first recorded move after a post names its owner when posted. Compute
 // the windows once per batch. Keep the present member as the case owner.
 // Audit record shapes follow membershipRecord in @ocmgr/db.
-function holders(d: Definition) {
-  if ((!d.audience.length && d.goal !== 'segment') || !['activity', 'first'].includes(d.start))
+function holders(history: boolean) {
+  if (!history)
     return sql`matches as materialized (select r.*,member_id holder from raw_matches r)`;
   return sql`changes as materialized (
     select created_at,action,subjects from audit_events
@@ -238,32 +237,46 @@ function holders(d: Definition) {
 // Same first-across-identities predicate as Home. Do not replay historical imports.
 export async function enrolActivities(tx: TenantTx, ids: string[]) {
   if (!ids.length) return;
-  const { rows } = await tx.execute<{ id: string; definition: Definition }>(
-    sql`select id,definition from outcome_plans where state='active' and definition->>'start' in ('first','activity')`,
+  // Share the page scan across plans. Only audience and segment plans
+  // require historical ownership. Recheck the group against the live plan
+  // in the enrolling statement, since plan edits do not fence ingestion.
+  const history = sql`(coalesce(jsonb_array_length(p.definition->'audience'),0) > 0 or p.definition->>'goal'='segment')`;
+  const { rows } = await tx.execute<{ kind: 'first' | 'activity'; history: boolean }>(
+    sql`select distinct p.definition->>'start' kind,${history} history from outcome_plans p
+        where p.state='active' and p.definition->>'start' in ('first','activity')`,
   );
   if (!rows.length) return;
   const settings = await getWorkspaceSettings(tx);
-  for (const p of rows) {
-    const d = p.definition;
-    const outside = isOutsideCommunitySql(settings, sql`i.member_id`);
-    const predicate =
-      d.start === 'first'
-        ? await firstContributionSql(tx, settings, outside)
-        : sql`a.type=${d.startActivity} and not ${outside}`;
-    // `redacted_at is null` matches the predicate of outbound_events_activity_idx.
-    // Without it each ingest page scans every outbound event in the workspace.
-    await tx.execute(sql`with raw_matches as materialized (select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time
- from outcome_plans p join activity_events a on a.workspace_id=p.workspace_id
- join identities i on i.id=a.identity_id join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text and e.topic='activity.created' and e.redacted_at is null
- where p.id=${p.id} and p.state='active' and a.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
- and ${predicate} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}
- and ${notErasedIdentitySql(sql`i.id`)}), ${holders(d)}
- select enrol_outcome_for_holder(p,m.member_id,m.anchor,m.id,m.connection_id,m.at_time,m.holder)
- from matches m join outcome_plans p on p.id=${p.id} order by m.at_time,m.id`);
+  const outside = isOutsideCommunitySql(settings, sql`i.member_id`);
+  const first = rows.some((r) => r.kind === 'first')
+    ? await firstContributionSql(tx, settings, outside)
+    : undefined;
+  const page = JSON.stringify(ids);
+  for (const group of rows) {
+    // Materialize before the join so that erasure and first-contribution
+    // checks run once per event. Keep the outbound_events_activity_idx predicate.
+    await tx.execute(sql`with candidates as materialized (
+      select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time,
+        i.source_kind::text source,a.type
+      from activity_events a join identities i on i.id=a.identity_id
+      join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text
+        and e.topic='activity.created' and e.redacted_at is null
+      where a.workspace_id=${tx.workspaceId} and a.id in (select jsonb_array_elements_text(${page}::jsonb)::uuid)
+        and ${group.kind === 'first' ? first : sql`not ${outside}`} and ${notErasedIdentitySql(sql`i.id`)}
+    ), raw_matches as materialized (
+      select c.*,p.id plan_id from candidates c join outcome_plans p on p.state='active'
+        and p.definition->>'start'=${group.kind} and ${history}=${group.history}
+        and p.since<=c.at_time and (p.definition->>'startSource' is null or p.definition->>'startSource'=c.source)
+        ${group.kind === 'activity' ? sql`and p.definition->>'startActivity'=c.type` : sql``}
+    ), ${holders(group.history)}
+    select enrol_outcome_for_holder(p,m.member_id,m.anchor,m.id,m.connection_id,m.at_time,m.holder)
+    from matches m join outcome_plans p on p.id=m.plan_id order by p.id,m.at_time,m.id`);
   }
 }
 export const previewOutcomeInput = z.strictObject({ definition: outcomeDefinition });
 export const outcomePreview = z.object({
+  breakdown: z.array(z.object({ reason: z.string(), count: z.number() })).optional(),
+  examples: z.array(z.object({ reason: z.string(), name: z.string() })).optional(),
   candidates: z.number().nullable(),
   eligible: z.number().nullable(),
   note: z.string(),
@@ -271,7 +284,8 @@ export const outcomePreview = z.object({
 export async function previewOutcome(
   tx: TenantTx,
   { definition: d }: z.infer<typeof previewOutcomeInput>,
-) {
+  showNames = false,
+): Promise<z.infer<typeof outcomePreview>> {
   // Match the dispatch subject lookup in capture_outcome_workflow. Using
   // the UUID key keeps both event and member-send lookups indexable.
   const triggerId = sql`case when w.event_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then w.event_key::uuid end`;
@@ -295,7 +309,9 @@ export async function previewOutcome(
       candidates: number;
       eligible: number;
       uncertain: number;
-    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders(d)},
+      breakdown: { reason: string; count: number }[];
+      examples: { reason: string; name: string }[];
+    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first'].includes(d.start))},
     -- Bound the fallback for installations with pre-journal tag changes.
     -- A truncated set cannot prove the latest transition, so ignore it all.
     prior as materialized (
@@ -308,8 +324,8 @@ export async function previewOutcome(
       select *,lead(occurred_at) over(partition by who,tag order by occurred_at,created_at,id) until_at
       from prior where (select count(*) from prior)<=10000 and tag in (select jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb))
     ), conditions as (
-      select * from jsonb_to_recordset(${JSON.stringify(d.audience)}::jsonb) c(type text,id uuid,exclude boolean)
-      union all select 'everyone',null::uuid,false where ${!d.audience.length}
+      select item->>'type' as type,(item->>'id')::uuid id,(item->>'exclude')::boolean as exclude,ord from jsonb_array_elements(${JSON.stringify(d.audience)}::jsonb) with ordinality c(item,ord)
+      union all select 'everyone',null::uuid,false,0 where ${!d.audience.length}
     ), audience as materialized (
       select distinct holder from matches where (select count(*) from matches)<=5000
     ), intervals as (
@@ -325,7 +341,7 @@ export async function previewOutcome(
     ), periods_by_member as materialized (
       select holder,id,kind,range_agg(tstzrange(entered_at,left_at,'[)')) spans from intervals group by holder,id,kind
     ), tests as (
-      select m.n,m.member_id,m.holder,m.at_time,c.exclude <> case
+      select m.n,m.member_id,m.holder,m.at_time,c.ord,c.exclude <> case
         when c.type='everyone' or s.spans @> m.at_time then true
         when c.type='segment' or m.at_time>=outcome_history_since() or t.created_at>m.at_time then false
         else p.topic='member.tagged' end ok
@@ -336,14 +352,28 @@ export async function previewOutcome(
         and p.occurred_at<=m.at_time and (p.until_at is null or p.until_at>m.at_time)
       where (select count(*) from matches)<=5000
     ), checked as materialized (
-      select m.member_id,case when ${d.match === 'any'} then
+      select m.member_id,m.at_time,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
         case when bool_or(ok) then true when count(ok)=count(*) then false end
-        else case when not bool_and(ok) then false when count(ok)=count(*) then true end end
-       and ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.holder and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`} ok
+        else case when not bool_and(ok) then false when count(ok)=count(*) then true end end as audience_ok,
+       ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.holder and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`} goal_ok
       from tests m group by m.n,m.member_id,m.holder,m.at_time
+    ), classified as (
+      select member_id,at_time,n,case
+      -- With "any", an excluded match failed every condition, so naming the
+      -- first one would misattribute it.
+      when not audience_ok then case when ${d.match === 'any' && d.audience.length > 1} then 'unmatched' else 'condition:'||(failed-1)::text end
+      when not goal_ok then 'already'
+      when audience_ok is null then 'unknown'
+      when ${d.once && d.start !== 'question'} and row_number() over(partition by member_id,(audience_ok and goal_ok) order by at_time,n)>1 then 'repeat'
+      else 'included' end reason from checked
+    ), ranked as materialized (
+      select *,row_number() over(partition by reason order by at_time desc,member_id,n) pos from classified
     )
- select (select count(*)::int from matches) candidates,count(${d.once && d.start !== 'question' ? sql`distinct member_id` : sql`*`}) filter(where ok)::int eligible,
- count(*) filter(where ok is null)::int uncertain from checked`)
+ select (select count(*)::int from matches) candidates,count(*) filter(where reason='included')::int eligible,
+ count(*) filter(where reason='unknown')::int uncertain,
+ (select coalesce(jsonb_agg(g order by reason),'[]') from (select reason,count(*)::int as count from ranked group by reason) g) breakdown,
+ ${showNames ? sql`(select coalesce(jsonb_agg(e),'[]') from (select reason,coalesce(p.attrs->>'name',p.attrs->>'handle') as name from ranked r join member_profiles p on p.member_id=r.member_id where r.pos<=3 and coalesce(p.attrs->>'name',p.attrs->>'handle') is not null order by pos,(reason='included') desc,reason limit 3) e)` : sql`'[]'::jsonb`} examples
+ from ranked`)
   ).rows;
   if (!result || result.candidates > 5000)
     return {
@@ -352,6 +382,8 @@ export async function previewOutcome(
       note: 'More than 5,000 matches. Choose a more specific starting event to preview.',
     };
   return {
+    breakdown: result.breakdown,
+    ...(showNames ? { examples: result.examples } : {}),
     candidates: result.candidates,
     eligible: result.uncertain && !result.eligible ? null : result.eligible,
     note:
@@ -439,16 +471,26 @@ export const outcomeReportInput = z.strictObject({
   days: z.int().min(1).max(730).optional(),
   revision: z.int().positive().optional(),
   member: z.uuid().optional(),
+  timing: z.enum(['after', 'before', 'same', 'unreported', 'reported']).optional(),
+  measured: z.enum(['yes']).optional(),
   state: z.enum(['met', 'missed', 'incomplete', 'pending', 'excluded']).optional(),
   ...pageInput,
 });
 
+// Compare database timestamps before serialization (JS dates discard microseconds).
+const timing = sql`case when action_at is null then 'unreported' when observed_at is null then 'reported' when observed_at>action_at then 'after' when observed_at<action_at then 'before' else 'same' end`;
+const reportCounts = counts.extend({
+  afterReport: z.number(),
+  beforeReport: z.number(),
+  sameTime: z.number(),
+  withoutReport: z.number(),
+});
 export const outcomeReportOutput = z.object({
   revision: z.number(),
   revisions: z.array(z.number()),
   definition: outcomeDefinition,
-  counts,
-  previous: counts,
+  counts: reportCounts,
+  previous: reportCounts,
   entries: z.array(
     z.object({
       id: z.string(),
@@ -461,6 +503,7 @@ export const outcomeReportOutput = z.object({
       observed: z.string().nullable(),
       action: z.string().nullable(),
       actionAt: z.string().nullable(),
+      timing: z.string(),
     }),
   ),
   next: z.string().nullable(),
@@ -489,24 +532,27 @@ export async function outcomeReport(
   )
     return unavailable();
   const stats = async (window: SQL) =>
-    counts.parse(
+    reportCounts.parse(
       (
-        await tx.execute(sql`select count(*) filter(where state='met')::int met,
- count(*) filter(where state='missed')::int missed,count(*) filter(where state='pending')::int pending,
- count(*) filter(where state='excluded')::int excluded,count(*) filter(where state='incomplete')::int incomplete,
- count(*) filter(where action_at<=deadline)::int acted,count(*) filter(where action_at<observed_at)::int before
+        await tx.execute(sql`select ${totals},
+ count(*) filter(where state='met' and observed_at>action_at)::int "afterReport",
+ count(*) filter(where state='met' and observed_at<action_at)::int "beforeReport",
+ count(*) filter(where state='met' and observed_at=action_at)::int "sameTime",
+ count(*) filter(where state='met' and action_at is null)::int "withoutReport"
  from outcome_cases where ${scope} and ${window}`)
       ).rows[0],
     );
   const recent = sql`started_at>=now()-make_interval(days=>${q.days ?? 60}::int)`;
   const entries = await tx
-    .select()
+    .select({ row: cases, timing: sql<string>`${timing}` })
     .from(cases)
     .where(
       and(
         scope,
         recent,
         q.member ? eq(cases.memberId, q.member) : undefined,
+        q.timing ? sql`${timing}=${q.timing}` : undefined,
+        q.measured ? sql`state in ('met','missed')` : undefined,
         q.state ? eq(cases.state, q.state) : undefined,
         q.cursor
           ? sql`(started_at,id)<(select started_at,id from outcome_cases where id=${q.cursor} and ${scope})`
@@ -519,7 +565,7 @@ export async function outcomeReport(
     showNames && entries.length
       ? (
           await tx.execute<{ id: string; name: string }>(
-            sql`select member_id id,coalesce(attrs->>'name',attrs->>'handle') as name from member_profiles where member_id in(select jsonb_array_elements_text(${JSON.stringify(entries.map((e) => e.memberId))}::jsonb)::uuid)`,
+            sql`select member_id id,coalesce(attrs->>'name',attrs->>'handle') as name from member_profiles where member_id in(select jsonb_array_elements_text(${JSON.stringify(entries.map((e) => e.row.memberId))}::jsonb)::uuid)`,
           )
         ).rows.map((r) => [r.id, r.name] as const)
       : [],
@@ -541,7 +587,8 @@ export async function outcomeReport(
     previous: await stats(
       sql`started_at>=now()-make_interval(days=>${(q.days ?? 60) * 2}::int) and not (${recent})`,
     ),
-    entries: entries.slice(0, q.limit).map((e) => ({
+    entries: entries.slice(0, q.limit).map(({ row: e, timing }) => ({
+      timing,
       id: e.id,
       member: e.memberId ?? unavailable(),
       name: names.get(e.memberId ?? '') ?? null,
@@ -553,6 +600,6 @@ export async function outcomeReport(
       action: e.actionState,
       actionAt: e.actionAt?.toISOString() ?? null,
     })),
-    next: entries.length > q.limit ? (entries[q.limit - 1]?.id ?? null) : null,
+    next: entries.length > q.limit ? (entries[q.limit - 1]?.row.id ?? null) : null,
   };
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { textPrefix } from './text-prefix.js';
 export const ToneLabel = z.enum(['positive', 'neutral', 'negative', 'mixed']);
 export type ToneLabel = z.infer<typeof ToneLabel>;
 /**
@@ -11,7 +12,7 @@ export type ShownToneLabel = z.infer<typeof ShownToneLabel>;
 /** Message words live only beside an in-memory activity, never in its payload. */
 export function transientBody(value: unknown): { body?: string } {
   if (typeof value !== 'string') return {};
-  const body = value.replace(/\s+/gu, ' ').trim().slice(0, 4000).trimEnd();
+  const body = textPrefix(value.replace(/\s+/gu, ' ').trim(), 4000).trimEnd();
   return body === '' ? {} : { body };
 }
 

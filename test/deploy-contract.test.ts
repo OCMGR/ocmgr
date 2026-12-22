@@ -185,6 +185,20 @@ describe('deploy/docker-compose.yml', () => {
     expect(Object.keys(compose.services)).toContain('app');
   });
 
+  it('runs the app and embedded worker without Linux capabilities or privilege gains', () => {
+    const app = compose.services.app;
+    expect(app?.cap_drop).toContain('ALL');
+    expect(app?.cap_add ?? []).toEqual([]);
+    expect(app?.privileged ?? false).toBe(false);
+    expect(app?.security_opt).toContain('no-new-privileges:true');
+    expect(app?.user ?? 'node').toBe('node');
+    expect(
+      read('Dockerfile')
+        .match(/^USER .+$/gm)
+        ?.at(-1),
+    ).toBe('USER node');
+  });
+
   /**
    * Compose interpolates the **whole file** whatever profile is selected, so a
    * `${FOO:?…}` inside a service carrying `profiles:` refuses to start the base

@@ -19,42 +19,22 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router';
-import { lazy, useEffect, useRef, useState } from 'react';
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { browserSessionChanged } from './api/browser-session.js';
 import { activeWorkspace, useSession } from './api/session.js';
 import { importRouteChunk } from './lib/chunk-reload.js';
 import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
 import { settingsSection } from './lib/settings.js';
-import { Review } from './review/Review.js';
-import { Account } from './screens/Account.js';
+import { SOURCE_TABS } from './lib/source-tabs.js';
 import { Activity } from './screens/Activity.js';
 import { Attention } from './screens/Attention.js';
 import { AuthErrorPage, authErrorCode } from './screens/AuthErrorPage.js';
-import { Automations } from './screens/Automations.js';
 import { BillingBanner } from './screens/Billing.js';
-import { Destinations } from './screens/Destinations.js';
-import { History } from './screens/History.js';
 import { Home } from './screens/Home.js';
-import { LinkDetail } from './screens/LinkDetail.js';
 import { Links } from './screens/Links.js';
-import { Member } from './screens/Member.js';
-import { Members } from './screens/Members.js';
-import { Merges } from './screens/Merges.js';
-import { Network } from './screens/Network.js';
-import { Organisation } from './screens/Organisation.js';
-import { Organisations } from './screens/Organisations.js';
-import { Outbox } from './screens/Outbox.js';
-import { Outcomes } from './screens/Outcomes.js';
 import { Reports } from './screens/Reports.js';
-import { Segments } from './screens/Segments.js';
-import { Settings } from './screens/Settings.js';
 import { AcceptInvitation, NoWorkspace, SignIn } from './screens/SignIn.js';
-import { DestinationConnection, SOURCE_TABS, Source } from './screens/Source.js';
-import { DestinationConnect, SourceConnect, SourceSetup } from './screens/SourceConnect.js';
-import { Sources } from './screens/Sources.js';
-import { Tags } from './screens/Tags.js';
 import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
-import { WebhookHistory, Webhooks } from './screens/Webhooks.js';
 import { WorkspacePicker } from './screens/WorkspacePicker.js';
 import { Boundary, ScreenFailure } from './ui/Boundary.js';
 import { useThemeSwitchGuard } from './ui/motion.js';
@@ -223,6 +203,28 @@ function Frame() {
   );
 }
 
+// Keep the shell, authentication and Home ready at startup. Defer secondary
+// screens and share the same stale-deployment reload guard as the entry point.
+// Each screen has its own boundary, so a route change drops the previous screen,
+// including any revealed profile fields, while the next one downloads. A
+// boundary keyed by pathname in the frame remounts the outgoing screen instead.
+function screen(load: () => Promise<ComponentType>) {
+  const Loaded = lazy(async () => ({ default: await importRouteChunk(load) }));
+  return function Screen() {
+    return (
+      <Suspense
+        fallback={
+          <div role="status" className="p-6 text-muted">
+            Loading…
+          </div>
+        }
+      >
+        <Loaded />
+      </Suspense>
+    );
+  };
+}
+
 const rootRoute = createRootRoute({ component: Frame });
 
 const homeRoute = createRoute({
@@ -268,8 +270,9 @@ const attentionRoute = createRoute({
 const automationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/automations',
-  component: Automations,
+  component: screen(() => import('./screens/Automations.js').then((m) => m.Automations)),
   validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'dispatch'),
     ...uuidParam(search, 'run'),
     ...uuidParam(search, 'item'),
     ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
@@ -313,7 +316,7 @@ const outboxSearch = discarding(
 const outboxRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/outbox',
-  component: Outbox,
+  component: screen(() => import('./screens/Outbox.js').then((m) => m.Outbox)),
   validateSearch: outboxSearch,
   beforeLoad: ({ search }) => {
     if (search.view === 'attention') {
@@ -331,7 +334,7 @@ const outboxRoute = createRoute({
 const outcomesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/outcomes',
-  component: Outcomes,
+  component: screen(() => import('./screens/Outcomes.js').then((m) => m.Outcomes)),
   validateSearch: (s: Record<string, unknown>) => ({
     ...uuidParam(s, 'plan'),
     ...uuidParam(s, 'member'),
@@ -340,13 +343,13 @@ const outcomesRoute = createRoute({
 const hooksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/destinations/webhooks',
-  component: Webhooks,
+  component: screen(() => import('./screens/Webhooks.js').then((m) => m.Webhooks)),
   validateSearch: (s: Record<string, unknown>) => (s.issues === true ? { issues: true } : {}),
 });
 const hookHistoryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/outbox/webhooks',
-  component: WebhookHistory,
+  component: screen(() => import('./screens/Webhooks.js').then((m) => m.WebhookHistory)),
   validateSearch: (s: Record<string, unknown>) => ({ ...uuidParam(s, 'hook') }),
 });
 const reportsRoute = createRoute({
@@ -364,7 +367,7 @@ const STATUSES = ['open', 'skipped', 'accepted', 'rejected', 'linked', 'stale'] 
 const reviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/review',
-  component: Review,
+  component: screen(() => import('./review/Review.js').then((m) => m.Review)),
   validateSearch: discarding(['status', 'min', 'item'], (search: Record<string, unknown>) => {
     // A score floor is 0–1, matching `min_score`.
     const min = decimal(search.min);
@@ -411,7 +414,7 @@ const MEMBERS_KEYS = [
 const membersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/members',
-  component: Members,
+  component: screen(() => import('./screens/Members.js').then((m) => m.Members)),
   validateSearch: discarding(MEMBERS_KEYS, (search: Record<string, unknown>) => {
     const q = text(search.q);
     const source = text(search.source);
@@ -458,7 +461,7 @@ const MEMBER_TABS = ['overview', 'activity', 'accounts', 'history'] as const;
 const memberRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/members/$id',
-  component: Member,
+  component: screen(() => import('./screens/Member.js').then((m) => m.Member)),
   params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
   validateSearch: discarding(['tab'], (search: Record<string, unknown>) => ({
     // The tab is in the URL so "look at their accounts" is a link, not an
@@ -506,7 +509,7 @@ const organisationsSearch = discarding(
 const organisationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/organisations',
-  component: Organisations,
+  component: screen(() => import('./screens/Organisations.js').then((m) => m.Organisations)),
   validateSearch: organisationsSearch,
   beforeLoad: ({ search }) => {
     if (typeof search.open === 'string') {
@@ -525,7 +528,7 @@ const ORGANISATION_PAGE_TABS = ['people', 'activity', 'notes', 'about'] as const
 const organisationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/organisations/$key',
-  component: Organisation,
+  component: screen(() => import('./screens/Organisation.js').then((m) => m.Organisation)),
   validateSearch: discarding(['tab', 'team'], (search: Record<string, unknown>) => ({
     ...(typeof search.tab === 'string' &&
     (ORGANISATION_PAGE_TABS as readonly string[]).includes(search.tab)
@@ -548,7 +551,7 @@ const SEGMENT_TABS = ['filter', 'members', 'activity', 'history', 'notes'] as co
 const segmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/segments',
-  component: Segments,
+  component: screen(() => import('./screens/Segments.js').then((m) => m.Segments)),
   validateSearch: discarding(
     ['open', 'tab', 'filter', 'team'],
     (search: Record<string, unknown>) => {
@@ -579,7 +582,7 @@ const segmentsRoute = createRoute({
 const tagsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/tags',
-  component: Tags,
+  component: screen(() => import('./screens/Tags.js').then((m) => m.Tags)),
   validateSearch: discarding(['tab', 'new'], (search: Record<string, unknown>) => ({
     ...(search.tab === 'archived' ? { tab: 'archived' as const } : {}),
     ...(search.new === true || search.new === 'true' ? { new: true as const } : {}),
@@ -603,7 +606,7 @@ const linksRoute = createRoute({
 const linkRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/links/$id',
-  component: LinkDetail,
+  component: screen(() => import('./screens/LinkDetail.js').then((m) => m.LinkDetail)),
   params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
 });
 
@@ -701,7 +704,7 @@ const ACTIVITY_KEYS = [
 const networkRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/network',
-  component: Network,
+  component: screen(() => import('./screens/Network.js').then((m) => m.Network)),
 });
 const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown>) => {
   // Typed text stays text: `?title=404` searches "404" and `?tag=2024` is
@@ -784,12 +787,7 @@ const activityRoute = createRoute({
 const importRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/import',
-  // React.lazy leaves reloads to our shared time guard; TanStack's helper reloads independently.
-  component: lazy(() =>
-    importRouteChunk(() => import('./screens/Import.js')).then(({ Import }) => ({
-      default: Import,
-    })),
-  ),
+  component: screen(() => import('./screens/Import.js').then((m) => m.Import)),
 });
 
 /** Where `packages/auth`'s invitation email points. */
@@ -819,7 +817,7 @@ const sourcesSearch = discarding(
 const sourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sources',
-  component: Sources,
+  component: screen(() => import('./screens/Sources.js').then((m) => m.Sources)),
   validateSearch: sourcesSearch,
   // Keep legacy `?open=` links pointing to the source's page.
   beforeLoad: ({ search }) => {
@@ -840,7 +838,7 @@ const connectionTab = discarding(['tab', 'intake'], (search: Record<string, unkn
 const sourceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sources/$id',
-  component: Source,
+  component: screen(() => import('./screens/Source.js').then((m) => m.Source)),
   params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
   validateSearch: connectionTab,
 });
@@ -861,7 +859,7 @@ const destinationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/destinations',
   validateSearch: destinationSearch,
-  component: Destinations,
+  component: screen(() => import('./screens/Destinations.js').then((m) => m.Destinations)),
 });
 
 // Keep bookmarks, previously issued OAuth links and connection tabs working.
@@ -899,7 +897,7 @@ const legacyDestinationConnect = createRoute({
 const destinationConnectionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/destinations/connections/$id',
-  component: DestinationConnection,
+  component: screen(() => import('./screens/Source.js').then((m) => m.DestinationConnection)),
   params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
   validateSearch: connectionTab,
 });
@@ -908,18 +906,18 @@ const destinationConnectionRoute = createRoute({
 const destinationConnectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/destinations/connect/$kind',
-  component: DestinationConnect,
+  component: screen(() => import('./screens/SourceConnect.js').then((m) => m.DestinationConnect)),
 });
 
 const sourceConnectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sources/connect',
-  component: SourceConnect,
+  component: screen(() => import('./screens/SourceConnect.js').then((m) => m.SourceConnect)),
 });
 const sourceSetupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sources/connect/$kind',
-  component: SourceSetup,
+  component: screen(() => import('./screens/SourceConnect.js').then((m) => m.SourceSetup)),
 });
 
 /** What Settings and its routing form read. */
@@ -982,7 +980,7 @@ const settingsSearch = discarding(SETTINGS_KEYS, (search: Record<string, unknown
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
-  component: Settings,
+  component: screen(() => import('./screens/Settings.js').then((m) => m.Settings)),
   /*
    * `?rule=new` is how "Save as routing rule" arrives from the Activity feed,
    * carrying the filters that were on screen. It is in the URL rather than in
@@ -1005,7 +1003,7 @@ const settingsRoute = createRoute({
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/history',
-  component: History,
+  component: screen(() => import('./screens/History.js').then((m) => m.History)),
 });
 
 const settingsSectionRoute = createRoute({
@@ -1033,13 +1031,13 @@ const settingsSectionRoute = createRoute({
 const mergesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/merges',
-  component: Merges,
+  component: screen(() => import('./screens/Merges.js').then((m) => m.Merges)),
 });
 
 const accountRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/account',
-  component: Account,
+  component: screen(() => import('./screens/Account.js').then((m) => m.Account)),
 });
 const factorRoute = createRoute({
   getParentRoute: () => rootRoute,

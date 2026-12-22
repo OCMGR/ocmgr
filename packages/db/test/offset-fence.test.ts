@@ -72,6 +72,19 @@ describe('OFFSET 0 fences', () => {
     join(ROOT, 'packages/db/migrations/0329_analytics_thread_firsts_lookup_fence.sql'),
     'utf8',
   );
+  it('groups a dirty thread recount by UUID first while preserving the fenced view', () => {
+    const grouped = readFileSync(
+      join(ROOT, 'packages/db/migrations/0382_analytics_thread_grouping.sql'),
+      'utf8',
+    );
+    const view = (migration: string) =>
+      migration
+        .split('CREATE OR REPLACE VIEW analytics.thread_firsts')[1]
+        ?.split('GRANT SELECT')[0];
+    expect(view(grouped)).toContain('GROUP BY 2, 1');
+    expect(view(grouped)?.replace('GROUP BY 2, 1', 'GROUP BY 1, 2')).toBe(view(fenced));
+  });
+
   const views = {
     contribution_days: {
       before: original
