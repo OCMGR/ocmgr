@@ -5,23 +5,30 @@ type Page<T> = { view: string; pages: string[]; data: T };
 /**
  * One page at a time through a list with cursors: `pages` holds the cursor of
  * every page after the first, and the last one is the page asked for.
+ *
+ * `view` names everything else the read depends on, the workspace included.
+ * A cursor belongs to one view, so any change of view starts at the first
+ * page, whether a control, the address or another workspace made it.
  */
-export function usePages() {
-  const [pages, setPages] = useState<string[]>([]);
-  return { pages, cursor: pages.at(-1), go: setPages, reset: () => setPages([]) };
+export function usePages(view: string) {
+  const [at, setAt] = useState<{ view: string; pages: string[] }>({ view, pages: [] });
+  let { pages } = at;
+  if (at.view !== view) {
+    pages = [];
+    setAt({ view, pages });
+  }
+  const go = (next: string[]) => setAt({ view, pages: next });
+  return { view, pages, cursor: pages.at(-1), go, reset: () => go([]) };
 }
 
 /**
  * The page to draw while another one loads or fails. A page nobody has read
  * yet has no data, so without this its failure would replace rows that are
- * still good (DESIGN.md, "Table").
- *
- * `view` names everything else the read depends on, the workspace included: a
- * page of one view never stands in for another.
+ * still good (DESIGN.md, "Table"). A page of one view never stands in for
+ * another.
  */
 export function useShownPage<T>(
-  view: string,
-  { pages, go }: ReturnType<typeof usePages>,
+  { view, pages, go }: ReturnType<typeof usePages>,
   query: { data: T | undefined; isError: boolean; refetch: () => unknown },
 ) {
   const [last, setLast] = useState<Page<T>>();

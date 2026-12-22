@@ -340,7 +340,6 @@ function Deliveries({
   actions: ReactNode;
 }) {
   const search = useSearch({ from: '/outbox' });
-  const pages = usePages();
 
   const session = useSession().data;
   const enabled = session?.workflows;
@@ -360,6 +359,7 @@ function Deliveries({
     ...(search.delivery ? { id: search.delivery } : {}),
     ...(search.event ? { eventId: search.event } : {}),
   }));
+  const pages = usePages(JSON.stringify([session?.activeWorkspaceId, query, range]));
   const [find, setFind] = useState(search.event ?? '');
   function filter(change: { [K in keyof Query]?: Query[K] | undefined }) {
     setQuery(
@@ -448,11 +448,7 @@ function Deliveries({
     retry: false,
     queryFn: async () => unwrap(await api.GET('/v1/events/outbox', { params: { query: params } })),
   });
-  const page = useShownPage(
-    JSON.stringify([session?.activeWorkspaceId, query, range]),
-    pages,
-    list,
-  );
+  const page = useShownPage(pages, list);
   // Pin the list while reading. A new delivery or a change to the active
   // filter (e.g. a request being answered) must not evict an open receipt.
   const original = page.data?.deliveries.find((d) => d.id === selected);
@@ -1353,9 +1349,10 @@ function Receipt({
 }
 
 function History({ phone }: { phone: boolean }) {
-  const pages = usePages();
   const rowLinks = useRowLinks();
+  const workspace = useSession().data?.activeWorkspaceId;
   const [topic, setTopic] = useState('');
+  const pages = usePages(JSON.stringify([workspace, topic]));
   const catalogue = useEventTopics();
   const log = useDeliveryEvents({
     deliveries: true,
@@ -1365,8 +1362,7 @@ function History({ phone }: { phone: boolean }) {
       ? { topic: topic as NonNullable<Parameters<typeof useDeliveryEvents>[0]['topic']> }
       : {}),
   });
-  const workspace = useSession().data?.activeWorkspaceId;
-  const page = useShownPage(JSON.stringify([workspace, topic]), pages, log);
+  const page = useShownPage(pages, log);
   const rows = page.data?.events ?? [];
   const columns = phone ? 2 : 4;
   const receipts = (e: (typeof rows)[number]) =>

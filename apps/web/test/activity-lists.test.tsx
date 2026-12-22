@@ -2,9 +2,11 @@
  * The Outbox, Needs attention and agent action lists when there is little
  * room or a read fails: nothing the wide list says may be lost.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SESSION_KEY } from '../src/api/session.js';
+import { usePages } from '../src/ui/usePages.js';
 import { mountAt } from './render.js';
 import { reset, server, setAuth } from './server.js';
 
@@ -275,4 +277,79 @@ it('does not show one filter’s rows in place of another’s', async () => {
   await user.click(screen.getByRole('button', { name: /^Requests/ }));
   expect(await screen.findByText('Couldn’t load issues and requests.')).toBeVisible();
   expect(screen.queryByRole('row', { name: /HubSpot/ })).toBeNull();
+});
+
+it('starts at the first page in the same render that changes the view', () => {
+  const cursors: (string | undefined)[] = [];
+  const { result, rerender } = renderHook(
+    ({ view }) => {
+      const pages = usePages(view);
+      cursors.push(pages.cursor);
+      return pages;
+    },
+    { initialProps: { view: 'first' } },
+  );
+  act(() => result.current.go(['page-2']));
+  expect(result.current.cursor).toBe('page-2');
+  cursors.length = 0;
+  rerender({ view: 'second' });
+  expect(new Set(cursors)).toEqual(new Set([undefined]));
+  // Nor does the old page come back with the old view.
+  rerender({ view: 'first' });
+  expect(result.current.cursor).toBeUndefined();
+});
+
+it('never sends one filter’s cursor with another that came from the address', async () => {
+  const seen: { service: string | null; cursor: string | null }[] = [];
+  server.use(
+    http.get('/v1/attention', ({ request }) => {
+      const { searchParams } = new URL(request.url);
+      const service = searchParams.get('service');
+      const cursor = searchParams.get('cursor');
+      seen.push({ service, cursor });
+      return HttpResponse.json({
+        items: [{ ...issue, service: `${service ?? 'Any'} ${cursor ?? 'first'}` }],
+        nextCursor: cursor ? null : 'more',
+      });
+    }),
+  );
+  const { user, router } = mountAt('/attention');
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await screen.findByRole('row', { name: /Any more/ });
+  await act(() => router.navigate({ to: '/attention', search: { service: 'Slack' } }));
+  expect(await screen.findByRole('row', { name: /Slack first/ })).toBeVisible();
+  expect(seen.filter((r) => r.service === 'Slack')).toEqual([{ service: 'Slack', cursor: null }]);
+  expect(screen.queryByRole('button', { name: 'Previous' })).toBeNull();
+});
+
+/*
+ * The delivery and receipt keys do not name the workspace. They need not: the
+ * session binding clears every cached read and loads a fresh document when the
+ * workspace changes, and hashes the workspace into each key until then.
+ */
+it('keeps no deliveries and asks for none after a switch to another workspace', async () => {
+  let asked = 0;
+  server.use(
+    http.get('/v1/events/outbox', ({ request }) => {
+      asked++;
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      return HttpResponse.json({
+        deliveries: [{ ...delivery, id: cursor ?? 'one', subject: `Subject ${cursor ?? 'one'}` }],
+        nextCursor: cursor ? null : 'two',
+        remoteThrough: at,
+      });
+    }),
+  );
+  const { user, queryClient, reload } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: 'Older deliveries' }));
+  await screen.findByRole('row', { name: /Subject two/ });
+  const before = asked;
+  setAuth({ activeWorkspaceId: 'ws-2' });
+  await act(() => queryClient.refetchQueries({ queryKey: SESSION_KEY }));
+  expect(await screen.findByText('Your session changed. Reloading…')).toBeVisible();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('row')).toBeNull();
+  const kept = queryClient.getQueryCache().findAll({ queryKey: ['outbox'] });
+  expect(kept.filter((q) => q.state.data !== undefined)).toEqual([]);
+  expect(asked).toBe(before);
 });

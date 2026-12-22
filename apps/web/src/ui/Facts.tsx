@@ -80,7 +80,7 @@ export function Fact({
           {value}
         </span>
         {note !== undefined && (
-          <span className="min-w-0 truncate text-fine text-muted">{note}</span>
+          <span className="min-w-0 break-words text-fine text-muted">{note}</span>
         )}
       </dd>
     </div>

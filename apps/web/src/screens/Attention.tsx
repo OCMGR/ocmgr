@@ -169,7 +169,7 @@ export function Attention() {
     ...(search.service ? { service: search.service } : {}),
   };
   const [prefs, setPrefs] = useState(!!search.preferences);
-  const paging = usePages();
+  const paging = usePages(JSON.stringify([session?.activeWorkspaceId, filter]));
   const { cursor } = paging;
   const phone = usePhone();
   const rowLinks = useRowLinks();
@@ -194,7 +194,7 @@ export function Attention() {
       ),
     refetchInterval: cursor ? false : 60000,
   });
-  const page = useShownPage(JSON.stringify([session?.activeWorkspaceId, filter]), paging, q);
+  const page = useShownPage(paging, q);
   const { pages } = page;
   const total = summary ? summary.issues + summary.requests : undefined;
   const closed = filter.state === 'closed';
