@@ -101,6 +101,19 @@ export const operationBindings = [
     scope: 'admin',
     input: (c, body) => only({ ...object(body, 'request'), id: c.req.param('id') }),
   }),
+  bindTool(TOOL_DEFINITIONS.list_run_link_addresses, {
+    method: 'GET',
+    path: '/run-link-addresses',
+    scope: 'admin',
+    input: () => ({}),
+  }),
+  bindTool(TOOL_DEFINITIONS.update_run_link_address, {
+    method: 'PATCH',
+    path: '/run-link-addresses/:id',
+    provides: ['id'],
+    scope: 'admin',
+    input: (c, body) => only({ ...object(body, 'request'), id: c.req.param('id') }),
+  }),
   bindTool(TOOL_DEFINITIONS.automation_callback, {
     method: 'POST',
     path: '/automations/callback',

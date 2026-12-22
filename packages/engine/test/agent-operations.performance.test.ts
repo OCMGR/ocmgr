@@ -35,6 +35,7 @@ import {
   listActions,
   listAttention,
   listAutomations,
+  listLinkAddresses,
   memberTimeline,
   mergeMembers,
   openAttention,
@@ -48,6 +49,7 @@ import {
   startRun,
   summariseAttention,
   triage,
+  updateLinkAddress,
 } from '../src/index.js';
 import { readPieceStore } from '../src/piece-store.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
@@ -955,7 +957,33 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         after: { agent: 'OpenClaw', address, allowed: false },
       },
     ]);
+    // Runs expire. The decision stays, so an owner can still find and reverse it.
+    await t.superuser.query('delete from workflow_dispatches where workspace_id=$1', [ws]);
+    await expect(show()).rejects.toThrow();
+    const list = (a = owner) => t.db.tenant(ws, (tx) => listLinkAddresses(tx, a));
+    await expect(list(actor)).rejects.toThrow('owner');
+    const [kept] = (await list()).addresses;
+    expect(kept).toMatchObject({ agent: 'OpenClaw', address, allowed: false });
+    const change = (a: typeof owner, allowed: boolean, id = kept?.id ?? '') =>
+      t.db.tenant(ws, (tx) => updateLinkAddress(tx, a, user, { id, allowed }));
+    await expect(change(actor, true)).rejects.toThrow('owner');
+    await expect(change(owner, true, randomUUID())).rejects.toThrow();
+    expect(await change(owner, true)).toMatchObject({ id: kept?.id, allowed: true });
+    expect(await change(owner, false)).toMatchObject({ id: kept?.id, allowed: false });
+    const reversed = await t.superuser.query(
+      "select action, subjects from audit_events where workspace_id=$1 and subjects ? 'addressId' order by created_at",
+      [ws],
+    );
+    expect(reversed.rows).toEqual([
+      { action: 'agent_link.allowed', subjects: { addressId: kept?.id } },
+      { action: 'agent_link.declined', subjects: { addressId: kept?.id } },
+    ]);
     const elsewhere = await seedWorkspace(t.system);
+    await expect(
+      t.db.tenant(elsewhere, (tx) =>
+        updateLinkAddress(tx, owner, user, { id: kept?.id ?? '', allowed: true }),
+      ),
+    ).rejects.toThrow();
     expect(
       await t.db.tenant(elsewhere, (tx) => tx.select().from(schema.agentLinkAddresses)),
     ).toEqual([]);

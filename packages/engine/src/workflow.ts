@@ -128,6 +128,16 @@ export const linkDecisionInput = z.strictObject({
   address: hostAddress.describe('The address shown on this run. It must match exactly.'),
   allowed: z.boolean(),
 });
+export const linkAddressInput = z.strictObject({ id: z.uuid(), allowed: z.boolean() });
+const linkAddress = z.object({
+  id: z.uuid(),
+  agent: z.string(),
+  address: z.string(),
+  allowed: z.boolean(),
+  decided_at: z.iso.datetime(),
+});
+export const linkAddressOutput = linkAddress;
+export const linkAddressesOutput = z.object({ addresses: z.array(linkAddress) });
 export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
 export const runOutput = z.object({
   id: z.uuid(),
@@ -459,19 +469,31 @@ export async function decideRunLink(
     return forbidden('A signed-in workspace owner must review this address.');
   const { r } = await workflowAccess(tx, a, q.id, false);
   if (r.hostRun?.address !== q.address) return conflict('Review the address on this run again.');
-  const key = { agent: 'OpenClaw', address: q.address };
+  await saveLinkDecision(tx, a, actor, { agent: 'OpenClaw', address: q.address }, q.allowed, {
+    runId: r.id,
+  });
+  return showRun(tx, a, q.id);
+}
+async function saveLinkDecision(
+  tx: TenantTx,
+  a: OperationsAccess,
+  actor: Actor,
+  key: { agent: string; address: string },
+  allowed: boolean,
+  subjects: Record<string, string>,
+) {
   // A row lock cannot serialize the first two decisions on a new address.
   // Read the prior state for the audit only after the previous writer commits.
   await tx.execute(
     sql`select pg_advisory_xact_lock(20261219,hashtext(${`${tx.workspaceId}:run-link:${key.agent}:${key.address}`}))`,
   );
-  const change = { allowed: q.allowed, decidedBy: a.principal, decidedAt: new Date() };
+  const change = { allowed, decidedBy: a.principal, decidedAt: new Date() };
   const [prior] = await tx
     .select({ allowed: addresses.allowed })
     .from(addresses)
     .where(and(eq(addresses.agent, key.agent), eq(addresses.address, key.address)))
     .for('update');
-  if (prior?.allowed !== q.allowed) {
+  if (prior?.allowed !== allowed) {
     await tx
       .insert(addresses)
       .values({ ...key, ...change })
@@ -480,16 +502,52 @@ export async function decideRunLink(
         set: change,
       });
     await tx.insert(schema.auditEvents).values({
-      action: q.allowed ? 'agent_link.allowed' : 'agent_link.declined',
+      action: allowed ? 'agent_link.allowed' : 'agent_link.declined',
       actorType: actor.type,
       actorId: actor.id ?? null,
-      subjects: { runId: r.id },
+      subjects,
       before: prior ?? null,
-      after: { ...key, allowed: q.allowed },
+      after: { ...key, allowed },
     });
   }
-  return showRun(tx, a, q.id);
 }
+// Runs expire and decisions do not, so an owner can also find and reverse a
+// decision without a run from that address.
+export async function listLinkAddresses(tx: TenantTx, a: OperationsAccess) {
+  if (!a.owner && !a.operator)
+    return forbidden('Only a signed-in workspace owner can see these addresses.');
+  const rows = await tx
+    .select()
+    .from(addresses)
+    .orderBy(desc(addresses.allowed), desc(addresses.decidedAt), desc(addresses.id))
+    .limit(500);
+  return { addresses: rows.map(linkAddressView) };
+}
+export async function updateLinkAddress(
+  tx: TenantTx,
+  a: OperationsAccess,
+  actor: Actor,
+  q: z.infer<typeof linkAddressInput>,
+) {
+  if (!a.owner && !a.operator)
+    return forbidden('A signed-in workspace owner must review this address.');
+  const read = () => tx.select().from(addresses).where(eq(addresses.id, q.id));
+  const [found] = await read();
+  if (!found) return unavailable();
+  await saveLinkDecision(tx, a, actor, { agent: found.agent, address: found.address }, q.allowed, {
+    addressId: q.id,
+  });
+  const [row] = await read();
+  if (!row) return unavailable();
+  return linkAddressView(row);
+}
+const linkAddressView = (row: typeof addresses.$inferSelect) => ({
+  id: row.id,
+  agent: row.agent,
+  address: row.address,
+  allowed: row.allowed,
+  decided_at: row.decidedAt.toISOString(),
+});
 // Check the opted-in host and project its observation in the same transaction
 // as the start. A failed check must never create a phantom running workflow.
 // The host is a precondition, not a credential. binding() still authenticates it.
