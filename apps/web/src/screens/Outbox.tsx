@@ -13,6 +13,7 @@ import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { useCopyText } from '../lib/clipboard.js';
+import { agentSessionHref, zapHistory } from '../lib/href.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
@@ -371,14 +372,11 @@ function Deliveries({
                 name: d.type === 'n8n' ? 'n8n' : 'Zapier',
                 purpose: d.config.workflow,
                 // Zapier publishes no address for a single run, so its history is the closest page.
+                // An n8n execution opens at the address an admin gave the destination, the
+                // same link as "Open original run". A reporting run cannot change that address.
                 ...(d.type === 'n8n'
                   ? { runLabel: 'Open this execution in n8n ↗' }
-                  : {
-                      page: {
-                        href: 'https://zapier.com/app/history',
-                        label: 'Open Zap history in Zapier ↗',
-                      },
-                    }),
+                  : { page: { href: zapHistory, label: 'Open Zap history in Zapier ↗' } }),
                 icon: <DestinationsIcon />,
               }
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
@@ -929,6 +927,7 @@ function Receipt({
     },
     onError: () => setConfirm(false),
   });
+  const session = agentSessionHref(row.sessionUrl);
   const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
   const received = row.status === 'received';
   const note = received
@@ -988,24 +987,26 @@ function Receipt({
         </Link>
       )}
       {row.runId ? (
-        <Link className="text-accent" to="/automations" search={{ run: row.runId }}>
+        <Link className="text-accent-text" to="/automations" search={{ run: row.runId }}>
           View run · {wording(row.workflow ?? 'running')} →
         </Link>
       ) : row.workflow === 'no_update' ? (
         <p>No update from the agent yet. The receipt only confirms delivery.</p>
       ) : null}
-      {row.sessionUrl && (
+      {session ? (
         <a
-          className="block w-fit text-accent"
+          className="block w-fit text-accent-text"
           target="_blank"
-          rel="noreferrer"
-          href={row.sessionUrl}
+          rel="noopener noreferrer"
+          href={session}
         >
-          {row.sessionUrl.startsWith('https://chatgpt.com/')
+          {session.startsWith('https://chatgpt.com/')
             ? 'Open conversation in ChatGPT ↗'
             : 'Open this session in Claude ↗'}
         </a>
-      )}
+      ) : row.sessionUrl ? (
+        <p>Session link unavailable.</p>
+      ) : null}
       {target.runLabel && run.data && (
         <RunLink run={run.data} label={target.runLabel} className="mt-2 mb-4" />
       )}
@@ -1027,9 +1028,9 @@ function Receipt({
               {target.purpose}
               {target.page && (
                 <a
-                  className="block text-accent"
+                  className="block w-fit text-accent-text"
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   href={target.page.href}
                 >
                   {target.page.label}

@@ -6,6 +6,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
+import { agentSessionHref } from '../lib/href.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
@@ -362,6 +363,7 @@ function Run({ initial }: { initial: string }) {
   const q = useWorkflowRun(id);
   if (!q.data) return <p>{q.isError ? 'Run unavailable' : 'Checking workflow…'}</p>;
   const r = q.data;
+  const session = agentSessionHref(r.session_url);
   return (
     <section className="work-panel">
       <strong>
@@ -373,13 +375,15 @@ function Run({ initial }: { initial: string }) {
         </Link>
       )}
       <RunLink run={r} manage />
-      {r.session_url && (
-        <a className="text-accent" target="_blank" rel="noreferrer" href={r.session_url}>
-          {r.session_url.startsWith('https://chatgpt.com/')
+      {session ? (
+        <a className="text-accent-text" target="_blank" rel="noopener noreferrer" href={session}>
+          {session.startsWith('https://chatgpt.com/')
             ? 'Open conversation in ChatGPT ↗'
             : 'Open session in Claude ↗'}
         </a>
-      )}
+      ) : r.session_url ? (
+        <p>Session link unavailable.</p>
+      ) : null}
       {r.executions && r.executions.length > 1 && (
         <label>
           Execution

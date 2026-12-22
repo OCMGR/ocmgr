@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
+import { originalRunHref, webHref } from '../lib/href.js';
 
 import { Control, cx } from '../ui/primitives.js';
 
@@ -42,10 +43,20 @@ export function RunLink({
   });
   const host = reported?.address.replace('https://', '');
   const agent = run.agent ?? 'The agent';
-  const link = run.link && (
-    <a className="block w-fit text-accent" target="_blank" rel="noreferrer" href={run.link}>
+  // The server builds these links from addresses an admin entered or allowed, so
+  // any explicit web address is a link; another scheme is only ever text.
+  const href = originalRunHref(run.link) ?? webHref(run.link);
+  const link = href ? (
+    <a
+      className="block w-fit text-accent-text"
+      target="_blank"
+      rel="noopener noreferrer"
+      href={href}
+    >
       {run.agent === 'OpenClaw' ? 'Open this run in OpenClaw ↗' : label}
     </a>
+  ) : (
+    manage && run.link && <p>{run.link}</p>
   );
   const failed = decide.isError && (
     <span role="alert" className="text-fine text-ink">
