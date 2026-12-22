@@ -12,7 +12,7 @@ import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
 import { NotificationSettings } from './NotificationSettings.js';
 import { ReviewAccess } from './ProtectedActions.js';
-import { RunLink } from './run-link.js';
+import { RunLink, runsKey } from './run-link.js';
 import './attention.css';
 import './outbox.css';
 
@@ -351,12 +351,14 @@ export function Workflow({ id }: { id: string }) {
 export function useWorkflowRun(id: string | null) {
   const workspace = useSession().data?.activeWorkspaceId;
   return useQuery({
-    queryKey: ['attention', workspace, 'run', id],
+    queryKey: [...runsKey(workspace), id],
     enabled: id !== null,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET('/v1/workflow-runs/{id}', { signal, params: { path: { id: id ?? '' } } }),
+      ),
     refetchInterval: (q) =>
       ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
-    queryFn: async () =>
-      unwrap(await api.GET('/v1/workflow-runs/{id}', { params: { path: { id: id ?? '' } } })),
   });
 }
 function Run({ initial }: { initial: string }) {

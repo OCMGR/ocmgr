@@ -1,6 +1,8 @@
+import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { applyLinkDecision, runsKey } from '../src/screens/run-link.js';
 import { mountAt } from './render.js';
 import { reset, server, setAuth } from './server.js';
 
@@ -189,4 +191,37 @@ it.each([
   expect(await screen.findByRole('heading', { name: 'Agents & connectors' })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Run links' })).toBeNull();
   expect(read).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('applies a decision to every cached run it covers (%s)', async (allowed) => {
+  const cache = new QueryClient();
+  const address = 'https://gateway.example.com';
+  const link = `${address}/automations?job=a&run=b`;
+  const before = allowed ? ('declined' as const) : ('allowed' as const);
+  const run = (id: string, agent = 'OpenClaw', at = address) => {
+    const data = {
+      id,
+      agent,
+      link: allowed ? null : link,
+      link_address: { address: at, state: before },
+    };
+    cache.setQueryData([...runsKey('ws-1'), id], data);
+    return data;
+  };
+  run('same-1');
+  run('same-2');
+  const kept = [run('host', 'OpenClaw', 'https://other.example.com'), run('agent', 'Hermes')];
+  const rows = [row('a1', address, !allowed), { ...row('a2', address, !allowed), agent: 'Hermes' }];
+  cache.setQueryData([...runsKey('ws-1'), 'addresses'], { addresses: rows });
+
+  await applyLinkDecision(cache, 'ws-1', { agent: 'OpenClaw', address, allowed });
+  for (const id of ['same-1', 'same-2'])
+    expect(cache.getQueryData([...runsKey('ws-1'), id])).toMatchObject({
+      link: null,
+      link_address: { address, state: allowed ? 'allowed' : 'declined' },
+    });
+  for (const data of kept) expect(cache.getQueryData([...runsKey('ws-1'), data.id])).toEqual(data);
+  expect(cache.getQueryData([...runsKey('ws-1'), 'addresses'])).toEqual({
+    addresses: [{ ...rows[0], allowed }, rows[1]],
+  });
 });

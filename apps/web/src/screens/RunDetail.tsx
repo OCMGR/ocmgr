@@ -14,9 +14,9 @@ import { Control, CrossIcon, controlClass, cx, TickIcon } from '../ui/primitives
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import { wording } from './Attention.js';
+import { useWorkflowRun, wording } from './Attention.js';
 import type { Run } from './Automations.js';
-import { RunLink } from './run-link.js';
+import { RunLinkView, useLinkDecision } from './run-link.js';
 
 export const textLink = 'text-base font-medium text-accent-text hover:underline';
 export const clock = (s: string) =>
@@ -137,15 +137,8 @@ export function RunDetail({
     refetchInterval: (q) =>
       ['waiting', 'running', 'no_update'].includes(q.state.data?.state ?? '') ? 30000 : false,
   });
-  const q = useQuery({
-    // Under the key that a run link decision refreshes.
-    queryKey: ['attention', session?.activeWorkspaceId, 'run', id, session?.user?.id],
-    enabled: !pending,
-    queryFn: async ({ signal }) =>
-      unwrap(await api.GET('/v1/workflow-runs/{id}', { signal, params: { path: { id } } })),
-    refetchInterval: (q) =>
-      ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
-  });
+  const q = useWorkflowRun(pending ? null : id);
+  const decide = useLinkDecision(q.data);
   const row = meta.data?.type === (pending ? 'pending_dispatch' : 'run') ? meta.data : undefined,
     r = q.data;
   const refresh = () => {
@@ -339,7 +332,7 @@ export function RunDetail({
           )}
           <div className="grid items-start gap-8 px-4 pt-2 pb-8 md:px-6 xl:grid-cols-[minmax(0,1fr)_340px]">
             <section className="flex min-w-0 flex-col gap-5">
-              {r && asking && <RunLink run={r} />}
+              {r && asking && <RunLinkView run={r} decide={decide} />}
               {notice}
               <SectionHeading
                 title="What happened"
@@ -467,7 +460,7 @@ export function RunDetail({
                 ))}
                 {r?.link_address && !asking && (
                   <div className="pt-2">
-                    <RunLink run={r} manage showLink={false} />
+                    <RunLinkView run={r} decide={decide} manage showLink={false} />
                   </div>
                 )}
                 {refused.map((text) => (

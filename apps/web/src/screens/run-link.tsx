@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
@@ -7,6 +7,68 @@ import { originalRunHref, webHref } from '../lib/href.js';
 import { Control } from '../ui/primitives.js';
 
 type WorkflowRun = Json200<'get_workflow_run'>;
+type Addresses = Json200<'list_run_link_addresses'>;
+
+/** Runs and the stored decisions about their links, so one refresh reaches both. */
+export const runsKey = (workspace: string | null | undefined) => ['attention', workspace, 'run'];
+
+/**
+ * Show a saved decision everywhere it applies, even if the refresh after it
+ * fails: the server decides by agent and address, not by run. A withdrawn link
+ * goes at once. A newly allowed one needs the server, which builds it.
+ */
+export async function applyLinkDecision(
+  cache: QueryClient,
+  workspace: string | null | undefined,
+  saved: { agent: string | null | undefined; address: string; allowed: boolean },
+) {
+  const runs = runsKey(workspace);
+  // A read that began before the save still holds the old choice.
+  await cache.cancelQueries({ queryKey: runs });
+  const { agent, address, allowed } = saved;
+  cache.setQueriesData<WorkflowRun | Addresses>({ queryKey: runs }, (old) => {
+    if (!old) return old;
+    if ('addresses' in old)
+      return {
+        addresses: old.addresses.map((row) =>
+          row.agent === agent && row.address === address ? { ...row, allowed } : row,
+        ),
+      };
+    if (old.agent !== agent || old.link_address?.address !== address) return old;
+    return {
+      ...old,
+      link: allowed ? old.link : null,
+      link_address: { address, state: allowed ? 'allowed' : 'declined' },
+    };
+  });
+}
+
+/** An owner's decision on the address a run reported. */
+export function useLinkDecision(run: WorkflowRun | undefined) {
+  const workspace = useSession().data?.activeWorkspaceId;
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: async (allowed: boolean) => {
+      if (!run?.link_address) throw new Error('This run reported no address.');
+      const { address } = run.link_address;
+      const saved = await api.POST('/v1/workflow-runs/{id}/link', {
+        params: { path: { id: run.id } },
+        body: { address, allowed },
+      });
+      return { address, allowed, run: unwrap(saved) };
+    },
+    onSuccess: async ({ address, allowed, run: saved }) => {
+      await applyLinkDecision(cache, workspace, { agent: saved.agent, address, allowed });
+      cache.setQueryData([...runsKey(workspace), saved.id], saved);
+    },
+    onSettled: () => cache.invalidateQueries({ queryKey: runsKey(workspace) }),
+  });
+}
+
+/** `RunLinkView` with its own decision, for a page that shows it once. */
+export function RunLink(props: Omit<Parameters<typeof RunLinkView>[0], 'decide'>) {
+  return <RunLinkView {...props} decide={useLinkDecision(props.run)} />;
+}
 
 /**
  * The link from a run to the app that ran it. An agent can only report an
@@ -14,13 +76,15 @@ type WorkflowRun = Json200<'get_workflow_run'>;
  * Datum returns `link_address` to owners alone, which is what limits the
  * question and the controls to them.
  */
-export function RunLink({
+export function RunLinkView({
   run,
+  decide,
   label = 'Open original run ↗',
   manage = false,
   showLink = true,
 }: {
   run: WorkflowRun;
+  decide: ReturnType<typeof useLinkDecision>;
   /** What to call the link when the agent has no wording of its own. */
   label?: string;
   /** Also let an owner reverse the decision. */
@@ -28,28 +92,7 @@ export function RunLink({
   /** False where the page has its own button for the link. */
   showLink?: boolean;
 }) {
-  const workspace = useSession().data?.activeWorkspaceId;
-  const cache = useQueryClient();
   const reported = run.link_address;
-  const runs = ['attention', workspace, 'run'];
-  const decide = useMutation({
-    mutationFn: async (allowed: boolean) =>
-      unwrap(
-        await api.POST('/v1/workflow-runs/{id}/link', {
-          params: { path: { id: run.id } },
-          body: { address: reported?.address ?? '', allowed },
-        }),
-      ),
-    // Show the saved choice even if the refresh below fails.
-    onSuccess: async (saved) => {
-      // A read that began before the save still holds the old choice.
-      await cache.cancelQueries({ queryKey: runs });
-      // The run page and the receipt each read the run under this key.
-      cache.setQueriesData({ queryKey: [...runs, run.id] }, saved);
-    },
-    // One decision covers every run from this agent at the address, not only this one.
-    onSettled: () => cache.invalidateQueries({ queryKey: runs }),
-  });
   const host = reported?.address.replace('https://', '');
   const agent = run.agent ?? 'The agent';
   // The server builds these links from addresses an admin entered or allowed, so
