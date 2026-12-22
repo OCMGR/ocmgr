@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { dayKey } from '../src/lib/since.js';
+import { dayKey, localMidnight } from '../src/lib/since.js';
 
 it('groups yesterday by the local calendar across both daylight-saving changes', () => {
   vi.stubEnv('TZ', 'Europe/London');
@@ -19,4 +19,16 @@ it('distinguishes historical days that share the same weekday, day and month', (
   expect(dayKey(januaryFirst(2013), now)).toBe('Tuesday, 1 January 2013');
   expect(dayKey(januaryFirst(2019), now)).toBe('Tuesday, 1 January 2019');
   expect(dayKey(januaryFirst(2026), now)).toBe('Thursday 1 January');
+});
+
+it('ends a date filter at the next local midnight across short and long days', () => {
+  vi.stubEnv('TZ', 'America/New_York');
+  try {
+    expect(localMidnight('2024-03-10')).toBe('2024-03-10T05:00:00.000Z');
+    expect(localMidnight('2024-03-10', true)).toBe('2024-03-11T04:00:00.000Z');
+    expect(localMidnight('2024-11-03')).toBe('2024-11-03T04:00:00.000Z');
+    expect(localMidnight('2024-11-03', true)).toBe('2024-11-04T05:00:00.000Z');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

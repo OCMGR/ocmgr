@@ -1,6 +1,6 @@
 /** Claude Code's routine fire adapter. OCMGR sends through its own durable delivery queue. */
 
-import { memberLabel, memberRef } from '@ocmgr/core';
+import { memberLabel, memberRef, textPrefix } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, gt, gte, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -134,7 +134,7 @@ export function routineText(
     !row.redactedAt &&
     row.topic !== 'member.redacted' &&
     typeof candidate === 'string'
-      ? safeText(candidate).slice(0, 160)
+      ? textPrefix(safeText(candidate), 160)
       : undefined;
   return [
     instructions ? safeText(RoutineInstructions.parse(instructions)) : undefined,
@@ -161,7 +161,7 @@ export const ROUTINE_MEMBER_CONTEXT_LINE =
  * placeholder, so the limit is applied again after the filter.
  */
 export function safeAgentNote(note: string) {
-  return safeText(RoutineMemberNote.parse(note)).trim().slice(0, 500);
+  return textPrefix(safeText(RoutineMemberNote.parse(note)).trim(), 500);
 }
 /**
  * The text for one member sent to a routine by a person, not by an event.
@@ -183,7 +183,7 @@ export function routineMemberText(
 ) {
   const name =
     includePersonalData && typeof memberName === 'string'
-      ? safeText(memberName).slice(0, 160)
+      ? textPrefix(safeText(memberName), 160)
       : undefined;
   const line =
     note === undefined
@@ -233,14 +233,14 @@ function routineActivityLines(
   const lines = [`activity_id: ${activity.id}`];
   const kind = [activity.source, activity.type]
     .filter((v): v is string => typeof v === 'string' && v !== '')
-    .map((v) => safeText(v).slice(0, 120))
+    .map((v) => textPrefix(safeText(v), 120))
     .join(' ');
   if (kind) lines.push(`Activity: ${kind}`);
   if (activity.title) {
     const title = safeText(scrub(activity.title)).trim();
     if (title)
       lines.push(
-        `Title: ${title.length > ROUTINE_TITLE_MAX ? `${title.slice(0, ROUTINE_TITLE_MAX - 1)}…` : title}`,
+        `Title: ${title.length > ROUTINE_TITLE_MAX ? `${textPrefix(title, ROUTINE_TITLE_MAX - 1)}…` : title}`,
       );
   }
   const link = routineLink(activity.url);
@@ -283,9 +283,9 @@ export function routineOrganisationText(
   includeName = true,
 ) {
   const line = note === undefined ? '' : safeAgentNote(note);
-  const name = includeName ? safeText(organisation.name).trim().slice(0, 160) : '';
+  const name = includeName ? textPrefix(safeText(organisation.name).trim(), 160) : '';
   const domain =
-    includeName && organisation.domain ? safeText(organisation.domain).trim().slice(0, 160) : '';
+    includeName && organisation.domain ? textPrefix(safeText(organisation.domain).trim(), 160) : '';
   return [
     instructions ? safeText(RoutineInstructions.parse(instructions)) : undefined,
     'A teammate sent you one organisation in the community to look at.',

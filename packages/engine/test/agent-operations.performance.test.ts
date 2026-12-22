@@ -250,6 +250,17 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       const action = (await listActions(tx, other, { provider: 'slack-workflows', limit: 10 }))
         .actions[0];
       if (!action) throw Error('Missing workflow');
+      // Both feeds expose the same event. The cutoff is just after it, even
+      // though a direct timestamptz cast would round back onto the event.
+      const cutoff = '2026-12-15T01:00:01.0000001+01:00';
+      const before = { limit: 10, until: cutoff };
+      const after = { limit: 10, since: cutoff };
+      expect({
+        actionsBefore: (await listActions(tx, other, before)).actions.length,
+        actionsAfter: (await listActions(tx, other, after)).actions.length,
+        runsBefore: (await listAutomations(tx, other, before)).runs.length,
+        runsAfter: (await listAutomations(tx, other, after)).runs.length,
+      }).toEqual({ actionsBefore: 1, actionsAfter: 0, runsBefore: 1, runsAfter: 0 });
       expect((await listAutomations(tx, other, { limit: 10 })).runs).toMatchObject([
         { type: 'provider_execution', state: 'failed', id: action.id, receipt: null },
       ]);
@@ -1099,6 +1110,14 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         workflow: 'waiting',
         result: 'needs_input',
       });
+      const scope = { workspace: ws, agents: [{ tenant, destination: sub }], reader: actor };
+      const [receipt] = (await listOutbox(tx, { attention: 'input' }, scope)).deliveries;
+      if (!receipt) throw new Error('Missing receipt');
+      const cutoff = receipt.createdAt.replace(/Z$/, '1Z');
+      expect({
+        before: (await listOutbox(tx, { until: cutoff }, scope)).deliveries.length,
+        after: (await listOutbox(tx, { since: cutoff }, scope)).deliveries.length,
+      }).toEqual({ before: 1, after: 0 });
       expect((await summariseAttention(tx, other)).requests).toBe(0);
       expect((await summariseAttention(tx, actor)).requests).toBe(1);
       await openAttention(

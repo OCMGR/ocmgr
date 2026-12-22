@@ -81,7 +81,7 @@ async function fetchPhoto(url: string, deps: PhotoDeps): Promise<Buffer | null> 
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   const response = await request(url, { redirect: 'error', signal });
   if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/')) {
-    await response.body?.cancel();
+    void response.body?.cancel().catch(() => undefined);
     if (response.status === 429 || response.status >= 500)
       throw new Error('Photo provider temporarily unavailable');
     return null;

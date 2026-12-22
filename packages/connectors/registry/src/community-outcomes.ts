@@ -2,6 +2,7 @@ import {
   type Connector,
   type ConnectorContext,
   ConnectorRateLimitError,
+  connectorRetryAfterMs,
   type IdentityFragment,
   ProviderOutcome,
 } from '@ocmgr/core';
@@ -91,11 +92,11 @@ async function request(
       signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
     });
     if (!response.ok) {
-      await response.body?.cancel();
-      if (response.status === 429)
-        throw new ConnectorRateLimitError(
-          Math.max(1, Math.ceil(Number(response.headers.get('retry-after')) || 60)),
-        );
+      void response.body?.cancel().catch(() => undefined);
+      if (response.status === 429) {
+        const wait = connectorRetryAfterMs(response.headers.get('retry-after'), Date.now());
+        throw new ConnectorRateLimitError(Math.max(1, Math.ceil((wait ?? 60_000) / 1000)));
+      }
       throw bad();
     }
     return record.parse(

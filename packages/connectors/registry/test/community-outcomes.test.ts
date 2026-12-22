@@ -161,3 +161,15 @@ it('honours throttles and fails closed on a Slack error or stalled cursor', asyn
     'Unexpected',
   );
 });
+
+it('defers a rate limited workflow without waiting on response cleanup', async () => {
+  const cancel = vi.fn(() => new Promise<void>(() => {}));
+  request.mockResolvedValueOnce(
+    new Response(new ReadableStream({ cancel }), {
+      status: 429,
+      headers: { 'Retry-After': '123' },
+    }),
+  );
+  await expect(slack.backfill(ctx, null)).rejects.toMatchObject({ retryAfterSeconds: 123 });
+  expect(cancel).toHaveBeenCalledOnce();
+}, 1000);
