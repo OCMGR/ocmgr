@@ -205,6 +205,11 @@ export const communityActionEvidence = pgTable(
     source: str('source'),
     evidenceKey: str('evidence_key'),
     state: str('state'),
+    // The member the action was about when this evidence was written, as the
+    // engine resolved it (merges and old handovers followed, erased members
+    // left null). Its signal names this member, never the subject's stored id.
+    // Erasure clears it with the member (migration 0383).
+    memberId: uuid('member_id'),
   },
   (t) => [
     tenantPolicy(),
@@ -217,6 +222,7 @@ export const communityActionEvidence = pgTable(
       .on(t.workspaceId, t.evidenceKey)
       .where(sql`source='crm_queue'`),
     uniqueIndex('action_evidence_key').on(t.workspaceId, t.actionId, t.source, t.evidenceKey),
+    index('action_evidence_member').on(t.workspaceId, t.memberId).where(sql`member_id is not null`),
   ],
 );
 // One row owns issue lifecycle. For requests it is a projection of the source decision.
