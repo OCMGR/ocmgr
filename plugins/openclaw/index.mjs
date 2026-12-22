@@ -54,7 +54,9 @@ export function hostRun(event, config) {
   const { publicOrigin, controlUi } = config?.gateway ?? {};
   if (typeof publicOrigin !== 'string' || controlUi?.enabled === false) return;
   const url = URL.parse(publicOrigin);
-  const base = `${controlUi?.basePath ?? ''}`.trim().replace(/^\/+|\/+$/g, '');
+  const basePath = controlUi?.basePath ?? '';
+  if (typeof basePath !== 'string') return;
+  const base = basePath.trim().replace(/^\/+|\/+$/g, '');
   if (
     url?.protocol !== 'https:' ||
     url.username ||
@@ -63,7 +65,9 @@ export function hostRun(event, config) {
     url.search ||
     url.hash ||
     !/^(?:[A-Za-z0-9._~-]+(?:\/|$))*$/.test(base) ||
-    !/^[\x21-\x7e]{1,200}$/.test(event.jobId)
+    ![event.jobId, event.runId].every(
+      (id) => typeof id === 'string' && /^[\x21-\x7e]{1,200}$/.test(id),
+    )
   )
     return;
   const address = `${url.origin}${base ? `/${base}` : ''}`;

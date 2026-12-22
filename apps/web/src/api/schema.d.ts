@@ -11593,7 +11593,8 @@ export interface operations {
             | {
                 address: string;
                 session: string;
-              };
+              }
+            | null;
           update?: {
             update_id: string;
             sequence: number;

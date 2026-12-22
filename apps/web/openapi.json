@@ -16935,6 +16935,9 @@
                           "session"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
                       }
                     ],
                     "description": "For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address."

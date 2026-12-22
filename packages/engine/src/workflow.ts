@@ -103,6 +103,10 @@ const hostId = z
   .min(1)
   .max(200)
   .regex(/^[\x21-\x7e]+$/);
+const hostRun = z.union([
+  z.strictObject({ address: hostAddress, job: hostId, run: hostId }),
+  z.strictObject({ address: hostAddress, session: hostId }),
+]);
 export const runInput = z.strictObject({
   delivery: z.string().min(1).max(512),
   subscription: z.string().max(256),
@@ -114,12 +118,9 @@ export const runInput = z.strictObject({
     .describe(
       'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
     ),
+  // Optional navigation metadata must never cost a valid progress update.
   host_run: z
-    .union([
-      z.strictObject({ address: hostAddress, job: hostId, run: hostId }),
-      z.strictObject({ address: hostAddress, session: hostId }),
-    ])
-    .optional()
+    .preprocess((value) => hostRun.safeParse(value).data, hostRun.optional())
     .describe(
       'For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address.',
     ),
@@ -469,6 +470,11 @@ export async function decideRunLink(
   const { r } = await workflowAccess(tx, a, q.id, false);
   if (r.hostRun?.address !== q.address) return conflict('Review the address on this run again.');
   const key = { agent: hostOf(r.hostRun), address: q.address };
+  // A row lock cannot serialize the first two decisions on a new address.
+  // Read the prior state for the audit only after the previous writer commits.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(20261219,hashtext(${`${tx.workspaceId}:run-link:${key.agent}:${key.address}`}))`,
+  );
   const change = { allowed: q.allowed, decidedBy: a.principal, decidedAt: new Date() };
   const [prior] = await tx
     .select({ allowed: addresses.allowed })
@@ -565,8 +571,6 @@ export async function startRun(
     .for('update');
   if (!d) return unavailable();
   const { definition } = await binding(tx, a, d.id, true);
-  if (q.host_run && q.reporting_host !== hostOf(q.host_run))
-    return conflict('Supply a host run only from the matching automatic host.');
   const initial = hostUpdate(q, definition);
   const [prior] = await tx
     .select()
@@ -594,7 +598,7 @@ export async function startRun(
         clientId: a.client,
         dispatchId: d.id,
         executionKey: q.execution_key,
-        hostRun: q.host_run ?? null,
+        hostRun: q.host_run && q.reporting_host === hostOf(q.host_run) ? q.host_run : null,
       })
       .returning();
     if (!r) return unavailable();

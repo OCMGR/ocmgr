@@ -177,6 +177,27 @@ class Reporting(unittest.TestCase):
         self.assertEqual([r["update"]["state"] for r in reports], ["running", "completed"])
         self.assertFalse(any("host_run" in r for r in reports))
 
+    def test_invalid_webapp_settings_keep_the_whole_turn(self):
+        for n, address in enumerate((None, 42, "https://hermes.example:65536",
+                                     "https://hermes.example:8443:443", "https://xn--a.example")):
+            with self.subTest(address=address):
+                self.webapp.public_url = address
+                self.inbound(n)
+                self.begin(n)
+                self.finish(n, completed=True)
+                reports = self.reports()[-2:]
+                self.assertEqual([r["update"]["state"] for r in reports], ["running", "completed"])
+                self.assertFalse(any("host_run" in r for r in reports))
+
+    def test_webapp_port_and_session_boundaries(self):
+        self.webapp.public_url = "https://hermes.example:443/ui"
+        self.assertEqual(host_run("s1")["address"], "https://hermes.example/ui")
+        self.webapp.public_url = "https://hermes.example:65535/ui"
+        self.assertEqual(host_run("s1")["address"], self.webapp.public_url)
+        for session in (None, 123, "x" * 201, "s/#?"):
+            with self.subTest(session=session):
+                self.assertIsNone(host_run(session))
+
     def test_unrelated_or_unverified(self):
         self.inbound(1, message_id="per-attempt")
         self.inbound(2, raw_message={"data": {"reporting": {}}})

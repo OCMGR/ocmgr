@@ -20,7 +20,7 @@ def digest(*parts):
 # Datum checks for a canonical https address. Match a strict subset, because a
 # missing link must never cost the outcome.
 _ADDRESS = re.compile(
-    r"https://(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*(?::[1-9][0-9]{0,4})?"
+    r"https://(?P<host>(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*)(?::(?P<port>[1-9][0-9]{0,4}))?"
     r"(?:/(?!\.{1,2}(?:/|$))[A-Za-z0-9._~-]+)*"
 )
 
@@ -37,9 +37,20 @@ def host_run(session_id):
     except Exception:
         # An older Hermes has no Webapp. Its settings are not a public contract.
         return None
-    address = re.sub(r"^(https://[^/]+):443(?=/|$)", r"\1", address)
-    if (len(address) > 300 or not _ADDRESS.fullmatch(address)
-            or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", session_id)):
+    if not isinstance(address, str) or len(address) > 304 or not isinstance(session_id, str):
+        return None
+    match = _ADDRESS.fullmatch(address)
+    if not match or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", session_id):
+        return None
+    try:
+        match["host"].encode("ascii").decode("idna")
+    except UnicodeError:
+        return None
+    if match["port"] and int(match["port"]) > 65535:
+        return None
+    if match["port"] == "443":
+        address = address.replace(":443", "", 1)
+    if len(address) > 300:
         return None
     return {"address": address, "session": session_id}
 

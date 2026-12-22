@@ -56,8 +56,10 @@ Use the step label **Run agent**. A completed turn alone cannot confirm a welcom
 OpenClaw and Hermes can also report where a run can be opened, as `host_run` in `start_workflow_run`.
 OpenClaw sends the gateway's public address, the job ID and the run ID. Hermes sends the Webapp's public address and the session ID.
 Datum builds the link from these parts. No link appears until an owner allows the address.
-Choose **Allow links** on the receipt or the run, or use `decide_run_link`, `ocmgr events run link` or `POST /v1/workflow-runs/{id}/link`.
-An agent cannot allow its own address. The decision covers every run from that exact address, is audited and can be reversed.
+Signed-in owners can choose **Allow links** on the receipt or the run, or use `POST /v1/workflow-runs/{id}/link` with their session.
+Local operators can use `ocmgr events run link`. Both stdio and hosted MCP refuse `decide_run_link`, even with admin access.
+The decision covers every run from that exact address, is audited and can be reversed.
+Datum ignores malformed `host_run` metadata and still records an otherwise valid report.
 
 ## Write a custom reporter
 

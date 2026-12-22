@@ -892,8 +892,13 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       });
     await configure('Hermes');
     const session = { session: '20261222_010203_ab12cd' };
-    await expect(send('Hermes', { job: 'a', run: 'b' })).rejects.toThrow('matching');
-    await expect(send('Hermes', { ...session, job: 'a' })).rejects.toThrow();
+    for (const ids of [{ job: 'a', run: 'b' }, { ...session, job: 'a' }]) {
+      const report = await send('Hermes', ids);
+      expect(report.state).toBe('completed');
+      const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));
+      expect(run.link_address).toBeUndefined();
+      expect(run.link).toBeNull();
+    }
     const chat = await send('Hermes', session);
     expect(chat.link).toBeNull();
     const allowed = await t.db.tenant(ws, (tx) =>
@@ -906,7 +911,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   it('links an OpenClaw run only after an owner allows the address it reported', async () => {
     const { ws, actor, tenant, sub } = await testSubscription();
     const address = 'https://gateway.example.com/openclaw';
-    const host = { address, job: 'welcome & more', run: `event:${'f'.repeat(64)}` };
+    const host = { address, job: 'welcome', run: `event:${'f'.repeat(64)}` };
     const send = (host_run: unknown, extra: object = {}) =>
       t.db.tenant(ws, async (tx) => {
         const next = randomUUID();
@@ -941,7 +946,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         },
       }),
     );
-    for (const bad of [
+    const badAddresses = [
       'http://gateway.example.com',
       'https://user:secret@gateway.example.com',
       'https://gateway.example.com/',
@@ -950,10 +955,20 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       'https://gateway.example.com/a/../b',
       'https://GATEWAY.example.com',
       'javascript:alert(1)',
-    ])
-      await expect(send({ ...host, address: bad })).rejects.toThrow();
-    host.job = 'welcome';
-    await expect(send(host, { reporting_host: undefined })).rejects.toThrow('matching');
+    ];
+    const badReports = [];
+    for (const address of badAddresses) badReports.push(await send({ ...host, address }));
+    for (const report of [
+      ...badReports,
+      await send({ ...host, job: 'two words' }),
+      await send({ address, session: 's1' }),
+      await send(host, { reporting_host: undefined }),
+    ]) {
+      expect(report.state).toBe('completed');
+      const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));
+      expect(run.link_address).toBeUndefined();
+      expect(run.link).toBeNull();
+    }
     const first = await send(host);
     expect(first).toMatchObject({ link: null, agent: 'OpenClaw' });
     // The reporter and teammates never see an undecided address.
@@ -970,10 +985,16 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       decide(owner, { address: 'https://other.example.com', allowed: true }),
     ).rejects.toThrow('again');
     const link = `${address}/automations?job=welcome&run=event%3A${'f'.repeat(64)}`;
-    expect(await decide(owner, { allowed: true })).toMatchObject({
-      link,
-      link_address: { address, state: 'allowed' },
-    });
+    // Concurrent first approvals must record only one change in the audit below.
+    const approvals = await Promise.all([
+      decide(owner, { allowed: true }),
+      decide(owner, { allowed: true }),
+    ]);
+    for (const approval of approvals)
+      expect(approval).toMatchObject({
+        link,
+        link_address: { address, state: 'allowed' },
+      });
     // One decision covers later runs from the same address, and no other.
     const later = await send({ ...host, run: `event:${'a'.repeat(64)}` });
     expect(later.link).toContain('a'.repeat(64));
