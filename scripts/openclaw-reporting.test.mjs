@@ -94,9 +94,12 @@ test('describes the run page only when the gateway has a public address', () => 
   assert.equal(at({ publicOrigin: 'http://127.0.0.1:18789' }), undefined);
   assert.equal(at({ publicOrigin: 'https://user:secret@gateway.example.com' }), undefined);
   assert.equal(at({ publicOrigin, controlUi: { enabled: false } }), undefined);
-  for (const basePath of ['/a b', '/a/../b', '..'])
+  for (const basePath of ['/a b', '/a/../b', '..', 1, { toString: null }])
     assert.equal(at({ publicOrigin, controlUi: { basePath } }), undefined);
-  assert.equal(at({ publicOrigin }, { jobId: 'two words' }), undefined);
+  for (const value of [undefined, 1, '', 'two words', 'a'.repeat(201)]) {
+    assert.equal(at({ publicOrigin }, { jobId: value }), undefined);
+    assert.equal(at({ publicOrigin }, { runId: value }), undefined);
+  }
 });
 
 test('host callback sends only a minimal authenticated report and never retries a permanent failure', async (t) => {
@@ -154,4 +157,18 @@ test('host callback sends only a minimal authenticated report and never retries 
   assert.equal(update.steps.length, 2);
   assert.equal(JSON.stringify([body, update, logs]).includes('private'), false);
   assert.equal(logs.length, 1);
+  await send(
+    { ...event, deliveryStatus: 'delivered' },
+    {
+      config: {
+        gateway: {
+          publicOrigin: 'https://gateway.example.com',
+          controlUi: { basePath: { toString: null } },
+        },
+      },
+    },
+  );
+  const fallback = JSON.parse(calls[2].body);
+  assert.equal('host_run' in fallback, false);
+  assert.deepEqual(fallback.update, update);
 });

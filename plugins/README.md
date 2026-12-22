@@ -155,7 +155,10 @@ To stop observing, disable `datum-reporting` on the host, restart it and choose 
 The plugins send delivery and subscription IDs, hashed execution and update IDs, sequence numbers and step states.
 When `gateway.publicOrigin` is set, the OpenClaw plugin also sends that address, the Control UI base path, the job ID and the run ID.
 They omit chat content, prompts, tool arguments, answers and provider error text.
-Reports use Datum's existing workflow retention. The plugins add no database tables or listeners.
+The reported address and IDs expire with the workflow dispatch after 14 days. Erasing a member also removes them when it removes the linked dispatch.
+Datum keeps the workspace's address decision and the identity of the owner or operator who made it beyond run expiry and member erasure.
+The audit history also retains the address. Keep personal data and secrets out of gateway addresses and base paths.
+The plugins add no database tables or listeners.
 They rely on the existing host's delivery history. Pending reports live in memory with a limit of 32.
 Hermes keeps at most 256 incoming bindings for an hour and 256 active turns for a day.
 Hermes retries recognized connection failures and timeouts. OpenClaw retries timeouts, network errors, 429 and 5xx responses.

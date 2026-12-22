@@ -11588,7 +11588,7 @@ export interface operations {
             address: string;
             job: string;
             run: string;
-          };
+          } | null;
           update?: {
             update_id: string;
             sequence: number;

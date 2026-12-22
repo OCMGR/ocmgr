@@ -100,6 +100,7 @@ $INSPECT --method tools/call --tool-name get_gateway_request --tool-arg id=<requ
 $INSPECT --method tools/call --tool-name decide_gateway_request --tool-arg id=<requestId> --tool-arg decision=declined --tool-arg digest=<requestDigest>
 $INSPECT --method tools/call --tool-name configure_workflow_reporting --tool-arg id=<subscriptionId> --tool-arg enabled=true --tool-arg plan=<workflowPlanJSON>
 $INSPECT --method tools/call --tool-name start_workflow_run --tool-arg delivery=<deliveryRef> --tool-arg subscription=<subscriptionId>
+# Expect FORBIDDEN over both stdio and hosted MCP, even with admin access.
 $INSPECT --method tools/call --tool-name decide_run_link --tool-arg id=<runId> --tool-arg address=https://gateway.example.com --tool-arg allowed=true
 $INSPECT --method tools/call --tool-name automation_callback --tool-arg action=verify --tool-arg subscription=<automationDestinationId>
 $INSPECT --method tools/call --tool-name report_workflow_progress --tool-arg run_id=<runId> --tool-arg update_id=progress_1 --tool-arg sequence=1 --tool-arg state=running --tool-arg steps=<stepsJSON>

@@ -16888,7 +16888,10 @@
                     "description": "For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step."
                   },
                   "host_run": {
-                    "type": "object",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
                     "properties": {
                       "address": {
                         "type": "string",
