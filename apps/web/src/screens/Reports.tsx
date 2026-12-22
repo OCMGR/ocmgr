@@ -1,6 +1,6 @@
 import type { ChartPalette } from '@ocmgr/chart-theme';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { WorkspaceMember } from '../api/auth.js';
 import { useCanWrite } from '../api/permissions.js';
 import {
@@ -18,13 +18,30 @@ import {
 import { useSessionScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../api/session.js';
 import { ago } from '../lib/since.js';
+import { Card } from '../ui/Card.js';
 import { useChartTheme } from '../ui/Chart.js';
+import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { SearchInput } from '../ui/Field.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, inputClass, SearchInput, Select, Textarea } from '../ui/Field.js';
+import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
-import { Control, Menu, MenuItem, More, MoreMenu, ReportsIcon, Tag } from '../ui/primitives.js';
+import {
+  Control,
+  cx,
+  Menu,
+  MenuItem,
+  More,
+  MoreMenu,
+  ReportsIcon,
+  SourceChip,
+  Tag,
+  textLink,
+} from '../ui/primitives.js';
 import { rowCount, SavedReportChart } from '../ui/SavedReportChart.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
+import { Table, TableBody, TableHead, TableMessage, TableRow, Td, Th } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { CommunityPulse } from './CommunityPulse.js';
 import { useShareLink } from './Links.js';
@@ -32,6 +49,7 @@ import {
   ReportStar,
   ReportTagEditor,
   ReportTagFilter,
+  reportPane,
   type TagFilter,
   type TagSelection,
 } from './ReportOrganization.js';
@@ -231,10 +249,16 @@ export function Reports() {
           )
         }
       />
-      <div className="reports-screen" ref={screenRef}>
-        <aside className="report-list" aria-label="Saved reports">
+      <div
+        className="flex min-h-0 flex-1 bg-ground max-md:block max-md:flex-none max-md:px-4 md:overflow-hidden"
+        ref={screenRef}
+      >
+        <aside
+          className="shrink-0 md:w-[280px] md:overflow-auto md:border-r md:border-rule min-[69rem]:w-[400px]"
+          aria-label="Saved reports"
+        >
           {phone ? editor : null}
-          <div className="report-list-controls">
+          <div className="flex flex-col gap-3 bg-ground text-base wrap-anywhere max-md:pb-4 md:sticky md:top-0 md:z-[1] md:border-b md:border-rule md:px-4 md:py-4 min-[69rem]:px-6">
             <SearchInput
               phone={phone}
               label="Search reports"
@@ -257,22 +281,22 @@ export function Reports() {
                   className="max-w-full overflow-auto"
                 />
                 {canWrite && !phone && reports.length > 0 && (
-                  <button
-                    type="button"
-                    className="py-1 text-base font-medium text-accent-text"
+                  <Control
+                    variant="ghost"
+                    className="-mx-2.5"
                     onClick={() => setSelection({ kind: 'bulk', ids: [] })}
                   >
                     Select
-                  </button>
+                  </Control>
                 )}
               </div>
             )}
             {bulk ? (
               <div className="flex items-center justify-between gap-2">
                 <span>{bulk.length} selected</span>
-                <button
-                  className="text-accent-text"
-                  type="button"
+                <Control
+                  variant="ghost"
+                  className="-mx-2.5"
                   disabled={saveTags.isPending}
                   onClick={() =>
                     setSelection({
@@ -282,7 +306,7 @@ export function Reports() {
                   }
                 >
                   {allShownSelected ? 'Clear selection' : 'Select all'}
-                </button>
+                </Control>
               </div>
             ) : null}
             {!selection && (
@@ -295,10 +319,7 @@ export function Reports() {
                     setVisibleCount(PHONE_REPORT_PAGE);
                   }}
                 />
-                <Menu
-                  label={byName ? 'Name' : 'Last updated'}
-                  triggerClassName="inline-flex items-center gap-1 text-base text-muted"
-                >
+                <Menu label={byName ? 'Name' : 'Last updated'}>
                   {(close) => (
                     <>
                       <MenuItem
@@ -326,19 +347,22 @@ export function Reports() {
             )}
           </div>
           {restore.isError && (
-            <p role="alert" className="report-error">
+            <p role="alert" className="py-3 text-base text-ink md:px-4 min-[69rem]:px-6">
               {restore.error.message}
             </p>
           )}
           {list.isError && (
-            <p role="alert" className="report-error">
-              {list.error.message}
-            </p>
+            <LoadError
+              what="reports"
+              reason={list.error.message}
+              onRetry={() => void list.refetch()}
+              layout="block"
+            />
           )}
           {list.isPending ? (
-            <div className="report-list-loading">Loading reports…</div>
-          ) : reports.length === 0 ? (
-            <div className="report-list-empty">
+            <p className="py-6 text-base text-muted md:px-4 min-[69rem]:px-6">Loading reports…</p>
+          ) : list.isError && !list.data ? null : reports.length === 0 ? (
+            <div className="flex flex-col items-start gap-3 py-6 text-base text-muted md:px-4 min-[69rem]:px-6">
               <p>
                 {filtered
                   ? 'No matching reports'
@@ -367,11 +391,18 @@ export function Reports() {
                   });
               };
               return (
-                <div key={report.id} className={`report-list-row ${active ? 'selected' : ''}`}>
+                <div
+                  key={report.id}
+                  className={cx(
+                    'relative flex items-start gap-2.5 border-rule text-left text-fine text-muted',
+                    'max-md:mb-3 max-md:rounded-sheet max-md:border max-md:p-4',
+                    'md:border-b md:py-3 md:pr-2.5 md:pl-4 min-[69rem]:pr-4 min-[69rem]:pl-6',
+                    active ? 'bg-accent-wash' : 'hover:bg-wash',
+                  )}
+                >
                   {bulk ? (
-                    <input
-                      className="mt-1 size-4 shrink-0 accent-accent"
-                      type="checkbox"
+                    <Checkbox
+                      className="mt-1"
                       aria-label={`Select ${report.name}`}
                       checked={!!checked}
                       disabled={saveTags.isPending}
@@ -405,9 +436,14 @@ export function Reports() {
                         else void navigate({ to: '/reports', search: { open: report.id } });
                       }}
                     >
-                      <span className="report-list-name">
+                      <span
+                        className={cx(
+                          'flex w-full items-center justify-between gap-2 text-row text-ink max-md:pr-8',
+                          active ? 'font-semibold' : 'font-medium',
+                        )}
+                      >
                         <span className="truncate">{report.name}</span>
-                        {report.pinned && <small>Pinned</small>}
+                        {report.pinned && <SourceChip lead>Pinned</SourceChip>}
                       </span>
                       {phone ? (
                         <PinnedReport report={report} card />
@@ -443,7 +479,7 @@ export function Reports() {
                         <button
                           type="button"
                           aria-label={`Add tag to ${report.name}`}
-                          className="hover:text-accent-text"
+                          className="text-muted hover:text-accent-text"
                           onClick={() => edit(report)}
                         >
                           + Add tag
@@ -452,7 +488,7 @@ export function Reports() {
                       {phone && tags.length > 0 && canWrite && !selection && (
                         <button
                           type="button"
-                          className="shrink-0 text-accent-text"
+                          className={cx(textLink, 'shrink-0')}
                           onClick={() => edit(report)}
                         >
                           Edit tags
@@ -460,19 +496,22 @@ export function Reports() {
                       )}
                     </div>
                   </div>
-                  {canWrite && !selection && <ReportStar report={report} />}
+                  {canWrite && !selection && (
+                    <ReportStar
+                      report={report}
+                      className="max-md:absolute max-md:top-1 max-md:right-1.5"
+                    />
+                  )}
                 </div>
               );
             })
           )}
           {nextCount > 0 && (
-            <button
-              type="button"
-              className="my-4 w-full text-base font-medium text-accent-text"
-              onClick={() => setVisibleCount(limit + pageSize)}
-            >
-              {nextCount} more {nextCount === 1 ? 'report' : 'reports'}
-            </button>
+            <div className="flex justify-center py-3">
+              <Control onClick={() => setVisibleCount(limit + pageSize)}>
+                {nextCount} more {nextCount === 1 ? 'report' : 'reports'}
+              </Control>
+            </div>
           )}
           <p className="py-4 text-cell text-muted md:hidden">
             New reports are made on a larger screen or by asking your agent.
@@ -498,24 +537,24 @@ export function Reports() {
 function StarredReports({ reports }: { reports: Report[] }) {
   const [limit, setLimit] = useState(6);
   return (
-    <section className="report-detail">
-      <h2>Your starred reports</h2>
-      <p className="mt-2 text-row text-muted">
-        Only you can see your stars. Pin a report to Home to highlight it for everyone.
-      </p>
+    <section className={reportPane}>
+      <SectionHeading
+        title="Your starred reports"
+        description="Only you can see your stars. Pin a report to Home to highlight it for everyone."
+      />
       {reports.length === 0 ? (
-        <p className="mt-6 text-base text-muted">Star a report in All to see it here.</p>
+        <p className="text-base text-muted">Star a report in All to see it here.</p>
       ) : (
-        <div className="mt-7 grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
+        <div className="grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
           {reports.slice(0, limit).map((report) => (
-            <div key={report.id} className="raised min-w-0 rounded-sheet bg-raised p-5">
-              <PinnedReport report={report} compact />
-            </div>
+            <Card key={report.id} className="min-w-0">
+              <PinnedReport report={report} />
+            </Card>
           ))}
         </div>
       )}
       {reports.length > limit && (
-        <Control className="mt-4" onClick={() => setLimit(limit + 6)}>
+        <Control className="self-start" onClick={() => setLimit(limit + 6)}>
           Show more charts
         </Control>
       )}
@@ -569,6 +608,7 @@ function ReportDetail({
   const [unfinished, setUnfinished] = useState<Record<string, string>>({});
   const incomplete = Object.keys(unfinished).length > 0;
   const theme = useChartTheme();
+  const colorsHint = useId();
   const [palette, setPalette] = useState<ChartPalette>('categorical');
   const result = useReportRun(report.id, params, {
     format: report.chart ? 'svg' : 'json',
@@ -606,30 +646,26 @@ function ReportDetail({
     }
   };
   return (
-    <article className="report-detail" hidden={hidden}>
-      <header className="report-detail-header">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2>{report.name}</h2>
+    <article className={reportPane} hidden={hidden}>
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-head font-semibold text-ink">{report.name}</h2>
             {canWrite && <ReportStar report={report} />}
           </div>
-          <p>{definition}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <p className="text-base text-muted">{definition}</p>
+          <div className="flex flex-wrap items-center gap-1.5">
             {report.tags?.map((name) => (
               <Tag key={name}>{name}</Tag>
             ))}
             {canWrite && (
-              <button
-                type="button"
-                className="text-base font-medium text-accent-text"
-                onClick={onEditTags}
-              >
+              <button type="button" className={textLink} onClick={onEditTags}>
                 Edit tags
               </button>
             )}
           </div>
         </div>
-        <div className="report-actions">
+        <div className="flex flex-wrap items-center gap-2">
           {canWrite && (
             <Control
               disabled={save.isPending}
@@ -651,29 +687,22 @@ function ReportDetail({
             <MoreMenu label="Report actions">
               {(close) => (
                 <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={save.isPending}
-                    className="px-3 py-2 text-left text-base hover:bg-wash"
+                  <MenuItem
                     onClick={() => {
                       close();
                       setEditing(true);
                     }}
                   >
                     Edit report
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="px-3 py-2 text-left text-base hover:bg-wash"
+                  </MenuItem>
+                  <MenuItem
                     onClick={() => {
                       close();
                       setDeleting(true);
                     }}
                   >
                     Delete report
-                  </button>
+                  </MenuItem>
                 </>
               )}
             </MoreMenu>
@@ -681,59 +710,67 @@ function ReportDetail({
         </div>
       </header>
       {(error || save.error || remove.error) && (
-        <p className="report-error" role="alert">
+        <p className="text-base text-ink" role="alert">
           {error ?? save.error?.message ?? remove.error?.message}
         </p>
       )}
       {canWrite && editing && (
-        <form
-          className="report-edit"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (save.isPending) return;
-            save.mutate(
-              // An emptied box is no description (null), not "" — which every
-              // `description ?? …` fallback would then read as a blank line.
-              {
-                id: report.id,
-                name,
-                description: description.trim() === '' ? null : description,
-                params: draft,
-              },
-              { onSuccess: () => setEditing(false) },
-            );
-          }}
-        >
-          <label>
-            Name
-            <input
-              disabled={save.isPending}
-              value={name}
-              maxLength={160}
-              required
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label>
-            Definition
-            <textarea
-              disabled={save.isPending}
-              value={description}
-              maxLength={1000}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </label>
-          <p>Parameter values below become this report’s defaults when saved.</p>
-          <Control type="submit" disabled={save.isPending || incomplete}>
-            Save changes
-          </Control>
-          <Control disabled={save.isPending} onClick={() => setEditing(false)}>
-            Cancel
-          </Control>
-        </form>
+        <Card heading={<SectionHeading level="card" title="Edit report" />}>
+          <form
+            className="flex flex-col gap-4 pt-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (save.isPending) return;
+              save.mutate(
+                // An emptied box is no description (null), not "" — which every
+                // `description ?? …` fallback would then read as a blank line.
+                {
+                  id: report.id,
+                  name,
+                  description: description.trim() === '' ? null : description,
+                  params: draft,
+                },
+                { onSuccess: () => setEditing(false) },
+              );
+            }}
+          >
+            <Field label="Name">
+              <input
+                className={inputClass}
+                disabled={save.isPending}
+                value={name}
+                maxLength={160}
+                required
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <Field label="Definition">
+              <Textarea
+                disabled={save.isPending}
+                value={description}
+                maxLength={1000}
+                rows={3}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </Field>
+            {Object.keys(draft).length > 0 && (
+              <p className="text-fine text-muted">
+                Saving also keeps the values below as this report’s defaults.
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <Control type="submit" variant="solid" disabled={save.isPending || incomplete}>
+                Save changes
+              </Control>
+              <Control variant="ghost" disabled={save.isPending} onClick={() => setEditing(false)}>
+                Cancel
+              </Control>
+            </div>
+          </form>
+        </Card>
       )}
       <form
-        className="report-parameters"
+        className="flex flex-col gap-2 border-b border-rule pb-6"
         onSubmit={(e) => {
           e.preventDefault();
           if (incomplete) return;
@@ -741,121 +778,126 @@ function ReportDetail({
           else setParams({ ...draft });
         }}
       >
-        {Object.entries(draft).map(([key, value]) => (
-          <label className="report-param" key={key} htmlFor={`report-param-${key}`}>
-            <span>{parameterLabel(key)}</span>
-            {typeof value === 'boolean' ? (
-              <select
-                disabled={save.isPending}
-                id={`report-param-${key}`}
-                aria-label={parameterLabel(key)}
-                value={String(value)}
-                onChange={(e) => setDraft({ ...draft, [key]: e.target.value === 'true' })}
-              >
-                <option>true</option>
-                <option>false</option>
-              </select>
-            ) : typeof value === 'number' ? (
-              <input
-                disabled={save.isPending}
-                id={`report-param-${key}`}
-                aria-label={parameterLabel(key)}
-                type="number"
-                step="any"
-                value={unfinished[key] ?? value}
-                onChange={(e) => {
-                  const text = e.target.value;
-                  const { [key]: _, ...rest } = unfinished;
-                  if (text.trim() === '' || !Number.isFinite(Number(text))) {
-                    setUnfinished({ ...rest, [key]: text });
-                    return;
+        <div className="flex flex-wrap items-end gap-3">
+          {Object.entries(draft).map(([key, value]) => (
+            <Field key={key} label={parameterLabel(key)}>
+              {typeof value === 'boolean' ? (
+                <Select
+                  disabled={save.isPending}
+                  value={String(value)}
+                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value === 'true' })}
+                  className="w-[100px]"
+                >
+                  <option>true</option>
+                  <option>false</option>
+                </Select>
+              ) : typeof value === 'number' ? (
+                <input
+                  className={cx(inputClass, 'w-[100px] tabular-nums')}
+                  disabled={save.isPending}
+                  type="number"
+                  step="any"
+                  value={unfinished[key] ?? value}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    const { [key]: _, ...rest } = unfinished;
+                    if (text.trim() === '' || !Number.isFinite(Number(text))) {
+                      setUnfinished({ ...rest, [key]: text });
+                      return;
+                    }
+                    setUnfinished(rest);
+                    setDraft({ ...draft, [key]: Number(text) });
+                  }}
+                />
+              ) : (
+                <input
+                  className={cx(inputClass, 'w-[160px]')}
+                  disabled={save.isPending}
+                  type="text"
+                  value={value ?? ''}
+                  placeholder={
+                    dateKeys.has(key)
+                      ? 'YYYY-MM-DD'
+                      : report.params[key] === null
+                        ? 'Query default if empty'
+                        : undefined
                   }
-                  setUnfinished(rest);
-                  setDraft({ ...draft, [key]: Number(text) });
-                }}
-              />
-            ) : (
-              <input
+                  onChange={(e) => {
+                    // Restore nullable defaults on clear. Empty text is a value,
+                    // and the engine handles blank date casts for all clients.
+                    const cleared = report.params[key] === null ? null : '';
+                    setDraft({ ...draft, [key]: e.target.value || cleared });
+                  }}
+                />
+              )}
+            </Field>
+          ))}
+          {hasColorScale(report.chart) && (
+            <Field label="Chart colors">
+              <Select
+                aria-describedby={colorsHint}
                 disabled={save.isPending}
-                id={`report-param-${key}`}
-                aria-label={parameterLabel(key)}
-                type="text"
-                value={value ?? ''}
-                placeholder={
-                  dateKeys.has(key)
-                    ? 'YYYY-MM-DD'
-                    : report.params[key] === null
-                      ? 'Query default if empty'
-                      : undefined
-                }
-                onChange={(e) => {
-                  // Restore nullable defaults on clear. Empty text is a value,
-                  // and the engine handles blank date casts for all clients.
-                  const cleared = report.params[key] === null ? null : '';
-                  setDraft({ ...draft, [key]: e.target.value || cleared });
-                }}
-              />
+                value={palette}
+                onChange={(e) => setPalette(e.target.value as ChartPalette)}
+                className="w-[150px]"
+              >
+                <option value="categorical">Distinct series</option>
+                <option value="sequential">Light to dark</option>
+                <option value="diverging">Two-sided scale</option>
+              </Select>
+            </Field>
+          )}
+          <Control type="submit" disabled={result.isFetching || incomplete}>
+            Run report
+          </Control>
+        </div>
+        <p className="flex flex-wrap justify-between gap-x-4 text-fine text-muted">
+          <span>
+            {report.default_key &&
+              dateKeys.has('1') &&
+              dateKeys.has('2') &&
+              'Leave a date empty to use the report’s default range. The end date is excluded. '}
+            {hasColorScale(report.chart) && (
+              <span id={colorsHint}>
+                Chart colors apply to the series or to a numeric color scale.
+              </span>
             )}
-          </label>
-        ))}
-        <Control type="submit" disabled={result.isFetching || incomplete}>
-          Run report
-        </Control>
-        {hasColorScale(report.chart) && (
-          <label
-            className="report-palette"
-            title="Changes the colors used for chart series or a numeric color scale."
-          >
-            Chart colors{' '}
-            <select
-              disabled={save.isPending}
-              aria-label="Chart palette"
-              value={palette}
-              onChange={(e) => setPalette(e.target.value as ChartPalette)}
-            >
-              <option value="categorical">Distinct series</option>
-              <option value="sequential">Light to dark</option>
-              <option value="diverging">Two-sided scale</option>
-            </select>
-          </label>
-        )}
-        <span className="report-timing">
-          {result.isFetching
-            ? 'Running…'
-            : result.data
-              ? `ran in ${result.data.duration_ms} ms · ${rowCount(result.data.rows.length)}`
-              : ''}
-        </span>
-      </form>
-      {report.default_key && dateKeys.has('1') && dateKeys.has('2') && (
-        <p className="text-fine text-muted">
-          Leave a date empty to use the report’s default range. The end date is excluded.
+          </span>
+          <span>
+            {result.isFetching
+              ? 'Running…'
+              : result.data
+                ? `ran in ${result.data.duration_ms} ms · ${rowCount(result.data.rows.length)}`
+                : ''}
+          </span>
         </p>
-      )}
+      </form>
       <SavedReportChart
         hasChart={report.chart !== null}
         svg={result.data?.data}
         rows={result.data?.rows.length ?? 0}
         title={report.name}
-        definition={definition}
         loading={result.isFetching}
         {...(result.error ? { error: result.error.message } : {})}
         onShowSql={showSql}
       />
       {result.data?.truncated && (
-        <p className="report-truncated">
+        <p className="text-fine text-muted">
           Truncated at 10,000 rows · CSV exports these rows. Narrow the range for a complete result.
         </p>
       )}
       {result.data && <ReportTable result={result.data} />}
-      <details ref={disclosure} className="report-sql">
-        <summary>
-          SQL <span>read-only · edited through your agent or the CLI</span>
-        </summary>
-        <pre>
+      <Disclosure
+        ref={disclosure}
+        title="SQL"
+        meta="Read-only · edited through your agent or the CLI"
+        inset={false}
+        className="border-t border-rule pt-3"
+      >
+        <pre className="mt-2 rounded-panel bg-panel p-4 font-mono text-fine whitespace-pre-wrap wrap-anywhere text-ink">
           <code>{report.sql}</code>
         </pre>
-      </details>
+      </Disclosure>
       {canWrite && deleting && (
         <Confirm
           title={`Delete “${report.name}”?`}
@@ -870,6 +912,13 @@ function ReportDetail({
     </article>
   );
 }
+/** Postgres's integer, float and numeric types, by OID, as the run reports them. */
+const NUMERIC_TYPES = new Set(['20', '21', '23', '700', '701', '1700']);
+const isNumeric = (type: string, value: unknown) =>
+  typeof value === 'number' || NUMERIC_TYPES.has(type);
+/** A result's columns have no lanes, so each side of a value gets the room. */
+const reportCell = 'pl-4 first:pl-4 last:pr-4';
+
 export function ReportTable({ result }: { result: ReportRun }) {
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(result.rows.length / 100));
@@ -882,38 +931,54 @@ export function ReportTable({ result }: { result: ReportRun }) {
     return { row, key: `${signature}:${occurrence}` };
   });
   return (
-    <section className="report-table-wrap" aria-label="Report rows">
-      <table className="report-table">
-        <thead>
-          <tr>
-            {result.columns.map((c) => (
-              <th key={c.name}>{c.name}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Report rows">
+      <Table framed columns="content" label="Report rows">
+        <TableHead>
+          {result.columns.map((c) => (
+            <Th
+              key={c.name}
+              align={isNumeric(c.type, result.rows[0]?.[c.name]) ? 'right' : 'left'}
+              className={reportCell}
+            >
+              {c.name}
+            </Th>
+          ))}
+        </TableHead>
+        {!rows.length && (
+          <TableMessage colSpan={result.columns.length}>No rows in this result.</TableMessage>
+        )}
+        <TableBody>
           {rows.slice(current * 100, (current + 1) * 100).map(({ row, key }) => (
-            <tr key={key}>
+            <TableRow key={key} density="compact">
               {result.columns.map((c) => {
                 const v = row[c.name];
-                const numeric =
-                  typeof v === 'number' ||
-                  ['20', '21', '23', '700', '701', '1700'].includes(c.type);
+                const numeric = isNumeric(c.type, v);
+                const text =
+                  v === null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v ?? '');
                 return (
-                  <td
+                  <Td
                     key={c.name}
-                    className={`${numeric ? 'numeric' : ''} ${numeric && Number(v) < 0 ? 'negative' : ''}`}
+                    kind={numeric && Number(v) < 0 ? 'negative' : 'value'}
+                    align={numeric ? 'right' : 'left'}
+                    // A long value wraps: a cut one can't be read on a touchscreen.
+                    wrap={!numeric}
+                    className={cx(
+                      'max-w-[400px] tabular-nums [overflow-wrap:break-word]',
+                      numeric && 'whitespace-nowrap',
+                      text.length > 40 && 'min-w-[240px]',
+                      reportCell,
+                    )}
                   >
-                    {v === null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v ?? '')}
-                  </td>
+                    {text}
+                  </Td>
                 );
               })}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       {pages > 1 && (
-        <div className="report-pagination">
+        <div className="flex items-center justify-end gap-3 text-fine text-muted">
           <Control disabled={current === 0} onClick={() => setPage(current - 1)}>
             Previous
           </Control>
@@ -935,18 +1000,15 @@ export function ReportTable({ result }: { result: ReportRun }) {
  */
 function PinnedValues({ result }: { result: ReportRun }) {
   return (
-    <details className="report-values">
-      <summary>
-        Values <span>{rowCount(result.rows.length)}</span>
-      </summary>
+    <Disclosure title="Values" meta={rowCount(result.rows.length)} inset={false} className="pt-1">
       <ReportTable result={result} />
-    </details>
+    </Disclosure>
   );
 }
-export function PinnedReports({ compact = false }: { compact?: boolean }) {
+export function PinnedReports() {
   const query = useReports();
   const pinned = (query.data?.reports ?? []).filter((r) => r.pinned);
-  if (compact && query.isPending)
+  if (query.isPending)
     return (
       <div
         role="status"
@@ -954,36 +1016,31 @@ export function PinnedReports({ compact = false }: { compact?: boolean }) {
         className="h-24 animate-pulse bg-wash"
       />
     );
-  if (compact && query.isError)
+  if (query.isError)
     return (
-      <div role="alert" className="text-base text-ink">
-        {query.error.message} <Control onClick={() => void query.refetch()}>Retry reports</Control>
-      </div>
+      <LoadError
+        what="pinned reports"
+        reason={query.error.message}
+        onRetry={() => void query.refetch()}
+      />
     );
   if (pinned.length === 0) return null;
-  if (compact)
-    return (
-      <section aria-label="Pinned reports" className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-section-m font-semibold md:text-section">
+  return (
+    <section aria-label="Pinned reports" className="flex flex-col gap-3">
+      <SectionHeading
+        title={
+          <>
             <span className="md:hidden">What changed</span>
             <span className="hidden md:inline">Pinned reports</span>
-          </h2>
-          <Link to="/reports" className="text-base text-accent-text hover:underline">
+          </>
+        }
+        action={
+          <Link to="/reports" className={textLink}>
             All reports →
           </Link>
-        </div>
-        <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-          {pinned.map((report) => (
-            <PinnedReport key={`${report.id}:${report.updated_at}`} report={report} compact />
-          ))}
-        </div>
-      </section>
-    );
-  return (
-    <section className="pinned-reports">
-      <h2>Pinned reports</h2>
-      <div>
+        }
+      />
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
         {pinned.map((report) => (
           <PinnedReport key={`${report.id}:${report.updated_at}`} report={report} />
         ))}
@@ -991,21 +1048,14 @@ export function PinnedReports({ compact = false }: { compact?: boolean }) {
     </section>
   );
 }
-function PinnedReport({
-  report,
-  compact = false,
-  card = false,
-}: {
-  report: Report;
-  compact?: boolean;
-  card?: boolean;
-}) {
+/** One report's chart, small: a Home pin, a starred tile or, as `card`, a phone row. */
+function PinnedReport({ report, card = false }: { report: Report; card?: boolean }) {
   const theme = useChartTheme();
   const run = useReportRun(report.id, report.params, {
     format: report.chart ? 'svg' : 'json',
     theme,
     palette: 'categorical',
-    ...(compact || card ? { compact: true } : {}),
+    compact: true,
   });
   const description = run.data?.caption ?? report.description;
   // Reports uses the same per-report query and inert renderer as Home, inside its row.
@@ -1022,58 +1072,34 @@ function PinnedReport({
           svg={run.data?.data}
           rows={run.data?.rows.length ?? 0}
           title={report.name}
-          definition={description ?? ''}
           loading={run.isFetching}
           {...(run.error ? { error: run.error.message } : {})}
         />
       </>
     );
-  if (compact)
-    return (
-      <article className="min-w-0">
-        <Link
-          to="/reports"
-          search={{ open: report.id }}
-          className="mb-2 block text-base font-semibold hover:text-accent-text"
-        >
-          {report.name}
-        </Link>
-        <SavedReportChart
-          compact
-          hasChart={report.chart !== null}
-          svg={run.data?.data}
-          rows={run.data?.rows.length ?? 0}
-          title={report.name}
-          definition=""
-          loading={run.isFetching}
-          {...(run.error ? { error: run.error.message } : {})}
-        />
-        {/*
-         * Show a chart tile's numbers here; a table tile already says to open
-         * the report.
-         */}
-        {report.chart !== null && run.data && run.data.rows.length > 0 && (
-          <PinnedValues result={run.data} />
-        )}
-      </article>
-    );
   return (
-    <article>
-      <Link to="/reports" search={{ open: report.id }}>
-        Open report →
+    <article className="min-w-0">
+      <Link
+        to="/reports"
+        search={{ open: report.id }}
+        className="mb-2 block text-base font-semibold hover:text-accent-text"
+      >
+        {report.name}
       </Link>
-
       <SavedReportChart
+        compact
         hasChart={report.chart !== null}
         svg={run.data?.data}
         rows={run.data?.rows.length ?? 0}
         title={report.name}
-        definition={description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report'}
         loading={run.isFetching}
         {...(run.error ? { error: run.error.message } : {})}
       />
-      {!report.chart && run.data && <ReportTable result={run.data} />}
-      {report.chart && run.data && run.data.rows.length > 0 && !run.isFetching && (
+      {/*
+       * Show a chart tile's numbers here; a table tile already says to open
+       * the report.
+       */}
+      {report.chart !== null && run.data && run.data.rows.length > 0 && (
         <PinnedValues result={run.data} />
       )}
     </article>

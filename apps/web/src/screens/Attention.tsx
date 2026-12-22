@@ -30,6 +30,7 @@ import {
   Th,
 } from '../ui/Table.js';
 import { Toolbar } from '../ui/Toolbar.js';
+import { usePages, useShownPage } from '../ui/usePages.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
 import { NotificationSettings } from './NotificationSettings.js';
@@ -169,11 +170,12 @@ export function Attention() {
     ...(search.service ? { service: search.service } : {}),
   };
   const [prefs, setPrefs] = useState(!!search.preferences);
-  const [pages, setPages] = useState<string[]>([]);
+  const paging = usePages(JSON.stringify([session?.activeWorkspaceId, filter]));
+  const { cursor } = paging;
   const phone = usePhone();
   const rowLinks = useRowLinks();
   const change = (v: Query) => {
-    setPages([]);
+    paging.reset();
     void navigate({ to: '/attention', search: { ...v }, replace: true });
   };
   const users = useWorkspaceUsers(owner);
@@ -182,7 +184,6 @@ export function Attention() {
       ? 'Unassigned'
       : (users.data?.users.find((u) => `user:${u.userId}` === p)?.name ??
         (p === `user:${session?.user?.id}` ? 'Me' : 'Teammate'));
-  const cursor = pages.at(-1);
   const q = useQuery({
     queryKey: ['attention', session?.activeWorkspaceId, 'list', filter, cursor],
     queryFn: async ({ signal }) =>
@@ -194,9 +195,11 @@ export function Attention() {
       ),
     refetchInterval: cursor ? false : 60000,
   });
+  const page = useShownPage(paging, q);
+  const { pages } = page;
   const total = summary ? summary.issues + summary.requests : undefined;
   const closed = filter.state === 'closed';
-  const next = q.data?.nextCursor;
+  const next = page.data?.nextCursor;
   // The columns that go first in a narrow window.
   const [box, width] = useWidth();
   const wide = width > 900,
@@ -320,8 +323,12 @@ export function Attention() {
         />
       </Toolbar>
       <ScrollPage>
-        <div ref={box} className="contain-inline-size">
-          <Table label="Needs attention" ref={rowLinks} className={phoneGutter}>
+        <div ref={box} className="contain-inline-size" aria-busy={page.waiting}>
+          <Table
+            label="Needs attention"
+            ref={rowLinks}
+            className={cx(phoneGutter, page.waiting && 'opacity-55')}
+          >
             {phone ? (
               <PhoneTableHead first="Issue or request" second="Status and time" />
             ) : (
@@ -335,14 +342,14 @@ export function Attention() {
                 </Th>
               </TableHead>
             )}
-            {q.isError && !!q.data?.items.length && (
+            {q.isError && !!page.data?.items.length && page.failed !== 'older' && (
               <TableLoadError
                 colSpan={columns}
-                what="the latest issues and requests"
+                what={page.failed ? 'the previous page' : 'the latest issues and requests'}
                 onRetry={() => void q.refetch()}
               />
             )}
-            {!q.data?.items.length ? (
+            {!page.data?.items.length ? (
               <TableMessage colSpan={columns}>
                 {q.isPending ? (
                   'Checking for work…'
@@ -357,7 +364,7 @@ export function Attention() {
               </TableMessage>
             ) : (
               <TableBody>
-                {q.data.items.map((i) => (
+                {page.data.items.map((i) => (
                   <TableRow key={i.id} className="cursor-pointer" selected={i.id === search.item}>
                     <Td kind="anchor" className="max-md:py-2.5">
                       <CellAnchor
@@ -414,15 +421,22 @@ export function Attention() {
                 ))}
               </TableBody>
             )}
+            {page.failed === 'older' && !!page.data?.items.length && (
+              <TableLoadError
+                colSpan={columns}
+                what="the next page"
+                onRetry={() => void q.refetch()}
+              />
+            )}
             <TableFooter
               colSpan={columns}
               action={
                 (pages.length > 0 || next) && (
                   <span className="flex items-center gap-2">
                     {pages.length > 0 && (
-                      <Control onClick={() => setPages((p) => p.slice(0, -1))}>Previous</Control>
+                      <Control onClick={() => page.go(pages.slice(0, -1))}>Previous</Control>
                     )}
-                    {next && <Control onClick={() => setPages([...pages, next])}>Next</Control>}
+                    {next && <Control onClick={() => page.go([...pages, next])}>Next</Control>}
                   </span>
                 )
               }

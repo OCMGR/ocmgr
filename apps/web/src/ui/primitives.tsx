@@ -133,7 +133,7 @@ export function IconButton({
       {...rest}
       type="button"
       aria-label={label}
-      title={label}
+      title={rest.title ?? label}
       className={cx(
         'pressable inline-flex size-control shrink-0 items-center justify-center rounded-control text-muted hover:text-ink',
         'disabled:cursor-not-allowed disabled:opacity-45',
@@ -309,6 +309,7 @@ export const LinksIcon = () =>
     'M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1',
     15,
   );
+export const InfoIcon = () => icon('M12 11v5M12 8v.01', 14, 2, <circle cx="12" cy="12" r="9" />);
 export const CopyIcon = () =>
   icon(
     'M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',

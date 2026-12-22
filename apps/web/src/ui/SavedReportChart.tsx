@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ChartLoading, ChartMessage } from './ChartFrame.js';
 
 export const rowCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'row' : 'rows'}`;
 
@@ -8,7 +9,6 @@ export function SavedReportChart({
   svg,
   rows,
   title,
-  definition,
   loading,
   error,
   onShowSql,
@@ -22,7 +22,6 @@ export function SavedReportChart({
   svg?: string | undefined;
   rows: number;
   title: string;
-  definition: string;
   loading: boolean;
   error?: string;
   onShowSql?: () => void;
@@ -46,7 +45,7 @@ export function SavedReportChart({
         aria-busy={loading}
       >
         {error ? (
-          <p role="alert" className="text-fine text-danger">
+          <p role="alert" className="text-fine text-ink">
             {error}
           </p>
         ) : loading ? (
@@ -73,45 +72,29 @@ export function SavedReportChart({
         ) : null}
       </div>
     );
-  // The server's image includes the title, definition and generated stamp,
-  // so a separate heading belongs only to states that draw no image.
-  const drawn = source !== undefined;
+  // A table report has its rows right below, so there is nothing to say here.
+  if (!hasChart && rows > 0 && !loading && !error) return null;
+  // The server's image includes the title, definition and generated stamp, and
+  // the report's own heading is above it, so no state needs a heading here.
   return (
-    <section className="report-chart" aria-label={title} aria-busy={loading}>
-      {!drawn && <h3>{title}</h3>}
-      {!drawn && definition && <p className="report-definition">{definition}</p>}
+    <section className="min-w-0" aria-label={title} aria-busy={loading}>
       {error ? (
-        <div className="chart-message" role="alert">
-          <p className="report-error">{error}</p>
-          <p>Narrow the range or review the report definition.</p>
-          {onShowSql && (
-            <button type="button" onClick={onShowSql}>
-              Show SQL
-            </button>
-          )}
-        </div>
+        <ChartMessage
+          alert
+          title={error}
+          detail="Narrow the range or review the report definition."
+          onShowSql={onShowSql}
+        />
       ) : loading ? (
-        <div className="chart-ghost" role="img" aria-label="Loading chart">
-          <div />
-          <div />
-          <div />
-          <span />
-        </div>
+        <ChartLoading />
       ) : rows === 0 ? (
-        <div className="chart-message">
-          <p>No rows for this range</p>
-          <p>
-            The query returned nothing for these dates. Widen the window or check the definition.
-          </p>
-        </div>
-      ) : !hasChart ? (
-        <div className="chart-message">
-          <p>This report is a table</p>
-          <p>Its results appear below.</p>
-        </div>
+        <ChartMessage
+          title="No rows for this range"
+          detail="The query returned nothing for these dates. Widen the window or check the definition."
+        />
       ) : source ? (
         // An image is an inert document: SVG scripts/links never join our DOM.
-        <img src={source} alt={title} style={{ width: '100%', height: 'auto' }} />
+        <img src={source} alt={title} className="h-auto w-full" />
       ) : null}
     </section>
   );

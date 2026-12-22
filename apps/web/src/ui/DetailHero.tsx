@@ -40,11 +40,18 @@ export function DetailHero({
     >
       {lead !== undefined && <div className="shrink-0">{lead}</div>}
       <div className="flex min-w-0 grow flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Heading className="truncate text-hero font-semibold text-ink" title={textTitle(name)}>
+        {/* A phone has no tooltip for a cut name: the name wraps, and the status
+            goes under it when they do not fit on one line. */}
+        <div className="flex min-w-0 items-center gap-x-2.5 gap-y-1 max-md:flex-wrap">
+          <Heading
+            className="truncate text-hero font-semibold text-ink max-md:break-words max-md:whitespace-normal"
+            title={textTitle(name)}
+          >
             {name}
           </Heading>
-          {status}
+          {status != null && (
+            <span className="flex max-w-full shrink-0 items-center">{status}</span>
+          )}
         </div>
         {meta !== undefined && (
           <p className="text-base text-muted [overflow-wrap:anywhere]">{meta}</p>

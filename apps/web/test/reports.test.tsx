@@ -129,7 +129,7 @@ it('keeps the report title and definition on query failure, with Show SQL', asyn
   );
   const { user } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
   await screen.findByText('Query stopped after 5 seconds');
-  expect(screen.getByRole('heading', { name: 'Retention', level: 3 })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Retention', level: 2 })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Show SQL' }));
   expect(screen.getByText('select 1')).toBeVisible();
 });
