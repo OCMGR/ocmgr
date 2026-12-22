@@ -197,6 +197,36 @@ it('surfaces a workflow failure while preserving the successful receipt and with
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
 
+it('narrows a member’s history with one row of choices', async () => {
+  setAuth({ workflows: true });
+  const types: (string | null)[] = [];
+  server.use(
+    http.get('/v1/members/:id/timeline', ({ request }) => {
+      types.push(new URL(request.url).searchParams.get('record_type'));
+      return HttpResponse.json({ items: [], nextCursor: null });
+    }),
+    http.get('/v1/community-actions', () => HttpResponse.json({ actions: [], nextCursor: null })),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const choices = within(await screen.findByRole('group', { name: 'History type' }));
+  expect(choices.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'All',
+    'Contributions',
+    'Milestones & events',
+    'Actions',
+  ]);
+  expect(await screen.findByText('No visible contributions or actions.')).toBeVisible();
+  // Nothing below repeats the choice.
+  expect(screen.getAllByRole('button', { name: 'Milestones & events' })).toHaveLength(1);
+  await user.click(choices.getByRole('button', { name: 'Milestones & events' }));
+  expect(await screen.findByText('No milestones or events.')).toBeVisible();
+  expect(types).toEqual([null, 'member_event']);
+  await user.click(choices.getByRole('button', { name: 'Actions' }));
+  expect(await screen.findByText('No recorded actions in this view.')).toBeVisible();
+  await user.click(choices.getByRole('button', { name: 'Contributions' }));
+  expect(await screen.findByRole('link', { name: 'Activity filters' })).toBeInTheDocument();
+});
+
 it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
   setAuth({ workflows: true });
   const filters: (string | null)[] = [];
@@ -305,12 +335,65 @@ it('filters automation runs and opens a failed Slack execution without a member 
   const { user } = mountAt('/automations');
   await user.selectOptions(await screen.findByLabelText('Origin'), 'slack');
   await waitFor(() => expect(source).toHaveBeenCalledWith('slack'));
-  const pending = await screen.findByRole('link', { name: /Invite volunteers/ });
+  const pending = await screen.findByRole('row', { name: /Invite volunteers/ });
   expect(pending).toHaveTextContent('No final result');
   expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
+  expect(within(pending).getByText('Slack', { selector: 'td' })).toBeVisible();
   await user.click(await screen.findByRole('link', { name: /Newcomer welcome/ }));
   expect(await screen.findByText(/Step 2 result/)).toBeVisible();
   expect(screen.queryByText('View member')).toBeNull();
+});
+
+it('tells a missing run apart from one that did not load', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000105';
+  let missing = false;
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      missing
+        ? HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'No run' } }, { status: 404 })
+        : HttpResponse.json({ error: { code: 'DATABASE', message: 'Down' } }, { status: 503 }),
+    ),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load this run.');
+  missing = true;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/This run is unavailable/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('opens the run, not the issue, from a run that needs attention', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            type: 'run',
+            origin: 'datum',
+            executor: 'Hermes',
+            at,
+            name: 'Community digest',
+            state: 'waiting',
+            reason: 'approval_required',
+            attention: { id: '018f0000-0000-7000-8000-000000000104', kind: 'request' },
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  const { user, router } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: 'Review request →' }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ run: id }));
+  expect(router.state.location.pathname).toBe('/automations');
 });
 
 it('refreshes an open request by receipt ID without losing the selection or the filter', async () => {
@@ -555,7 +638,7 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
   const view = screen.getByRole('link', { name: /View run/ });
   expect(view).toHaveAttribute('href', `/automations?run=${run}`);
   await user.click(view);
-  const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
   const original = await panel.findByRole('link', { name: /Open original run/ });
   expect(original).toHaveAttribute('href', execution);
   expect(original).toHaveAttribute('target', '_blank');
@@ -615,8 +698,12 @@ it('links a ChatGPT conversation from its receipt and automation run', async () 
   const name = /Open conversation in ChatGPT/;
   expect(screen.getByRole('link', { name })).toHaveAttribute('href', sessionUrl);
   await user.click(screen.getByRole('link', { name: /View run/ }));
-  const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
-  expect(await panel.findByRole('link', { name })).toHaveAttribute('href', sessionUrl);
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await panel.findByRole('link', { name: /Open in ChatGPT/ })).toHaveAttribute(
+    'href',
+    sessionUrl,
+  );
+  expect(panel.getByText('javascript:alert(1)').closest('a')).toBeNull();
   expect(panel.queryByRole('link', { name: /Open original run/ })).toBeNull();
 });
 
@@ -741,4 +828,137 @@ it('asks an owner about a reported address, then links the run to OpenClaw', asy
   expect(await screen.findByRole('button', { name: 'Allow links' })).toBeVisible();
   expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
   expect(decided).toHaveBeenLastCalledWith({ address, allowed: false });
+});
+
+it('asks an owner about a new address on the run page, then opens the run from its header', async () => {
+  const id = '018f0000-0000-7000-8000-000000000104';
+  const address = 'https://gateway.example.com';
+  const link = `${address}/automations?job=welcome&run=event%3A1`;
+  let allowed = false;
+  const body = () => ({
+    id,
+    state: 'completed',
+    name: 'Welcome',
+    agent: 'OpenClaw',
+    plan: [],
+    updates: [],
+    link: allowed ? link : null,
+    link_address: { address, state: allowed ? 'allowed' : 'undecided' },
+  });
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Welcome',
+            executor: 'OpenClaw',
+            state: 'completed',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () => HttpResponse.json(body())),
+    http.post('/v1/workflow-runs/:id/link', () => {
+      allowed = true;
+      return HttpResponse.json(body());
+    }),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(run.queryByRole('link', { name: /OpenClaw/ })).toBeNull();
+  await user.click(await run.findByRole('button', { name: 'Allow links' }));
+  // The page shows one link to the run, and a way to turn it off again.
+  expect(await run.findByRole('link', { name: /OpenClaw/ })).toHaveAttribute('href', link);
+  expect(run.queryByRole('region', { name: 'Allow run links' })).toBeNull();
+  expect(run.getByRole('button', { name: 'Stop linking' })).toBeVisible();
+});
+
+it.each([
+  ['member.tagged', 'Member tagged'],
+  ['segment.member_entered', 'Segment member entered'],
+  ['organisation.created', 'Organization created'],
+  ['member.sent', 'Sent by hand'],
+  ['commonroom.contact', 'Common Room contact'],
+])('asks for input rather than an approval, on a run started by %s', async (trigger, started) => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000102';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'waiting',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: { id, kind: 'request' },
+            evidence: 'agent_report',
+            trigger,
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'waiting', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: /Answer needed/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Answer in n8n')).toBeVisible();
+  expect(run.queryByText(/approve|decision|review/i)).toBeNull();
+  expect(run.getByText(started)).toBeVisible();
+});
+
+it('stops asking for an answer once the run has moved on', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'completed',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'completed', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  const row = within(await screen.findByRole('row', { name: /Plan a meetup/ }));
+  expect(row.getByText('Venue')).toBeVisible();
+  expect(row.queryByText(/Answer needed/)).toBeNull();
+  await user.click(row.getByRole('link', { name: 'Plan a meetup' }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(run.queryByText('Answer in n8n')).toBeNull();
+  expect(run.queryByText('Needs input')).toBeNull();
 });

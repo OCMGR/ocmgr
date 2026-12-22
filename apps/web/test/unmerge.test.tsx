@@ -44,7 +44,7 @@ describe('the member page', () => {
     mountAt('/members/mem-1?tab=accounts');
     const heading = await screen.findByRole('heading', { name: 'Why these are one person' });
     // The label appears in the accounts list too, so scope to the merge itself.
-    const merges = heading.parentElement?.parentElement as HTMLElement;
+    const merges = heading.closest('section') as HTMLElement;
     expect(await within(merges).findByText('github:priyar')).toBeVisible();
     expect(
       within(merges).getByText(/The matcher merged these on the weighted signals/),

@@ -14,6 +14,7 @@ import { NotificationSettings } from './NotificationSettings.js';
 import { ReviewAccess } from './ProtectedActions.js';
 import { RunLink } from './run-link.js';
 import './attention.css';
+import './outbox.css';
 
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;

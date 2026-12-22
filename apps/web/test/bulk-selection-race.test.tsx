@@ -42,7 +42,7 @@ describe.each(['filter', 'reselect', 'unchanged'] as const)('%s selection', (sel
           await user.type(screen.getByRole('textbox', { name: 'New tag' }), 'reviewed{Enter}');
         } else if (action === 'status') {
           await user.click(screen.getByRole('button', { name: 'Set status' }));
-          await user.click(screen.getByRole('menuitemradio', { name: 'Blocked' }));
+          await user.click(screen.getByRole('menuitem', { name: 'Blocked' }));
         } else {
           await user.click(screen.getByRole('button', { name: 'Clear snooze' }));
         }

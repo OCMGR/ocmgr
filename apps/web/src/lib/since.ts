@@ -16,6 +16,11 @@ export function daysAgo(days: number, now: number = Date.now()): string {
   return at.toISOString();
 }
 
+// Interpret date filters in the same time zone as the displayed timestamps.
+export function localDate(at: Date) {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+}
+
 /** Convert a date input to the start of that local day or the following one.
  * Calendar days can be shorter or longer than 24 hours at a clock change. */
 export function localMidnight(day: string, next = false): string {

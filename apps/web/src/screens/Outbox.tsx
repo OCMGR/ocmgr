@@ -39,6 +39,7 @@ import {
 } from './OutboxHistory.js';
 import { RunLink } from './run-link.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
+import './attention.css';
 import './outbox.css';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];

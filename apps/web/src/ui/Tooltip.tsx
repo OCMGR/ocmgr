@@ -4,6 +4,7 @@ import {
   type ReactElement,
   type ReactNode,
   type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -29,6 +30,15 @@ export interface TooltipProps {
   placement?: Placement;
   mark?: 'auto' | 'text' | 'none';
   disabledReason?: boolean;
+  /**
+   * The list this row is picked from. People move across a list to choose, not
+   * to read, so its explanations wait longer, never follow on from one row to
+   * the next, and open beside the list rather than over its rows. With no
+   * room around the list, they show inside it, after its last row.
+   */
+  list?: RefObject<HTMLElement | null>;
+  /** Where a list that scrolls shows them instead, outside the part that scrolls. */
+  dock?: RefObject<HTMLElement | null>;
   children: ReactElement | string;
 }
 
@@ -39,6 +49,14 @@ export function tooltipOwnsKey(event: KeyboardEvent): boolean {
   return current !== undefined && (ownsKey?.(event) ?? false);
 }
 let lastClosed = -Infinity;
+const LIST_DELAY = 700;
+/** The widest bubble, with a gap on each side. */
+const BESIDE = 260 + 16;
+/** The side of a list with room for any explanation, so a list uses one place for all of them. */
+export function roomBeside({ left, right }: { left: number; right: number }) {
+  if (right + BESIDE <= window.innerWidth) return 'right';
+  return left >= BESIDE ? 'left' : undefined;
+}
 let mounted = 0;
 const interactive =
   'button, a[href], input, select, textarea, [role="button"], [role="switch"], [role="menuitem"], [role="radio"], [role="tab"]';
@@ -54,6 +72,8 @@ export function Tooltip({
   placement = 'top',
   mark = 'auto',
   disabledReason = false,
+  list,
+  dock,
   children,
 }: TooltipProps) {
   const id = useId();
@@ -71,6 +91,7 @@ export function Tooltip({
   const [exiting, setExiting] = useState(false);
   const [isInteractive, setInteractive] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
+  const [inside, setInside] = useState<HTMLElement | null>(null);
   const wrapped = typeof children === 'string' || disabledReason;
   const child = (wrapped ? <span>{children}</span> : children) as ReactElement<TriggerProps>;
   const original = child.props;
@@ -114,6 +135,7 @@ export function Tooltip({
     clearTimeout(leaving.current);
     setExiting(false);
     isOpen.current = true;
+    setInside(null);
     setOpen(true);
   };
   const contains = useCallback(
@@ -144,7 +166,7 @@ export function Tooltip({
   });
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || inside) return;
     const reposition = () => {
       if (!trigger.current || !bubble.current) return;
       const t = trigger.current.getBoundingClientRect();
@@ -153,6 +175,24 @@ export function Tooltip({
       const h = window.innerHeight;
       if (t.bottom <= 0 || t.top >= h || t.right <= 0 || t.left >= w) {
         close();
+        return;
+      }
+      const around = list?.current?.getBoundingClientRect();
+      if (around) {
+        const beside = roomBeside(around);
+        const above = around.top - b.height - 8;
+        const below = around.bottom + 8;
+        if (beside) {
+          setPosition({
+            left: beside === 'right' ? around.right + 8 : around.left - b.width - 8,
+            top: Math.max(8, Math.min(t.top + (t.height - b.height) / 2, h - b.height - 8)),
+          });
+        } else if (!dock?.current && (above >= 8 || below + b.height + 8 <= h)) {
+          setPosition({
+            left: Math.max(8, Math.min(t.left, w - b.width - 8)),
+            top: above >= 8 ? above : below,
+          });
+        } else setInside(dock?.current ?? list?.current ?? null);
         return;
       }
       let side = placement.split('-')[0];
@@ -183,7 +223,7 @@ export function Tooltip({
       document.removeEventListener('scroll', reposition, true);
       observer.disconnect();
     };
-  }, [open, placement, close]);
+  }, [open, inside, placement, close, list, dock]);
 
   useEffect(() => {
     if (!open) return;
@@ -274,7 +314,10 @@ export function Tooltip({
           touched.current = false;
           clearTimeout(closing.current);
           if (!dismissed.current)
-            opening.current = setTimeout(show, Date.now() - lastClosed < 300 ? 0 : 300);
+            opening.current = setTimeout(
+              show,
+              list ? LIST_DELAY : Date.now() - lastClosed < 300 ? 0 : 300,
+            );
         },
         onPointerLeave: (event) => {
           original.onPointerLeave?.(event);
@@ -318,7 +361,7 @@ export function Tooltip({
           ? { children: <span className="pointer-events-none">{children}</span> }
           : {}),
       })}
-      {(open || exiting) &&
+      {(open || (exiting && !inside)) &&
         createPortal(
           // biome-ignore lint/a11y/useAriaPropsSupportedByRole: Dynamic role is dialog only when it has the trigger-derived accessible name.
           <div
@@ -334,9 +377,13 @@ export function Tooltip({
             }
             aria-hidden={!open || undefined}
             inert={!open}
-            className="popover-enter floating fixed z-50 max-w-[260px] rounded-control bg-solid px-2.5 py-2 text-fine font-normal text-solid-ink"
+            className={
+              inside
+                ? `${dock ? 'px-1.5' : 'px-2.5'} py-1.5 text-fine font-normal whitespace-normal text-muted`
+                : 'popover-enter floating fixed z-50 max-w-[260px] rounded-control bg-solid px-2.5 py-2 text-fine font-normal text-solid-ink'
+            }
             style={{
-              ...position,
+              ...(inside ? {} : position),
               opacity: open ? 1 : 0,
               ...(!open
                 ? { pointerEvents: 'none', transition: 'opacity var(--motion-exit) ease' }
@@ -352,7 +399,7 @@ export function Tooltip({
             }}
             onBlur={blur}
           >
-            <span aria-hidden="true" className="absolute -inset-2 -z-10" />
+            {!inside && <span aria-hidden="true" className="absolute -inset-2 -z-10" />}
             {content}
             {docsHref && (
               <a
@@ -361,7 +408,7 @@ export function Tooltip({
                 aria-label={`${docsLabel} (opens in a new tab)`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-1 block text-fine font-medium text-accent-on-solid hover:underline"
+                className={`mt-1 block text-fine font-medium hover:underline ${inside ? 'text-accent-text' : 'text-accent-on-solid'}`}
                 onKeyDown={(event) => {
                   if (event.key !== 'Tab') return;
                   if (event.shiftKey) {
@@ -382,7 +429,7 @@ export function Tooltip({
               </a>
             )}
           </div>,
-          document.body,
+          inside ?? document.body,
         )}
     </>
   );

@@ -11,7 +11,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, vi } from 'vitest';
@@ -20,6 +20,8 @@ import { parseSearch, routeTree } from '../src/router.js';
 
 const sessionDisposers = new Set<() => void>();
 afterEach(() => {
+  // Disposing clears the query cache, and a mounted screen would fetch it again.
+  cleanup();
   for (const dispose of sessionDisposers) dispose();
   sessionDisposers.clear();
 });

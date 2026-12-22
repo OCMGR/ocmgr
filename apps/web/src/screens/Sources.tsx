@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type Connection, unwrap } from '../api/client.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
@@ -10,10 +10,12 @@ import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
 import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
+import { Select } from '../ui/Field.js';
 import { Explore } from '../ui/IntegrationCatalogue.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Control, cx } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { Table, TableBody } from '../ui/Table.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { ActionsMenu, reconnectHref } from './Source.js';
@@ -183,7 +185,7 @@ export function Sources() {
   const phone = usePhone();
   const search = useSearch({ from: '/sources' });
   const navigate = useNavigate();
-  const body = useRowLinks();
+  const rowLinks = useRowLinks();
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const connections = useConnections();
@@ -373,37 +375,35 @@ export function Sources() {
           <h2 className="mr-auto text-section font-semibold">
             Connected <span className="text-base font-normal text-muted">{all.length}</span>
           </h2>
-          <label className="text-muted">
-            Filter{' '}
-            <select
-              aria-label="Source kind"
+          <label htmlFor="source-kind" className="inline-flex items-center gap-2 text-muted">
+            Filter
+            <Select
+              id="source-kind"
               value={kind}
               onChange={(e) => setKind(e.target.value)}
-              className="ml-2 w-40 rounded-control border border-input-rule bg-ground px-2.5 py-1.5 text-base text-ink"
+              className="w-40"
             >
               <option value="">All kinds</option>
               {[...new Set(all.map((c) => c.connector ?? c.kind))].map((k) => (
                 <option key={k}>{k}</option>
               ))}
-            </select>
+            </Select>
           </label>
           <Control aria-pressed={attention} onClick={() => setAttention(!attention)}>
             Needs attention <span className="ml-1 font-mono text-cap text-danger">{unhealthy}</span>
           </Control>
-          <select
-            aria-label="Sort sources"
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className="rounded-control border border-input-rule bg-ground px-2.5 py-1.5 text-base text-ink"
-          >
+          <Select label="Sort sources" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="name">Sort · Name</option>
             <option value="last">Sort · Last event</option>
-          </select>
+          </Select>
         </div>
         {!connections.error && (
           <div className="overflow-x-auto md:rounded-panel md:border md:border-rule">
-            <table className="w-full md:min-w-[700px] table-fixed border-collapse text-left">
-              <caption className="sr-only">Connected sources and their health</caption>
+            <Table
+              ref={rowLinks}
+              label="Connected sources and their health"
+              className="md:min-w-[700px]"
+            >
               <colgroup className="md:hidden">
                 <col />
                 <col className="w-20" />
@@ -445,9 +445,9 @@ export function Sources() {
                   </th>
                 </tr>
               </thead>
-              <tbody ref={body}>
-                {connections.isPending &&
-                  [0, 1, 2, 3].map((n) => (
+              {connections.isPending ? (
+                <TableBody>
+                  {[0, 1, 2, 3].map((n) => (
                     <tr
                       key={n}
                       className="h-row border-b border-rule max-md:[&>td:not(:first-child)]:hidden"
@@ -474,11 +474,14 @@ export function Sources() {
                       <td />
                     </tr>
                   ))}
-                {!connections.isPending &&
-                  groups
-                    .filter((g) => g.rows.length)
-                    .map((group) => (
-                      <Fragment key={group.name}>
+                </TableBody>
+              ) : (
+                groups
+                  .filter((g) => g.rows.length)
+                  .map((group) => {
+                    const needsAttention = group.name === 'Needs attention';
+                    return (
+                      <TableBody key={group.name} className="last:[&>tr:last-child]:border-0">
                         <tr
                           className={cx(
                             'h-thead border-b border-rule bg-panel',
@@ -490,16 +493,14 @@ export function Sources() {
                             scope="rowgroup"
                             className={cx(
                               'px-4 md:px-6 text-base font-semibold',
-                              phone && group.name === 'Needs attention'
-                                ? 'text-danger'
-                                : 'text-ink',
+                              phone && needsAttention ? 'text-danger' : 'text-ink',
                             )}
                           >
                             {group.name}{' '}
                             <span
                               className={cx(
                                 'text-fine font-normal',
-                                group.name === 'Needs attention' ? 'text-danger' : 'text-muted',
+                                needsAttention ? 'text-danger' : 'text-muted',
                               )}
                             >
                               · {group.rows.length}
@@ -560,7 +561,7 @@ export function Sources() {
                               key={c.id}
                               data-testid={`source-${c.id}`}
                               data-state={health.state}
-                              className="h-need-m md:h-[72px] cursor-pointer border-b border-rule last:border-0 hover:bg-wash"
+                              className="h-need-m md:h-[72px] cursor-pointer border-b border-rule hover:bg-wash"
                             >
                               <td className="py-2 pr-4 pl-4 md:pl-6">
                                 <div className="flex items-center gap-2.5">
@@ -824,10 +825,11 @@ export function Sources() {
                             </tr>
                           );
                         })}
-                      </Fragment>
-                    ))}
-              </tbody>
-            </table>
+                      </TableBody>
+                    );
+                  })
+              )}
+            </Table>
           </div>
         )}
         {phone && rows.some((c) => c.matching?.share != null && c.identityCount) && (

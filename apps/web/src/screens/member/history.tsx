@@ -5,6 +5,7 @@ import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { linkProvenance, percent } from '../../lib/language.js';
 import { Control, cx, Panel, Pill } from '../../ui/primitives.js';
+import { SectionHeading } from '../../ui/SectionHeading.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 
 // ---------------------------------------------------------------------------
@@ -75,7 +76,7 @@ export function HistoryTab({
 }) {
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-nav font-semibold text-ink">History</h2>
+      <SectionHeading title="History" />
       {error != null && (
         <p role="alert" className="text-base text-ink">
           Could not read this member’s merges: {error.message}

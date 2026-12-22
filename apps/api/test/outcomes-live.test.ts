@@ -207,6 +207,16 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
         );
         expect(await evaluateOutcomes(tx)).toBe(1);
       });
+      for (const [timing, total] of [
+        ['unreported', 1],
+        ['before', 0],
+      ] as const) {
+        const response = await h.request(`/v1/outcomes/${plan.id}?measured=yes&timing=${timing}`, {
+          cookies,
+        });
+        expect(response.status).toBe(200);
+        expect(((await response.json()) as { entries: unknown[] }).entries).toHaveLength(total);
+      }
       const merged = await post<{ memberId: string }>(`members/${other.memberId}/merge`, {
         other_member_id: m.memberId,
         reason: 'Test duplicate',
