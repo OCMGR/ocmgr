@@ -123,7 +123,9 @@ it.each(['outpost', 'queue', 'database', 'all'] as const)(
     const queueHealth = vi.fn(
       slow === 'queue' || slow === 'all' ? never : async () => ({ status: 'ok' as const }),
     );
+    const requestLog = vi.fn();
     const app = createApp({
+      requestLog,
       db: { keyResolution } as unknown as TenantDb,
       eventsClient: () => ({ health }) as unknown as EventsClient,
       queueHealth: queueHealth as unknown as NonNullable<
@@ -154,7 +156,12 @@ it.each(['outpost', 'queue', 'database', 'all'] as const)(
     } else {
       expect(body.timedOutChecks).toEqual([slow]);
       expect(body.latencyMs).toBe(DEEP_HEALTH_CHECK_BUDGET_MS);
-      if (slow === 'outpost') expect(body.outpost).toEqual({ ok: false, detail: 'timed out' });
+      if (slow === 'outpost') {
+        expect(body.outpost).toEqual({ ok: false, detail: 'timed out' });
+        expect(requestLog.mock.calls.filter(([m]) => m === 'healthz outpost failing')).toEqual([
+          ['healthz outpost failing', { req_id: expect.any(String), error: 'timed out' }],
+        ]);
+      }
     }
     expect(vi.getTimerCount()).toBe(0);
     expect((await app.request('/healthz?deep=1')).status).toBe(response.status);
@@ -163,7 +170,9 @@ it.each(['outpost', 'queue', 'database', 'all'] as const)(
 );
 
 it('reports a rejected Outpost probe without failing deep health or leaking its error', async () => {
+  const requestLog = vi.fn();
   const app = createApp({
+    requestLog,
     db: { keyResolution: async () => {} } as unknown as TenantDb,
     eventsClient: () =>
       ({
@@ -178,6 +187,11 @@ it('reports a rejected Outpost probe without failing deep health or leaking its 
     outpost: { ok: false, detail: 'unavailable' },
     queue: 'not in this process',
   });
+  expect(requestLog).toHaveBeenCalledWith(
+    'healthz outpost failing',
+    expect.objectContaining({ error: 'Error' }),
+  );
+  expect(JSON.stringify(requestLog.mock.calls)).not.toContain('SECRET-MARKER');
 });
 
 it('bounds deep diagnostics with whoami while keeping the caller data request-specific', async () => {

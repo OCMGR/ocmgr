@@ -153,6 +153,7 @@ export {
   deliveryEgressDenied,
   destinationStateClient,
   type EventsClient,
+  errorClasses,
   OUTPOST_TOPICS,
   type OutpostConfig,
   OutpostConfigError,
