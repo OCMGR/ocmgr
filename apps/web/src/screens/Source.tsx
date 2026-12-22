@@ -53,6 +53,7 @@ import {
   sourceHealth,
   sourceName,
 } from '../lib/source-health.js';
+import type { SourceTab } from '../lib/source-tabs.js';
 import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
 import { Confirm } from '../ui/Confirm.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
@@ -64,6 +65,7 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { DETAIL_TABS, grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { StatusWord } from '../ui/StatusWord.js';
+import { tabClass } from '../ui/Tabs.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { usePopover } from '../ui/usePopover.js';
 import { BettermodeSettings } from './BettermodeSettings.js';
@@ -90,9 +92,6 @@ import { StackoverflowSettings } from './StackoverflowSettings.js';
 import { TypeformSettings } from './TypeformSettings.js';
 import { ZoomAppCredentials } from './ZoomAppCredentials.js';
 import { ZoomAttendanceSettings } from './ZoomAttendanceSettings.js';
-
-export const SOURCE_TABS = ['overview', 'runs', 'intake', 'settings'] as const;
-export type SourceTab = (typeof SOURCE_TABS)[number];
 
 /**
  * The two places one connection's page can live. A write-only connection holds
@@ -713,16 +712,12 @@ function ConnectionScreen({
           {tabs.map((t) => (
             <Link
               key={t}
+              activeOptions={{ exact: true, includeSearch: true }}
               aria-current={tab === t ? 'page' : undefined}
               to={path}
               params={{ id }}
               search={t === 'overview' ? {} : { tab: t }}
-              className={cx(
-                'flex h-full items-center border-b-2 text-base',
-                tab === t
-                  ? 'border-ink font-semibold text-ink'
-                  : 'border-transparent text-muted hover:text-ink',
-              )}
+              className={tabClass(tab === t)}
             >
               {
                 { overview: 'Overview', runs: 'Runs', intake: 'Intake log', settings: 'Settings' }[

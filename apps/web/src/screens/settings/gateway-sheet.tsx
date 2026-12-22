@@ -3,7 +3,7 @@
  * against that policy, and its connection settings. Also the "Add gateway"
  * form, which starts with no fields allowed.
  */
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type Gateway,
   type GatewayCreate,
@@ -24,6 +24,7 @@ import { Segmented } from '../../ui/LogTable.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { ChevronDown, Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { Tab as TabButton } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { ProtectedActions } from '../ProtectedActions.js';
 import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
@@ -51,6 +52,21 @@ const AUTH_OPTIONS: { value: AuthMode; label: string }[] = [
 ];
 
 type Tab = 'access' | 'preview' | 'settings';
+
+/** What a tab's form tells the sheet's one leave guard. */
+interface GuardState {
+  dirty: boolean;
+  pending: boolean;
+}
+const CLEAN: GuardState = { dirty: false, pending: false };
+
+/** Report a form's guard state to the sheet whenever it changes. */
+function useReportGuard(onGuard: (state: GuardState) => void, dirty: boolean, pending: boolean) {
+  useLayoutEffect(() => {
+    onGuard({ dirty, pending });
+  }, [onGuard, dirty, pending]);
+  useLayoutEffect(() => () => onGuard(CLEAN), [onGuard]);
+}
 
 interface CustomField {
   key: string;
@@ -102,6 +118,13 @@ function Existing({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(needsSignIn(gateway) ? 'settings' : 'access');
+  const [access, setAccess] = useState<GuardState>(CLEAN);
+  const [settings, setSettings] = useState<GuardState>(CLEAN);
+  // Closing waits for the guard to drop the unsaved edits of a deleted gateway.
+  const [deleted, setDeleted] = useState(false);
+  useEffect(() => {
+    if (deleted) onClose();
+  }, [deleted, onClose]);
   const status = gatewayStatus(gateway);
   return (
     <>
@@ -109,7 +132,7 @@ function Existing({
         <span aria-hidden="true" className={cx('size-1.5 rounded-full', status.dot)} />
         {status.word} · {gatewayType(gateway)}
       </p>
-      <fieldset className="m-0 -mx-6 flex h-[40px] shrink-0 items-stretch gap-6 border-0 border-b border-rule px-6 py-0">
+      <fieldset className="m-0 -mx-6 flex h-[42px] shrink-0 items-stretch gap-5 border-0 border-b border-rule px-6 py-0">
         <legend className="sr-only">Gateway view</legend>
         {(
           [
@@ -118,31 +141,32 @@ function Existing({
             ['settings', 'Settings'],
           ] as const
         ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={tab === value}
-            onClick={() => setTab(value)}
-            className={cx(
-              'h-full border-b-2 text-base whitespace-nowrap',
-              tab === value
-                ? 'border-ink font-semibold text-ink'
-                : 'border-transparent text-muted hover:text-ink',
-            )}
-          >
+          <TabButton key={value} selected={tab === value} onClick={() => setTab(value)}>
             {label}
-          </button>
+          </TabButton>
         ))}
       </fieldset>
+      {/*
+       * Data access and Settings stay mounted to keep their drafts across tabs.
+       * They share one guard so closing opens at most one dialog. Preview and
+       * Protected actions remount for fresh verdicts, rules and tool lists.
+       */}
+      <SettingsLeaveGuard
+        dirty={!deleted && (access.dirty || settings.dirty)}
+        pending={!deleted && (access.pending || settings.pending)}
+      />
       {tab === 'access' && <ProtectedActions gateway={gateway} />}
-      {tab === 'access' && gateway.policy.version !== 2 && (
-        <DataAccess
-          gateway={gateway}
-          sources={sources}
-          customFields={customFields}
-          onClose={onClose}
-        />
-      )}
+      <div hidden={tab !== 'access'} className="contents">
+        {gateway.policy.version !== 2 && (
+          <DataAccess
+            gateway={gateway}
+            sources={sources}
+            customFields={customFields}
+            onClose={onClose}
+            onGuard={setAccess}
+          />
+        )}
+      </div>
       {tab === 'preview' && (
         <Preview
           gateway={gateway}
@@ -150,7 +174,14 @@ function Existing({
           onOpenAccess={() => setTab('access')}
         />
       )}
-      {tab === 'settings' && <Settings gateway={gateway} onClose={onClose} />}
+      <div hidden={tab !== 'settings'} className="contents">
+        <Settings
+          gateway={gateway}
+          onClose={onClose}
+          onGuard={setSettings}
+          onDeleted={() => setDeleted(true)}
+        />
+      </div>
     </>
   );
 }
@@ -240,27 +271,51 @@ function sameList(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 }
 
+// Rebase during render so React never commits a submit handler with stale grants.
+function useDraft<T extends string | boolean | string[]>(
+  saved: T,
+  normalize: (value: T) => unknown = (v) => v,
+) {
+  const [baseline, setBaseline] = useState(saved);
+  const [draft, setDraft] = useState(saved);
+  if (Array.isArray(saved) && Array.isArray(baseline) && Array.isArray(draft)) {
+    if (saved !== baseline && !sameList(saved, baseline)) {
+      // Replay only local removals and additions. A remote revocation must stick.
+      const kept = saved.filter((item) => !baseline.includes(item) || draft.includes(item));
+      const added = draft.filter((item) => !baseline.includes(item) && !saved.includes(item));
+      setDraft([...kept, ...added] as T);
+      setBaseline(saved);
+    }
+  } else if (saved !== baseline) {
+    if (normalize(draft) === normalize(baseline)) setDraft(saved);
+    setBaseline(saved);
+  }
+  return [draft, setDraft] as const;
+}
+
 function DataAccess({
   gateway,
   sources,
   customFields,
   onClose,
+  onGuard,
 }: {
   gateway: Gateway;
   sources: readonly string[];
   customFields: readonly CustomField[];
   onClose: () => void;
+  onGuard: (state: GuardState) => void;
 }) {
   const policy = gateway.policy;
   const save = useSetGatewayPolicy(gateway.id);
   const toast = useToast();
-  const [fields, setFields] = useState<string[]>(policy.fields ?? []);
-  const [onlyTools, setOnlyTools] = useState(policy.tools !== undefined);
-  const [tools, setTools] = useState<string[]>(policy.tools ?? []);
-  const [embed, setEmbed] = useState(policy.embed ?? false);
-  const [perCall, setPerCall] = useState(String(policy.max_members_per_call ?? 50));
-  const [planOver, setPlanOver] = useState(String(policy.require_plan_over ?? 10));
-  const [actOnly, setActOnly] = useState(policy.act_only ?? false);
+  const [fields, setFields] = useDraft<string[]>(policy.fields ?? []);
+  const [onlyTools, setOnlyTools] = useDraft(policy.tools !== undefined);
+  const [tools, setTools] = useDraft<string[]>(policy.tools ?? []);
+  const [embed, setEmbed] = useDraft(policy.embed ?? false);
+  const [perCall, setPerCall] = useDraft(String(policy.max_members_per_call ?? 50), Number);
+  const [planOver, setPlanOver] = useDraft(String(policy.require_plan_over ?? 10), Number);
+  const [actOnly, setActOnly] = useDraft(policy.act_only ?? false);
 
   const groups = useMemo(
     () => fieldGroups(sources, customFields, fields),
@@ -295,6 +350,8 @@ function DataAccess({
     planOverN !== (policy.require_plan_over ?? 10) ||
     actOnly !== (policy.act_only ?? false);
 
+  useReportGuard(onGuard, dirty, save.isPending);
+
   const toggle = (field: string, on: boolean) =>
     setFields((prev) => (on ? [...new Set([...prev, field])] : prev.filter((f) => f !== field)));
   const summary = [
@@ -315,7 +372,6 @@ function DataAccess({
         });
       }}
     >
-      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <Section
         title="Fields it may receive"
         description="Nothing is sent until you tick it."
@@ -720,23 +776,28 @@ function PreviewResult({
 // Settings
 // ---------------------------------------------------------------------------
 
-function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void }) {
+function Settings({
+  gateway,
+  onClose,
+  onGuard,
+  onDeleted,
+}: {
+  gateway: Gateway;
+  onClose: () => void;
+  onGuard: (state: GuardState) => void;
+  onDeleted: () => void;
+}) {
   const update = useUpdateGateway(gateway.id);
   const remove = useDeleteGateway();
   const signIn = useStartSignIn();
   const toast = useToast();
-  const [name, setName] = useState(gateway.display_name);
-  const [slug, setSlug] = useState(gateway.slug);
-  const [url, setUrl] = useState(gateway.url ?? '');
-  const [auth, setAuth] = useState<AuthMode>(gateway.auth_mode);
+  const [name, setName] = useDraft<string>(gateway.display_name, (v) => v.trim());
+  const [slug, setSlug] = useDraft(gateway.slug);
+  const [url, setUrl] = useDraft<string>(gateway.url ?? '', (v) => v.trim());
+  const [auth, setAuth] = useDraft<AuthMode>(gateway.auth_mode);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [deleting, setDeleting] = useState(false);
-  // Closing waits for the guard to drop the unsaved edits of a deleted gateway.
-  const [deleted, setDeleted] = useState(false);
-  useEffect(() => {
-    if (deleted) onClose();
-  }, [deleted, onClose]);
   const isMcp = gateway.kind === 'mcp';
   const body: GatewayUpdate = {
     ...(name.trim() !== gateway.display_name ? { display_name: name.trim() } : {}),
@@ -753,6 +814,7 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
       : {}),
   };
   const dirty = Object.keys(body).length > 0;
+  useReportGuard(onGuard, dirty, update.isPending);
   const resetsGrant = 'url' in body || 'auth_mode' in body || 'credentials' in body;
   const waiting = needsSignIn(gateway);
   return (
@@ -773,7 +835,6 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
         });
       }}
     >
-      <SettingsLeaveGuard dirty={dirty && !deleted} pending={update.isPending} />
       {waiting && (
         <div className="flex items-center justify-between gap-4 rounded-panel bg-wash px-4 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -894,7 +955,7 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
             remove.mutate(gateway.id, {
               onSuccess: () => {
                 toast({ message: `${gateway.display_name} deleted.` });
-                setDeleted(true);
+                onDeleted();
               },
               onError: (err) => {
                 setDeleting(false);

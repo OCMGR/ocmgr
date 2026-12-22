@@ -646,7 +646,7 @@ export async function redactMember(
       .set({ memberId: null })
       .where(scopeWhere(scope, sql`${subjects.memberId}`, sql`${subjects.createdAt}`));
     // Who each piece of evidence was about when it was written (migration
-    // 0382). Not dated by window: provider outcomes stamp the source's own
+    // 0383). Not dated by window: provider outcomes stamp the source's own
     // time, and only the insert trigger ever reads the column, so clearing it
     // wherever it names an id in scope loses no history.
     const actionEvidence = schema.communityActionEvidence;

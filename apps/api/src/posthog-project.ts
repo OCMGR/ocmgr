@@ -48,7 +48,7 @@ export async function posthogGrantedProject(
       redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
-    await response.body?.cancel();
+    void response.body?.cancel().catch(() => undefined);
   } catch {
     throw new ApiError('CONNECTOR', 'PostHog could not confirm project access. Retry connecting.');
   }

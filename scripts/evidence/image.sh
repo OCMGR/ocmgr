@@ -54,8 +54,7 @@ cleanup() {
   if [ "$status" -ne 0 ]; then
     docker ps -a --filter "name=ocmgr-$RUN_ID-$ARCH" >&2 || true
     for c in "$APP" "$DB" "$AVATARS"; do
-      log "--- $c"
-      docker logs --tail 100 "$c" 2>&1 | sed 's/^/  /' >&2 || true
+      keep_output "$c.log" docker logs --tail 100 "$c"
     done
   fi
   docker rm -fv "$APP" "$DB" "$AVATARS" > /dev/null 2>&1 || true

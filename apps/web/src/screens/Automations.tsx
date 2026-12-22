@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { localMidnight } from '../lib/since.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
@@ -78,10 +79,8 @@ export function Automations() {
     ...(filters.origin ? { origin: filters.origin as NonNullable<Filter['origin']> } : {}),
     ...(filters.workflow ? { workflow: filters.workflow } : {}),
     ...(filters.executor ? { executor: filters.executor } : {}),
-    ...(filters.since ? { since: new Date(filters.since).toISOString() } : {}),
-    ...(filters.until
-      ? { until: new Date(Date.parse(filters.until) + 86400000).toISOString() }
-      : {}),
+    ...(filters.since ? { since: localMidnight(filters.since) } : {}),
+    ...(filters.until ? { until: localMidnight(filters.until, true) } : {}),
   };
   const results = useInfiniteQuery({
     queryKey: ['automations', session?.activeWorkspaceId, session?.user?.id, params],

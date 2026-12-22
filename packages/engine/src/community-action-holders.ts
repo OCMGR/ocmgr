@@ -276,7 +276,7 @@ export async function swappedSubjects(
  * The member evidence written now about each subject row is about, keyed
  * `action:stored`: the id the row was recorded against, handed over if an old
  * unmerge moved it (`swappedSubjects`), then followed through merges. The
- * evidence row stores it and its signal names it (migration 0382). Ids that
+ * evidence row stores it and its signal names it (migration 0383). Ids that
  * resolve to nobody, and erased members, are left out, so the row stores
  * null and nothing names them.
  */

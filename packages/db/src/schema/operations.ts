@@ -192,7 +192,7 @@ export const communityActionEvidence = pgTable(
     // The member the action was about when this evidence was written, as the
     // engine resolved it (merges and old handovers followed, erased members
     // left null). Its signal names this member, never the subject's stored id.
-    // Erasure clears it with the member (migration 0382).
+    // Erasure clears it with the member (migration 0383).
     memberId: uuid('member_id'),
   },
   (t) => [

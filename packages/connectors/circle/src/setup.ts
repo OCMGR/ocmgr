@@ -33,7 +33,7 @@ export async function resolveCircleSetup(
     );
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
     throw new ConnectorSetupError(accountLookupFailure('circle', response.status));
   }
   try {

@@ -11,6 +11,7 @@ import {
   swappedSubjects,
 } from './community-action-holders.js';
 import { erasedGuard } from './erasedGuard.js';
+import { parseInstantBound } from './instant.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
@@ -261,12 +262,16 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
       ),
     );
   if (q.record_type) checks.push(sql`${classification}=${q.record_type}`);
-  if (q.until) checks.push(sql`${actions.occurredAt}<${q.until}::timestamptz`);
+  if (q.until)
+    checks.push(
+      sql`${actions.occurredAt}<${parseInstantBound('since', q.until, 'until')}::timestamptz`,
+    );
   if (q.actor) checks.push(eq(actions.principal, q.actor));
   if (q.kind) checks.push(eq(actions.kind, q.kind));
   if (q.state) checks.push(eq(actions.state, q.state));
   if (q.evidence) checks.push(eq(actions.evidence, q.evidence));
-  if (q.since) checks.push(sql`${actions.occurredAt}>=${q.since}::timestamptz`);
+  if (q.since)
+    checks.push(sql`${actions.occurredAt}>=${parseInstantBound('since', q.since)}::timestamptz`);
   if (q.cursor)
     checks.push(
       sql`(${actions.occurredAt},${actions.id})<(select community_actions.occurred_at,community_actions.id from community_actions join community_action_subjects on community_action_subjects.action_id=community_actions.id where community_actions.id=${q.cursor} and ${visible(a)})`,
