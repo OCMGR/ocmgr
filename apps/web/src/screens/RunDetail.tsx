@@ -111,7 +111,9 @@ export function RunState({ state, row }: { state: string; row: Run | undefined }
 const startedBy = (topic: string) =>
   ['member.sent', 'organisation.sent'].includes(topic)
     ? 'Sent by hand'
-    : wording(topic.replaceAll('.', '_')).replace('rganisation', 'rganization');
+    : wording(topic.replaceAll('.', '_'))
+        .replace('rganisation', 'rganization')
+        .replace('Commonroom', 'Common Room');
 export function RunDetail({
   id,
   pending,

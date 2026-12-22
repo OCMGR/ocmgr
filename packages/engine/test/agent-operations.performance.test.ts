@@ -870,6 +870,25 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         sql`update routine_deliveries set session_url='https://claude.ai.example.invalid/code/session_fake' where id=${delivery}`,
       );
       expect((await listAutomations(tx, owner, { limit: 10 })).runs[0]?.session_url).toBeNull();
+      const created = randomUUID(),
+        erased = randomUUID();
+      await tx.execute(
+        sql`insert into outbound_events(id,topic,payload,occurred_at,redacted_at) values(${created},'member.created','{}',now(),null),(${erased},'member.created','{}',now(),now())`,
+      );
+      for (const [key, trigger] of [
+        [created, 'member.created'],
+        [`${created}.commonroom`, 'commonroom.contact'],
+        [`${created}.other`, null],
+        [erased, null],
+      ] as const) {
+        const send = `rd_${randomUUID()}`;
+        await tx.execute(
+          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${send},${subscription},${key},'success',true)`,
+        );
+        await reserveDispatch(tx, 'routine', subscription, key, send);
+        const { runs } = await listAutomations(tx, owner, { limit: 20 });
+        expect(runs.find((r) => r.receipt === send)).toMatchObject({ trigger });
+      }
       for (const sent of ['member', 'organisation']) {
         const byHand = `rd_${randomUUID()}`,
           sentEvent = `${sent}_${randomUUID()}`;
