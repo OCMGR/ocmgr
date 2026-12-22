@@ -115,3 +115,15 @@ it.each([
   expect(screen.queryByRole('heading', { name: 'Run links' })).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
+
+it('changes one agent and leaves another at the same address alone', async () => {
+  setAuth({ workflows: true });
+  fixture([
+    row('a1', 'https://agents.example.com', true),
+    { ...row('a2', 'https://agents.example.com', true), agent: 'Hermes' },
+  ]);
+  const { user } = mountAt('/settings?section=access');
+  await user.click(await screen.findByRole('button', { name: /Stop linking to Hermes/ }));
+  expect(await screen.findByRole('button', { name: /Allow links to Hermes/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /Stop linking to OpenClaw/ })).toBeVisible();
+});
