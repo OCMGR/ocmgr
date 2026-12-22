@@ -78,6 +78,7 @@ import {
 import { DestinationSummary } from '../ui/SlackTargetPicker.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { STATUS_TONES, StatusChip } from '../ui/StatusChip.js';
+import { TabCount, tabClass } from '../ui/Tabs.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
@@ -1454,6 +1455,7 @@ function Detail({
           )}
           <nav
             id="segment-members"
+            aria-label="Segment sections"
             className={cx(DETAIL_TABS, 'max-md:overflow-x-auto max-md:px-4')}
           >
             <TabLink
@@ -2261,19 +2263,13 @@ function TabLink({
     <Link
       to="/segments"
       search={{ open: id, ...teamParam(team), ...(tab === 'members' ? {} : { tab }) }}
-      className={cx(
-        'flex h-full items-center border-b-2 text-base',
-        current === tab
-          ? 'border-ink font-semibold text-ink'
-          : 'border-transparent text-muted hover:text-ink',
-      )}
+      activeOptions={{ exact: true, includeSearch: true }}
+      className={tabClass(current === tab)}
       aria-label={countLabel === undefined ? label : `${label} ${countLabel}`}
       aria-current={current === tab ? 'page' : undefined}
     >
       <span className={tab === 'history' ? 'tip-trigger' : undefined}>{label}</span>
-      {count !== undefined && (
-        <span className="ml-1.5 font-mono text-fine text-muted">{countLabel}</span>
-      )}
+      {count !== undefined && <TabCount>{countLabel}</TabCount>}
     </Link>
   );
   return tab === 'history' ? (
