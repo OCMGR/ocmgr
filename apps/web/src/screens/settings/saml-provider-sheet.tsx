@@ -8,9 +8,12 @@ import {
 import { providerHref } from '../../lib/redirect.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyField } from '../../ui/Copy.js';
-import { Field, inputClass } from '../../ui/Field.js';
-import { Overlay } from '../../ui/Overlay.js';
-import { Control, cx } from '../../ui/primitives.js';
+import { Field, Textarea, TextInput } from '../../ui/Field.js';
+import { DoneLine, ErrorLine } from '../../ui/FormMessage.js';
+import { Segmented } from '../../ui/LogTable.js';
+import { Overlay, SheetFooter } from '../../ui/Overlay.js';
+import { Control } from '../../ui/primitives.js';
+import { SectionHeading } from '../../ui/SectionHeading.js';
 import { message } from './shared.js';
 import { SsoStartUrl, SsoSteps } from './sso-shared.js';
 
@@ -89,13 +92,12 @@ export function SamlProviderSheet({
       setError(message(e));
     }
   }
-  const fieldClass = cx(inputClass, 'w-full');
   return (
     <Overlay side title="Set up single sign-on" onClose={onClose}>
       <p className="-mt-2 text-fine text-muted">SAML 2.0</p>
       <SsoSteps labels={['Provider', 'Connect', 'Test']} step={step} />
       <section className="flex flex-col gap-4">
-        <h3 className="text-base font-semibold">Copy into your identity provider</h3>
+        <SectionHeading level="card" title="Copy into your identity provider" />
         {saved?.saml ? (
           <>
             <CopyField label="ACS URL" value={saved.saml.acsUrl} />
@@ -115,30 +117,25 @@ export function SamlProviderSheet({
         )}
       </section>
       <section className="flex flex-col gap-4">
-        <h3 className="text-base font-semibold">Connect your identity provider</h3>
-        <div className="flex flex-wrap gap-2">
-          {(['url', 'xml', 'manual'] as const).map((value) => (
-            <Control
-              key={value}
-              aria-pressed={mode === value}
-              onClick={() => {
-                setMode(value);
-                setDirtyMetadata(true);
-              }}
-            >
-              {value === 'url'
-                ? 'Use metadata URL'
-                : value === 'xml'
-                  ? 'Paste XML instead'
-                  : 'Enter manually'}
-            </Control>
-          ))}
-        </div>
+        <SectionHeading level="card" title="Connect your identity provider" />
+        <Segmented
+          label="How to connect"
+          className="flex-wrap"
+          value={mode}
+          onChange={(value) => {
+            setMode(value);
+            setDirtyMetadata(true);
+          }}
+          options={[
+            { value: 'url', label: 'Metadata URL' },
+            { value: 'xml', label: 'Metadata XML' },
+            { value: 'manual', label: 'Enter manually' },
+          ]}
+        />
         {mode === 'url' ? (
           <Field label="IdP metadata URL">
-            <input
+            <TextInput
               type="url"
-              className={fieldClass}
               value={metadataUrl}
               onChange={(e) => {
                 setMetadataUrl(e.target.value);
@@ -149,8 +146,8 @@ export function SamlProviderSheet({
           </Field>
         ) : mode === 'xml' ? (
           <Field label="IdP metadata XML">
-            <textarea
-              className={fieldClass}
+            <Textarea
+              mono
               rows={6}
               value={metadataXml}
               onChange={(e) => {
@@ -162,9 +159,8 @@ export function SamlProviderSheet({
         ) : (
           <>
             <Field label="SSO URL">
-              <input
+              <TextInput
                 type="url"
-                className={fieldClass}
                 value={entryPoint}
                 onChange={(e) => {
                   setEntryPoint(e.target.value);
@@ -173,8 +169,7 @@ export function SamlProviderSheet({
               />
             </Field>
             <Field label="IdP entity ID">
-              <input
-                className={fieldClass}
+              <TextInput
                 value={idpEntityId}
                 onChange={(e) => {
                   setIdpEntityId(e.target.value);
@@ -183,8 +178,8 @@ export function SamlProviderSheet({
               />
             </Field>
             <Field label="Signing certificate PEM">
-              <textarea
-                className={fieldClass}
+              <Textarea
+                mono
                 rows={6}
                 value={certificate}
                 onChange={(e) => {
@@ -199,8 +194,7 @@ export function SamlProviderSheet({
           label="Display name"
           hint={`Sign-in button: Continue with ${displayName.trim() || 'SSO'}`}
         >
-          <input
-            className={fieldClass}
+          <TextInput
             maxLength={40}
             value={displayName}
             placeholder="SSO"
@@ -211,8 +205,7 @@ export function SamlProviderSheet({
           label="Email attribute"
           hint="Uses emailAddress NameID when no email attribute is sent."
         >
-          <input
-            className={fieldClass}
+          <TextInput
             maxLength={256}
             value={emailAttribute}
             onChange={(e) => setEmailAttribute(e.target.value)}
@@ -234,7 +227,7 @@ export function SamlProviderSheet({
       {saved?.saml && (
         <>
           <section className="flex flex-col gap-3">
-            <h3 className="text-base font-semibold">Identity provider details</h3>
+            <SectionHeading level="card" title="Identity provider details" />
             <CopyField label="IdP entity ID" value={saved.saml.idpEntityId} />
             <CopyField label="SSO URL" value={saved.saml.entryPoint} />
             {saved.saml.certificates.map((cert) => (
@@ -244,10 +237,10 @@ export function SamlProviderSheet({
                   Expires {new Date(cert.expiresAt).toLocaleDateString()}
                 </p>
                 {cert.expiresSoon && (
-                  <p role="alert" className="text-fine text-ink">
+                  <ErrorLine>
                     This certificate expires in fewer than 30 days. Refresh metadata or replace it
                     before it expires.
-                  </p>
+                  </ErrorLine>
                 )}
               </div>
             ))}
@@ -272,10 +265,11 @@ export function SamlProviderSheet({
             )}
           </section>
           <section className="flex flex-col gap-3">
-            <h3 className="text-base font-semibold">Test sign-in</h3>
-            <p className="text-fine text-muted">
-              Complete sign-in in a new tab before turning on SSO.
-            </p>
+            <SectionHeading
+              level="card"
+              title="Test sign-in"
+              description="Complete sign-in in a new tab before turning on SSO."
+            />
             <Control
               className="self-start"
               disabled={busy || !valid}
@@ -315,22 +309,15 @@ export function SamlProviderSheet({
           </Control>
         </>
       )}
-      {result && (
-        <p role="status" className="text-fine text-muted">
-          {result}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-fine text-ink">
-          {error}
-        </p>
-      )}
-      <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-4">
-        <p className="mr-auto text-fine text-muted">
-          {saved?.enabled
+      <DoneLine>{result}</DoneLine>
+      <ErrorLine>{error}</ErrorLine>
+      <SheetFooter
+        note={
+          saved?.enabled
             ? 'SSO appears on the sign-in page.'
-            : 'The direct sign-in URL works while SSO is hidden. Remove the provider to stop new SSO sign-ins.'}
-        </p>
+            : 'The direct sign-in URL works while SSO is hidden. Remove the provider to stop new SSO sign-ins.'
+        }
+      >
         {!saved && <Control onClick={onBack}>Back</Control>}
         {saved?.enabled && (
           <Control
@@ -357,7 +344,7 @@ export function SamlProviderSheet({
         >
           {saved?.enabled ? 'Save changes' : 'Turn on SSO'}
         </Control>
-      </div>
+      </SheetFooter>
       {removing && (
         <Confirm
           title="Remove identity provider?"
@@ -371,7 +358,8 @@ export function SamlProviderSheet({
             })
           }
         >
-          People will use an email link to sign in. A new provider gets a new ACS URL and entity ID.
+          {saved?.displayName || 'This SAML provider'} stops signing in people from {domain}. They
+          will use an email link. A new provider gets a new ACS URL and entity ID.
         </Confirm>
       )}
     </Overlay>

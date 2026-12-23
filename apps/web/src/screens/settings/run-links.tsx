@@ -3,9 +3,12 @@ import { api, type Json200, unwrap } from '../../api/client.js';
 import { useSession } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { LoadError } from '../../ui/LoadError.js';
-import { Control, Panel } from '../../ui/primitives.js';
+import { Control } from '../../ui/primitives.js';
+import { SettingsSection } from '../../ui/SettingsSection.js';
 import { StatusWord } from '../../ui/StatusWord.js';
+import { Table, TableBody, TableHead, TableRow, Td, Th } from '../../ui/Table.js';
 import { useToast } from '../../ui/Toast.js';
+import { useWidth } from '../../ui/useWidth.js';
 import { applyLinkDecision, runsKey } from '../run-link.js';
 import { message } from './shared.js';
 
@@ -21,6 +24,7 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
   const session = useSession().data;
   const workspace = session?.activeWorkspaceId;
   const cache = useQueryClient();
+  const [box, width] = useWidth();
   const toast = useToast();
   const runs = runsKey(workspace);
   const queryKey = [...runs, 'addresses'];
@@ -45,7 +49,7 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
         (old) => old && { addresses: old.addresses.map((r) => (r.id === saved.id ? saved : r)) },
       );
     },
-    onError: (error) => toast({ message: message(error) }),
+    onError: (error) => toast({ message: message(error), tone: 'error' }),
     onSettled: () => cache.invalidateQueries({ queryKey: runs }),
   });
   if (!isOwner || (!list.isError && !list.data?.addresses.length)) return null;
@@ -54,17 +58,13 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
   const rows = [...(list.data?.addresses ?? [])].sort(
     (a, b) => a.address.localeCompare(b.address) || a.agent.localeCompare(b.agent),
   );
+  const narrow = width < 560;
   return (
-    <section aria-labelledby="run-links" className="flex flex-col gap-5 border-t border-rule pt-7">
-      <div className="flex flex-col gap-1">
-        <h3 id="run-links" className="text-section font-semibold text-ink">
-          Run links
-        </h3>
-        <p className="text-base leading-5 text-muted">
-          Your team can open a run where it happened. Each choice covers every run from that agent
-          at that address until an owner changes it.
-        </p>
-      </div>
+    <SettingsSection
+      wide
+      title="Run links"
+      description="Your team can open a run where it happened. Each choice covers every run from that agent at that address until an owner changes it."
+    >
       {list.isError && (
         <LoadError
           what={rows.length ? 'the latest run links' : 'run links'}
@@ -72,38 +72,52 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
         />
       )}
       {rows.length > 0 && (
-        <Panel className="overflow-hidden">
-          <div className="settings-table-row settings-table-head hidden bg-panel text-fine text-muted md:grid">
-            <span>Address</span>
-            <span>Last changed</span>
-            <span>Links</span>
-            <span />
-          </div>
-          {rows.map((row) => {
-            const host = row.address.replace('https://', '');
-            const action = row.allowed ? 'Stop linking' : 'Allow links';
-            return (
-              <div key={row.id} className="settings-table-row border-rule border-b last:border-b-0">
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="break-all text-row font-medium text-ink">{host}</span>
-                  <span className="text-fine text-muted">{row.agent}</span>
-                </span>
-                <span className="text-cell text-ink">{dayMonthYear(row.decided_at)}</span>
-                <StatusWord family="delivery" state={row.allowed ? 'allowed' : 'off'} />
-                <Control
-                  className="justify-self-end whitespace-nowrap"
-                  // Two agents can share an address.
-                  aria-label={`${action} to ${row.agent} at ${host}`}
-                  disabled={change.isPending}
-                  onClick={() => change.mutate({ id: row.id, allowed: !row.allowed })}
-                >
-                  {action}
-                </Control>
-              </div>
-            );
-          })}
-        </Panel>
+        <div ref={box} className="contain-inline-size">
+          <Table framed label="Run links">
+            <TableHead>
+              <Th>Address</Th>
+              {!narrow && <Th width="w-[136px]">Last changed</Th>}
+              <Th width="w-[92px]">Links</Th>
+              <Th width="w-[140px]">
+                <span className="sr-only">Actions</span>
+              </Th>
+            </TableHead>
+            <TableBody>
+              {rows.map((row) => {
+                const host = row.address.replace('https://', '');
+                const action = row.allowed ? 'Stop linking' : 'Allow links';
+                const changed = dayMonthYear(row.decided_at);
+                return (
+                  <TableRow key={row.id}>
+                    {/* The whole address shows: it is what an owner is trusting. */}
+                    <Td kind="anchor" wrap>
+                      <span className="block wrap-anywhere">{host}</span>
+                      <span className="block text-fine font-normal text-muted">
+                        {row.agent}
+                        {narrow && ` · ${changed}`}
+                      </span>
+                    </Td>
+                    {!narrow && <Td kind="meta">{changed}</Td>}
+                    <Td>
+                      <StatusWord family="delivery" state={row.allowed ? 'allowed' : 'off'} />
+                    </Td>
+                    <Td align="right">
+                      <Control
+                        // Two agents can share an address.
+                        aria-label={`${action} to ${row.agent} at ${host}`}
+                        disabled={change.isPending}
+                        onClick={() => change.mutate({ id: row.id, allowed: !row.allowed })}
+                      >
+                        {action}
+                      </Control>
+                    </Td>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }

@@ -13,14 +13,28 @@ import {
 import { useWorkspaceUsers } from '../../api/two-factor.js';
 import { ssoProviderInfo } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { inputClass } from '../../ui/Field.js';
-import { Control, cx } from '../../ui/primitives.js';
+import { Field, Select } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
+import { Control, Tag } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
+import { SettingsSection } from '../../ui/SettingsSection.js';
 import { ResultDot } from '../../ui/StatusDot.js';
 import { Switch } from '../../ui/Switch.js';
+import {
+  CellAnchor,
+  Table,
+  TableBody,
+  TableHead,
+  TableMessage,
+  TableRow,
+  Td,
+  Th,
+} from '../../ui/Table.js';
 import { Tile } from '../../ui/Tile.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
+import { useWidth } from '../../ui/useWidth.js';
 import { GatewayClients } from './gateway-clients.js';
 import { ScimSection } from './scim-section.js';
 import { message } from './shared.js';
@@ -60,17 +74,13 @@ function OwnerSecurity() {
   const [removingDomain, setRemovingDomain] = useState<string | null>(null);
   const [providerSheet, setProviderSheet] = useState(false);
   const rows = domains.data?.domains ?? [];
+  const [box, width] = useWidth();
+  const narrow = width < 660;
   useCheckPendingSsoDomains(rows);
   const verified = rows.filter((d) => d.status === 'verified');
   const current = provider.data?.provider ?? null;
   const info = current ? ssoProviderInfo(current) : null;
-  const failure =
-    domains.error ??
-    provider.error ??
-    settings.error ??
-    saveRole.error ??
-    verify.error ??
-    saveProvider.error;
+  const failure = settings.error ?? saveRole.error ?? verify.error ?? saveProvider.error;
   async function setRequired(requireSso: boolean) {
     if (!current) return;
     try {
@@ -100,153 +110,138 @@ function OwnerSecurity() {
   }
   return (
     <>
-      {failure && (
-        <p role="alert" className="text-fine text-ink">
-          {message(failure)}
-        </p>
-      )}
-      <section className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-semibold">Domains</h3>
-            <p className="mt-1 text-fine text-muted">
-              Verify a domain you own before you use it for single sign-on.
-            </p>
-          </div>
-          <Control onClick={() => setDomainSheet('new')}>Add domain</Control>
-        </div>
-        {domains.isPending ? (
-          <p className="text-fine text-muted">Loading domains…</p>
-        ) : domains.isError ? (
-          <Control className="self-start" onClick={() => void domains.refetch()}>
-            Try again
-          </Control>
-        ) : rows.length === 0 ? (
-          <p className="rounded-sheet border border-rule p-4 text-fine text-muted">
-            No domains yet. Add one, then a DNS record proves you own it.
-          </p>
-        ) : (
-          <div className="overflow-x-auto rounded-sheet border border-rule">
-            <table className="settings-phone-table w-full text-left">
-              <thead className="h-thead bg-panel text-fine text-muted">
-                <tr>
-                  <th className="px-4 font-normal">Domain</th>
-                  <th className="pr-4 font-normal">Status</th>
-                  <th className="pr-4 font-normal">Single sign-on</th>
-                  <th className="w-24 text-right">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.domain} className="group h-row border-t border-rule hover:bg-wash">
-                    <td
-                      className="max-w-[200px] truncate px-4 text-row font-medium"
-                      title={row.domain}
-                    >
-                      {row.domain}
-                    </td>
-                    <td className="pr-4">
-                      <div className="flex items-center gap-1 whitespace-nowrap">
+      <ErrorLine>{failure && message(failure)}</ErrorLine>
+      <SettingsSection
+        wide
+        title="Domains"
+        description="Verify a domain you own before you use it for single sign-on."
+        action={<Control onClick={() => setDomainSheet('new')}>Add domain</Control>}
+      >
+        {domains.isPending && <p className="text-base text-muted">Loading domains…</p>}
+        {domains.isError && (
+          <LoadError
+            what={domains.data ? 'the latest domains' : 'domains'}
+            reason={message(domains.error)}
+            onRetry={() => void domains.refetch()}
+          />
+        )}
+        {domains.data && (
+          <div ref={box} className="contain-inline-size">
+            <Table framed label="Domains">
+              <TableHead>
+                <Th>Domain</Th>
+                {!narrow && (
+                  <>
+                    <Th width="w-[292px]">Status</Th>
+                    <Th width="w-[132px]">Single sign-on</Th>
+                  </>
+                )}
+                <Th width="w-[104px]">
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </TableHead>
+              {rows.length === 0 ? (
+                <TableMessage colSpan={narrow ? 2 : 4}>
+                  No domains yet. Add one, then a DNS record proves you own it.
+                </TableMessage>
+              ) : (
+                <TableBody>
+                  {rows.map((row) => {
+                    const status = (
+                      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <ResultDot tone={row.status === 'verified' ? 'healthy' : 'empty'}>
                           {row.status === 'verified' ? 'Verified' : 'Waiting for DNS'}
                         </ResultDot>
                         {row.status === 'pending' && (
-                          <button
-                            type="button"
-                            className="text-fine text-accent-text hover:underline"
-                            onClick={() => setDomainSheet(row)}
-                          >
-                            · View record
-                          </button>
-                        )}
-                        {row.status === 'pending' && (
-                          <button
-                            type="button"
-                            className="text-fine text-accent-text hover:underline"
-                            disabled={verify.isPending}
-                            onClick={() => verify.mutate(row.domain)}
-                          >
-                            · Check now
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                    <td className="pr-4">
-                      {row.usedForSso && (
-                        <span className="whitespace-nowrap rounded-chip bg-wash px-2 py-1 text-fine">
-                          Used for SSO
-                        </span>
-                      )}
-                    </td>
-                    {/*
-                     * The reveal sits on a wrapper: a disabled Control's own
-                     * `disabled:opacity-45` would otherwise beat `opacity-0`
-                     * and leave the SSO domain's Remove showing at rest.
-                     */}
-                    <td className="pr-3 text-right">
-                      <span
-                        className={cx(
-                          'inline-flex',
-                          rows.length > 1 &&
-                            'opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100',
-                        )}
-                      >
-                        {row.usedForSso ? (
-                          <Tooltip content="Remove the SSO provider first." disabledReason>
-                            <Control variant="ghost" aria-label={`Remove ${row.domain}`} disabled>
-                              Remove
-                            </Control>
-                          </Tooltip>
-                        ) : (
-                          <Control
-                            variant="ghost"
-                            aria-label={`Remove ${row.domain}`}
-                            disabled={remove.isPending}
-                            onClick={() => {
-                              remove.reset();
-                              setRemovingDomain(row.domain);
-                            }}
-                          >
-                            Remove
-                          </Control>
+                          <>
+                            <button
+                              type="button"
+                              className="text-fine text-accent-text hover:underline"
+                              onClick={() => setDomainSheet(row)}
+                            >
+                              View record
+                            </button>
+                            <button
+                              type="button"
+                              className="text-fine text-accent-text hover:underline"
+                              disabled={verify.isPending}
+                              onClick={() => verify.mutate(row.domain)}
+                            >
+                              Check now
+                            </button>
+                          </>
                         )}
                       </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    );
+                    return (
+                      <TableRow key={row.domain}>
+                        <Td kind="anchor" className="py-2">
+                          <CellAnchor fold={narrow && [status, row.usedForSso && 'Used for SSO']}>
+                            {row.domain}
+                          </CellAnchor>
+                        </Td>
+                        {!narrow && (
+                          <>
+                            <Td wrap>{status}</Td>
+                            <Td>{row.usedForSso && <Tag>Used for SSO</Tag>}</Td>
+                          </>
+                        )}
+                        <Td align="right">
+                          {row.usedForSso ? (
+                            <Tooltip content="Remove the SSO provider first." disabledReason>
+                              <Control variant="ghost" aria-label={`Remove ${row.domain}`} disabled>
+                                Remove
+                              </Control>
+                            </Tooltip>
+                          ) : (
+                            <Control
+                              variant="ghost"
+                              aria-label={`Remove ${row.domain}`}
+                              disabled={remove.isPending}
+                              onClick={() => {
+                                remove.reset();
+                                setRemovingDomain(row.domain);
+                              }}
+                            >
+                              Remove
+                            </Control>
+                          )}
+                        </Td>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              )}
+            </Table>
           </div>
         )}
-      </section>
-      <section className="flex flex-col gap-4">
-        <div>
-          <h3 className="text-base font-semibold">Single sign-on (SSO)</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-1 text-fine text-muted">
-            People from verified domains join as{' '}
-            <select
-              aria-label="Default SSO role"
-              value={settings.data?.ssoDefaultRole ?? 'member'}
-              disabled={!settings.data || saveRole.isPending}
-              className={cx(inputClass, 'w-[104px] text-fine')}
-              onChange={(e) =>
-                saveRole.mutate({ ssoDefaultRole: e.target.value as 'member' | 'viewer' })
-              }
-            >
-              <option value="member">Members</option>
-              <option value="viewer">Viewers</option>
-            </select>
-            .
-          </div>
-        </div>
+      </SettingsSection>
+      <SettingsSection
+        wide
+        title="Single sign-on (SSO)"
+        description="People from verified domains join your workspace when they first sign in."
+      >
+        <Field label="They join as" className="w-[180px]">
+          <Select
+            label="Default SSO role"
+            value={settings.data?.ssoDefaultRole ?? 'member'}
+            disabled={!settings.data || saveRole.isPending}
+            onChange={(e) =>
+              saveRole.mutate({ ssoDefaultRole: e.target.value as 'member' | 'viewer' })
+            }
+          >
+            <option value="member">Members</option>
+            <option value="viewer">Viewers</option>
+          </Select>
+        </Field>
         {provider.isPending ? (
-          <p className="text-fine text-muted">Loading single sign-on…</p>
+          <p className="text-base text-muted">Loading single sign-on…</p>
         ) : provider.isError ? (
-          <Control className="self-start" onClick={() => void provider.refetch()}>
-            Try again
-          </Control>
+          <LoadError
+            what="single sign-on"
+            reason={message(provider.error)}
+            onRetry={() => void provider.refetch()}
+          />
         ) : (
           <div className="flex flex-wrap items-center gap-4 rounded-sheet border border-rule bg-raised p-4">
             {current && info ? (
@@ -310,7 +305,7 @@ function OwnerSecurity() {
             link.
           </Confirm>
         )}
-      </section>
+      </SettingsSection>
       <ScimSection
         key={current?.providerId ?? 'none'}
         provider={current}
@@ -318,13 +313,11 @@ function OwnerSecurity() {
       />
       <TrustedProviders isOwner sso={current} />
       <GatewayClients />
-      <section className="flex flex-col gap-4">
-        <div>
-          <h3 className="text-base font-semibold">Two-factor</h3>
-          <p className="mt-1 text-fine text-muted">
-            A 6-digit code from an authenticator app after the email link. SSO users skip it.
-          </p>
-        </div>
+      <SettingsSection
+        wide
+        title="Two-factor"
+        description="A 6-digit code from an authenticator app after the email link. SSO users skip it."
+      >
         <Switch
           label="Require two-factor for people who don't use SSO"
           on={settings.data?.requireTwoFactor ?? false}
@@ -343,7 +336,7 @@ function OwnerSecurity() {
             See who →
           </Link>
         </p>
-      </section>
+      </SettingsSection>
       {removingDomain !== null && (
         <Confirm
           title={`Remove ${removingDomain}?`}
@@ -356,11 +349,9 @@ function OwnerSecurity() {
         >
           To use this domain for single sign-on again, you’ll need to add it and verify a new DNS
           record.
-          {remove.error && (
-            <span role="alert" className="mt-2 block text-ink">
-              {message(remove.error)}
-            </span>
-          )}
+          <ErrorLine as="span" className="mt-2 block">
+            {remove.error && message(remove.error)}
+          </ErrorLine>
         </Confirm>
       )}
       {domainSheet !== null && (

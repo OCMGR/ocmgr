@@ -201,7 +201,7 @@ describe('phone overlays', () => {
   it('portals routing actions and condition choices, and leaves the editor open on Escape', async () => {
     const { user } = mountAt('/settings?section=routing');
     await user.click(
-      await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
+      await screen.findByRole('button', { name: 'Actions for New issues → #support' }),
     );
     const menu = portal();
     expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toContain(

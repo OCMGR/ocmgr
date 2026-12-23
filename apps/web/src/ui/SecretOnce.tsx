@@ -11,6 +11,7 @@ export function SecretOnce({
   title,
   value,
   copy = 'Copy secret',
+  done = 'I’ve saved it',
   children,
   onDone,
 }: {
@@ -18,6 +19,8 @@ export function SecretOnce({
   value: string;
   /** The copy button's words: "Copy" and at most two more. */
   copy?: string;
+  /** The button that puts it away: "Done" for a link to send rather than to keep. */
+  done?: string;
   /** What to do with it, in one or two sentences. */
   children?: ReactNode;
   onDone: () => void;
@@ -54,7 +57,7 @@ export function SecretOnce({
       <div className="flex flex-wrap items-center gap-2">
         <CopyButton value={value}>{copy}</CopyButton>
         <Control variant="ghost" onClick={onDone}>
-          I’ve saved it
+          {done}
         </Control>
       </div>
     </section>

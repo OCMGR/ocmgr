@@ -7,6 +7,7 @@
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
+  isValidElement,
   type ReactElement,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -27,8 +28,23 @@ export function cx(...parts: (string | false | undefined | null)[]): string {
   return parts.filter((p) => typeof p === 'string' && p !== '').join(' ');
 }
 
-export function textTitle(value: ReactNode) {
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+/**
+ * The words of a line that can be cut off, for its `title`. A component that
+ * makes its own words can't be read from here, so a line with one has no title.
+ */
+export function textTitle(value: ReactNode): string | undefined {
+  return words(value) || undefined;
+}
+function words(node: ReactNode): string | undefined {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) {
+    const parts = node.map(words);
+    return parts.includes(undefined) ? undefined : parts.join('');
+  }
+  if (!isValidElement<{ children?: ReactNode }>(node)) return undefined;
+  if (typeof node.type !== 'string' && node.props.children === undefined) return undefined;
+  return words(node.props.children);
 }
 
 export function describedBy(...ids: (string | undefined)[]) {

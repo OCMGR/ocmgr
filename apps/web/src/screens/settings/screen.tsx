@@ -149,10 +149,8 @@ export function Settings() {
                 <ApiKeys isOwner={isOwner} />
                 <Connectors />
                 <RunLinks isOwner={isOwner} />
-                <div className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-                  <p className="text-fine leading-[18px] text-muted">
-                    Review recorded changes to this workspace.
-                  </p>
+                <div className="flex items-center justify-between gap-4">
+                  <p className="text-fine text-muted">Review recorded changes to this workspace.</p>
                   <Link to="/history" className="shrink-0 text-cell font-medium hover:underline">
                     View history →
                   </Link>

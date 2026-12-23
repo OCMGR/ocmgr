@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayPolicy } from '../src/api/gateways.js';
 import { fieldGroups, fieldLabel } from '../src/lib/gateway-fields.js';
 import { ACTION_MAPPINGS, previewVerdict } from '../src/screens/settings/gateway-sheet.js';
-import { deferredResponse, mountAt } from './render.js';
+import { deferredResponse, mountAt, watchMutations } from './render.js';
 import { bodyOf, recorded, reset, SETTINGS, server, setAuth } from './server.js';
 
 beforeEach(reset);
@@ -109,11 +109,13 @@ describe('gateways', () => {
   it('opens a new gateway on its Data access tab, with no unsaved-changes prompt', async () => {
     withPrivacy('pseudonymous');
     const servers: unknown[] = [];
+    let sent: unknown;
     server.use(
       http.get('/v1/gateway-servers', () => HttpResponse.json({ servers, nextCursor: null })),
       http.get('/v1/resolutions', () => HttpResponse.json({ resolutions: [], nextCursor: null })),
       http.post('/v1/gateway-servers', async ({ request }) => {
         const body = (await request.json()) as { display_name: string; slug: string };
+        sent = body;
         const created = gateway({
           display_name: body.display_name,
           slug: body.slug,
@@ -126,12 +128,18 @@ describe('gateways', () => {
         return HttpResponse.json(created);
       }),
     );
-    const { user } = mountAt('/settings?section=agents&gateway=new');
+    const { user, queryClient } = mountAt('/settings?section=agents&gateway=new');
+    const seen = watchMutations(queryClient);
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Display name'), 'Swag store');
     await user.type(within(dialog).getByLabelText('Upstream URL'), 'https://swag.example/mcp');
+    await user.click(within(dialog).getByRole('button', { name: 'OAuth' }));
+    await user.type(within(dialog).getByLabelText(/^Client ID/), 'app');
+    await user.type(within(dialog).getByLabelText(/^Client secret/), 'upstream-secret');
     await user.click(within(dialog).getByRole('button', { name: 'Add gateway' }));
     expect(await screen.findByRole('button', { name: 'Data access' })).toBeVisible();
+    expect(sent).toMatchObject({ credentials: { clientSecret: 'upstream-secret' } });
+    expect(seen()).not.toContain('upstream-secret');
     expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 

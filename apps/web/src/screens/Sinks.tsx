@@ -1412,17 +1412,30 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       {stoppedConnection(connection) && <span className="text-danger"> · needs reconnecting</span>}
     </>
   );
-  const actionButton = (action: MenuAction) => (
-    <Control
-      key={action.label}
-      variant={action.label === 'Archive' ? 'ghost' : 'outline'}
-      disabled={action.disabled}
-      title={action.title}
-      onClick={action.onSelect}
-    >
-      {action.label}
-    </Control>
-  );
+  const actionButton = (action: MenuAction) => {
+    const button = (
+      <Control
+        key={action.label}
+        variant={action.label === 'Archive' ? 'ghost' : 'outline'}
+        disabled={action.disabled}
+        onClick={action.onSelect}
+      >
+        {action.label}
+      </Control>
+    );
+    return action.title ? (
+      <Tooltip
+        key={action.label}
+        content={action.title}
+        disabledReason={!!action.disabled}
+        {...(action.docsHref && { docsHref: action.docsHref })}
+      >
+        {button}
+      </Tooltip>
+    ) : (
+      button
+    );
+  };
   return (
     <>
       {warehouse ? (

@@ -92,6 +92,34 @@ export function Field({
 }
 
 /**
+ * Choices that answer one question: radio cards, or checkboxes. The question is
+ * a `<legend>` that looks like a field's label, and `disabled` covers them all.
+ */
+export function FieldSet({
+  legend,
+  hint,
+  disabled,
+  children,
+  className,
+}: {
+  legend: ReactNode;
+  /** Under the choices: what is missing, or what a change does. */
+  hint?: ReactNode;
+  disabled?: boolean | undefined;
+  children: ReactNode;
+  /** Layout only. */
+  className?: string;
+}) {
+  return (
+    <fieldset disabled={disabled} className={cx('flex min-w-0 flex-col gap-2', className)}>
+      <legend className="mb-2 text-fine font-medium text-muted">{legend}</legend>
+      {children}
+      {hint != null && hint !== false && <p className="text-fine text-muted">{hint}</p>}
+    </fieldset>
+  );
+}
+
+/**
  * The one search box: the field above with a 13px glass inside it. The
  * placeholder is a noun ("Search members"), with no trailing ellipsis, and
  * `label` is what a screen reader hears.
@@ -136,15 +164,18 @@ export function SearchInput({
  * at the right. It stays a native `<select>`, so the phone's own picker and
  * every keyboard behaviour come for free. A screen adds a width and nothing
  * else; `label` is what a screen reader hears when no `Field` names it.
+ * `fit` makes it as wide as the choice it shows, for one inside a sentence.
  */
 export function Select({
   label,
+  fit = false,
   className,
   children,
   ref,
   ...props
 }: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'className'> & {
   label?: string;
+  fit?: boolean;
   /** Width and layout only: `w-[180px]`, `grow`. */
   className?: string;
   ref?: Ref<HTMLSelectElement>;
@@ -157,7 +188,8 @@ export function Select({
         aria-label={label ?? props['aria-label']}
         className={cx(
           inputClass,
-          'w-full min-w-0 cursor-pointer appearance-none truncate pr-7 disabled:cursor-not-allowed',
+          'min-w-0 cursor-pointer appearance-none truncate pr-7 disabled:cursor-not-allowed',
+          fit ? 'max-w-full [field-sizing:content]' : 'w-full',
         )}
       >
         {children}

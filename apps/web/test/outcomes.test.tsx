@@ -174,7 +174,7 @@ it('keeps the signing secret available until the owner saves it or confirms leav
       return HttpResponse.json({ signingSecret: 'sample-secret' });
     }),
   );
-  const { user, queryClient } = mountAt('/destinations/webhooks');
+  const { user, queryClient, router } = mountAt('/destinations/webhooks');
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Activity');
   await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
   await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
@@ -197,8 +197,10 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   await user.click(screen.getByRole('button', { name: 'Copy secret' }));
   expect(await navigator.clipboard.readText()).toBe('sample-secret');
   expect(secret).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
-  expect(secret).not.toBeInTheDocument();
+  // The same page with other search parameters stays mounted, without the secret.
+  void router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
+  await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
+  await waitFor(() => expect(secret).not.toBeInTheDocument());
   await user.click(history);
   expect(await screen.findByRole('table', { name: 'Webhook deliveries' })).toBeVisible();
 });
@@ -237,7 +239,7 @@ it('says a delivery is queued again, reads it again and says why a page failed',
       return HttpResponse.json({ state: 'queued' });
     }),
   );
-  const { user } = mountAt('/outbox/webhooks');
+  const { user, queryClient } = mountAt('/outbox/webhooks');
   await user.click(await screen.findByRole('button', { name: 'Next page' }));
   try {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
@@ -253,6 +255,13 @@ it('says a delivery is queued again, reads it again and says why a page failed',
   expect(await screen.findByText('Retry queued.')).toBeVisible();
   const table = within(screen.getByRole('table', { name: 'Webhook deliveries' }));
   expect(await table.findByText('Retry queued')).toBeVisible();
+  // Saved rows stay after a failed refresh, but nothing is retried from them.
+  state = 'failed';
+  await queryClient.invalidateQueries({ queryKey: ['signal-hooks'] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled());
+  server.use(http.get('/v1/signal-webhooks', () => HttpResponse.json({}, { status: 500 })));
+  await queryClient.invalidateQueries({ queryKey: ['signal-hooks'] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled());
 });
 
 it('separates operational subscriptions and requires a test receipt', async () => {

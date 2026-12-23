@@ -2,7 +2,6 @@ import { ROUTING_RULE_TEMPLATES, SourceKind } from '@ocmgr/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   api,
   type Connection,
@@ -25,33 +24,31 @@ import { connectionHref } from '../../lib/redirect.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
 import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
+import { ActionMenu } from '../../ui/ActionMenu.js';
+import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { Field, inputClass } from '../../ui/Field.js';
+import { Field, Select, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
 import { MemberCondition } from '../../ui/MemberCondition.js';
-import { Overlay } from '../../ui/Overlay.js';
-import {
-  ChevronDown,
-  Control,
-  CrossIcon,
-  cx,
-  Menu,
-  MenuItem,
-  MoreMenu,
-} from '../../ui/primitives.js';
+import { Overlay, SheetFooter } from '../../ui/Overlay.js';
+import { Control, controlClass, cx, Menu, MenuItem, Tag } from '../../ui/primitives.js';
+import { SectionHeading } from '../../ui/SectionHeading.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { grouped, usePhone } from '../../ui/Shell.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import {
   DestinationSummary,
   MessagingConnectionSelect,
   SlackTargetPicker,
 } from '../../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
-import { StatusDot } from '../../ui/StatusDot.js';
+import { ResultDot, StatusDot } from '../../ui/StatusDot.js';
 import { Switch } from '../../ui/Switch.js';
 import { TabBar, TabCount, tabClass } from '../../ui/Tabs.js';
+import { Tile } from '../../ui/Tile.js';
 import { useToast } from '../../ui/Toast.js';
-import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
-import { popoverOwnsKey } from '../../ui/usePopover.js';
+import { Tooltip } from '../../ui/Tooltip.js';
 import { eventVerb, SOURCE_TYPES } from '../Activity.js';
 import { AgentRules } from './agent-rules.js';
 import { message } from './shared.js';
@@ -474,19 +471,12 @@ export function Routing({
   const confirmation =
     pendingRule &&
     (lookupFailed ? (
-      <span className="block text-cell" role="alert">
+      <ErrorLine as="span" className="block" onRetry={() => void pendingDiscovery.refetch()}>
         Could not verify the destination.{' '}
         {pendingDiscovery.error
           ? uiErrorMessage(pendingDiscovery.error)
-          : uiErrorText(pendingDiscovery.data?.message ?? '')}{' '}
-        <button
-          type="button"
-          className="text-accent-text"
-          onClick={() => void pendingDiscovery.refetch()}
-        >
-          Try again
-        </button>
-      </span>
+          : uiErrorText(pendingDiscovery.data?.message ?? '')}
+      </ErrorLine>
     ) : pendingConnection ? (
       <>
         <DestinationSummary
@@ -524,7 +514,7 @@ export function Routing({
       toast({ message: 'Joined channel; test card posted.' });
       setJoinRule(null);
     },
-    onError: (err) => toast({ message: message(err) }),
+    onError: (err) => toast({ message: message(err), tone: 'error' }),
   });
   const primaryId = readiness.find(
     (r) => r.checkedAt !== null && (!r.canPost || !r.canDm),
@@ -538,7 +528,7 @@ export function Routing({
           setConfirmRule(null);
           toast({ message: rule.enabled ? 'Rule switched off' : 'Rule switched on' });
         },
-        onError: (err) => toast({ message: message(err) }),
+        onError: (err) => toast({ message: message(err), tone: 'error' }),
       },
     );
 
@@ -578,10 +568,14 @@ export function Routing({
         toast(
           result.sent
             ? { message: `Posted to ${destinationLabel(rule)}.` }
-            : { message: 'That did not go through.', detail: uiErrorText(result.reason ?? '') },
+            : {
+                message: 'That did not go through.',
+                detail: uiErrorText(result.reason ?? ''),
+                tone: 'error',
+              },
         ),
       )
-      .catch((err: unknown) => toast({ message: message(err) }));
+      .catch((err: unknown) => toast({ message: message(err), tone: 'error' }));
   };
   const all = rules.data?.rules ?? [];
   const windowDays = all[0]?.deliveryStats?.windowDays;
@@ -593,44 +587,39 @@ export function Routing({
     !readiness.length || readiness.some((r) => !r.checkedAt) || missing || connectionQuery?.isError;
   const connectionsPanel = (
     <section aria-label="Connections" className={cx('flex flex-col gap-3', !setupFirst && 'mt-2')}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-section font-semibold">Connections</h3>
-          {!readiness.length && !connectionQuery?.isPending && !connectionQuery?.isError && (
-            <p className="mt-1 text-base text-muted">
-              Connect a service to start sending messages.
-            </p>
-          )}
-        </div>
-        {!connectionQuery?.isPending && !connectionQuery?.isError && (
-          <div className="flex flex-wrap gap-2">
-            {(['slack', 'teams'] as const).map((kind) =>
-              kinds.has(kind) ? null : (
-                <Link
-                  key={kind}
-                  to="/sources/connect/$kind"
-                  params={{ kind }}
-                  className={cx(
-                    'pressable rounded-control px-2.5 py-[7px] text-base',
-                    !readiness.length && kind === 'slack'
-                      ? 'bg-accent font-semibold text-on-accent'
-                      : 'border border-rule hover:bg-wash',
-                  )}
-                >
-                  Connect {kind === 'slack' ? 'Slack' : 'Microsoft Teams'}
-                </Link>
-              ),
-            )}
-          </div>
-        )}
-      </div>
+      <SectionHeading
+        as="h3"
+        title="Connections"
+        description={
+          !readiness.length && !connectionQuery?.isPending && !connectionQuery?.isError
+            ? 'Connect a service to start sending messages.'
+            : undefined
+        }
+        action={
+          !connectionQuery?.isPending && !connectionQuery?.isError ? (
+            <div className="flex flex-wrap justify-end gap-2">
+              {(['slack', 'teams'] as const).map((kind) =>
+                kinds.has(kind) ? null : (
+                  <Link
+                    key={kind}
+                    to="/sources/connect/$kind"
+                    params={{ kind }}
+                    className={controlClass(
+                      !readiness.length && kind === 'slack' ? 'accent' : 'outline',
+                    )}
+                  >
+                    Connect {kind === 'slack' ? 'Slack' : 'Microsoft Teams'}
+                  </Link>
+                ),
+              )}
+            </div>
+          ) : undefined
+        }
+      />
       {connectionQuery?.isPending ? (
         <LoadingRows label="Checking messaging connections" rows={1} />
       ) : connectionQuery?.isError ? (
-        <div className="flex items-center gap-3 text-cell">
-          Couldn't check messaging connections.{' '}
-          <Control onClick={() => void connectionQuery.refetch()}>Retry</Control>
-        </div>
+        <LoadError what="messaging connections" onRetry={() => void connectionQuery.refetch()} />
       ) : (
         readiness.length > 0 && (
           <div className="flex flex-col divide-y divide-rule rounded-sheet border border-rule">
@@ -682,9 +671,7 @@ export function Routing({
         {rules.isPending ? (
           <LoadingRows label="Loading rules" rows={3} />
         ) : rules.isError ? (
-          <div className="flex items-center gap-3 p-4 text-cell">
-            Couldn't load rules. <Control onClick={() => void rules.refetch()}>Retry</Control>
-          </div>
+          <LoadError what="rules" onRetry={() => void rules.refetch()} className="p-4" />
         ) : all.length === 0 ? (
           <p className="p-4 text-cell text-muted max-md:rounded-sheet max-md:border max-md:border-rule">
             No rules yet.
@@ -841,7 +828,7 @@ export function Routing({
                   detail: 'What it already posted stays on the record.',
                 }),
               )
-              .catch((err: unknown) => toast({ message: message(err) }));
+              .catch((err: unknown) => toast({ message: message(err), tone: 'error' }));
           }}
         >
           Nothing more is posted to {destinationLabel(archiving)}. Archiving is not deleting: what
@@ -959,8 +946,8 @@ export function RuleRow({
                 `. Send to ${destinationLabel(rule)}${connection ? ` · ${connection}` : ''}`}
             </span>
             {draft && (
-              <span className="shrink-0 self-start rounded-chip bg-wash px-1.5 text-fine text-muted">
-                Draft
+              <span className="shrink-0 self-start">
+                <Tag>Draft</Tag>
               </span>
             )}
           </div>
@@ -976,8 +963,9 @@ export function RuleRow({
                 }
                 docsHref={docsUrl('routing', 'see-what-it-delivered')}
               >
-                <span className="text-danger">
-                  <span aria-hidden="true">● </span>Paused: needs {service} permission
+                <span className="inline-flex items-center gap-1.5 text-danger">
+                  <StatusDot tone="danger" />
+                  Paused: needs {service} permission
                 </span>
               </Tooltip>
             ) : !rule.enabled && !draft ? (
@@ -1146,45 +1134,21 @@ export function RuleRow({
             disabledReason={toggleDisabled}
           >
             <Switch
-              on={rule.enabled}
               aria-label={name}
+              on={rule.enabled}
               disabled={toggleDisabled}
               onChange={onToggle}
             />
           </Tooltip>
         </div>
-        <MoreMenu triggerClassName="min-h-0! max-md:size-11" label={`More actions for ${name}`}>
-          {(close) => (
-            <>
-              <MenuItem
-                onClick={() => {
-                  close();
-                  onEdit();
-                }}
-              >
-                Edit
-              </MenuItem>
-              <MenuItem
-                disabled={busy || blocked}
-                onClick={() => {
-                  close();
-                  onTest();
-                }}
-              >
-                Send a test message
-              </MenuItem>
-              <MenuItem
-                disabled={busy}
-                onClick={() => {
-                  close();
-                  onDelete();
-                }}
-              >
-                Archive
-              </MenuItem>
-            </>
-          )}
-        </MoreMenu>
+        <ActionMenu
+          name={name}
+          items={[
+            { label: 'Edit', onSelect: onEdit },
+            { label: 'Send a test message', onSelect: onTest, disabled: busy || blocked },
+            { label: 'Archive', onSelect: onDelete, disabled: busy },
+          ]}
+        />
       </div>
     </div>
   );
@@ -1195,8 +1159,8 @@ function LoadingRows({ label, rows }: { label: string; rows: number }) {
     <div role="status" aria-label={label}>
       {Array.from({ length: rows }, (_, i) => (
         <div key={String(i)} className="flex h-20 items-center gap-4 border-b border-rule">
-          <span className="h-4 w-8 rounded-control bg-wash" />
-          <span className="h-4 w-2/3 rounded-control bg-wash" />
+          <Skeleton className="size-8" />
+          <Skeleton className="h-4 w-2/3" />
         </div>
       ))}
     </div>
@@ -1218,9 +1182,9 @@ function connectionReadiness(c: Connection): Readiness {
 }
 function RoutingIconTile({ kind }: { kind: string }) {
   return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-wash">
+    <Tile>
       <SourceIcon decorative kind={kind} size={18} />
-    </span>
+    </Tile>
   );
 }
 
@@ -1248,7 +1212,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
       void cache.invalidateQueries({ queryKey: ['discovered-targets', r.connectionId] });
       toast({ message: result.ok ? `${service} checked.` : result.message });
     },
-    onError: (err) => toast({ message: message(err) }),
+    onError: (err) => toast({ message: message(err), tone: 'error' }),
   });
   const grant = useMutation({
     mutationFn: async () =>
@@ -1267,7 +1231,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
       setUrl(next);
       window.open(next, '_blank', 'noopener,noreferrer');
     },
-    onError: (err) => toast({ message: message(err) }),
+    onError: (err) => toast({ message: message(err), tone: 'error' }),
   });
   const verifyRef = useRef(verify.mutate);
   verifyRef.current = verify.mutate;
@@ -1290,10 +1254,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
           <span className="truncate text-row font-medium" title={connectionLabel(r)}>
             {connectionLabel(r)}
           </span>
-          <span className="flex items-center gap-1.5 text-muted">
-            <StatusDot tone="healthy" />
-            Connected
-          </span>
+          <ResultDot tone="healthy">Connected</ResultDot>
         </div>
         <div className="flex items-center gap-4 max-md:w-full max-md:justify-between">
           <span className="text-fine text-muted">Checked {ago(r.checkedAt ?? undefined)}</span>
@@ -1314,11 +1275,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
         <RoutingIconTile kind={messagingKind(r)} />
         <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
           <div>
-            {unhealthy && (
-              <span className="mr-1.5 text-danger" aria-hidden="true">
-                ●
-              </span>
-            )}
+            {unhealthy && <StatusDot tone="danger" className="mr-1.5 align-middle" />}
             <strong className="font-medium">{connectionLabel(r)} · </strong>
             {!known ? (
               'not checked yet'
@@ -1373,10 +1330,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
             to="/sources/$id"
             params={{ id: r.connectionId }}
             search={{ tab: 'settings' }}
-            className={cx(
-              'pressable shrink-0 rounded-control px-3 py-2 font-semibold',
-              primary ? 'bg-accent text-on-accent' : 'border border-input-rule',
-            )}
+            className={controlClass(primary ? 'accent' : 'outline')}
           >
             Replace token
           </Link>
@@ -1424,7 +1378,7 @@ function SkippedCards({ rule, onClose }: { rule: RoutingRule; onClose: () => voi
       {deliveries.isPending ? (
         <LoadingRows label="Loading skipped cards" rows={3} />
       ) : deliveries.isError ? (
-        <Control onClick={() => void deliveries.refetch()}>Retry</Control>
+        <LoadError what="skipped cards" onRetry={() => void deliveries.refetch()} />
       ) : (
         deliveries.data.deliveries.map((d) => (
           <div key={d.id} className="border-b border-rule py-2 text-cell">
@@ -1435,7 +1389,6 @@ function SkippedCards({ rule, onClose }: { rule: RoutingRule; onClose: () => voi
     </Overlay>
   );
 }
-
 // ---------------------------------------------------------------------------
 // The sheet
 // ---------------------------------------------------------------------------
@@ -1444,13 +1397,12 @@ function SectionLabel({ children }: { children: ReactNode }) {
   return <h3 className="text-fine font-medium text-muted">{children}</h3>;
 }
 
-/** One word of the WHEN sentence: a native select drawn as a token. */
+/** One word of the WHEN sentence: a select as wide as its answer. */
 function Token({
   label,
   value,
   onChange,
   disabled = false,
-  mono = false,
   title,
   id,
   children,
@@ -1459,30 +1411,22 @@ function Token({
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
-  mono?: boolean;
   title?: string | undefined;
   id?: string;
   children: ReactNode;
 }) {
   const token = (
-    <span className="relative inline-flex max-w-full">
-      <select
-        id={id}
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className={cx(
-          'h-8 max-w-full cursor-pointer appearance-none truncate rounded-control border border-rule bg-ground py-0 pr-7 pl-2.5 text-ink outline-none [field-sizing:content] hover:bg-wash focus:border-accent disabled:cursor-not-allowed disabled:opacity-60',
-          mono ? 'font-mono text-base' : 'text-row',
-        )}
-      >
-        {children}
-      </select>
-      <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted">
-        <ChevronDown />
-      </span>
-    </span>
+    <Select
+      id={id}
+      label={label}
+      fit
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      className="max-w-full"
+    >
+      {children}
+    </Select>
   );
   return title ? (
     <Tooltip content={title} docsHref={docsUrl('routing', 'configure')} disabledReason={disabled}>
@@ -1536,7 +1480,6 @@ function RuleSheet({
     filter,
     eventTypes,
   } = state;
-  const panel = useRef<HTMLDivElement>(null);
   const [focusKey, setFocusKey] = useState<ConditionKey | null>(null);
   const editing = sheet?.mode === 'edit' ? sheet.rule : undefined;
   const pending = create.isPending || update.isPending;
@@ -1560,52 +1503,6 @@ function RuleSheet({
   const leaves = segmentEvents.includes('segment.left');
   const segmentVerb = enters === leaves ? 'joins or leaves' : enters ? 'joins' : 'leaves';
   const segmentPast = enters === leaves ? 'joined or left' : enters ? 'joined' : 'left';
-
-  /*
-   * Escape closes, Tab stays inside, and focus goes back to whatever opened
-   * the sheet. Listening in the bubble phase lets a dialog on top (the leave
-   * guard) take Escape first: its capture listener stops it before this one.
-   */
-  const closeRef = useRef(close);
-  closeRef.current = close;
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    panel.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || tooltipOwnsKey(e) || popoverOwnsKey(e)) return;
-      if (e.key === 'Escape') {
-        closeRef.current();
-        return;
-      }
-      if (e.key !== 'Tab' || panel.current === null) return;
-      const focusable = [
-        ...panel.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ];
-      const first = focusable[0];
-      const last = focusable.at(-1);
-      if (first === undefined || last === undefined) return;
-      if (!panel.current.contains(document.activeElement)) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (
-        e.shiftKey &&
-        (document.activeElement === first || document.activeElement === panel.current)
-      ) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      if (opener?.isConnected === true) opener.focus();
-    };
-  }, []);
 
   const heldName = (() => {
     const d = editing?.destination;
@@ -1811,549 +1708,503 @@ function RuleSheet({
     (k) => !shownConditions.includes(k) && (!isSegment || k === 'actorTag'),
   );
 
-  /*
-   * Portalled to the body: out of Settings' content column, so its control
-   * sizing rules do not reach the sheet and the sheet covers the shell.
-   */
-  return createPortal(
-    <div className="fixed inset-0 z-30">
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={close}
-        className="backdrop-enter absolute inset-0 cursor-default bg-ink/20"
-      />
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={editing !== undefined ? 'Edit rule' : 'New rule'}
-        tabIndex={-1}
-        className="absolute top-0 right-0 flex h-full w-[520px] max-w-full flex-col border-l border-rule bg-ground floating outline-none"
+  return (
+    <Overlay side title={editing !== undefined ? 'Edit rule' : 'New rule'} onClose={close}>
+      <form
+        id="routing-rule"
+        className="flex grow flex-col gap-7"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-rule px-6">
-          <h2 className="text-title font-semibold text-ink">
-            {editing !== undefined ? 'Edit rule' : 'New rule'}
-          </h2>
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Close"
-            className="-mr-1.5 flex size-control items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink"
-          >
-            <CrossIcon />
-          </button>
-        </div>
+        {handedOff && search.uncarried && (
+          <p className="text-base text-muted">
+            Not carried into this rule:{' '}
+            {search.uncarried
+              .split(',')
+              .map((word) => (word === 'organisation' ? 'organization' : word))
+              .join(', ')}
+            . Rules cannot hold these filters.
+          </p>
+        )}
 
-        <form
-          id="routing-rule"
-          className="flex grow flex-col gap-7 overflow-y-auto p-6"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          {handedOff && search.uncarried && (
-            <p className="text-base text-muted">
-              Not carried into this rule:{' '}
-              {search.uncarried
-                .split(',')
-                .map((word) => (word === 'organisation' ? 'organization' : word))
-                .join(', ')}
-              . Rules cannot hold these filters.
-            </p>
-          )}
-
-          <div className="flex flex-col gap-2.5">
-            <SectionLabel>When</SectionLabel>
-            <div className="flex flex-wrap items-center gap-2">
-              <Token
-                label="Who"
-                value={draft.notTeam ? 'community' : 'everyone'}
-                onChange={(v) => set({ notTeam: v === 'community' })}
-                disabled={pending}
-              >
-                <option value="community">someone in the community</option>
-                <option value="everyone">anyone, team included</option>
-              </Token>
-              {isSegment ? (
-                <>
-                  <Token
-                    label="Event type"
-                    value={SEGMENT_TRIGGER}
-                    disabled={pending || editing !== undefined}
-                    title={editing !== undefined ? 'A saved rule keeps its trigger.' : undefined}
-                    onChange={(v) => {
-                      if (v === SEGMENT_TRIGGER) return;
-                      set({
-                        trigger: 'activity',
-                        segment: '',
-                        source: draft.source || state.defaultSource,
-                      });
-                    }}
-                  >
-                    <option value={SEGMENT_TRIGGER}>{segmentVerb}</option>
-                    <option value={ACTIVITY_TRIGGER}>does something on a source</option>
-                  </Token>
-                  {segmentList.length > 0 ? (
-                    <Token
-                      label="Segment"
-                      value={draft.segment}
-                      onChange={(segment) => set({ segment })}
-                      disabled={pending}
-                    >
-                      <option value="">choose a segment</option>
-                      {draft.segment !== '' && !segmentList.some((s) => s.id === draft.segment) && (
-                        <option value={draft.segment}>{draft.segment}</option>
-                      )}
-                      {segmentList.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          the {s.name} segment
-                        </option>
-                      ))}
-                    </Token>
-                  ) : (
-                    <input
-                      aria-label="Segment"
-                      value={draft.segment}
-                      disabled={pending}
-                      placeholder="segment id"
-                      onChange={(e) => set({ segment: e.target.value })}
-                      className={cx(inputClass, 'w-[180px]')}
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  {freeTextType ? (
-                    <input
-                      aria-label="Event type"
-                      value={draft.eventType}
-                      disabled={pending}
-                      placeholder="any event type"
-                      onChange={(e) => set({ eventType: e.target.value })}
-                      className={cx(inputClass, 'w-[160px]')}
-                    />
-                  ) : (
-                    <Token
-                      label="Event type"
-                      value={draft.eventType}
-                      disabled={pending}
-                      onChange={(v) => {
-                        if (v === SEGMENT_TRIGGER) {
-                          set({ trigger: 'segment', source: '', eventType: '' });
-                          return;
-                        }
-                        set({ eventType: v });
-                      }}
-                    >
-                      <option value="">does anything</option>
-                      {typeOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                      {editing === undefined && (
-                        <option value={SEGMENT_TRIGGER}>joins or leaves a segment</option>
-                      )}
-                    </Token>
-                  )}
-                  <span className="text-row text-muted">on</span>
-                  <Token
-                    label="Source"
-                    value={draft.source}
-                    disabled={pending || editing !== undefined}
-                    title={editing !== undefined ? 'A saved rule keeps its source.' : undefined}
-                    onChange={(source) => set({ source, eventType: '' })}
-                  >
-                    <option value="">any source</option>
-                    {sourceGroups.connected.length > 0 ? (
-                      <>
-                        <optgroup label="Connected here">
-                          {sourceGroups.connected.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                        <optgroup label="Not connected yet">
-                          {sourceGroups.other.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      </>
-                    ) : (
-                      sourceGroups.other.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))
-                    )}
-                  </Token>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <SectionLabel>Only if</SectionLabel>
-            <div className="flex flex-wrap items-center gap-2">
-              {/* A segment rule takes no source clause. A hand-off can still
-                  carry one; it stays visible until somebody removes it. */}
-              {isSegment && draft.source !== '' && (
-                <ConditionChip
-                  label={`On ${sourceName(draft.source)}`}
-                  onRemove={() => set({ source: '' })}
-                  conflict
-                />
-              )}
-              {/* `segment.entered` / `segment.left` are the trigger's own
-                  direction ("joins"), not a leftover event type: only a
-                  non-segment type is a conflict. */}
-              {isSegment && list(draft.eventType).some((type) => !type.startsWith('segment.')) && (
-                <ConditionChip
-                  label={`Event: ${orList(list(draft.eventType).map(pastVerb))}`}
-                  onRemove={() => set({ eventType: '' })}
-                  conflict
-                />
-              )}
-              {shownConditions.map((key) =>
-                key === 'activityTag' || key === 'actorTag' ? (
-                  <TagConditions
-                    key={key}
-                    kind={key}
-                    values={draft[key]}
-                    labels={editing?.referenceLabels}
-                    disabled={pending}
-                    focus={focusKey === key}
-                    conflict={isSegment && key === 'activityTag'}
-                    onChange={(values) => set({ [key]: values })}
-                    onRemove={() => removeCondition(key)}
-                  />
-                ) : (
-                  <ConditionChip
-                    key={key}
-                    label={CONDITIONS[key].label}
-                    aria={CONDITIONS[key].aria}
-                    conflict={isSegment}
-                    onRemove={() => removeCondition(key)}
-                  >
-                    {key === 'tone' ? (
-                      <select
-                        aria-label="Tone"
-                        value={draft.tone}
-                        disabled={pending}
-                        // biome-ignore lint/a11y/noAutofocus: the field somebody just asked to add.
-                        autoFocus={focusKey === key}
-                        onChange={(e) => set({ tone: e.target.value })}
-                        className="cursor-pointer appearance-none bg-transparent text-base text-ink outline-none"
-                      >
-                        <option value="">any tone</option>
-                        {draft.tone !== '' &&
-                          !(TONES as readonly string[]).includes(draft.tone) && (
-                            <option value={draft.tone}>{orList(list(draft.tone))}</option>
-                          )}
-                        {TONES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <MemberCondition
-                        value={draft.member}
-                        disabled={pending}
-                        saved={editing?.member}
-                        onChange={(member) => set({ member })}
-                      />
-                    )}
-                  </ConditionChip>
-                ),
-              )}
-              {addable.length > 0 && (
-                <Menu
-                  label="+ Add condition"
-                  align="left"
-                  rowsOnly
-                  chevron={false}
-                  disabled={pending}
-                  triggerClassName="pressable flex h-7 items-center rounded-control border border-dashed border-input-rule px-2.5 text-base text-muted hover:text-ink"
-                >
-                  {(closeMenu) =>
-                    addable.map((key) => (
-                      <MenuItem
-                        key={key}
-                        onClick={() => {
-                          closeMenu();
-                          addCondition(key);
-                          setFocusKey(key);
-                        }}
-                      >
-                        {CONDITIONS[key].menu}
-                      </MenuItem>
-                    ))
-                  }
-                </Menu>
-              )}
-            </div>
-            {incompatible && (
-              <Tooltip
-                content="Segment rules watch arrivals and departures. Remove the incompatible conditions, or choose another trigger."
-                docsHref={docsUrl('routing', 'configure')}
-              >
-                <span className="text-base text-muted">Incompatible conditions</span>
-              </Tooltip>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <SectionLabel>Post to</SectionLabel>
-            {destinations.length === 0 ? (
-              <p className="text-base text-muted">
-                No messaging connection yet.{' '}
-                <Link
-                  to="/sources/connect/$kind"
-                  params={{ kind: 'slack' }}
-                  className="text-accent-text hover:underline"
-                >
-                  Connect Slack
-                </Link>{' '}
-                <Link
-                  to="/sources/connect/$kind"
-                  params={{ kind: 'teams' }}
-                  className="text-accent-text"
-                >
-                  Connect Microsoft Teams
-                </Link>
-              </p>
-            ) : draft.dmMe ? (
+        <div className="flex flex-col gap-2.5">
+          <SectionLabel>When</SectionLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            <Token
+              label="Who"
+              value={draft.notTeam ? 'community' : 'everyone'}
+              onChange={(v) => set({ notTeam: v === 'community' })}
+              disabled={pending}
+            >
+              <option value="community">someone in the community</option>
+              <option value="everyone">anyone, team included</option>
+            </Token>
+            {isSegment ? (
               <>
-                <DestinationSummary
-                  connection={destinations.find((c) => c.id === chosen)}
-                  details={state.targets.data?.details}
-                  target="Your direct messages"
-                />
-                <MessagingConnectionSelect
-                  connections={destinations}
-                  connectionId={chosen}
-                  disabled={pending}
-                  onChange={(connectionId) => set({ connectionId, channel: '' })}
-                />
-                <Tooltip
-                  content="DMs go to your team only."
-                  docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
+                <Token
+                  label="Event type"
+                  value={SEGMENT_TRIGGER}
+                  disabled={pending || editing !== undefined}
+                  title={editing !== undefined ? 'A saved rule keeps its trigger.' : undefined}
+                  onChange={(v) => {
+                    if (v === SEGMENT_TRIGGER) return;
+                    set({
+                      trigger: 'activity',
+                      segment: '',
+                      source: draft.source || state.defaultSource,
+                    });
+                  }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => set({ dmMe: false })}
-                    className="self-start text-cell text-accent-text"
+                  <option value={SEGMENT_TRIGGER}>{segmentVerb}</option>
+                  <option value={ACTIVITY_TRIGGER}>does something on a source</option>
+                </Token>
+                {segmentList.length > 0 ? (
+                  <Token
+                    label="Segment"
+                    value={draft.segment}
+                    onChange={(segment) => set({ segment })}
+                    disabled={pending}
                   >
-                    DM me · Change
-                  </button>
-                </Tooltip>
+                    <option value="">choose a segment</option>
+                    {draft.segment !== '' && !segmentList.some((s) => s.id === draft.segment) && (
+                      <option value={draft.segment}>{draft.segment}</option>
+                    )}
+                    {segmentList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        the {s.name} segment
+                      </option>
+                    ))}
+                  </Token>
+                ) : (
+                  <TextInput
+                    aria-label="Segment"
+                    value={draft.segment}
+                    disabled={pending}
+                    placeholder="segment id"
+                    onChange={(e) => set({ segment: e.target.value })}
+                    className="w-[180px]"
+                  />
+                )}
               </>
             ) : (
-              <SlackTargetPicker
-                connections={destinations}
-                connectionId={chosen}
-                onConnectionChange={(connectionId) => {
-                  // The channel or person belongs to the connection it was chosen from.
-                  set({ connectionId, channel: '' });
-                }}
-                kind={draft.destinationKind}
-                onKindChange={(destinationKind) => set({ destinationKind, channel: '' })}
-                value={draft.channel}
-                onChange={(channel) => set({ channel })}
-                targets={state.targets}
-                disabled={pending}
-                heldLabel={
-                  heldName === undefined
-                    ? undefined
-                    : draft.destinationKind === 'channel'
-                      ? `#${heldName}`
-                      : heldName
-                }
-                help="Rules post to a channel, or DM someone on your own team."
-                docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
-              />
+              <>
+                {freeTextType ? (
+                  <TextInput
+                    aria-label="Event type"
+                    value={draft.eventType}
+                    disabled={pending}
+                    placeholder="any event type"
+                    onChange={(e) => set({ eventType: e.target.value })}
+                    className="w-[160px]"
+                  />
+                ) : (
+                  <Token
+                    label="Event type"
+                    value={draft.eventType}
+                    disabled={pending}
+                    onChange={(v) => {
+                      if (v === SEGMENT_TRIGGER) {
+                        set({ trigger: 'segment', source: '', eventType: '' });
+                        return;
+                      }
+                      set({ eventType: v });
+                    }}
+                  >
+                    <option value="">does anything</option>
+                    {typeOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                    {editing === undefined && (
+                      <option value={SEGMENT_TRIGGER}>joins or leaves a segment</option>
+                    )}
+                  </Token>
+                )}
+                <span className="text-row text-muted">on</span>
+                <Token
+                  label="Source"
+                  value={draft.source}
+                  disabled={pending || editing !== undefined}
+                  title={editing !== undefined ? 'A saved rule keeps its source.' : undefined}
+                  onChange={(source) => set({ source, eventType: '' })}
+                >
+                  <option value="">any source</option>
+                  {sourceGroups.connected.length > 0 ? (
+                    <>
+                      <optgroup label="Connected here">
+                        {sourceGroups.connected.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Not connected yet">
+                        {sourceGroups.other.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    sourceGroups.other.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))
+                  )}
+                </Token>
+              </>
             )}
           </div>
+        </div>
 
-          {!isSegment && (
-            <div className="flex flex-col gap-4">
-              <Field label="Organization tags" as="div">
-                {(draft.organisationTags.length ? draft.organisationTags : ['']).map(
-                  (tag, index) => (
-                    <TagConditionField
-                      key={String(index)}
-                      label="Organization tag"
-                      value={tag}
-                      labels={editing?.referenceLabels}
-                      disabled={pending}
-                      focus={false}
-                      onChange={(next) => {
-                        const tags = [...draft.organisationTags];
-                        tags[index] = next;
-                        set({ organisationTags: tags });
-                      }}
-                    />
-                  ),
-                )}
-              </Field>
-              <Field label="No reply after" hint="Hours without a reply, 1 to 168.">
-                <input
-                  aria-label="No reply after hours"
-                  type="number"
-                  min={1}
-                  max={168}
-                  className={cx(inputClass, 'w-[120px]')}
-                  value={draft.replyHours}
-                  onChange={(e) => set({ replyHours: e.target.value })}
+        <div className="flex flex-col gap-2.5">
+          <SectionLabel>Only if</SectionLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* A segment rule takes no source clause. A hand-off can still
+                  carry one; it stays visible until somebody removes it. */}
+            {isSegment && draft.source !== '' && (
+              <ConditionChip
+                label={`On ${sourceName(draft.source)}`}
+                onRemove={() => set({ source: '' })}
+                conflict
+              />
+            )}
+            {/* `segment.entered` / `segment.left` are the trigger's own
+                  direction ("joins"), not a leftover event type: only a
+                  non-segment type is a conflict. */}
+            {isSegment && list(draft.eventType).some((type) => !type.startsWith('segment.')) && (
+              <ConditionChip
+                label={`Event: ${orList(list(draft.eventType).map(pastVerb))}`}
+                onRemove={() => set({ eventType: '' })}
+                conflict
+              />
+            )}
+            {shownConditions.map((key) =>
+              key === 'activityTag' || key === 'actorTag' ? (
+                <TagConditions
+                  key={key}
+                  kind={key}
+                  values={draft[key]}
+                  labels={editing?.referenceLabels}
+                  disabled={pending}
+                  focus={focusKey === key}
+                  conflict={isSegment && key === 'activityTag'}
+                  onChange={(values) => set({ [key]: values })}
+                  onRemove={() => removeCondition(key)}
                 />
-              </Field>
-            </div>
-          )}
-          <div className="flex flex-col gap-2.5">
-            <SectionLabel>Name</SectionLabel>
-            <input
-              aria-label="Name"
-              value={readableRuleName(draft.name)}
-              disabled={pending}
-              placeholder={generated}
-              onChange={(e) => set({ name: e.target.value })}
-              className={cx(inputClass, 'w-full')}
-            />
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <SectionLabel>Preview</SectionLabel>
-            <CardPreview
-              draft={draft}
-              segmentName={segmentName(draft.segment)}
-              segmentVerb={segmentPast}
-            />
-          </div>
-
-          {triggerless && (
-            <p id="routing-trigger-hint" className="sr-only">
-              {isSegment
-                ? 'Choose a segment to watch.'
-                : 'With any source, a rule needs a member or a segment. Choose a source, or add a Member condition.'}
-            </p>
-          )}
-          {destinationChanged && (
-            <p id="routing-test-hint" className="sr-only">
-              Save destination changes before sending a test.
-            </p>
-          )}
-          {failure !== null && (
-            <p className="text-base text-ink" role="alert">
-              {failure}
-            </p>
-          )}
-        </form>
-
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-rule px-6 py-4">
-          <label className="flex items-center gap-2 text-base text-ink">
-            <input
-              type="checkbox"
-              checked={draft.notTeam}
-              disabled={pending}
-              onChange={(e) => set({ notTeam: e.target.checked })}
-              className="size-4 accent-ink"
-            />
-            Leave out my team
-          </label>
-          <div className="flex items-center gap-2">
-            <Tooltip
-              content={
-                noDestination
-                  ? 'Connect Slack or Teams to post a test card.'
-                  : incompatible
-                    ? 'Remove the conditions marked in red before sending a test.'
-                    : unverified && !destinationChanged
-                      ? 'Verify the messaging connection before sending a test.'
-                      : unavailable
-                        ? memberMissing
-                          ? 'Choose a member for the condition.'
-                          : 'Choose a channel or colleague.'
-                        : destinationChanged
-                          ? 'Save destination changes before sending a test.'
-                          : blocked
-                            ? 'Grant posting permission before sending a test.'
-                            : 'Posts one preview card to this destination.'
-              }
-              docsHref={docsUrl('routing', 'configure')}
-              disabledReason={
-                noDestination ||
-                unavailable ||
-                unverified ||
-                destinationChanged ||
-                blocked ||
-                triggerless ||
-                incompatible
-              }
-            >
-              <Control
-                disabled={
-                  noDestination ||
-                  pending ||
-                  test.isPending ||
-                  incompatible ||
-                  triggerless ||
-                  unavailable ||
-                  unverified ||
-                  destinationChanged ||
-                  blocked
-                }
-                aria-describedby={destinationChanged ? 'routing-test-hint' : undefined}
-                onClick={sendTest}
+              ) : (
+                <ConditionChip
+                  key={key}
+                  label={CONDITIONS[key].label}
+                  aria={CONDITIONS[key].aria}
+                  conflict={isSegment}
+                  onRemove={() => removeCondition(key)}
+                >
+                  {key === 'tone' ? (
+                    <select
+                      aria-label="Tone"
+                      value={draft.tone}
+                      disabled={pending}
+                      // biome-ignore lint/a11y/noAutofocus: the field somebody just asked to add.
+                      autoFocus={focusKey === key}
+                      onChange={(e) => set({ tone: e.target.value })}
+                      className="cursor-pointer appearance-none bg-transparent text-base text-ink outline-none"
+                    >
+                      <option value="">any tone</option>
+                      {draft.tone !== '' && !(TONES as readonly string[]).includes(draft.tone) && (
+                        <option value={draft.tone}>{orList(list(draft.tone))}</option>
+                      )}
+                      {TONES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <MemberCondition
+                      value={draft.member}
+                      disabled={pending}
+                      saved={editing?.member}
+                      onChange={(member) => set({ member })}
+                    />
+                  )}
+                </ConditionChip>
+              ),
+            )}
+            {addable.length > 0 && (
+              <Menu
+                rowsOnly
+                align="left"
+                chevron={false}
+                label="+ Add condition"
+                disabled={pending}
+                triggerClassName="pressable flex h-7 items-center rounded-control border border-dashed border-input-rule px-2.5 text-base text-muted hover:text-ink"
               >
-                {test.isPending ? 'Sending…' : 'Send a test'}
-              </Control>
-            </Tooltip>
+                {(closeMenu) =>
+                  addable.map((key) => (
+                    <MenuItem
+                      key={key}
+                      onClick={() => {
+                        closeMenu();
+                        addCondition(key);
+                        setFocusKey(key);
+                      }}
+                    >
+                      {CONDITIONS[key].menu}
+                    </MenuItem>
+                  ))
+                }
+              </Menu>
+            )}
+          </div>
+          {incompatible && (
             <Tooltip
-              content={
-                noDestination
-                  ? 'Connect Slack or Teams to create a rule.'
+              content="Segment rules watch arrivals and departures. Remove the incompatible conditions, or choose another trigger."
+              docsHref={docsUrl('routing', 'configure')}
+            >
+              <span className="text-base text-muted">Incompatible conditions</span>
+            </Tooltip>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <SectionLabel>Post to</SectionLabel>
+          {destinations.length === 0 ? (
+            <p className="text-base text-muted">
+              No messaging connection yet.{' '}
+              <Link
+                to="/sources/connect/$kind"
+                params={{ kind: 'slack' }}
+                className="text-accent-text hover:underline"
+              >
+                Connect Slack
+              </Link>{' '}
+              <Link
+                to="/sources/connect/$kind"
+                params={{ kind: 'teams' }}
+                className="text-accent-text"
+              >
+                Connect Microsoft Teams
+              </Link>
+            </p>
+          ) : draft.dmMe ? (
+            <>
+              <DestinationSummary
+                connection={destinations.find((c) => c.id === chosen)}
+                details={state.targets.data?.details}
+                target="Your direct messages"
+              />
+              <MessagingConnectionSelect
+                connections={destinations}
+                connectionId={chosen}
+                disabled={pending}
+                onChange={(connectionId) => set({ connectionId, channel: '' })}
+              />
+              <Tooltip
+                content="DMs go to your team only."
+                docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
+              >
+                <button
+                  type="button"
+                  onClick={() => set({ dmMe: false })}
+                  className="self-start text-cell text-accent-text"
+                >
+                  DM me · Change
+                </button>
+              </Tooltip>
+            </>
+          ) : (
+            <SlackTargetPicker
+              connections={destinations}
+              connectionId={chosen}
+              onConnectionChange={(connectionId) => {
+                // The channel or person belongs to the connection it was chosen from.
+                set({ connectionId, channel: '' });
+              }}
+              kind={draft.destinationKind}
+              onKindChange={(destinationKind) => set({ destinationKind, channel: '' })}
+              value={draft.channel}
+              onChange={(channel) => set({ channel })}
+              targets={state.targets}
+              disabled={pending}
+              heldLabel={
+                heldName === undefined
+                  ? undefined
+                  : draft.destinationKind === 'channel'
+                    ? `#${heldName}`
+                    : heldName
+              }
+              help="Rules post to a channel, or DM someone on your own team."
+              docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
+            />
+          )}
+        </div>
+
+        {!isSegment && (
+          <div className="flex flex-col gap-4">
+            <Field label="Organization tags" as="div">
+              {(draft.organisationTags.length ? draft.organisationTags : ['']).map((tag, index) => (
+                <TagConditionField
+                  key={String(index)}
+                  boxed
+                  label="Organization tag"
+                  value={tag}
+                  labels={editing?.referenceLabels}
+                  disabled={pending}
+                  focus={false}
+                  onChange={(next) => {
+                    const tags = [...draft.organisationTags];
+                    tags[index] = next;
+                    set({ organisationTags: tags });
+                  }}
+                />
+              ))}
+            </Field>
+            <Field label="No reply after" hint="Hours without a reply, 1 to 168.">
+              <TextInput
+                aria-label="No reply after hours"
+                type="number"
+                min={1}
+                max={168}
+                className="w-[120px]"
+                value={draft.replyHours}
+                onChange={(e) => set({ replyHours: e.target.value })}
+              />
+            </Field>
+          </div>
+        )}
+        <Field label="Name">
+          <TextInput
+            aria-label="Name"
+            value={readableRuleName(draft.name)}
+            disabled={pending}
+            placeholder={generated}
+            onChange={(e) => set({ name: e.target.value })}
+          />
+        </Field>
+
+        <div className="flex flex-col gap-2.5">
+          <SectionLabel>Preview</SectionLabel>
+          <CardPreview
+            draft={draft}
+            segmentName={segmentName(draft.segment)}
+            segmentVerb={segmentPast}
+          />
+        </div>
+
+        {triggerless && (
+          <p id="routing-trigger-hint" className="sr-only">
+            {isSegment
+              ? 'Choose a segment to watch.'
+              : 'With any source, a rule needs a member or a segment. Choose a source, or add a Member condition.'}
+          </p>
+        )}
+        {destinationChanged && (
+          <p id="routing-test-hint" className="sr-only">
+            Save destination changes before sending a test.
+          </p>
+        )}
+        <ErrorLine>{failure}</ErrorLine>
+      </form>
+      <SheetFooter
+        note={
+          <Checkbox
+            label="Leave out my team"
+            checked={draft.notTeam}
+            disabled={pending}
+            onChange={(e) => set({ notTeam: e.target.checked })}
+          />
+        }
+      >
+        <Tooltip
+          content={
+            noDestination
+              ? 'Connect Slack or Teams to post a test card.'
+              : incompatible
+                ? 'Remove the conditions marked in red before sending a test.'
+                : unverified && !destinationChanged
+                  ? 'Verify the messaging connection before sending a test.'
                   : unavailable
                     ? memberMissing
                       ? 'Choose a member for the condition.'
                       : 'Choose a channel or colleague.'
-                    : incompatible
-                      ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
-                      : triggerless
-                        ? isSegment
-                          ? 'Choose a segment to watch.'
-                          : 'Choose a source, or add a member, segment or organization tag.'
-                        : 'Saves this rule. New rules start switched off.'
-              }
-              docsHref={docsUrl('routing', 'configure')}
-              disabledReason={noDestination || unavailable || incompatible || triggerless}
-            >
-              <Control
-                variant="solid"
-                type="submit"
-                form="routing-rule"
-                disabled={noDestination || unavailable || pending || incompatible || triggerless}
-                aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
-              >
-                {pending
-                  ? 'Saving…'
-                  : editing !== undefined
-                    ? 'Save changes'
-                    : blocked
-                      ? 'Save as draft'
-                      : 'Create rule'}
-              </Control>
-            </Tooltip>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
+                    : destinationChanged
+                      ? 'Save destination changes before sending a test.'
+                      : blocked
+                        ? 'Grant posting permission before sending a test.'
+                        : 'Posts one preview card to this destination.'
+          }
+          docsHref={docsUrl('routing', 'configure')}
+          disabledReason={
+            noDestination ||
+            unavailable ||
+            unverified ||
+            destinationChanged ||
+            blocked ||
+            triggerless ||
+            incompatible
+          }
+        >
+          <Control
+            disabled={
+              noDestination ||
+              pending ||
+              test.isPending ||
+              incompatible ||
+              triggerless ||
+              unavailable ||
+              unverified ||
+              destinationChanged ||
+              blocked
+            }
+            aria-describedby={destinationChanged ? 'routing-test-hint' : undefined}
+            onClick={sendTest}
+          >
+            {test.isPending ? 'Sending…' : 'Send a test'}
+          </Control>
+        </Tooltip>
+        <Tooltip
+          content={
+            noDestination
+              ? 'Connect Slack or Teams to create a rule.'
+              : unavailable
+                ? memberMissing
+                  ? 'Choose a member for the condition.'
+                  : 'Choose a channel or colleague.'
+                : incompatible
+                  ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
+                  : triggerless
+                    ? isSegment
+                      ? 'Choose a segment to watch.'
+                      : 'Choose a source, or add a member, segment or organization tag.'
+                    : 'Saves this rule. New rules start switched off.'
+          }
+          docsHref={docsUrl('routing', 'configure')}
+          disabledReason={noDestination || unavailable || incompatible || triggerless}
+        >
+          <Control
+            variant="solid"
+            type="submit"
+            form="routing-rule"
+            disabled={noDestination || unavailable || pending || incompatible || triggerless}
+            aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
+          >
+            {pending
+              ? 'Saving…'
+              : editing !== undefined
+                ? 'Save changes'
+                : blocked
+                  ? 'Save as draft'
+                  : 'Create rule'}
+          </Control>
+        </Tooltip>
+      </SheetFooter>
+    </Overlay>
   );
 }
 
@@ -2363,6 +2214,7 @@ function TagConditionField({
   labels,
   disabled,
   focus,
+  boxed = false,
   onChange,
 }: {
   label: string;
@@ -2370,24 +2222,30 @@ function TagConditionField({
   labels: Record<string, string> | undefined;
   disabled: boolean;
   focus: boolean;
+  /** A field of its own. Without it the box is the condition chip around it. */
+  boxed?: boolean;
   onChange: (v: string) => void;
 }) {
   const listId = useId();
   const tags = useAllTags();
   const options = tags.data ?? [];
   const name = labels?.[value] ?? options.find((t) => t.id === value)?.name;
+  const Box = boxed ? TextInput : 'input';
   return (
     <>
-      <input
+      <Box
         aria-label={label}
         value={name ?? (/^[a-f0-9-]{36}$/i.test(value) ? '' : value)}
         list={listId}
         disabled={disabled}
-        // biome-ignore lint/a11y/noAutofocus: focus a newly requested condition.
         autoFocus={focus}
         placeholder={value && !name ? 'Saved tag' : 'Choose a tag'}
         onChange={(e) => onChange(e.target.value)}
-        className="min-w-[100px] bg-transparent text-base text-ink outline-none [field-sizing:content]"
+        className={
+          boxed
+            ? undefined
+            : 'min-w-[100px] bg-transparent text-base text-ink outline-none [field-sizing:content]'
+        }
       />
       <datalist id={listId}>
         {options.map((t) => (

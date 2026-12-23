@@ -35,6 +35,15 @@ export function deferredResponse() {
   return { promise, resolve };
 }
 
+/** Everything the shared mutation cache held at any moment, as text. */
+export function watchMutations(client: QueryClient) {
+  const seen: string[] = [];
+  client
+    .getMutationCache()
+    .subscribe((event) => seen.push(JSON.stringify(event.mutation?.state ?? null)));
+  return () => seen.join('\n');
+}
+
 export function mountAt(path: string) {
   const queryClient = new QueryClient({
     defaultOptions: {

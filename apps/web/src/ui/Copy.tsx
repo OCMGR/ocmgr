@@ -71,7 +71,8 @@ export function CopyField({ label, value }: { label: string; value: string }) {
         <TextInput aria-label={label} readOnly mono value={value} className="grow" />
         <CopyButton
           value={value}
-          label={`Copy ${label.charAt(0).toLowerCase()}${label.slice(1)}`}
+          // "Copy client ID", but "Copy SCIM base URL".
+          label={`Copy ${label.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase())}`}
         />
       </div>
     </Field>

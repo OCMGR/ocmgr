@@ -3,6 +3,23 @@ import { useEffect } from 'react';
 import { Overlay } from './Overlay.js';
 import { Control } from './primitives.js';
 
+/** The question before a secret that is shown once is put away unsaved. */
+export function KeepCredential({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  return (
+    <Overlay title="Keep your new credential" onClose={onStay} width="max-w-[480px]">
+      <p className="text-base leading-5 text-muted">
+        This credential is shown only once. Copy it before leaving, or leave without keeping it.
+      </p>
+      <div className="flex justify-end gap-2">
+        <Control onClick={onStay}>Stay here</Control>
+        <Control variant="accent" onClick={onLeave}>
+          Leave without keeping it
+        </Control>
+      </div>
+    </Overlay>
+  );
+}
+
 /** Section links unmount their forms. Protect drafts and one-time credentials. */
 export function SettingsLeaveGuard({
   dirty,
@@ -41,40 +58,29 @@ export function SettingsLeaveGuard({
   }, [guarded, blocker]);
 
   if (!guarded || blocker.status !== 'blocked') return null;
+  const leave = () => {
+    blocker.proceed();
+    onLeave?.();
+  };
+  if (secret && !pending) return <KeepCredential onStay={blocker.reset} onLeave={leave} />;
   return (
     <Overlay
-      title={
-        pending
-          ? 'Please wait'
-          : secret
-            ? 'Keep your new credential'
-            : revealed
-              ? 'A credential is on screen'
-              : 'Unsaved changes'
-      }
+      title={pending ? 'Please wait' : revealed ? 'A credential is on screen' : 'Unsaved changes'}
       onClose={blocker.reset}
       width="max-w-[480px]"
     >
       <p className="text-base leading-5 text-muted">
         {pending
           ? 'Your request is still running. Stay here until the result is ready.'
-          : secret
-            ? 'This credential is shown only once. Copy it before leaving, or leave without keeping it.'
-            : revealed
-              ? 'The webhook URL on screen contains this source’s secret. Copy it before leaving — or leave it, and ask for it again when you need it.'
-              : 'Leaving this section will discard your changes.'}
+          : revealed
+            ? 'The webhook URL on screen contains this source’s secret. Copy it before leaving — or leave it, and ask for it again when you need it.'
+            : 'Leaving this section will discard your changes.'}
       </p>
       <div className="flex justify-end gap-2">
         <Control onClick={blocker.reset}>Stay here</Control>
         {!pending && (
-          <Control
-            variant="accent"
-            onClick={() => {
-              blocker.proceed();
-              onLeave?.();
-            }}
-          >
-            {secret ? 'Leave without keeping it' : revealed ? 'Leave' : 'Discard changes'}
+          <Control variant="accent" onClick={leave}>
+            {revealed ? 'Leave' : 'Discard changes'}
           </Control>
         )}
       </div>

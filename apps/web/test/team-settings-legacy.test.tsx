@@ -23,7 +23,7 @@ it('keeps a legacy oversized window while PATCHing only edited fields', async ()
     }),
   );
   const { user } = mountAt('/settings');
-  const domains = await screen.findByLabelText('Team email domains');
+  const domains = await screen.findByRole('textbox', { name: 'Team email domains' });
   const hours = screen.getByRole('textbox', { name: /Flag unanswered questions after/ });
   await waitFor(() => expect(hours).toHaveValue('9000'));
   fireEvent.change(domains, { target: { value: 'example.com' } });

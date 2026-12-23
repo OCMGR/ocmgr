@@ -2,6 +2,9 @@ import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { LoadError } from './LoadError.js';
 import { cx, textTitle } from './primitives.js';
 
+/** The page gutter on a phone, for a table that runs edge to edge there. */
+export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4';
+
 /**
  * The one table (DESIGN.md, "Table"): a 36px header of 12px muted labels,
  * 56px rows (44px compact) with a hairline under each, wash on hover and the
@@ -52,6 +55,7 @@ export function Table({
       className={cx(
         // The frame closes the box, so the last row draws no line of its own.
         'rounded-sheet border border-rule [&_tbody:last-child>tr:last-child]:border-b-0',
+        phoneGutter,
         columns === 'lanes' ? 'overflow-clip' : 'overflow-x-auto',
         frameClassName,
       )}
@@ -106,9 +110,6 @@ export function Th({
     </th>
   );
 }
-
-/** The page gutter on a phone, for a table that runs edge to edge there. */
-export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4';
 
 /**
  * The header of a two-lane phone table: read out, never drawn. The first lane
@@ -253,27 +254,50 @@ export function Td({
   );
 }
 
-/** The name cell's content: an optional avatar or icon, the name, one muted line. */
+/**
+ * The name cell's content: an optional avatar or icon, the name, one muted
+ * line. A table too narrow for its lanes passes what they held as `fold`: a
+ * line each under the name, all of it wrapped and none of it cut.
+ */
 export function CellAnchor({
   lead,
   children,
   secondary,
+  fold,
 }: {
   lead?: ReactNode;
   children: ReactNode;
   secondary?: ReactNode;
+  fold?: readonly ReactNode[] | false | undefined;
 }) {
+  const lines = fold || [];
+  const folded = !!fold;
+  const line = folded ? 'whitespace-normal wrap-anywhere' : 'truncate';
   return (
-    <span className="flex min-w-0 items-center gap-2.5">
+    <span className={cx('flex min-w-0 gap-2.5', folded ? 'items-start' : 'items-center')}>
       {lead}
       <span className="flex min-w-0 flex-col gap-0.5 [&_:focus-visible]:-outline-offset-2">
-        <span className="truncate" title={textTitle(children)}>
+        <span className={line} title={folded ? undefined : textTitle(children)}>
           {children}
         </span>
         {secondary !== undefined && secondary !== null && secondary !== '' && (
-          <span className="truncate text-fine font-normal text-muted" title={textTitle(secondary)}>
+          <span
+            className={cx('text-fine font-normal text-muted', line)}
+            title={folded ? undefined : textTitle(secondary)}
+          >
             {secondary}
           </span>
+        )}
+        {lines.map(
+          (item, index) =>
+            item != null &&
+            item !== false &&
+            item !== '' && (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one row never reorder.
+              <span key={index} className={cx('text-fine font-normal text-muted', line)}>
+                {item}
+              </span>
+            ),
         )}
       </span>
     </span>
