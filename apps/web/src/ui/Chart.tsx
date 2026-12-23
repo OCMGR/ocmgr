@@ -15,6 +15,7 @@ export function Chart({
   rows,
   title,
   definition,
+  hideHeading = false,
   loading = false,
   error,
   theme = 'light',
@@ -25,6 +26,7 @@ export function Chart({
   rows: Record<string, unknown>[];
   title: string;
   definition: string;
+  hideHeading?: boolean;
   loading?: boolean;
   error?: string;
   theme?: ChartTheme;
@@ -98,7 +100,13 @@ export function Chart({
   const failed = error ?? renderError;
   return (
     <section className="flex min-w-0 flex-col gap-4" aria-label={title} aria-busy={loading}>
-      <SectionHeading as="h3" title={title} {...(definition ? { description: definition } : {})} />
+      {!hideHeading && (
+        <SectionHeading
+          as="h3"
+          title={title}
+          {...(definition ? { description: definition } : {})}
+        />
+      )}
       {failed ? (
         <ChartMessage
           alert

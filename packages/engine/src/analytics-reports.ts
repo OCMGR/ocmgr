@@ -11,6 +11,8 @@ import { runDescription } from './default-report-descriptions.js';
 import { isCurrentDefaultReport } from './default-report-sql.js';
 import { AnalyticsQueryError, CHART_HINT, ReportNotFoundError } from './errors.js';
 
+import { outcomeParams, outcomeSource, outcomeTrend } from './outcome-trend.js';
+import { outcomeSummary } from './outcomes.js';
 import { getSegment } from './segment-store.js';
 import { reportSegmentReference } from './segment-usage.js';
 
@@ -132,6 +134,12 @@ export const RunReportInput = ReportId.extend({
     ),
 });
 export const RunReportOutput = QueryResult.extend({
+  outcome: outcomeTrend
+    .omit({ source: true, chart: true, rows: true })
+    .optional()
+    .describe(
+      'Matched counts, 95% difference interval and projected final rates for a saved outcome trend. Rates and bounds are fractions.',
+    ),
   report: ReportOutput,
   caption: z
     .string()
@@ -324,9 +332,11 @@ async function insertReport(
 ): Promise<z.infer<typeof ReportOutput>> {
   const parsed = CreateReportInput.parse(raw);
   const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
-  boundQuery(input.sql, input.params, {
-    allowArraySelect: isCurrentDefaultReport(input.sql, defaultKey),
-  });
+  if (input.sql === outcomeSource) outcomeParams.parse(input.params);
+  else
+    boundQuery(input.sql, input.params, {
+      allowArraySelect: isCurrentDefaultReport(input.sql, defaultKey),
+    });
   await lockWorkspace(tx, 'exclusive', 'reports.create');
   await checkPins(tx, input.pinned);
   const [row] = await tx
@@ -396,10 +406,12 @@ export async function updateReport(
     tags,
   });
   const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
-  boundQuery(input.sql, input.params, {
-    allowArraySelect:
-      input.sql === before.sql && isCurrentDefaultReport(before.sql, before.default_key),
-  });
+  if (input.sql === outcomeSource) outcomeParams.parse(input.params);
+  else
+    boundQuery(input.sql, input.params, {
+      allowArraySelect:
+        input.sql === before.sql && isCurrentDefaultReport(before.sql, before.default_key),
+    });
   await checkPins(tx, input.pinned, before.pinned);
   const [row] = await tx
     .update(schema.reports)
@@ -445,11 +457,51 @@ export async function deleteReport(
 export function resultCsv(result: z.infer<typeof QueryResult>): string {
   return `${[result.columns.map((c) => csvCell(c.name)).join(','), ...result.rows.map((r) => result.columns.map((c) => csvCell(r[c.name])).join(','))].join('\n')}\n`;
 }
+// Built-in outcome reports use the same visibility checks and aggregation as
+// get_outcome_report. Never expose case records or extend the analyst SQL role.
+async function runOutcome(
+  db: TenantDb,
+  workspaceId: string,
+  params: z.infer<typeof Params>,
+  admin: boolean,
+) {
+  const start = performance.now();
+  const { 1: id, 2: revision, 3: days } = outcomeParams.parse(params);
+  const { trend } = await db.tenant(workspaceId, (tx) =>
+    outcomeSummary(tx, { id, revision, days }, admin),
+  );
+  const columns = Object.entries({
+    deadline: 'timestamptz',
+    series: 'text',
+    rate: 'float8',
+    met: 'int4',
+    measured: 'int4',
+    lower: 'float8',
+    upper: 'float8',
+    current: 'bool',
+  }).map(([name, type]) => ({ name, type }));
+  return {
+    outcome: {
+      candidate: trend.candidate,
+      baseline: trend.baseline,
+      difference: trend.difference,
+      forecast: trend.forecast,
+      end: trend.end,
+      settling: trend.settling,
+    },
+    rows: trend.rows,
+    columns,
+    truncated: false,
+    duration_ms: Math.round(performance.now() - start),
+    sql: outcomeSource,
+  };
+}
+
 export async function runReport(
   db: TenantDb,
   workspaceId: string,
   raw: z.input<typeof RunReportInput>,
-  privacy: { agentPseudonymous?: boolean } = {},
+  privacy: { agentPseudonymous?: boolean; adminEnabled?: boolean } = {},
   actor?: Actor,
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
@@ -459,15 +511,18 @@ export async function runReport(
   // caption. `report` stays the saved definition, so a client that copies it
   // into update_report cannot freeze one run's dates into the description.
   const caption = runDescription(report, params);
-  const result = await runQuery(
-    db,
-    workspaceId,
-    {
-      sql: report.sql,
-      params,
-    },
-    { ...privacy, defaultReport: report.default_key },
-  );
+  const result =
+    report.sql === outcomeSource
+      ? await runOutcome(db, workspaceId, params, privacy.adminEnabled === true)
+      : await runQuery(
+          db,
+          workspaceId,
+          {
+            sql: report.sql,
+            params,
+          },
+          { ...privacy, defaultReport: report.default_key },
+        );
   const out: z.infer<typeof RunReportOutput> = {
     ...result,
     report,
