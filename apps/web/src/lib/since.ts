@@ -90,6 +90,26 @@ export function ago(iso: string | undefined, now: number = Date.now()): string {
   return `${short} ago`;
 }
 
+// Date's locale methods build a formatter per row. Reuse each format within
+// a render, then let the next task pick up any change to the local time zone.
+export function localFormatter(locale: string | undefined, options: Intl.DateTimeFormatOptions) {
+  let formatter: Intl.DateTimeFormat | undefined;
+  return (date: Date) => {
+    if (Number.isNaN(date.getTime())) return 'Invalid Date';
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(locale, options);
+      queueMicrotask(() => {
+        formatter = undefined;
+      });
+    }
+    return formatter.format(date);
+  };
+}
+
+const longDay = { weekday: 'long', day: 'numeric', month: 'long' } as const;
+const thisYear = localFormatter('en-GB', longDay);
+const otherYear = localFormatter('en-GB', { ...longDay, year: 'numeric' });
+
 /**
  * "Today", "Yesterday", or "Tuesday 2 September" — the feed's day divider.
  *
@@ -108,12 +128,7 @@ export function dayKey(iso: string, now: number = Date.now()): string {
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
   if (sameDay(at, yesterday)) return 'Yesterday';
-  return at.toLocaleDateString('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    ...(at.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-  });
+  return at.getFullYear() === today.getFullYear() ? thisYear(at) : otherYear(at);
 }
 
 /** Rows under the day they happened on, in the order they came. */
@@ -129,13 +144,13 @@ export function byDay<T>(rows: readonly T[], at: (row: T) => string): [string, T
 }
 
 /** The time of day a log row happened, to the second. */
-export const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString(undefined, {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+const logTime = localFormatter(undefined, {
+  hour12: false,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+export const clock = (iso: string) => logTime(new Date(iso));
 
 /** The reader's time zone, for a log's Time header: "GMT". */
 export const zone = () =>

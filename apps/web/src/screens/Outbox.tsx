@@ -18,7 +18,7 @@ import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { agentSessionHref, zapHistory } from '../lib/href.js';
-import { byDay, clock, zone, zoneName } from '../lib/since.js';
+import { byDay, clock, localFormatter, zone, zoneName } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { CopyButton } from '../ui/Copy.js';
 import { Disclosure } from '../ui/Disclosure.js';
@@ -143,9 +143,8 @@ function eventName(topic: string | null) {
     .replace('organisation', 'organization');
   return topics[topic] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
-const date = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-const stamp = (iso: string) => `${date(iso)} ${clock(iso)}`;
+const date = localFormatter('en-GB', { day: 'numeric', month: 'short' });
+const stamp = (iso: string) => `${date(new Date(iso))} ${clock(iso)}`;
 
 function isPending(row: Delivery | undefined | null) {
   return (

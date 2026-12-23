@@ -313,6 +313,7 @@ it('opens a Home chart tile’s values, and counts one row in the singular (F-re
   );
   const { user } = mountAt('/');
   const values = await screen.findByText('Values');
+  expect(screen.queryByRole('table', { name: 'Report rows', hidden: true })).toBeNull();
   await user.click(values);
   expect(await screen.findByRole('cell', { name: '4' })).toBeVisible();
   // The table tile has no Values; it says how many rows to open.

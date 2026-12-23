@@ -7,7 +7,7 @@ import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
 import { agentSessionHref } from '../lib/href.js';
-import { Callout } from '../ui/Callout.js';
+import { localFormatter } from '../lib/since.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -106,13 +106,13 @@ export const wording = (s: string) =>
     : s[0]?.toUpperCase() + s.slice(1).replaceAll('_', ' '));
 const title = (i: Item) =>
   `${i.reason === 'failed' ? 'Delivery failed' : wording(i.reason)} · ${i.service}`;
-const stamp = (iso: string) =>
-  new Date(iso).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const formatStamp = localFormatter('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const stamp = (iso: string) => formatStamp(new Date(iso));
 const impact = (i: Item) =>
   i.connection_id
     ? 'Source connection'
@@ -127,36 +127,6 @@ const tones: Record<string, DotTone> = {
 };
 function State({ item }: { item: Item }) {
   return <ResultDot tone={tones[item.state] ?? 'quiet'}>{wording(item.state)}</ResultDot>;
-}
-export function HomeAttention() {
-  const q = useAttention(),
-    data = q.data;
-  if (!data)
-    return q.isError ? (
-      <LoadError what="issues and requests" onRetry={() => void q.refetch()} />
-    ) : null;
-  const total = data.issues + data.requests;
-  if (!total && !q.isError) return null;
-  return (
-    <section aria-label="Needs attention" className="shrink-0">
-      <Callout
-        title="Needs attention"
-        detail={`${data.issues} ${data.issues === 1 ? 'issue' : 'issues'} · ${data.requests} ${
-          data.requests === 1 ? 'request' : 'requests'
-        } · ${data.mine} assigned to me`}
-        action={
-          <span className="flex flex-wrap items-center justify-end gap-3">
-            {q.isError && (
-              <Control onClick={() => void q.refetch()}>Counts may be out of date. Retry</Control>
-            )}
-            <Link className={textLink} to="/attention">
-              View all {total} →
-            </Link>
-          </span>
-        }
-      />
-    </section>
-  );
 }
 export function Attention() {
   const summary = useAttention().data,

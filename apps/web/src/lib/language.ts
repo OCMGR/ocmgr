@@ -11,6 +11,7 @@
  */
 import type { ReviewCard, ReviewItem, ReviewSignal } from '../api/client.js';
 import manifest from '../ui/source-icons.manifest.json';
+import { localFormatter } from './since.js';
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -278,16 +279,22 @@ export function cardMeta(card: ReviewCard): string {
   return joined === undefined ? accountSource(card) : `${accountSource(card)} · joined ${joined}`;
 }
 
+const monthYearFormat = localFormatter('en-GB', { month: 'short', year: 'numeric' });
 export function monthYear(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  return monthYearFormat(d);
 }
 
+const dayMonthYearFormat = localFormatter('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 export function dayMonthYear(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return dayMonthYearFormat(d);
 }
 
 /** 0.87 → "87%". Never rounded up to 100 by a number that is not 1. */

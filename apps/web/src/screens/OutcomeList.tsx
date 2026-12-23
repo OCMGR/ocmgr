@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useSessionScope } from '../api/screen-request.js';
+import { localFormatter } from '../lib/since.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Meter } from '../ui/Meter.js';
@@ -138,6 +139,9 @@ export function useOutcomeActions() {
 
 export type OutcomeSort = 'started' | 'rate';
 
+const shortDate = localFormatter(undefined, { day: 'numeric', month: 'short' });
+const fullDate = localFormatter(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
 export function OutcomeList({
   plans,
   options: o,
@@ -161,12 +165,14 @@ export function OutcomeList({
   const wide = width > 1100,
     medium = width > 860,
     roomy = width > 680;
-  const counted = (id: string, current: boolean): Counts | undefined =>
-    o.summary.find((s) => s.plan === id && s.current === current);
+  const current = new Map<string, Counts>();
+  const previous = new Map<string, Counts>();
+  for (const summary of o.summary)
+    (summary.current ? current : previous).set(summary.plan, summary);
   const rows = plans
     .map((plan) => {
-      const now = counted(plan.id, true);
-      return { plan, now, score: rate(now), last: rate(counted(plan.id, false)) };
+      const now = current.get(plan.id);
+      return { plan, now, score: rate(now), last: rate(previous.get(plan.id)) };
     })
     .sort(
       (a, b) =>
@@ -177,11 +183,7 @@ export function OutcomeList({
   const started = (plan: Plan) => {
     if (plan.state === 'draft') return 'Not started';
     const at = new Date(plan.since);
-    return at.toLocaleDateString(undefined, {
-      day: 'numeric',
-      month: 'short',
-      ...(at.getFullYear() === year ? {} : { year: 'numeric' }),
-    });
+    return at.getFullYear() === year ? shortDate(at) : fullDate(at);
   };
   const columns = phone ? 2 : 3 + (roomy ? 2 : 0) + (wide ? 2 : 0) + Number(owner);
   const marked = !phone && medium && rows.some((r) => r.score !== null && r.last !== null);
