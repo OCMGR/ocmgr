@@ -59,11 +59,13 @@ export function preciseIsoTimestamp(source: string, parsedIso?: string): string 
   if (!instant) return parsedIso ?? new Date(source).toISOString();
   // Zeros past the millisecond add no precision. Dropping them keeps a source
   // that pads to microseconds (Calendly's `.000000Z`) on the familiar spelling.
-  const extra = instant.text.slice(instant.at.toISOString().length - 1, -1).replace(/0+$/, '');
+  const iso = instant.at.toISOString();
+  const extra = instant.text.slice(iso.length - 1, -1).replace(/0+$/, '');
   // Legacy input can use the caller's local timezone. Keep its interpretation
-  // of the date and second, and append only the remaining fractional digits.
-  const base = parsedIso ?? instant.at.toISOString();
-  return `${base.slice(0, -1)}${extra}Z`;
+  // of the date and second. Take all fractional digits from the source,
+  // including milliseconds that Date may have shifted on long fractions.
+  const base = parsedIso ?? iso;
+  return `${base.slice(0, -4)}${iso.slice(-4, -1)}${extra}Z`;
 }
 
 /**
@@ -75,10 +77,16 @@ export function microsecondBound(iso: string, rounding: 'ceil' | 'floor'): strin
   const extra = /\.(\d{6})(\d+)Z$/.exec(iso);
   if (!extra) return iso;
   const prefix = iso.slice(0, extra.index);
-  const micros = Number(extra[1]);
   if (rounding === 'floor' || !/[1-9]/.test(extra[2] as string)) {
     return `${prefix}.${extra[1]}Z`;
   }
+  return nextMicrosecond(iso);
+}
+
+/** The first PostgreSQL tick strictly after a UTC ISO timestamp with seconds. */
+export function nextMicrosecond(iso: string): string {
+  const [prefix, fraction = ''] = iso.slice(0, -1).split('.');
+  const micros = Number(fraction.slice(0, 6).padEnd(6, '0'));
   if (micros === 999_999) return new Date(Date.parse(`${prefix}.999Z`) + 1).toISOString();
   return `${prefix}.${String(micros + 1).padStart(6, '0')}Z`;
 }

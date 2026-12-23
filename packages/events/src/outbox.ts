@@ -1,4 +1,4 @@
-import { HELD_UNTIL_ACTIVE_ISO } from '@ocmgr/core';
+import { HELD_UNTIL_ACTIVE_ISO, instantMillis, subMillisecondDigits } from '@ocmgr/core';
 import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -54,8 +54,12 @@ export const OutboxQuery = z
   // Native streams are retained far longer than remote receipts. Keep every
   // read's index walk to a bounded window; page older history window by window.
   .refine(
-    (q) =>
-      !q.since || (q.until ? Date.parse(q.until) : Date.now()) - Date.parse(q.since) <= maxWindow,
+    ({ since, until }) => {
+      if (!since) return true;
+      const span = (until ? instantMillis(until) : Date.now()) - instantMillis(since);
+      if (span !== maxWindow) return span < maxWindow;
+      return !until || subMillisecondDigits(until) <= subMillisecondDigits(since);
+    },
     { message: 'since must be at most 31 days before until (or now)', path: ['since'] },
   );
 export const OutboxDelivery = z.object({

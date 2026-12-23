@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   filterInstant,
   microsecondBound,
+  nextMicrosecond,
   postgresMicrosecondBound,
   preciseIsoTimestamp,
 } from '../src/filter-instant.js';
@@ -50,6 +51,12 @@ const CASES: Array<[string, string | undefined]> = [
   ['Feb 30 2026 10:00+0100', undefined],
 ];
 
+it('advances one database tick even when a clear has no fractional digits', () => {
+  expect(nextMicrosecond('2026-06-01T00:00:00Z')).toBe('2026-06-01T00:00:00.000001Z');
+  expect(nextMicrosecond('2026-06-01T00:00:00.123Z')).toBe('2026-06-01T00:00:00.123001Z');
+  expect(nextMicrosecond('2026-06-01T23:59:59.999999Z')).toBe('2026-06-02T00:00:00.000Z');
+});
+
 const ZONES = ['UTC', 'Europe/London', 'America/Los_Angeles'];
 it('keeps UTC ISO outputs while binding expanded and BC years in PostgreSQL notation', () => {
   const last = '9999-12-31T23:59:59.9999991Z';
@@ -81,6 +88,10 @@ describe.each(ZONES)('filterInstant under TZ=%s', (zone) => {
     const source = '2026-06-01T10:00:00.123456';
     const local = new Date(source).toISOString();
     expect(preciseIsoTimestamp(source, local)).toBe(local.replace('.123Z', '.123456Z'));
+    const padded = '2026-06-01T10:00:00.06405700000';
+    expect(preciseIsoTimestamp(padded, new Date(padded).toISOString())).toBe(
+      new Date('2026-06-01T10:00:00.064').toISOString().replace('.064Z', '.064057Z'),
+    );
     const legacy = 'June 1, 2026 10:00';
     expect(preciseIsoTimestamp(legacy, new Date(legacy).toISOString())).toBe(
       new Date(legacy).toISOString(),

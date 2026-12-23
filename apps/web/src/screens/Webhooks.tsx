@@ -101,8 +101,9 @@ function useHooks(hook?: string, cursor?: string, state?: string) {
 }
 export function Webhooks() {
   const { issues } = useSearch({ from: '/destinations/webhooks' });
-  const [ops, mode] = useState(Boolean(issues)),
-    [name, rename] = useState(''),
+  const navigate = useNavigate();
+  const ops = !!issues;
+  const [name, rename] = useState(''),
     [url, endpoint] = useState(''),
     [topics, choose] = useState<Topic[]>([]),
     [service, scope] = useState(''),
@@ -110,6 +111,8 @@ export function Webhooks() {
     [segment, group] = useState(''),
     [workflow, track] = useState(''),
     [activity, type] = useState('');
+  // A link can switch event families while this form stays mounted.
+  if (topics.some((topic) => topic.startsWith('attention.') !== ops)) choose([]);
   const { query, owner, action } = useHooks();
   const [box, width] = useWidth();
   const compact = usePhone() || width < 660;
@@ -255,8 +258,13 @@ export function Webhooks() {
                 label="Kind of event"
                 value={ops ? 'issues' : 'analytics'}
                 onChange={(v) => {
-                  mode(v === 'issues');
-                  choose([]);
+                  void navigate({
+                    to: '/destinations/webhooks',
+                    search: v === 'issues' ? { issues: true } : {},
+                    replace: true,
+                    // The form and a signing secret on screen both survive this.
+                    ignoreBlocker: true,
+                  });
                 }}
                 options={[
                   { value: 'analytics', label: 'Analytics events' },
@@ -512,8 +520,9 @@ export function WebhookHistory() {
   const toast = useToast();
   const search = useSearch({ from: '/outbox/webhooks' });
   const workspace = useSession().data?.activeWorkspaceId;
-  const [hook, choose] = useState(search.hook ?? ''),
-    [state, filter] = useState('');
+  const navigate = useNavigate();
+  const hook = search.hook ?? '';
+  const [state, filter] = useState('');
   const [box, width] = useWidth();
   const paging = usePages(JSON.stringify([workspace, hook, state]));
   const { query, owner, action } = useHooks(hook, paging.cursor, state);
@@ -557,7 +566,10 @@ export function WebhookHistory() {
           label="Webhook"
           className="w-[180px] max-md:w-[132px]"
           value={hook}
-          onChange={(e) => choose(e.target.value)}
+          onChange={(e) => {
+            const hook = e.target.value;
+            void navigate({ to: '/outbox/webhooks', search: hook ? { hook } : {}, replace: true });
+          }}
         >
           <option value="">All webhooks</option>
           {hooks.map((h) => (

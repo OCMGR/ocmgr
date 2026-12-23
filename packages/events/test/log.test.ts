@@ -153,6 +153,27 @@ describe.skipIf(databaseUrl() === null)('outbound_events', () => {
     });
   });
 
+  it('previews a named event only at or after the exact recovery cutoff', async () => {
+    const occurredAt = '2026-02-01T00:00:00.064057Z';
+    const { id } = await t.db.tenant(ws, (tx) =>
+      recordEvent(tx, { topic: 'member.merged', data: merged(M1, M2), occurredAt }),
+    );
+    const preview = (since: string) =>
+      publishRecordedEvents((fn) => t.db.tenant(ws, fn), ws, null, {
+        event_id: id,
+        dry_run: true,
+        since,
+      });
+    expect(await preview('2026-02-01T00:00:00.0640571Z')).toMatchObject({
+      matched: 0,
+      matchedTotal: 0,
+    });
+    expect(await preview('2026-02-01T01:00:00.06405700000+01:00')).toMatchObject({
+      matched: 1,
+      matchedTotal: 1,
+    });
+  });
+
   it('records an event with the envelope filled in', async () => {
     const recorded = await t.db.tenant(ws, (tx) =>
       recordEvent(tx, { topic: 'member.merged', data: merged(M1, M2) }),

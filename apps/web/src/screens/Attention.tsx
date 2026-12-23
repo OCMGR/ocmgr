@@ -172,7 +172,12 @@ export function Attention() {
     ...(search.assignee ? { assignee: search.assignee } : {}),
     ...(search.service ? { service: search.service } : {}),
   };
-  const [prefs, setPrefs] = useState(!!search.preferences);
+  const setPrefs = (open: boolean) =>
+    void navigate({
+      to: '/attention',
+      search: { ...filter, ...(open ? { preferences: true } : {}) },
+      replace: true,
+    });
   const paging = usePages(JSON.stringify([session?.activeWorkspaceId, filter]));
   const { cursor } = paging;
   const phone = usePhone();
@@ -455,7 +460,7 @@ export function Attention() {
           </Table>
         </div>
       </ScrollPage>
-      {search.item && (
+      {search.item && !search.preferences && (
         <Issue
           key={search.item}
           id={search.item}
@@ -464,7 +469,7 @@ export function Attention() {
           name={name}
         />
       )}
-      {prefs && <NotificationSettings owner={owner} close={() => setPrefs(false)} />}
+      {search.preferences && <NotificationSettings owner={owner} close={() => setPrefs(false)} />}
     </>
   );
 }

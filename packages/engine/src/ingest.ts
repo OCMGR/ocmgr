@@ -25,9 +25,12 @@ import {
   type EventRosterRead,
   type GamificationSnapshot,
   type IdentityFragment,
+  instantMillis,
   isRoleAddress,
   linkSettingsFrom,
   MULTI_VALUED_FIELDS,
+  microsecondBound,
+  nextMicrosecond,
   type ObservationField,
   type PresenceSignal,
   preciseIsoTimestamp,
@@ -270,7 +273,7 @@ function exactKey(
 }
 
 function parseDate(iso: string, what: string): Date {
-  const d = new Date(iso);
+  const d = new Date(instantMillis(iso));
   if (Number.isNaN(d.getTime())) throw new Error(`${what} is not a date: ${iso}`);
   return d;
 }
@@ -757,18 +760,16 @@ export async function ingest(
       present.add(multiKey(r.identityId, r.field, r.value, r.verified));
     else exact.add(exactKey(r.identityId, r.field, r.value, r.verified, r.observedAt));
   }
-  const toInsert: (typeof observations.$inferInsert)[] = [];
+  const toInsert: (Omit<typeof observations.$inferInsert, 'observedAt'> & {
+    observedAt: string;
+  })[] = [];
   const bounds = new Map<string, { first: string; last: string }>();
-  // All inputs are UTC ISO text. Within a millisecond compare the fractional
-  // digits without the trailing Z, so .000 sorts before .000002.
-  const compareSeen = (a: string, b: string) =>
-    a === b ? 0 : compareInstants(a, b) || compareStrings(a.slice(0, -1), b.slice(0, -1));
   const touch = (identityId: string, at: string): void => {
     const b = bounds.get(identityId);
     if (b === undefined) bounds.set(identityId, { first: at, last: at });
     else {
-      if (compareSeen(at, b.first) < 0) b.first = at;
-      if (compareSeen(at, b.last) > 0) b.last = at;
+      if (compareInstants(at, b.first) < 0) b.first = at;
+      if (compareInstants(at, b.last) > 0) b.last = at;
     }
   };
   // The fields this page's reads set again after an explicit clear (opt-in).
@@ -782,17 +783,25 @@ export async function ingest(
     const value = f.value.trim();
     if (value.length === 0) continue;
     const identityId = idOf(f.externalId);
-    let at = parseDate(f.observedAt, 'fragment observedAt');
-    touch(identityId, at.toISOString());
+    // Keep the existing millisecond replay key but retain the actual time
+    // for profile ordering, field clears and the account's first/last seen.
+    const at = parseDate(f.observedAt, 'fragment observedAt');
+    // PostgreSQL would round .1239999 to .124 and miss this key on replay.
+    const sourceAt = preciseIsoTimestamp(f.observedAt, at.toISOString());
+    let observedAt = microsecondBound(sourceAt, 'floor');
+    touch(identityId, observedAt);
     const single = obsKey(identityId, f.field);
     // A value set again after a clear is a new sighting, even if it is the
     // value cleared: appended, strictly after the clear it follows, because
     // the deduplication below would otherwise leave it behind the retraction.
     const reassertion = crmFieldKey(identityId, f.field);
     const again = reasserted.get(reassertion);
+    // Match the fragment to its source read before truncating it for storage.
     const reassert =
-      again !== undefined && (again.observedAt === null || again.observedAt === at.getTime());
-    if (reassert && at.getTime() <= again.clearedAt) at = new Date(again.clearedAt + 1);
+      again !== undefined &&
+      (again.observedAt === null || compareInstants(again.observedAt, sourceAt) === 0);
+    if (reassert && compareInstants(observedAt, again.clearedAt) <= 0)
+      observedAt = nextMicrosecond(again.clearedAt);
     const multi = multiKey(identityId, f.field, value, f.verified);
     const replay = exactKey(identityId, f.field, value, f.verified, at);
     const prev = latest.get(single);
@@ -816,7 +825,7 @@ export async function ingest(
       value,
       valueNorm: valueNorm(f.field, value),
       verified: f.verified,
-      observedAt: at,
+      observedAt,
       ingestRunId: identityRun(f.externalId),
     });
   }
@@ -831,7 +840,7 @@ export async function ingest(
         ['value', 'text', (row) => row.value ?? null],
         ['value_norm', 'text', (row) => row.valueNorm ?? null],
         ['verified', 'boolean', (row) => row.verified ?? false],
-        ['observed_at', 'timestamptz', (row) => row.observedAt.toISOString()],
+        ['observed_at', 'timestamptz', (row) => row.observedAt],
         ['ingest_run_id', 'uuid', (row) => row.ingestRunId],
       ])}`);
     result.observations += slice.length;

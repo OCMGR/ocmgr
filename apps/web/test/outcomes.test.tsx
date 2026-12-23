@@ -197,6 +197,13 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   await user.click(screen.getByRole('button', { name: 'Copy secret' }));
   expect(await navigator.clipboard.readText()).toBe('sample-secret');
   expect(secret).toBeVisible();
+  // Switching the kind of event keeps the page, its form and the secret.
+  await user.click(screen.getByRole('button', { name: 'Needs attention' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ issues: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Analytics events' }));
+  await waitFor(() => expect(router.state.location.search.issues).toBeUndefined());
+  expect(secret).toBeVisible();
   // The same page with other search parameters stays mounted, without the secret.
   void router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
   await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
@@ -449,6 +456,42 @@ it('words every start and goal around names it cannot predict', () => {
     '3 of 10 questions received a team reply within 2 days of the alert.',
   ]);
   expect(say({}, { ...counts, met: 0, missed: 0 })[1]).toBe('Waiting for complete results.');
+});
+
+it('opens outcome results from a link with an uppercase plan ID', async () => {
+  mountAt(`/outcomes?plan=${id.toUpperCase()}`);
+  expect(await screen.findByRole('button', { name: /pending 20/i })).toBeVisible();
+});
+
+it('keeps the webhook selector, delivery filter and history link together', async () => {
+  const { user, router } = mountAt(`/outbox/webhooks?hook=${id}`);
+  const picker = await screen.findByLabelText('Webhook');
+  await waitFor(() => expect(picker).toHaveValue(id));
+  await user.selectOptions(picker, '');
+  await waitFor(() => expect(router.state.location.search.hook).toBeUndefined());
+  await user.selectOptions(picker, id);
+  await waitFor(() => expect(router.state.location.search.hook).toBe(id));
+  await router.navigate({ to: '/outbox/webhooks', search: {} });
+  await waitFor(() => expect(picker).toHaveValue(''));
+});
+
+it('selects issue events when following the setup link on the open webhook page', async () => {
+  const { router, user } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Updates');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const create = screen.getByRole('button', { name: 'Create webhook' });
+  expect(create).toBeEnabled();
+  await router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
+  const issue = await screen.findByRole('checkbox', { name: 'Issue opened' });
+  expect(issue).not.toBeChecked();
+  expect(create).toBeDisabled();
+  await user.click(issue);
+  expect(create).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Analytics events' }));
+  expect(await screen.findByRole('checkbox', { name: 'Activity recorded' })).not.toBeChecked();
+  expect(router.state.location.search.issues).toBeUndefined();
+  expect(create).toBeDisabled();
 });
 
 it('keeps forecasts empty before measurement and saves a rolling definition only on request', async () => {

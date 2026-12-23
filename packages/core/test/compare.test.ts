@@ -26,6 +26,15 @@ describe('compareInstants', () => {
     expect(compareInstants('2026-03-01T00:00:00Z', '2026-03-01T00:00:00.000Z')).toBe(0);
     expect(compareInstants('2026-03-02T00:00:00Z', '2026-03-01T00:00:00Z')).toBeGreaterThan(0);
   });
+  it('compares fractional seconds beyond milliseconds across offsets and padding', () => {
+    expect(compareInstants('2026-03-01T00:00:00.06405700000Z', '2026-03-01T00:00:00.064057Z')).toBe(
+      0,
+    );
+    const t = '2026-03-01T00:00:00.123';
+    expect(compareInstants(`${t}0001Z`, `${t}Z`)).toBeGreaterThan(0);
+    expect(compareInstants(`${t}001Z`, '2026-03-01T01:00:00.12300100+01:00')).toBe(0);
+    expect(compareInstants(`${t}001009Z`, `${t}00101Z`)).toBeLessThan(0);
+  });
   it('orders a value that is not a date before every date, and such values by code unit', () => {
     expect(compareInstants('', '2026-03-01T00:00:00Z')).toBeLessThan(0);
     expect(compareInstants('not a date', 'also not')).toBeGreaterThan(0);
