@@ -668,6 +668,7 @@ it.each([
   { cast: 'CAST($1 AS date)', defaultKey: null, label: 'Date 1' },
   { cast: '($1)::"date"', defaultKey: null, label: 'Date 1' },
   { cast: '($1)::timestamp', defaultKey: null, label: 'Date 1' },
+  { cast: 'extract(year from ($1)::date)', defaultKey: null, label: 'Date 1' },
   { cast: '$1 :: DATE', defaultKey: null, label: 'Date 1' },
 ])(
   'preserves empty text and restores a $cast parameter to its default',

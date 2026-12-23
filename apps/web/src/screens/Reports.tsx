@@ -593,7 +593,9 @@ function reportDateKeys(sql: string) {
     if (
       left < index - 1 &&
       /^\w/.test(prefix) &&
-      !/^(select|all|distinct|where|when|then|else|and|or|not|by|having|between)$/.test(prefix)
+      !/^(select|all|distinct|where|when|then|else|and|or|not|by|having|between|from|on)$/.test(
+        prefix,
+      )
     )
       continue;
     const cast = tokens[right] === 'as' && tokens[left] === '(' && tokens[left - 1] === 'cast';

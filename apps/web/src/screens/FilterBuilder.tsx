@@ -847,24 +847,12 @@ function Value({
   }
 
   if (field.type === 'boolean') {
-    // Custom fields also accept text from API and CLI filters.
-    const word = String(value).trim().toLowerCase();
-    const selected = ['true', 't', '1', 'yes'].includes(word)
-      ? 'true'
-      : ['false', 'f', '0', 'no'].includes(word)
-        ? 'false'
-        : undefined;
     return (
       <Select
         aria-label={label}
-        value={selected ?? word}
+        value={value === false ? 'false' : 'true'}
         onChange={(e) => onChange(e.target.value === 'true')}
       >
-        {selected === undefined && (
-          <option disabled value={word}>
-            {String(value)}
-          </option>
-        )}
         <option value="true">true</option>
         <option value="false">false</option>
       </Select>
