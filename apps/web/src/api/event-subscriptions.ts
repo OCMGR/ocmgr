@@ -46,8 +46,8 @@ const subscriptionKey = (subscription: AgentSubscription) =>
 
 /**
  * What an owner called the key behind each of these subscriptions. Key names can
- * repeat, so two keys with one name also show the ID that Settings lists them by.
- * Only owners can list keys: it is "API key" for anyone else, and until the names
+ * repeat, so two keys with one name also show the start of the ID that Settings
+ * lists them by. Only owners can list keys: it is "API key" for anyone else, and until the names
  * arrive.
  */
 export function useSubscriptionKeyName(subscriptions: AgentSubscription[] | undefined) {
@@ -61,7 +61,7 @@ export function useSubscriptionKeyName(subscriptions: AgentSubscription[] | unde
     const key = keys.find((k) => k.id === id);
     if (!key?.name) return 'API key';
     return keys.some((k) => k.id !== id && k.name === key.name)
-      ? `${key.name} (${key.prefix.split('_').at(-1)})`
+      ? `${key.name} (${id.slice(0, 8)})`
       : key.name;
   };
 }

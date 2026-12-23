@@ -113,24 +113,27 @@ it.each([
   expect(document.body).not.toHaveTextContent(identity.clientId);
 });
 it('tells two agents apart when their keys share a name, and never takes a logo from it', async () => {
-  const key = { scopes: ['read'], createdAt: at, createdBy: null, lastUsedAt: null };
-  const subscriptions = ['a', 'b', 'c'].map((id) => ({
+  // Keys as the server makes them, with a prefix that ends in an underscore.
+  const key = (start: string, name: string, revokedAt: string | null = null) => {
+    const id = `${start}-5c00-4000-8000-000000000000`;
+    const prefix = `ocmgr_live_${id.replaceAll('-', '')}_`;
+    return { id, name, prefix, scopes: ['read'], createdAt: at, createdBy: null, revokedAt };
+  };
+  const keys = [
+    key('aaaa1111', 'Claude tasks'),
+    key('bbbb2222', 'Claude tasks'),
+    key('cccc3333', 'Hermes'),
+  ];
+  const subscriptions = keys.map(({ id }, i) => ({
     ...agentSubscription,
-    id: `sub_${id.repeat(64)}`,
-    principal: `api:key-${id}`,
-    clientId: `api:key-${id}`,
+    id: `sub_${String(i).repeat(64)}`,
+    principal: `api:${id}`,
+    clientId: `api:${id}`,
   }));
   server.use(
     http.get('/v1/api-keys', () =>
-      HttpResponse.json({
-        keys: [
-          { ...key, id: 'key-a', name: 'Claude tasks', prefix: 'ocmgr_live_aaaa1111' },
-          { ...key, id: 'key-b', name: 'Claude tasks', prefix: 'ocmgr_live_bbbb2222' },
-          { ...key, id: 'key-c', name: 'Hermes', prefix: 'ocmgr_live_cccc3333' },
-          // The key Hermes used before this one makes no subscription here.
-          { ...key, id: 'key-old', name: 'Hermes', prefix: 'ocmgr_live_dddd4444', revokedAt: at },
-        ].map((k) => ({ revokedAt: null, ...k })),
-      }),
+      // The key Hermes used before this one has no subscription here.
+      HttpResponse.json({ keys: [...keys, key('dddd4444', 'Hermes', at)] }),
     ),
     http.get('/v1/events/subscriptions', () =>
       HttpResponse.json({ subscriptions, failedDeliveries: [] }),
