@@ -298,12 +298,7 @@ function savedParams(source: string, params: z.infer<typeof Params>, allowArrayS
     outcomeParams.parse(params);
     return params;
   }
-  const { dateParameters } = validateBindings(source, params, { allowArraySelect });
-  const normalized = { ...params };
-  for (const key of dateParameters) {
-    if (normalized[key] === '') normalized[key] = null;
-  }
-  return normalized;
+  return validateBindings(source, params, { allowArraySelect, blankDatesAsNull: true }).params;
 }
 /** Caller-created reports never supply server provenance. */
 export async function createReport(
@@ -507,13 +502,7 @@ export async function runReport(
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
   const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id, actor));
-  const merged = { ...report.params, ...input.params };
-  // runQuery validates the bindings itself. Only inspect casts here for a blank override
-  // or a blank retained by an older saved report.
-  const params =
-    Object.values(merged).includes('') && report.sql !== outcomeSource
-      ? savedParams(report.sql, merged, isCurrentDefaultReport(report.sql, report.default_key))
-      : merged;
+  const params = { ...report.params, ...input.params };
   // MCP renders alternate themes and the web shows the header from this
   // caption. `report` stays the saved definition, so a client that copies it
   // into update_report cannot freeze one run's dates into the description.

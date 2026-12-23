@@ -1,6 +1,6 @@
 import type { ChartPalette } from '@ocmgr/chart-theme';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { WorkspaceMember } from '../api/auth.js';
 import { useCanWrite } from '../api/permissions.js';
 import {
@@ -588,11 +588,17 @@ function reportDateKeys(sql: string) {
       left--;
       right++;
     }
-    const cast = tokens[right] === 'as' && tokens[left] === '(' && tokens[left - 1] === 'cast';
+    // In lower($1)::date the cast belongs to the function, not its argument.
+    const prefix = tokens[left] ?? '';
     if (
-      (cast || tokens[right] === '::') &&
-      /^(date|timestamp|timestamptz)$/.test(tokens[right + 1] ?? '')
+      left < index - 1 &&
+      /^\w/.test(prefix) &&
+      !/^(select|all|distinct|where|when|then|else|and|or|not|by|having|between)$/.test(prefix)
     )
+      continue;
+    const cast = tokens[right] === 'as' && tokens[left] === '(' && tokens[left - 1] === 'cast';
+    const type = tokens[right + 1]?.replace(/^"(\w+)"$/, '$1') ?? '';
+    if ((cast || tokens[right] === '::') && /^(date|timestamp|timestamptz)$/.test(type))
       keys.add(token.slice(1));
   }
   return keys;
@@ -610,7 +616,7 @@ function ReportDetail({
   const canWrite = useCanWrite();
   const currentSession = useSessionScope();
   // Only the built-in reports promise an exclusive end date.
-  const dateKeys = reportDateKeys(report.sql);
+  const dateKeys = useMemo(() => reportDateKeys(report.sql), [report.sql]);
   function parameterLabel(key: string) {
     if (result.data?.outcome)
       return (

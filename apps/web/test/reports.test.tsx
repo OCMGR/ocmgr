@@ -666,6 +666,7 @@ it('selects only the reports on screen and never tags rows past the page', async
 it.each([
   { cast: '$1::timestamptz', defaultKey: 'active-weekly', label: 'Start date' },
   { cast: 'CAST($1 AS date)', defaultKey: null, label: 'Date 1' },
+  { cast: '($1)::"date"', defaultKey: null, label: 'Date 1' },
   { cast: '($1)::timestamp', defaultKey: null, label: 'Date 1' },
   { cast: '$1 :: DATE', defaultKey: null, label: 'Date 1' },
 ])(
@@ -675,8 +676,9 @@ it.each([
       id: 'a1000000-0000-4000-8000-000000000011',
       chart: null,
       default_key: defaultKey,
-      sql: `select coalesce(${cast}, current_date), $2::text, '$2::date' as example`,
-      params: { 1: null, 2: 'active' },
+      sql: `select coalesce(${cast}, current_date), $2::text, '$2::date' as example,
+        lower($3)::date as converted /* $2::date */`,
+      params: { 1: null, 2: 'active', 3: '2026-01-01' },
     });
     const calls: unknown[] = [];
     server.use(
@@ -697,6 +699,7 @@ it.each([
     await screen.findByText('ran in 4 ms · 1 row');
     const date = screen.getByRole('textbox', { name: label });
     expect(date).toHaveAttribute('placeholder', 'YYYY-MM-DD');
+    expect(screen.getByRole('textbox', { name: 'Parameter 3' })).not.toHaveAttribute('placeholder');
     await user.type(date, '2026-11-01');
     await user.clear(date);
     await user.clear(screen.getByRole('textbox', { name: 'Parameter 2' }));
