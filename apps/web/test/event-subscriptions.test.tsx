@@ -184,10 +184,8 @@ it('links the workspace grant to its subscriptions alongside a gateway from the 
   expect(screen.queryByRole('heading', { name: 'Agent subscriptions' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Agent subscriptions' })).toBeNull();
   const row = await screen.findByText('Datum MCP');
-  expect(row.closest('.settings-table-row')).toContainElement(link);
-  expect(screen.getByText('Gateway: notion').closest('.settings-table-row')).not.toContainElement(
-    link,
-  );
+  expect(row.closest('tr')).toContainElement(link);
+  expect(screen.getByText('Gateway: notion').closest('tr')).not.toContainElement(link);
   await user.click(link);
   expect((await screen.findAllByText(subscription.purpose))[0]).toBeVisible();
   expect(screen.queryByText('Someone else’s workflow')).toBeNull();

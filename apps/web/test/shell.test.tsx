@@ -268,11 +268,10 @@ describe('settings', () => {
     const colleague = await screen.findByText('grace@lattice.com');
     expect(colleague).toBeVisible();
     const row = within(colleague.closest('tr') as HTMLElement);
-    expect(row.getByRole('button', { name: 'Remove grace@lattice.com' })).toBeVisible();
-    expect(row.queryByRole('button', { name: 'Actions for grace@lattice.com' })).toBeNull();
+    expect(row.getByRole('button', { name: 'Actions for grace@lattice.com' })).toBeVisible();
     // You cannot remove yourself from the list you are reading.
     const you = (await screen.findByText('· you')).closest('tr') as HTMLElement;
-    expect(within(you).queryByRole('button', { name: /^Remove/ })).toBeNull();
+    expect(within(you).queryByRole('button', { name: /^Actions/ })).toBeNull();
     expect(await screen.findByText('newcomer@lattice.com')).toBeVisible();
   });
 
@@ -351,7 +350,7 @@ describe('settings', () => {
     });
 
     // Dismissing it is the last time it exists anywhere in this document.
-    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
     await waitFor(() =>
       expect(document.body.textContent).not.toContain('ocmgr_live_beefbeef_thisisthesecretpart'),
     );
@@ -359,7 +358,7 @@ describe('settings', () => {
 
   it('revokes a key without removing the record of it, and only after a confirmation', async () => {
     const { user } = mountAt('/settings?section=access');
-    const row = (await screen.findByText(/zapier push/)).closest('div') as HTMLElement;
+    const row = (await screen.findByText(/zapier push/)).closest('tr') as HTMLElement;
     const revoked = () =>
       recorded.some((r) => r.method === 'DELETE' && r.path === '/v1/api-keys/key-1');
 
@@ -388,9 +387,10 @@ describe('settings', () => {
       recorded.filter((r) => r.path === '/auth/organization/remove-member').length;
     await user.click(
       within(colleague.closest('tr') as HTMLElement).getByRole('button', {
-        name: 'Remove grace@lattice.com',
+        name: 'Actions for grace@lattice.com',
       }),
     );
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     const confirm = await screen.findByRole('dialog', { name: 'Remove grace@lattice.com?' });
     expect(removals()).toBe(0);
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
@@ -398,9 +398,10 @@ describe('settings', () => {
 
     await user.click(
       within(colleague.closest('tr') as HTMLElement).getByRole('button', {
-        name: 'Remove grace@lattice.com',
+        name: 'Actions for grace@lattice.com',
       }),
     );
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     await user.click(
       within(await screen.findByRole('dialog', { name: 'Remove grace@lattice.com?' })).getByRole(
         'button',

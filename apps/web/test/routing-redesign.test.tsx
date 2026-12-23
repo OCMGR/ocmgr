@@ -235,8 +235,8 @@ it('retries a failed rules read without hiding Slack readiness', async () => {
     ),
   );
   const { user } = mountAt('/settings?section=routing');
-  expect(await screen.findByText("Couldn't load rules.")).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Couldn’t load rules.')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('No rules yet.')).toBeVisible();
 });
 
@@ -303,9 +303,7 @@ it('keeps generated member identifiers out of the name, tooltip and controls', a
   expect(edit).toHaveTextContent('Member notifications');
   expect(edit.title).not.toContain(raw);
   expect(screen.getByRole('switch', { name: 'Member notifications' })).toBeVisible();
-  expect(
-    screen.getByRole('button', { name: 'More actions for Member notifications' }),
-  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Actions for Member notifications' })).toBeVisible();
 });
 
 it('groups large held, failed and skipped counts', async () => {

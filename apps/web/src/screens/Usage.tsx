@@ -7,10 +7,11 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { Chart, useChartTheme } from '../ui/Chart.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
+import { DoneLine, ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { Refunded } from '../ui/Refunded.js';
 import { SettingsHeading } from '../ui/SettingsHeading.js';
+import { SettingsSection } from '../ui/SettingsSection.js';
 
 const usageDay = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
 
@@ -186,7 +187,6 @@ export function Usage() {
       />
       {data?.billing === 'polar' && owner && holdsPlan && (
         <form
-          className="settings-row"
           onSubmit={(event) => {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
@@ -197,13 +197,10 @@ export function Usage() {
             });
           }}
         >
-          <div className="flex flex-col gap-1.5">
-            <h3 className="text-base font-semibold text-ink">Usage limit</h3>
-            <p className="text-base text-muted">
-              Stop overage at a ceiling. Empty means no cap; zero allows included usage only.
-            </p>
-          </div>
-          <div className="flex flex-col gap-4">
+          <SettingsSection
+            title="Usage limit"
+            description="Stop overage at a ceiling. Empty means no cap; zero allows included usage only."
+          >
             <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
               <Field label="Monthly overage event cap">
                 <TextInput
@@ -235,13 +232,9 @@ export function Usage() {
                 Save usage limit
               </Control>
               <ErrorLine>{save.error?.message}</ErrorLine>
-              {save.isSuccess && (
-                <p role="status" className="text-base text-muted">
-                  Usage limit saved.
-                </p>
-              )}
+              <DoneLine>{save.isSuccess && 'Usage limit saved.'}</DoneLine>
             </div>
-          </div>
+          </SettingsSection>
         </form>
       )}
       {data && (

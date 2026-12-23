@@ -1,7 +1,12 @@
+import { Callout } from '../../ui/Callout.js';
+import { Field, Textarea, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
 import { Control } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
-import { message, SettingRow } from './shared.js';
+import { SettingsSection } from '../../ui/SettingsSection.js';
+import { message } from './shared.js';
 import { MAX_REPLY_SLA_HOURS, useTeamSettings } from './use-team.js';
 
 /**
@@ -35,7 +40,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
   } = useTeamSettings();
 
   return (
-    <section className="flex flex-col gap-8">
+    <section className="flex flex-col gap-7">
       <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <SettingsHeading
         title="Workspace"
@@ -43,85 +48,72 @@ export function Team({ isOwner }: { isOwner: boolean }) {
       />
       {settings.isPending && <p className="text-base text-muted">Reading…</p>}
       {settings.isError && (
-        <p role="alert">Could not read workspace settings. {message(settings.error)}</p>
+        <LoadError
+          what="workspace settings"
+          reason={message(settings.error)}
+          onRetry={() => void settings.refetch()}
+        />
       )}
-      <SettingRow
+      <SettingsSection
         title="Your team"
         description="Keep your own staff out of community counts and default activity filters."
       >
-        <label className="flex flex-col gap-2">
-          <span className="text-cell font-medium">Team email domains</span>
-          <textarea
+        <Field
+          label="Team email domains"
+          hint="One domain per line. Only verified email addresses count."
+        >
+          <Textarea
+            mono
             value={text}
-            rows={3}
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
             disabled={!isOwner || settings.data === undefined || save.isPending}
-            aria-describedby="team-domains-hint"
-            className="min-h-[92px] rounded-control border border-rule bg-ground px-3.5 py-3 font-mono text-base leading-5 outline-none focus:border-accent"
           />
-        </label>
-        <p id="team-domains-hint" className="text-fine leading-[18px] text-muted">
-          One domain per line. Only verified email addresses count.
-        </p>
+        </Field>
         {!settings.isPending && !settings.isError && domains.length === 0 && draft === null && (
-          <p className="rounded-control border border-rule bg-panel p-4 text-base leading-5">
+          <p className="text-base text-ink">
             No team domains set. Members with the team tag still count as staff.
           </p>
         )}
-        <div className="mt-2 flex gap-3 rounded-control bg-panel p-4">
-          <span aria-hidden="true" className="text-muted">
-            ⓘ
-          </span>
-          <div className="flex flex-col gap-1">
-            <p className="text-cell font-medium">Some teammates use a personal email.</p>
-            <p className="text-base leading-5 text-muted">
-              Apply the ‘{current?.teamTag ?? 'team'}’ tag to their member profile to include them
-              as staff.
-            </p>
-          </div>
-        </div>
-      </SettingRow>
-      <SettingRow
+        <Callout
+          title="Some teammates use a personal email."
+          detail={`Apply the ‘${current?.teamTag ?? 'team'}’ tag to their member profile to include them as staff.`}
+        />
+      </SettingsSection>
+      <SettingsSection
         title="Response timing"
         description="Set the window for spotting community questions that need a reply."
       >
-        <label className="flex flex-col gap-2">
-          <span className="text-cell font-medium">Flag unanswered questions after</span>
+        <Field as="div" label="Flag unanswered questions after">
           <span className="flex items-center gap-2.5">
-            <input
+            <TextInput
+              aria-label="Flag unanswered questions after"
               value={slaText}
               onChange={(e) => setHours(e.target.value)}
               inputMode="numeric"
               disabled={!isOwner || settings.data === undefined || save.isPending}
-              className="h-control w-[88px] rounded-control border border-rule bg-ground px-3 text-base outline-none focus:border-accent"
+              className="w-[88px]"
             />
             <span className="text-base text-muted">hours</span>
           </span>
-        </label>
-        <p className="text-fine leading-[18px] text-muted">
-          Questions stay flagged until someone replies.
-        </p>
+          <span className="text-fine text-muted">
+            Questions stay flagged until someone replies.
+          </span>
+        </Field>
         {current !== undefined && current.replySlaHours > MAX_REPLY_SLA_HOURS && (
-          <p className="text-fine leading-[18px] text-muted">
+          <p className="text-fine text-muted">
             Existing window exceeds {MAX_REPLY_SLA_HOURS.toLocaleString('en')} hours. You can keep
             it unchanged; changing it requires a value from 1 to{' '}
             {MAX_REPLY_SLA_HOURS.toLocaleString('en')} hours.
           </p>
         )}
-      </SettingRow>
+      </SettingsSection>
       {!isOwner && (
         <p className="text-base text-muted">Only a workspace owner can change these settings.</p>
       )}
-      {failure !== null && (
-        <p role="alert" className="text-base">
-          {failure}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-rule pt-6">
-        <p className="text-fine leading-[18px] text-muted">
-          Changes apply to everyone in this workspace.
-        </p>
+      <ErrorLine>{failure}</ErrorLine>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <p className="text-fine text-muted">Changes apply to everyone in this workspace.</p>
         <div className="flex items-center gap-2">
           <Control
             disabled={!dirty || save.isPending}

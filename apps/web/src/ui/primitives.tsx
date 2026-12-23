@@ -918,13 +918,3 @@ export function Stub({ children, why }: { children: ReactNode; why: string }) {
     </span>
   );
 }
-
-/**
- * The shared on/off switch for Routing, Destinations and source settings.
- */
-export const SWITCH_TRACK = (on: boolean) =>
-  cx(
-    'flex h-5 min-h-0! w-9 shrink-0 items-center rounded-[10px] p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-    on ? 'justify-end bg-accent' : 'justify-start bg-input-rule',
-  );
-export const SWITCH_KNOB = 'size-4 rounded-full bg-white';

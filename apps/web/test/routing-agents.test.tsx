@@ -282,7 +282,7 @@ it('does not claim failed reads are an empty group', async () => {
     ),
   );
   mountAt(agentPath);
-  expect(await screen.findByText(/Could not load Claude routines/)).toBeVisible();
+  expect(await screen.findByText('Couldn’t load Claude routines.')).toBeVisible();
   expect(screen.queryByText(/No agent rules yet/)).toBeNull();
 });
 

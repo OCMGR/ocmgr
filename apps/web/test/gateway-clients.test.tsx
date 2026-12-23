@@ -246,19 +246,12 @@ describe('gateway clients', () => {
     fixture([]);
     mountAt('/settings?section=security');
     const empty = await screen.findByText('No gateway clients yet.');
-    expect(empty).toHaveClass(
-      'rounded-sheet',
-      'border',
-      'border-rule',
-      'p-4',
-      'text-fine',
-      'text-muted',
-    );
+    expect(empty).toHaveClass('text-base', 'text-muted');
     const add = screen.getByRole('button', { name: 'Add client' });
     expect(add).toHaveClass('border', 'border-rule');
     expect(add).not.toHaveClass('bg-accent');
-    expect(add.parentElement).toContainElement(
-      screen.getByRole('heading', { name: 'Gateway clients' }),
+    expect(add.closest('section')).toBe(
+      screen.getByRole('heading', { name: 'Gateway clients' }).closest('section'),
     );
     expect(empty).not.toContainElement(add);
   });
@@ -323,7 +316,7 @@ describe('gateway clients', () => {
     fireEvent.change(sheet.getByLabelText('Keys URL'), { target: { value: privateKey.jwksUri } });
     expect(sheet.getByRole('button', { name: 'Add client' })).toBeDisabled();
     expect(await sheet.findByText('Public, reachable')).toBeVisible();
-    expect(sheet.getByTitle(privateKey.jwksUri as string)).toHaveTextContent('pinned');
+    expect(sheet.getByText(privateKey.jwksUri as string).closest('dd')).toHaveTextContent('pinned');
     expect(posts).toEqual([
       {
         name: 'Key discovery',
@@ -501,8 +494,8 @@ describe('gateway clients', () => {
     await user.click(sheet.getByRole('button', { name: 'Try again' }));
     await sheet.findByText('Public, reachable');
     slow.resolve();
-    expect(sheet.getByTitle(privateKey.jwksUri as string)).toBeVisible();
-    expect(sheet.queryByTitle('https://slow.test/keys')).toBeNull();
+    expect(sheet.getByText(privateKey.jwksUri as string)).toBeVisible();
+    expect(sheet.queryByText('https://slow.test/keys')).toBeNull();
   });
 
   it('retains a once-issued secret while token metadata is retried, without reissuing it', async () => {

@@ -8,8 +8,11 @@ import { useDestinations } from '../../api/queries.js';
 import claudeLogo from '../../assets/agents/claude.svg';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear } from '../../lib/language.js';
-import { Control, cx } from '../../ui/primitives.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
+import { Control } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { ResultDot } from '../../ui/StatusDot.js';
 import { DestinationForm } from '../DestinationForm.js';
 import { AgentRuleHeadings, AgentRuleRow, agentTrigger } from './agent-rule-row.js';
 import {
@@ -74,18 +77,11 @@ export function AgentRules({
         ),
       )}
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
-        <span className="flex items-center gap-2 text-muted">
-          {activeCount !== undefined && (
-            <span
-              aria-hidden="true"
-              className={cx(
-                'h-1.5 w-1.5 shrink-0 rounded-full',
-                activeCount > 0 ? 'bg-healthy' : 'bg-faint',
-              )}
-            />
-          )}
-          {activeCount === undefined ? '—' : `${activeCount} active`}
-        </span>
+        {activeCount === undefined ? (
+          <span className="text-muted">—</span>
+        ) : (
+          <ResultDot tone={activeCount > 0 ? 'healthy' : 'quiet'}>{activeCount} active</ResultDot>
+        )}
         <Link to="/settings" search={{ section: 'access' }} className="text-accent-text">
           Manage connections →
         </Link>
@@ -99,10 +95,7 @@ export function AgentRules({
       )}
       {destinations.isPending && <p className="text-base text-muted">Loading Claude routines…</p>}
       {destinations.isError && (
-        <p role="alert">
-          Could not load Claude routines.{' '}
-          <Control onClick={() => void destinations.refetch()}>Try again</Control>
-        </p>
+        <LoadError what="Claude routines" onRetry={() => void destinations.refetch()} />
       )}
       {owner && editing === 'new' && (
         <DestinationForm type="claude_routine" onClose={() => setEditing(null)} onSaved={saved} />
@@ -270,7 +263,7 @@ function RoutineRule({
             </>
           )}
         </div>
-        {toggle.isError && <p role="alert">{message(toggle.error)}</p>}
+        <ErrorLine>{toggle.isError && message(toggle.error)}</ErrorLine>
         {owner && editing && <RoutineEditor id={d.id} onClose={onClose} onSaved={onSaved} />}
       </div>
     </AgentRuleRow>
@@ -290,12 +283,18 @@ function RoutineEditor({
   const destination = useDestination(id);
   if (destination.isError)
     return (
-      <div role="alert">
-        Could not load this routine.{' '}
-        <Control onClick={() => void destination.refetch()}>Try again</Control>
-        <Control onClick={onClose}>Cancel</Control>
+      <div className="flex flex-wrap items-center gap-2">
+        <LoadError what="this routine" onRetry={() => void destination.refetch()} />
+        <Control variant="ghost" onClick={onClose}>
+          Cancel
+        </Control>
       </div>
     );
-  if (!destination.data) return <p role="status">Loading routine editor…</p>;
+  if (!destination.data)
+    return (
+      <p role="status" className="text-base text-muted">
+        Loading routine editor…
+      </p>
+    );
   return <DestinationForm existing={destination.data} onClose={onClose} onSaved={onSaved} />;
 }

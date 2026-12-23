@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { type SsoDomain, useAddSsoDomain, useVerifySsoDomain } from '../../api/sso.js';
 import { CopyField } from '../../ui/Copy.js';
-import { Field, inputClass } from '../../ui/Field.js';
-import { Overlay } from '../../ui/Overlay.js';
-import { Control, cx } from '../../ui/primitives.js';
+import { Field, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { Overlay, SheetFooter } from '../../ui/Overlay.js';
+import { Control } from '../../ui/primitives.js';
+import { SectionHeading } from '../../ui/SectionHeading.js';
 import { ResultDot } from '../../ui/StatusDot.js';
 import { message } from './shared.js';
 import { SsoSteps } from './sso-shared.js';
@@ -53,19 +55,14 @@ export function SsoDomainSheet({
           }}
         >
           <Field label="Domain">
-            <input
+            <TextInput
               required
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
               placeholder="acme.com"
-              className={cx(inputClass, 'w-full')}
             />
           </Field>
-          {add.isError && (
-            <p role="alert" className="text-fine text-ink">
-              {message(add.error)}
-            </p>
-          )}
+          <ErrorLine>{add.isError && message(add.error)}</ErrorLine>
           <Control
             type="submit"
             variant="accent"
@@ -89,7 +86,7 @@ export function SsoDomainSheet({
               )}
             </div>
             {verified ? (
-              <div className="rounded-sheet border border-rule p-4">
+              <div className="rounded-panel border border-rule p-4">
                 <ResultDot tone="healthy">Verified</ResultDot>
                 <p className="mt-2 text-fine text-muted">
                   You can now use {current.domain} for single sign-on.
@@ -98,16 +95,15 @@ export function SsoDomainSheet({
             ) : (
               <>
                 <div className="flex flex-col gap-4">
-                  <div>
-                    <h3 className="text-base font-semibold">Add this TXT record</h3>
-                    <p className="mt-1 text-fine text-muted">
-                      At your DNS provider, add one TXT record with this name and value.
-                    </p>
-                  </div>
+                  <SectionHeading
+                    level="card"
+                    title="Add this TXT record"
+                    description="At your DNS provider, add one TXT record with this name and value."
+                  />
                   <CopyField label="Name" value={current.txt.name} />
                   <CopyField label="Value" value={current.txt.value} />
                 </div>
-                <div className="flex flex-col gap-3 rounded-sheet bg-panel p-4">
+                <div className="flex flex-col gap-3 rounded-panel bg-panel p-4">
                   <p className="text-base">Waiting for DNS. This can take a few minutes.</p>
                   {checked && (
                     <p className="text-fine text-muted">
@@ -132,23 +128,16 @@ export function SsoDomainSheet({
                   >
                     {verify.isPending ? 'Checking…' : 'Check now'}
                   </Control>
-                  {verify.isError && (
-                    <p role="alert" className="text-fine text-muted">
-                      {message(verify.error)}
-                    </p>
-                  )}
+                  <ErrorLine>{verify.isError && message(verify.error)}</ErrorLine>
                 </div>
               </>
             )}
           </>
         )
       )}
-      <div className="mt-auto flex items-center justify-between gap-4 border-t border-rule pt-4">
-        <p className="text-fine text-muted">
-          You can close this. Datum keeps checking while Security is open.
-        </p>
+      <SheetFooter note="You can close this. Datum keeps checking while Security is open.">
         <Control onClick={onClose}>Done</Control>
-      </div>
+      </SheetFooter>
     </Overlay>
   );
 }

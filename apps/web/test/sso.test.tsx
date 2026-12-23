@@ -105,7 +105,9 @@ describe('Security settings', () => {
     const add = screen.getByRole('button', { name: 'Add domain' });
     expect(add).toHaveClass('border', 'border-rule');
     expect(add).not.toHaveClass('bg-accent');
-    expect(add.parentElement).toContainElement(screen.getByRole('heading', { name: 'Domains' }));
+    expect(add.closest('section')).toBe(
+      screen.getByRole('heading', { name: 'Domains' }).closest('section'),
+    );
     expect(screen.queryByText(/Require SSO/)).toBeNull();
   });
   it.each(['member', 'viewer'] as const)(
@@ -130,11 +132,6 @@ describe('Security settings', () => {
     expect(remove).toBeDisabled();
     const explanation = remove.closest<HTMLElement>('[tabindex="0"]');
     if (!explanation) throw new Error('Missing keyboard target for the disabled domain action.');
-    expect(explanation.parentElement).toHaveClass(
-      'opacity-0',
-      'group-hover:opacity-100',
-      'focus-within:opacity-100',
-    );
     keyboardFocus(explanation);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Remove the SSO provider first.');
     expect(explanation).toHaveAccessibleDescription('Remove the SSO provider first.');
@@ -169,7 +166,7 @@ describe('Security settings', () => {
     );
     const { user } = mountAt('/settings?section=security');
     const check = await screen.findByRole('button', { name: /Check now/ });
-    expect(check.parentElement).toHaveTextContent(/Waiting for DNS\s*· View record\s*· Check now/);
+    expect(check.parentElement).toHaveTextContent(/Waiting for DNS\s*View record\s*Check now/);
     await user.click(check);
     await waitFor(() => expect(started).toBe(true));
     expect(check).toBeDisabled();
@@ -572,7 +569,7 @@ describe('SAML setup sheet', () => {
     await user.click(await screen.findByRole('button', { name: 'Set up SSO' }));
     await user.click(screen.getByRole('radio', { name: /SAML/ }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
-    await user.click(screen.getByRole('button', { name: 'Paste XML instead' }));
+    await user.click(screen.getByRole('button', { name: 'Metadata XML' }));
     await user.type(screen.getByLabelText('IdP metadata XML'), '<EntityDescriptor/>');
     await user.click(screen.getByRole('button', { name: 'Save connection' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('expired');

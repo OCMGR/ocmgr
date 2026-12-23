@@ -355,6 +355,7 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | Yes or no, saved with the form | `Checkbox` (`ui/Checkbox.tsx`) | A native checkbox with its own classes |
 | On or off, at once | `Switch` (`ui/Switch.tsx`) | A black switch, a checkbox drawn as one |
 | Two to four choices with a sentence each | `RadioCard` (`ui/RadioCard.tsx`) | |
+| Choices under one question | `FieldSet` (`ui/Field.tsx`) around `RadioCard`s or `Checkbox`es | A `<fieldset>` with its own legend style |
 | A section's heading | `SectionHeading` (`ui/SectionHeading.tsx`) | A one-off `<h2>` size |
 | Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
 | Facts read one under another, in full | `FactList`, `FactRow` (`ui/Facts.tsx`) | A `<dl>` with its own grid |
@@ -373,7 +374,8 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
 | Pick or act from a menu | `Menu`, `MoreMenu`, `MenuItem` (`ui/primitives.tsx`); `ActionMenu` (`ui/ActionMenu.tsx`) for a list of actions, some unavailable for a reason | A tick before the label, a count inside it, `selected` on an action |
 | Explain a row in a list people pick from | `Tooltip` with `list`, and `dock` if the list scrolls (`ui/Tooltip.tsx`) | A bubble over the next row |
-| A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
+| A settings section | `SettingsSection` (`ui/SettingsSection.tsx`), `wide` around a table | Horizontal rules |
+| A dialog or a side sheet | `Overlay` (`ui/Overlay.tsx`), with `SheetFooter` when a form is longer than the screen | A `role="dialog"` and a focus trap of its own |
 | The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
 
 `test/library-ratchet.test.ts` counts the hand-built copies that are left in
@@ -411,7 +413,8 @@ phone a table has two lanes, a name over muted lines and a status over a time;
 `PhoneTableHead` names them for a screen reader. When a panel beside the table
 narrows it, drop columns with `useWidth` rather than with a CSS class: a day
 heading or a footer still counts a column that CSS hides.
-A fact whose column goes moves into the muted line under the name. A read that
+A fact whose column goes moves into the muted line under the name. When more
+than one goes, `CellAnchor fold` gives each a line there, wrapped and never cut. A read that
 fails never clears rows already on screen: `TableLoadError` goes above them for
 a refresh and below them for a next page. A list that shows one page at a time
 uses `usePages` and `useShownPage`, which keep the last good page until the one
@@ -462,10 +465,16 @@ working".
 the log stays readable beside it: a neutral callout when it failed, what was
 sent or what arrived, then the delivery facts in a label lane.
 
+**Sheet footer** (`SheetFooter`). A form longer than the screen keeps its buttons in
+view: a hairline, a muted note on the left and the buttons on the right. The note
+wraps, and goes above the buttons on a phone.
+
 **Settings tab** (`SettingsSection`, `.settings-sections`). The tab title
 (`SettingsHeading`) is 16px. Each section has a 13px semibold heading in a
 220px lane on the left, with 40px before the controls. The lanes stack below
 900px. Leave 28px (`gap-7`) between sections, with no rules.
+A section that holds a table is `wide`: the heading goes above it, with its one
+outline button on the right, and the table has the whole width.
 A connection leads with what a person recognises (its name, when it was
 connected and its health); identifiers such as the connection id and kind go
 in a footer at the end.
@@ -509,12 +518,15 @@ section and `card` (13/16) inside a card. At most one muted sentence and
 one action. In settings that action is an outline "Add noun" button.
 
 **Select and text area** (`Select`, `Textarea`). Both use the input rule and
-the accent on focus. A native select is 32px tall with a muted chevron.
+the accent on focus. A native select is 32px tall with a muted chevron. `fit`
+makes it as wide as its choice, for one inside a sentence.
 A text area defaults to three rows with 8px of vertical padding.
 
 **Checkbox and radio card** (`Checkbox`, `RadioCard`). A 14px box in the
 accent with a 13px label and one muted line. Two to four choices that each
 need a sentence are radio cards: the chosen one has an accent border and wash.
+A choice between products has its logo or `Tile` as `icon`. `FieldSet` puts one
+question above the choices, in the style of a field's label.
 
 **Switch** (`Switch`). 36 × 20px, pink when on. It takes effect at once, or it is
 the last choice before a sheet's submit. With a `label` it is a row: the words and
@@ -599,8 +611,8 @@ The S3 provider picker offers SAML 2.0 beside OIDC. S5 reuses the side sheet,
 three-step progress, fields, copy controls, status text and removal confirmation.
 The first save stays disabled and reveals the ACS URL, entity ID, metadata URL,
 emailAddress NameID format and attribute names under “Copy into your identity
-provider”. URL entry is the default; “Paste XML instead” and “Enter manually”
-are explicit alternatives. Display name previews “Continue with <name>”, default
+provider”. A `Segmented` control picks “Metadata URL” (the default), “Metadata XML”
+or “Enter manually”. Display name previews “Continue with <name>”, default
 SSO. Saved details show the IdP entity ID, SSO URL, SHA-256 fingerprints, expiry
 and last refresh. Certificates within thirty days show an inline warning.
 “Refresh metadata” uses the saved URL; it does not run on a timer. “Test sign-in”

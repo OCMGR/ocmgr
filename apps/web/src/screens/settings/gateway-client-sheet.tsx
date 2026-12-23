@@ -9,13 +9,18 @@ import {
   useTokenEndpoint,
   useUpdateGatewayClient,
 } from '../../api/gateway-clients.js';
+import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyField } from '../../ui/Copy.js';
-import { Field, inputClass } from '../../ui/Field.js';
-import { Overlay } from '../../ui/Overlay.js';
-import { Control, cx } from '../../ui/primitives.js';
+import { Field, FieldSet, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
+import { Overlay, SheetFooter } from '../../ui/Overlay.js';
+import { Control } from '../../ui/primitives.js';
+import { RadioCard } from '../../ui/RadioCard.js';
 import { ResultDot } from '../../ui/StatusDot.js';
 import { Switch } from '../../ui/Switch.js';
+import { AddressCheck } from './address-check.js';
 import { message, samePolicyValues } from './shared.js';
 
 export function GatewayClientSheet({
@@ -124,11 +129,9 @@ export function GatewayClientSheet({
       >
         The old secret stops working now. Tokens already issued last until they expire, at most an
         hour.
-        {error != null && (
-          <span role="alert" className="mt-2 block text-ink">
-            {message(error)}
-          </span>
-        )}
+        <ErrorLine as="span" className="mt-2 block">
+          {error != null && message(error)}
+        </ErrorLine>
       </Confirm>
     );
 
@@ -142,107 +145,67 @@ export function GatewayClientSheet({
         }}
       >
         <Field label="Name" hint="Shown in Settings and in History.">
-          <input
+          <TextInput
             aria-label="Name"
             required
             maxLength={200}
             disabled={busy}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            className={cx(inputClass, 'w-full')}
           />
         </Field>
-        <fieldset disabled={busy || !!initial} className="flex min-w-0 flex-col gap-3">
-          <legend className="mb-3 text-fine text-muted">Signs in with</legend>
-          {(['client_secret_basic', 'private_key_jwt'] as const).map((value) => {
-            const selected = value === 'private_key_jwt' ? privateKey : !privateKey;
-            return (
-              <label
-                key={value}
-                className={cx(
-                  'flex items-start gap-3 rounded-sheet border p-4',
-                  selected ? 'border-accent' : 'border-rule',
-                  !initial && 'cursor-pointer',
-                )}
-              >
-                <input
-                  type="radio"
-                  name="client-auth-method"
-                  checked={selected}
-                  onChange={() => setMethod(value)}
-                  className="size-4 shrink-0 accent-ink"
-                />
-                <span>
-                  <span className="block text-base font-semibold">
-                    {value === 'private_key_jwt' ? 'A private key' : 'A secret'}
-                  </span>
-                  {value === 'client_secret_basic' && !initial && (
-                    <span className="mt-0.5 block text-fine text-muted">
-                      Shown once, after you add the client. Kong uses this.
-                    </span>
-                  )}
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
+        <FieldSet legend="Signs in with" disabled={busy || !!initial}>
+          <RadioCard
+            name="client-auth-method"
+            title="A secret"
+            description={
+              initial ? undefined : 'Shown once, after you add the client. Kong uses this.'
+            }
+            checked={!privateKey}
+            disabled={busy || !!initial}
+            onChange={() => setMethod('client_secret_basic')}
+          />
+          <RadioCard
+            name="client-auth-method"
+            title="A private key"
+            checked={privateKey}
+            disabled={busy || !!initial}
+            onChange={() => setMethod('private_key_jwt')}
+          />
+        </FieldSet>
         {privateKey && (
           <Field label="Keys URL">
-            <input
+            <TextInput
               type="url"
               required
+              mono
               disabled={busy}
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://gateway.example.com/keys"
-              className={cx(inputClass, 'w-full font-mono text-fine')}
             />
           </Field>
         )}
         {needsDiscovery && jwksUri && (
-          <section
-            aria-labelledby="client-discovery-heading"
-            className="flex min-w-0 flex-col gap-3"
-          >
-            <h3 id="client-discovery-heading" className="text-fine text-muted">
-              Found at the keys URL
-            </h3>
-            {discovery.isError ? (
-              <div className="rounded-sheet bg-panel p-4">
-                <p role="alert" className="text-base text-ink">
-                  {message(discovery.error)}
-                </p>
-                <Control
-                  className="mt-3"
-                  disabled={discovery.isFetching}
-                  onClick={() => void discovery.refetch()}
-                >
-                  Try again
-                </Control>
-              </div>
-            ) : discovered ? (
-              <dl className="grid min-w-0 grid-cols-[100px_minmax(0,1fr)] items-center gap-x-3 gap-y-3 rounded-sheet bg-panel p-4">
-                <dt className="text-fine text-muted">Signing keys</dt>
-                <dd
-                  className="min-w-0 truncate font-mono text-base text-ink"
-                  title={discovery.data.jwksUri ?? jwksUri}
-                >
-                  {discovery.data.jwksUri} · pinned
-                </dd>
-                <dt className="text-fine text-muted">Check</dt>
-                <dd>
-                  <ResultDot tone="healthy">Public, reachable</ResultDot>
-                </dd>
-              </dl>
-            ) : (
-              <p role="status" className="text-fine text-muted">
-                Checking keys…
-              </p>
-            )}
-          </section>
+          <AddressCheck
+            title="Found at the keys URL"
+            checking="Checking keys…"
+            keysUrl={discovered ? discovery.data.jwksUri : undefined}
+            error={discovery.error}
+            onRetry={() => void discovery.refetch()}
+          />
         )}
-        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-          <legend className="mb-3 text-fine text-muted">This client may use</legend>
+        <FieldSet
+          legend="This client may use"
+          disabled={busy}
+          className="gap-3"
+          hint={
+            grants.length === 0
+              ? 'Choose at least one way this client may sign in.'
+              : initial &&
+                'Changing what this client may use or its keys ends tokens minted before the change.'
+          }
+        >
           {(
             [
               [
@@ -253,34 +216,21 @@ export function GatewayClientSheet({
               ['jwt_bearer', 'Agent sign-in', 'The gateway presents an ID-JAG from your provider.'],
             ] as const
           ).map(([grant, label, hint]) => (
-            <label key={grant} className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={grants.includes(grant)}
-                onChange={(event) =>
-                  setGrants((current) =>
-                    event.target.checked
-                      ? [...current, grant]
-                      : current.filter((value) => value !== grant),
-                  )
-                }
-                className="size-4 shrink-0 accent-ink"
-              />
-              <span>
-                <span className="block text-base">{label}</span>
-                <span className="mt-0.5 block text-fine text-muted">{hint}</span>
-              </span>
-            </label>
+            <Checkbox
+              key={grant}
+              label={label}
+              description={hint}
+              checked={grants.includes(grant)}
+              onChange={(event) =>
+                setGrants((current) =>
+                  event.target.checked
+                    ? [...current, grant]
+                    : current.filter((value) => value !== grant),
+                )
+              }
+            />
           ))}
-          {!grants.length && (
-            <p className="text-fine text-muted">Choose at least one way this client may sign in.</p>
-          )}
-          {initial && (
-            <p className="text-fine text-muted">
-              Changing what this client may use or its keys ends tokens minted before the change.
-            </p>
-          )}
-        </fieldset>
+        </FieldSet>
         <Switch
           label="Enable now"
           description="The gateway can sign in as soon as you add it."
@@ -288,17 +238,13 @@ export function GatewayClientSheet({
           disabled={busy}
           onChange={setEnabled}
         />
-        {(error ?? update.error) != null && (
-          <p role="alert" className="rounded-sheet bg-panel p-4 text-base text-ink">
-            {message(error ?? update.error)}
-          </p>
-        )}
-        <div className="-mx-6 -mb-6 mt-auto flex justify-end gap-2 bg-panel px-6 py-4">
+        <ErrorLine>{(error ?? update.error) != null && message(error ?? update.error)}</ErrorLine>
+        <SheetFooter>
           <Control onClick={close}>Cancel</Control>
           <Control type="submit" variant="accent" disabled={!valid || busy}>
             {busy ? 'Saving…' : initial ? 'Save changes' : 'Add client'}
           </Control>
-        </div>
+        </SheetFooter>
       </form>
     </Overlay>
   );
@@ -336,33 +282,27 @@ function GatewayClientCredentials({
         {clientSecret && (
           <div className="flex flex-col gap-2">
             <CopyField label="Client secret" value={clientSecret} />
-            <p className="flex items-center gap-2 text-fine text-ink">
-              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
-              Copy it now. Datum shows the secret only once.
-            </p>
+            <ResultDot tone="accent">Copy it now. Datum shows the secret only once.</ResultDot>
           </div>
         )}
         {metadata.data ? (
           <CopyField label="Token endpoint" value={metadata.data.token_endpoint} />
         ) : metadata.isError ? (
-          <div>
-            <p role="alert" className="text-fine text-ink">
-              {message(metadata.error)}
-            </p>
-            <Control className="mt-2" onClick={() => void metadata.refetch()}>
-              Try again
-            </Control>
-          </div>
+          <LoadError
+            what="the token endpoint"
+            reason={message(metadata.error)}
+            onRetry={() => void metadata.refetch()}
+          />
         ) : (
           <p role="status" className="text-fine text-muted">
             Loading token endpoint…
           </p>
         )}
-        <div className="-mx-6 -mb-6 mt-auto flex justify-end bg-panel px-6 py-4">
+        <SheetFooter>
           <Control variant="accent" onClick={onClose}>
             Done
           </Control>
-        </div>
+        </SheetFooter>
       </div>
     </Overlay>
   );
