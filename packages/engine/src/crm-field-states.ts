@@ -33,9 +33,11 @@ export const crmTimestamp = (at: string) => sql`${microsecondBound(at, 'floor')}
 
 // Older snapshots stored milliseconds, newer ones store microseconds. Compare
 // the common precision first, then the remaining fraction from the validated
-// UTC JSON. Trim trailing zeros so equivalent spellings tie.
+// UTC JSON. Trim trailing zeros so equivalent spellings tie. Reading that JSON
+// for every old snapshot is slow, so select by latestCrmMillisecond first.
+export const latestCrmMillisecond = sql`date_trunc('milliseconds', a.source_updated_at) desc nulls last`;
 export const latestCrmOrder = sql`
-  date_trunc('milliseconds', a.source_updated_at) desc nulls last,
+  ${latestCrmMillisecond},
   rtrim(split_part(a.data->>'sourceUpdatedAt', '.', 2), '0Z') collate "C" desc,
   date_trunc('milliseconds', a.fetched_at) desc,
   rtrim(split_part(a.data->>'fetchedAt', '.', 2), '0Z') collate "C" desc,

@@ -10,6 +10,7 @@ import {
   type CrmFieldRead,
   crmClearsRetract,
   crmTimestamp,
+  latestCrmMillisecond,
   latestCrmOrder,
 } from './crm-field-states.js';
 import { maskEmailValues } from './email-masking.js';
@@ -128,10 +129,13 @@ export async function recordCrmAssertions(
       cross join lateral (
         select a.object_type as "objectType", a.external_id as "externalId",
           a.data, a.digest, a.redacted_at as "redactedAt"
-        from crm_assertions a
-        where a.workspace_id = ${tx.workspaceId}::uuid
-          and a.connection_id = ${connectionId}::uuid
-          and a.object_type = wanted.object_type and a.external_id = wanted.external_id
+        from (
+          select a.* from crm_assertions a
+          where a.workspace_id = ${tx.workspaceId}::uuid
+            and a.connection_id = ${connectionId}::uuid
+            and a.object_type = wanted.object_type and a.external_id = wanted.external_id
+          order by ${latestCrmMillisecond} fetch first 1 row with ties
+        ) a
         order by ${latestCrmOrder} limit 1
       ) latest
     `)
@@ -232,11 +236,17 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
   const memberId = input.memberId ? await resolveMemberId(tx, input.memberId) : null;
   const rows = (
     await tx.execute(sql`
-    with latest as (
-      select distinct on (connection_id,object_type,external_id) a.*
+    with ranked as (
+      select a.*, rank() over (
+        partition by connection_id,object_type,external_id order by ${latestCrmMillisecond}
+      ) as source_rank
       from crm_assertions a
       where redacted_at is null and data is not null
       ${input.connectionId ? sql`and connection_id=${input.connectionId}::uuid` : sql``}
+    ), latest as (
+      select distinct on (connection_id,object_type,external_id) a.*
+      from ranked a
+      where source_rank=1
       order by connection_id,object_type,external_id,${latestCrmOrder}
     ), owned as (
       select a.* from latest a join identities i on i.id=a.identity_id
