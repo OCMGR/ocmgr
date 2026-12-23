@@ -150,8 +150,12 @@ const EVENT_VERBS: Record<string, string> = {
   chapter_left: 'Left a chapter',
 };
 
-export const eventVerb = (type: string): string =>
-  EVENT_VERBS[type] ?? type.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+export function eventVerb(type: string): string {
+  const verb = EVENT_VERBS[type];
+  return typeof verb === 'string'
+    ? verb
+    : type.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+}
 
 /**
  * Named placeholder rows, so the skeleton's keys are values rather than array

@@ -91,6 +91,10 @@ it.each([
   ['flarum', 'discussion_created', 3],
   ['github', 'comment', 1],
   ['discourse', 'mystery', 0],
+  ['generic', 'constructor', 0],
+  ['discourse', '__proto__', 0],
+  ['flarum', 'toString', 0],
+  ['constructor', 'length', 0],
 ])('weighs %s’s %s as %i', (source, type, weight) => {
   expect(impactWeightOf(source, type)).toBe(weight);
 });

@@ -17,6 +17,7 @@ import {
   addToSegment,
   createSegment,
   createTag,
+  defineCustomField,
   listOrganisations,
   rebuildOrganisations,
   segmentMemberCounts,
@@ -199,6 +200,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
       ['number', '0.000000002', 'number', 2e-9],
       ['boolean', 'yes', 'boolean', true],
       ['boolean', '0', 'boolean', false],
+      ['boolean', '\tNO ', 'boolean', false],
       ['enum', 'Enterprise', 'string', 'Enterprise'],
       ['date', '2026-02-28', 'date', '2026-02-28T00:00:00.000Z'],
       ['date', '2026-02-28T13:00:00.432156+01:00', 'date', '2026-02-28T12:00:00.432156Z'],
@@ -220,6 +222,14 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
         });
         fields[`cf_${field.fieldId}`] = { type, value: rendered };
       }
+      // An import can retain a value that a typed manual write would reject.
+      const memberId = contactId.slice(2);
+      const { id: fieldId } = await defineCustomField(tx, {
+        key: 'imported-flag',
+        valueType: 'boolean',
+      });
+      await tx.insert(schema.memberCustomValues).values({ memberId, fieldId, value: 'unknown' });
+      fields[`cf_${fieldId}`] = { type: 'string', value: 'unknown' };
       return fields;
     });
     for (const [path, schemaPath] of [
