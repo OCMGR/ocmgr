@@ -47,6 +47,15 @@ function namesOneGrantsTokens(model: string, where: Where[]): boolean {
   );
 }
 
+/** A delete of one row by its ID or stored token. */
+function namesOneToken(where: Where[]): boolean {
+  const value = where[0]?.value;
+  if (typeof value !== 'string' || value === '') return false;
+  return (
+    isExactly(where, [{ field: 'id', value }]) || isExactly(where, [{ field: 'token', value }])
+  );
+}
+
 /** The provider's own family delete, for the token this request presented. */
 function isFamilyDelete(model: string, where: Where[], family: RefreshFamily): boolean {
   return isExactly(where, [
@@ -58,7 +67,7 @@ function isFamilyDelete(model: string, where: Where[], family: RefreshFamily): b
   ]);
 }
 
-type Adapter = Pick<DBAdapter, 'findOne' | 'findMany' | 'deleteMany'>;
+type Adapter = Pick<DBAdapter, 'findOne' | 'findMany' | 'delete' | 'deleteMany'>;
 
 /**
  * The provider invalidates refresh families by (client, user). OCMGR has an
@@ -81,6 +90,7 @@ export function scopeRefreshFamilies<A extends Adapter>(
 ): A {
   const findOne = adapter.findOne;
   const findMany = adapter.findMany;
+  const deleteOne = adapter.delete;
   const deleteMany = adapter.deleteMany;
   adapter.findOne = (async (data: Parameters<A['findOne']>[0]) => {
     const result = await findOne<RefreshFamily>(data);
@@ -118,6 +128,12 @@ export function scopeRefreshFamilies<A extends Adapter>(
   };
   adapter.findMany = ((data: Parameters<A['findMany']>[0]) =>
     findMany(scoped(data))) as A['findMany'];
+  // The Drizzle adapter's `delete` removes every matching row, not just one.
+  adapter.delete = (async (data: Parameters<A['delete']>[0]) => {
+    if (TOKEN_MODELS.includes(data.model) && !namesOneToken(data.where))
+      throw new Error(`refused an unrecognised delete of ${data.model}`);
+    return deleteOne(data);
+  }) as A['delete'];
   adapter.deleteMany = (async (data: Parameters<A['deleteMany']>[0]) => {
     if (!TOKEN_MODELS.includes(data.model)) return deleteMany(data);
     const { where } = data;
@@ -127,11 +143,13 @@ export function scopeRefreshFamilies<A extends Adapter>(
       throw new Error(`refused an unrecognised bulk delete of ${data.model}`);
     if (family.referenceId) {
       const grant = { ...family, referenceId: family.referenceId };
-      if (data.model === 'oauthAccessToken') return deleteLinkedAccess(grant);
       // A rotation can have committed its CAS but not inserted its successor.
       // Ending the immutable consent lifetime fences that late row, its JWT,
       // and pending authorization codes through the existing live-grant checks.
+      // The provider's deletes share no transaction, so this comes before the
+      // first of them: whichever one fails, the family can't refresh again.
       await endGrant(grant);
+      if (data.model === 'oauthAccessToken') return deleteLinkedAccess(grant);
     }
     const scope: Where = family.referenceId
       ? { field: 'referenceId', value: family.referenceId }

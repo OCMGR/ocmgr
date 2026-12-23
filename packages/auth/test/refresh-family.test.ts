@@ -31,13 +31,17 @@ function fixture(referenceId: string | null) {
         deleted.push(data);
         return 0;
       },
+      delete: async (data: Data) => {
+        deleted.push(data);
+      },
     },
     endGrant,
     deleteLinkedAccess,
   );
   const read = () => adapter.findOne({ model: 'oauthRefreshToken', where: [eq('token', 'hash')] });
   const remove = (data: Data) => adapter.deleteMany(data);
-  return { deleted, endGrant, deleteLinkedAccess, read, remove };
+  const removeOne = (data: Data) => adapter.delete(data);
+  return { deleted, endGrant, deleteLinkedAccess, read, remove, removeOne };
 }
 
 describe('refresh family scope', () => {
@@ -51,7 +55,7 @@ describe('refresh family scope', () => {
     });
     expect(deleted).toHaveLength(1);
     expect(deleted[0]?.where).toContainEqual(eq('referenceId', 'grant'));
-    expect(endGrant).toHaveBeenCalledOnce();
+    expect(endGrant).toHaveBeenCalled();
     expect(deleteLinkedAccess).toHaveBeenCalledTimes(2);
     expect(deleteLinkedAccess).toHaveBeenCalledWith({
       id: 'refresh',
@@ -59,6 +63,19 @@ describe('refresh family scope', () => {
       userId: 'user',
       referenceId: 'grant',
     });
+  });
+  it('ends the grant before the first delete, so a failed one leaves nothing usable', async () => {
+    const { deleted, endGrant, deleteLinkedAccess, read, remove } = fixture('grant');
+    deleteLinkedAccess.mockImplementation(async () => {
+      expect(endGrant).toHaveBeenCalledOnce();
+      throw new Error('connection lost');
+    });
+    await withRefreshFamily(async () => {
+      await read();
+      await expect(remove(accessTokens)).rejects.toThrow('connection lost');
+    });
+    expect(endGrant).toHaveBeenCalledOnce();
+    expect(deleted).toEqual([]);
   });
   it('limits a token without a grant to its own rows', async () => {
     const { deleted, endGrant, deleteLinkedAccess, read, remove } = fixture(null);
@@ -147,5 +164,30 @@ describe('refresh family scope', () => {
     });
     expect(deleted).toEqual([]);
     expect(endGrant).not.toHaveBeenCalled();
+  });
+  it('lets a single delete name only one token by ID or stored value', async () => {
+    const { deleted, read, removeOne } = fixture('grant');
+    const allowed = [
+      { model: 'oauthAccessToken', where: [eq('id', 'access')] },
+      { model: 'oauthAccessToken', where: [eq('token', 'hash')] },
+      { model: 'oauthRefreshToken', where: [eq('id', 'refresh')] },
+      { model: 'oauthConsent', where: [client, user] },
+    ];
+    const refused: Data[] = [
+      accessTokens,
+      refreshTokens,
+      { model: 'oauthAccessToken', where: [] },
+      { model: 'oauthAccessToken', where: [eq('refreshId', 'refresh')] },
+      { model: 'oauthRefreshToken', where: [eq('id', null)] },
+      { model: 'oauthRefreshToken', where: [{ ...eq('id', 'refresh'), operator: 'ne' }] },
+      { model: 'oauthRefreshToken', where: [{ ...eq('token', 'hash'), mode: 'insensitive' }] },
+    ];
+    await withRefreshFamily(async () => {
+      await read();
+      for (const data of allowed) await removeOne(data);
+      for (const data of refused)
+        await expect(removeOne(data)).rejects.toThrow('refused an unrecognised delete');
+    });
+    expect(deleted).toEqual(allowed);
   });
 });

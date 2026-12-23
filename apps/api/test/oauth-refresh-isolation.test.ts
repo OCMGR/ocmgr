@@ -116,6 +116,54 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
     expect((await a.refresh(nextA.body.refresh_token as string)).status).toBe(400);
     expect((await b.refresh(nextB.body.refresh_token as string)).status).toBe(200);
   });
+  it('ends a replayed grant even when the token cleanup fails', async () => {
+    const user = await userClient('cleanup-fails');
+    const initial = await user.connect();
+    const next = await user.refresh(initial);
+    expect(next.status).toBe(200);
+    const [person] = await h.t.system
+      .select()
+      .from(schema.authUser)
+      .where(eq(schema.authUser.email, user.email));
+    await h.t.system
+      .update(schema.oauthRefreshToken)
+      .set({ rotationReplayExpiresAt: new Date(0) })
+      .where(eq(schema.oauthRefreshToken.userId, person?.id as string));
+    const query = pg.Client.prototype.query;
+    let failed = 0;
+    const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+      this: pg.Client,
+      ...args: unknown[]
+    ) {
+      const [first] = args;
+      const statement = typeof first === 'string' ? first : (first as { text?: string })?.text;
+      if (statement?.startsWith('delete from "auth_oauth_access_token"')) {
+        failed++;
+        const text = 'select 1 / 0';
+        args[0] = typeof first === 'string' ? text : { ...(first as object), text };
+      }
+      return (query as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof query);
+    try {
+      // Not `user.refresh`: a failed request has no JSON body to read.
+      const { server } = await user.client.discover();
+      const replay = await fetch(server.token_endpoint, {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: user.client.clientId as string,
+          refresh_token: initial,
+          resource: h.resource,
+        }),
+      });
+      expect(replay.status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(failed).toBe(1);
+    expect(await grantIds(user.email, user.client.clientId as string)).toEqual([]);
+    expect((await user.refresh(next.body.refresh_token as string)).status).toBe(400);
+  });
   it('preserves a new consent lifetime after reconnecting the same client and workspace', async () => {
     const user = await userClient('reconnected');
     const old = await user.connect();
