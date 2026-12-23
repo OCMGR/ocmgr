@@ -30,6 +30,7 @@ import {
   linkSettingsFrom,
   MULTI_VALUED_FIELDS,
   microsecondBound,
+  nextMicrosecond,
   type ObservationField,
   type PresenceSignal,
   preciseIsoTimestamp,
@@ -800,7 +801,7 @@ export async function ingest(
       again !== undefined &&
       (again.observedAt === null || compareInstants(again.observedAt, sourceAt) === 0);
     if (reassert && compareInstants(observedAt, again.clearedAt) <= 0)
-      observedAt = new Date(Date.parse(again.clearedAt) + 1).toISOString();
+      observedAt = nextMicrosecond(again.clearedAt);
     const multi = multiKey(identityId, f.field, value, f.verified);
     const replay = exactKey(identityId, f.field, value, f.verified, at);
     const prev = latest.get(single);

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   filterInstant,
   microsecondBound,
+  nextMicrosecond,
   postgresMicrosecondBound,
   preciseIsoTimestamp,
 } from '../src/filter-instant.js';
@@ -49,6 +50,12 @@ const CASES: Array<[string, string | undefined]> = [
   ['-000000-02-28', undefined],
   ['Feb 30 2026 10:00+0100', undefined],
 ];
+
+it('advances one database tick even when a clear has no fractional digits', () => {
+  expect(nextMicrosecond('2026-06-01T00:00:00Z')).toBe('2026-06-01T00:00:00.000001Z');
+  expect(nextMicrosecond('2026-06-01T00:00:00.123Z')).toBe('2026-06-01T00:00:00.123001Z');
+  expect(nextMicrosecond('2026-06-01T23:59:59.999999Z')).toBe('2026-06-02T00:00:00.000Z');
+});
 
 const ZONES = ['UTC', 'Europe/London', 'America/Los_Angeles'];
 it('keeps UTC ISO outputs while binding expanded and BC years in PostgreSQL notation', () => {

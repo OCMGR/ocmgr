@@ -159,35 +159,54 @@ describe.skipIf(databaseUrl() === null)('explicit CRM clears', () => {
     hs_linkedin_url: 'https://www.linkedin.com/in/ada',
   };
 
+  const titleChange = (title: string, fraction: string) => {
+    const updatedAt = `2026-09-11T10:00:00.${fraction}Z`;
+    return {
+      id: '1',
+      updatedAt,
+      properties: { jobtitle: title },
+      propertiesWithHistory: { jobtitle: [{ value: title, timestamp: updatedAt }] },
+    };
+  };
+
   it('keeps a clear between two values in the same millisecond across reads and replays', async () => {
     const { ws, connectionId } = await setup();
-    const change = (title: string, digits: number) => {
-      const updatedAt = `2026-09-11T10:00:00.00000${digits}Z`;
-      return {
-        id: '1',
-        updatedAt,
-        properties: { jobtitle: title },
-        propertiesWithHistory: { jobtitle: [{ value: title, timestamp: updatedAt }] },
-      };
-    };
-    const member = await read(ws, connectionId, change('Engineer', 1), 12);
-    await read(ws, connectionId, change('', 3), 13);
-    await read(ws, connectionId, change('Manager', 2), 14);
+    const member = await read(ws, connectionId, titleChange('Engineer', '000001'), 12);
+    await read(ws, connectionId, titleChange('', '000003'), 13);
+    await read(ws, connectionId, titleChange('Manager', '000002'), 14);
     expect((await profile(ws, member)).attrs.title).toBeUndefined();
-    await read(ws, connectionId, change('VP', 4), 15);
+    await read(ws, connectionId, titleChange('VP', '000004'), 15);
     expect((await profile(ws, member)).attrs.title).toBe('VP');
     const before = await counts(ws);
-    await read(ws, connectionId, change('', 3), 16);
+    await read(ws, connectionId, titleChange('', '000003'), 16);
     expect((await profile(ws, member)).attrs.title).toBe('VP');
     expect(await counts(ws)).toEqual(before);
     // Restore the original value. Its millisecond replay key already exists,
     // and the new read carries more than PostgreSQL's six fractional digits.
-    await read(ws, connectionId, change('', 5), 17);
-    await read(ws, connectionId, change('Engineer', 67), 18);
+    await read(ws, connectionId, titleChange('', '000005'), 17);
+    await read(ws, connectionId, titleChange('Engineer', '0000067'), 18);
     expect((await profile(ws, member)).attrs.title).toBe('Engineer');
     const restored = await counts(ws);
-    await read(ws, connectionId, change('Engineer', 67), 19);
+    await read(ws, connectionId, titleChange('Engineer', '0000067'), 19);
     expect(await counts(ws)).toEqual(restored);
+  });
+
+  it('allows a restore at the clear time but honours a clear one microsecond later', async () => {
+    const { ws, connectionId } = await setup();
+    const member = await read(ws, connectionId, titleChange('Engineer', '000001'), 12);
+    await read(ws, connectionId, titleChange('', '000007'), 20);
+    await read(ws, connectionId, titleChange('Engineer', '000007'), 21);
+    expect((await profile(ws, member)).attrs.title).toBe('Engineer');
+    await read(ws, connectionId, titleChange('', '000008'), 22);
+    expect((await profile(ws, member)).attrs.title).toBeUndefined();
+  });
+
+  it('keeps a delayed title from before a clear out of the profile within one microsecond', async () => {
+    const { ws, connectionId } = await setup();
+    const member = await read(ws, connectionId, titleChange('Engineer', '000001'), 12);
+    await read(ws, connectionId, titleChange('', '0000029'), 13);
+    await read(ws, connectionId, titleChange('Manager', '0000021'), 14);
+    expect((await profile(ws, member)).attrs.title).toBeUndefined();
   });
 
   it('an explicit null and an explicit blank both stop the value showing, with history intact', async () => {
