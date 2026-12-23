@@ -145,3 +145,34 @@ test('keeps samples inert and rejects contact connections and incomplete mapping
   ])
     await assert.rejects(op.perform(z, { ...b, inputData: { ...live, ...patch } }), /Map Run ID/);
 });
+
+test('a refused run or member names the fields to check, and other refusals keep their own message', async () => {
+  const id = '373717a1-745e-477b-a620-125202fc68e2';
+  const refuse = (status, message) =>
+    creates.report_community_action.operation.perform(
+      {
+        errors: { Error, HaltedError: Error },
+        request: async () => ({ status, data: { error: { message } } }),
+      },
+      {
+        ...b,
+        inputData: {
+          run_id: id,
+          member_ref: id,
+          kind: 'welcome',
+          state: 'succeeded',
+          action_key: 'welcome',
+        },
+      },
+    );
+  await assert.rejects(
+    refuse(404, 'Item unavailable.'),
+    /^Error: Item unavailable\. Check that Run ID .* Member reference .* same connection\.$/,
+  );
+  for (const [status, message] of [
+    [404, 'no route POST /v1/community-actions'],
+    [409, 'Operation already belongs to another action.'],
+    [409, 'Update already recorded with another outcome.'],
+  ])
+    await assert.rejects(refuse(status, message), { message });
+});

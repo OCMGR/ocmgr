@@ -26,7 +26,12 @@ function origin(z, bundle) {
     );
   return url.origin;
 }
-async function request(z, bundle, path, { method = 'GET', body, params, notFound = false } = {}) {
+async function request(
+  z,
+  bundle,
+  path,
+  { method = 'GET', body, params, notFound = false, notFoundHint } = {},
+) {
   const response = await z.request({
     url: origin(z, bundle) + path,
     method,
@@ -75,7 +80,13 @@ async function request(z, bundle, path, { method = 'GET', body, params, notFound
    */
   if (response.status === 409 && isErasure(response.data, message))
     throw new z.errors.HaltedError(message);
-  if (response.status >= 400) throw new z.errors.Error(message, 'OcmgrError', response.status);
+  // An address the server does not have is an old instance, not a wrong mapping.
+  const hint =
+    response.status === 404 && notFoundHint && !/^no route /.test(message)
+      ? ` ${notFoundHint}`
+      : '';
+  if (response.status >= 400)
+    throw new z.errors.Error(`${message}${hint}`, 'OcmgrError', response.status);
   return response.data;
 }
 /**
@@ -695,6 +706,10 @@ function communityAction() {
         const data = await request(z, b, '/v1/community-actions', {
           method: 'POST',
           body: { run_id, member_id: member, kind, state, operation_key, update_id },
+          // Datum gives one answer for a wrong run and a wrong member, so that a
+          // reporting key cannot look up members. The hint names both fields.
+          notFoundHint:
+            'Check that Run ID comes from Report Workflow Progress and Member reference comes from New Datum Event in this Zap. All three steps must use the same connection.',
         });
         return { id: data.id, run_id: data.run_id, kind: data.kind, state: data.state };
       },
