@@ -16,7 +16,7 @@ Use a Datum instance that accepts paired action reports on `POST /v1/community-a
 4. Give each action in the run a distinct, stable **Action key**, such as `welcome_email`. Reuse it for later updates. The **Update key** defaults to the result. Give a new attempt with the same result a distinct update key. Retry a request with the same inputs.
 5. Add **Finish Workflow** at the end of the path. In Automations, open the run and check its reported action. A matching outcome can count a successful report before the goal.
 
-The paired sample run and member return an example receipt without writing to Datum. For a live test use a disposable member and check that replaying the reporting step returns the same Action ID. A connection for a different workflow or a member from another delivery should fail with `Item unavailable`. From version 0.3.1, the message also names the fields to check.
+The paired sample run and member return an example receipt without writing to Datum. For a live test use a disposable member and check that replaying the reporting step returns the same Action ID. A connection for a different workflow or a member from another delivery should fail with `Item unavailable`. From version 0.3.1, the message also names the fields to check. Datum gives the same answer while the destination is off, so test live reports with the Zap on. From version 0.3.2, the message says this too.
 
 ## Register and release
 
