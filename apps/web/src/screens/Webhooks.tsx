@@ -262,6 +262,8 @@ export function Webhooks() {
                     to: '/destinations/webhooks',
                     search: v === 'issues' ? { issues: true } : {},
                     replace: true,
+                    // The form and a signing secret on screen both survive this.
+                    ignoreBlocker: true,
                   });
                 }}
                 options={[

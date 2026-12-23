@@ -197,6 +197,13 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   await user.click(screen.getByRole('button', { name: 'Copy secret' }));
   expect(await navigator.clipboard.readText()).toBe('sample-secret');
   expect(secret).toBeVisible();
+  // Switching the kind of event keeps the page, its form and the secret.
+  await user.click(screen.getByRole('button', { name: 'Needs attention' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ issues: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Analytics events' }));
+  await waitFor(() => expect(router.state.location.search.issues).toBeUndefined());
+  expect(secret).toBeVisible();
   // The same page with other search parameters stays mounted, without the secret.
   void router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
   await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
