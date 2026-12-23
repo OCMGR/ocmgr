@@ -52,6 +52,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Recover failed GitHub App webhooks again, and flag sources whose polls fail ([#156](https://github.com/OCMGR/ocmgr/pull/156))
 - Clear every Needs attention note when a member is erased ([#157](https://github.com/OCMGR/ocmgr/pull/157))
 - Count missed outcomes for members known from CSV files and Slack exports ([#158](https://github.com/OCMGR/ocmgr/pull/158))
+- Keep CRM updates in order, prevent duplicate imports and preserve filters when following links ([#159](https://github.com/OCMGR/ocmgr/pull/159))
 
 ### Security
 
