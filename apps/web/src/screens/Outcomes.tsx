@@ -15,9 +15,9 @@ import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import type { DotTone } from '../ui/StatusDot.js';
 import { ResultDot } from '../ui/StatusDot.js';
-import { StatusWord } from '../ui/StatusWord.js';
 import {
   CellAnchor,
+  phoneGutter,
   Table,
   TableBody,
   TableFooter,
@@ -27,8 +27,8 @@ import {
   Th,
 } from '../ui/Table.js';
 import { Toolbar } from '../ui/Toolbar.js';
-import { useRowLinks } from '../ui/useRowLinks.js';
 import { Builder, Chooser, textLink } from './OutcomeBuilder.js';
+import { Change, OutcomeList, type OutcomeSort, useOutcomeActions } from './OutcomeList.js';
 import { OutcomeActions, OutcomeTrend } from './OutcomeTrend.js';
 import {
   audience,
@@ -41,7 +41,6 @@ import {
   type Options,
   type Plan,
   rate,
-  sentence,
   startText,
   success,
   type Template,
@@ -49,20 +48,6 @@ import {
 } from './outcome-model.js';
 
 const capital = (s: string) => s.replace(/^./, (v) => v.toUpperCase());
-/** The change in a success rate, in points, with the one word style every delta uses. */
-function Change({ now, last, unit }: { now: number | null; last: number | null; unit: string }) {
-  if (now === null || last === null) return <span className="text-muted">—</span>;
-  const points = Math.abs(now - last);
-  return points ? (
-    <StatusWord
-      family="delta"
-      state={now > last ? 'up' : 'down'}
-      value={`${points} ${points === 1 ? unit : `${unit}s`}`}
-    />
-  ) : (
-    <StatusWord family="delta" state="flat" />
-  );
-}
 function Compare({
   now,
   previous,
@@ -107,27 +92,16 @@ function Compare({
     </div>
   );
 }
-/** The answer on the left, the two periods on the right. */
-function Summary({ children, compare }: { children: ReactNode; compare: ReactNode }) {
-  return (
-    <section className="grid items-center gap-x-12 gap-y-6 px-4 py-6 md:px-6 md:py-8 xl:grid-cols-2">
-      <div className="flex min-w-0 flex-col gap-2.5">{children}</div>
-      {compare}
-    </section>
-  );
-}
-
 export function Outcomes() {
   const session = useSession().data;
   const owner = activeWorkspace(session)?.role === 'owner';
   const search = useSearch({ from: '/outcomes' });
   const navigate = useNavigate();
-  const phone = usePhone();
-  const rowLinks = useRowLinks();
   const [days, period] = useState(60),
     [filter, setFilter] = useState<Plan['state']>('active'),
     [groupId, group] = useState(''),
-    [target, setTarget] = useState('');
+    [target, setTarget] = useState(''),
+    [sort, setSort] = useState<OutcomeSort>('started');
   const [editing, edit] = useState<'choose' | Template>();
   const query = useQuery({
     queryKey: ['outcomes', session?.activeWorkspaceId, days],
@@ -142,6 +116,7 @@ export function Outcomes() {
         (!target || p.definition.goal === target) &&
         (!groupId || p.definition.audience.some((a) => a.id === groupId && !a.exclude)),
     ) ?? [];
+  const { menu, dialog } = useOutcomeActions();
   const go = (id?: string) => {
     edit(undefined);
     void navigate({ to: '/outcomes', search: { ...search, ...(id ? { plan: id } : {}) } });
@@ -177,32 +152,39 @@ export function Outcomes() {
   );
   const member = search.member ? { member: search.member } : {};
   const results = !editing && selected;
-  const [lead, ...others] = plans;
-  const counted = (id: string, current: boolean) =>
-    o?.summary.find((s) => s.plan === id && s.current === current);
   const states = (['active', 'paused', 'draft', 'archived'] as const).filter(
     (state) =>
-      state === 'active' || filter === state || o?.plans.some((plan) => plan.state === state),
+      state !== 'draft' || filter === state || o?.plans.some((plan) => plan.state === state),
   );
   return (
     <>
       <PageHeader
         title={editing ? 'Track an outcome' : (selected?.name ?? 'Outcomes')}
         {...(results ? { parent: { label: 'Outcomes', to: '/outcomes', search: member } } : {})}
-        {...(editing || selected ? {} : { summary: 'Follow what happens in your community' })}
+        {...(editing
+          ? {}
+          : selected
+            ? selected.state === 'active'
+              ? {}
+              : { summary: capital(selected.state) }
+            : { summary: 'Follow what happens in your community' })}
         actions={
           editing ? (
             <Control onClick={() => edit(undefined)}>Cancel</Control>
           ) : owner ? (
-            <Control
-              variant={selected ? 'outline' : 'accent'}
-              onClick={() => edit(selected ? 'edit' : 'choose')}
-            >
-              {selected ? 'Edit tracking' : 'Track an outcome'}
-            </Control>
+            <>
+              <Control
+                variant={selected ? 'outline' : 'accent'}
+                onClick={() => edit(selected ? 'edit' : 'choose')}
+              >
+                {selected ? 'Edit tracking' : 'Track an outcome'}
+              </Control>
+              {selected && menu(selected)}
+            </>
           ) : null
         }
       />
+      {dialog}
       <ScrollPage key={editing ?? selected?.id ?? 'overview'}>
         {query.error && !o && (
           <LoadError what="outcomes" layout="block" onRetry={() => void query.refetch()} />
@@ -259,7 +241,7 @@ export function Outcomes() {
               {search.plan && (
                 <ErrorLine className="px-4 pt-4 md:px-6">This outcome is unavailable.</ErrorLine>
               )}
-              <Toolbar label="Outcome filters">
+              <Toolbar label="Outcome filters" end={pickPeriod}>
                 <Segmented
                   label="Tracking state"
                   value={filter}
@@ -271,7 +253,6 @@ export function Outcomes() {
                     }`,
                   }))}
                 />
-                {pickPeriod}
                 <Select
                   label="Audience"
                   className="w-[150px]"
@@ -299,10 +280,12 @@ export function Outcomes() {
                   ))}
                 </Select>
               </Toolbar>
-              {!lead &&
+              {!plans.length &&
                 (o.plans.length ? (
                   <p className="px-4 py-6 text-base text-muted md:px-6">
-                    No matching outcomes. Try another status or filter.
+                    {target || groupId
+                      ? 'No matching outcomes. Try another status or filter.'
+                      : `No ${filter === 'active' ? 'tracked' : filter} outcomes.`}
                   </p>
                 ) : (
                   <div className="px-4 py-6 md:px-6">
@@ -321,128 +304,18 @@ export function Outcomes() {
                     />
                   </div>
                 ))}
-              {lead && (
-                <Summary
-                  compare={
-                    <Compare now={counted(lead.id, true)} previous={counted(lead.id, false)} />
-                  }
-                >
-                  <h2 className="text-section font-semibold text-ink">{lead.name}</h2>
-                  <p className="text-fact text-ink">
-                    {sentence(lead.definition, o, counted(lead.id, true))}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Link className={textLink} to="/outcomes" search={{ ...search, plan: lead.id }}>
-                      Explore results →
-                    </Link>
-                    <span className="text-fine text-muted">
-                      {!!lead.definition.audience.length && `${audience(lead.definition, o)} · `}
-                      {counted(lead.id, true)?.pending ?? 0} pending ·{' '}
-                      {counted(lead.id, true)?.incomplete ?? 0} incomplete
-                    </span>
-                  </div>
-                </Summary>
+              {!!plans.length && (
+                <OutcomeList
+                  plans={plans}
+                  options={o}
+                  days={days}
+                  owner={owner}
+                  search={member}
+                  sort={sort}
+                  onSort={setSort}
+                />
               )}
-              {!!others.length && (
-                <>
-                  <SectionHeading
-                    className="px-4 pb-3 md:px-6"
-                    title="Other outcomes"
-                    count={others.length}
-                    {...(phone
-                      ? {}
-                      : {
-                          action: (
-                            <span className="text-fine text-muted">
-                              Compared with the previous {days} days
-                            </span>
-                          ),
-                        })}
-                  />
-                  <Table label="Other outcomes" ref={rowLinks} className={phoneGutter}>
-                    <TableHead>
-                      <Th>Outcome</Th>
-                      {!phone && (
-                        <>
-                          <Th width="w-[24%]">Starting audience</Th>
-                          <Th width="w-[120px]" align="right">
-                            Measured
-                          </Th>
-                        </>
-                      )}
-                      <Th width="w-[120px]" align="right">
-                        Success rate
-                      </Th>
-                      {!phone && (
-                        <Th width="w-[150px]" align="right">
-                          Change
-                        </Th>
-                      )}
-                    </TableHead>
-                    <TableBody>
-                      {others.map((p) => {
-                        const now = counted(p.id, true),
-                          current = rate(now),
-                          last = rate(counted(p.id, false));
-                        const who = audience(p.definition, o);
-                        return (
-                          <TableRow key={p.id} className="cursor-pointer">
-                            <Td kind="anchor" className="max-md:py-2.5">
-                              <CellAnchor
-                                secondary={
-                                  phone ? (
-                                    <>
-                                      <span className="block truncate">
-                                        {goal(p.definition, o)}
-                                      </span>
-                                      <span className="block truncate">{who}</span>
-                                    </>
-                                  ) : (
-                                    goal(p.definition, o)
-                                  )
-                                }
-                              >
-                                <Link
-                                  data-row-link
-                                  to="/outcomes"
-                                  search={{ ...search, plan: p.id }}
-                                >
-                                  {p.name}
-                                </Link>
-                              </CellAnchor>
-                            </Td>
-                            {!phone && (
-                              <>
-                                <Td title={who}>{who}</Td>
-                                <Td align="right" className="tabular-nums">
-                                  {now?.met ?? 0} of {measured(now)}
-                                </Td>
-                              </>
-                            )}
-                            <Td kind="figure" align="right">
-                              {current === null ? '—' : `${current}%`}
-                              {phone && (
-                                <span className="block text-fine font-normal text-muted">
-                                  {now?.met ?? 0} of {measured(now)}
-                                  <span className="block">
-                                    <Change now={current} last={last} unit="point" />
-                                  </span>
-                                </span>
-                              )}
-                            </Td>
-                            {!phone && (
-                              <Td align="right">
-                                <Change now={current} last={last} unit="point" />
-                              </Td>
-                            )}
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </>
-              )}
-              {owner && (
+              {owner && !o.plans.length && (
                 <Callout
                   className="mx-4 my-6 md:mx-6"
                   title="Analyse results in your own tools"
@@ -461,8 +334,6 @@ export function Outcomes() {
     </>
   );
 }
-
-const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4';
 
 type Report = Json200<'get_outcome_report'>;
 type Entry = Report['entries'][number];

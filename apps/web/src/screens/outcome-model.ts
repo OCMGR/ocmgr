@@ -196,20 +196,3 @@ export function question(d: Definition, o: Options) {
   return `Do members ${goal}${when}`;
 }
 export const measured = (c?: Counts) => (c ? c.met + c.missed : 0);
-export function headline(d: Definition, o: Options, c: Counts | undefined) {
-  if (!c || !measured(c)) return 'Waiting for complete results';
-  const who = d.start === 'question' ? 'questions' : d.once ? 'members' : 'entries';
-  return (
-    `${c.met} of ${measured(c)} ${who} ` +
-    (d.goal === 'segment' && d.goalSegment && d.once && d.start !== 'question'
-      ? `entered ${label(o.segments, d.goalSegment)}`
-      : d.goal === 'team_reply'
-        ? 'received a team reply'
-        : 'met the goal')
-  );
-}
-/** The headline with its time limit, as one sentence. */
-export const sentence = (d: Definition, o: Options, c: Counts | undefined) =>
-  measured(c)
-    ? `${headline(d, o, c)} within ${duration(d.hours)} of ${startPoint(d, o)}.`
-    : `${headline(d, o, c)}.`;

@@ -371,6 +371,7 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | What a form or button answers | `ErrorLine`, `DoneLine` (`ui/FormMessage.tsx`), or a toast | A `<p role="alert">` of its own, red words |
 | A part still loading | `Skeleton` (`ui/Skeleton.tsx`), one per line it stands for | `animate-pulse` in a screen |
 | A status | `ResultDot` in a line or cell, `DotPill` beside a name, `StatusDot` alone (`ui/StatusDot.tsx`) | Coloured words, a dot drawn by hand |
+| A share of a whole beside its number | `Meter` (`ui/Meter.tsx`) | A bar drawn by hand |
 | A thing with no photo | `Tile` (`ui/Tile.tsx`) | A letter in a box of its own size |
 | Copy something | `CopyButton`, `CopyField`, `useCopy` (`ui/Copy.tsx`) | `navigator.clipboard`, a button that turns into "Copied" |
 | A secret shown one time | `SecretOnce` (`ui/SecretOnce.tsx`) | A key in a plain paragraph |
@@ -406,7 +407,7 @@ and provenance goes in the card's `bg-panel` footer.
 
 **Table.** Sticky `bg-ground` header row, `h-thead`, with 12px muted labels on one line
 (shorten the label rather than wrap it); the sorted column's header is ink
-with an arrow. Rows are `h-row` with `border-rule` between them and
+with an arrow, and `Th onSort` makes a header a button. Rows are `h-row` with `border-rule` between them and
 `hover:bg-wash`. The name cell is an avatar or icon, then the name over one
 muted line. The two anchors follow rule 5, every cell follows rule 9, and the
 footer follows rule 6. A table never scrolls sideways at 1280px: give one

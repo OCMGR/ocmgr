@@ -37,6 +37,7 @@ import { Disclosure } from '../ui/Disclosure.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
+import { Meter } from '../ui/Meter.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Avatar, Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
 import { Scope } from '../ui/Scope.js';
@@ -438,14 +439,10 @@ function MemberPresence({
                 <Td wrap>{communityName(v.connectionId)}</Td>
                 <Td wrap>
                   <span className="flex items-center gap-2.5">
-                    <span className="h-1.5 w-37.5 shrink-0 overflow-hidden rounded-[3px] bg-wash">
-                      <span
-                        className="block h-full rounded-[3px] bg-accent"
-                        style={{
-                          width: `${Math.min(100, (v.daysVisited / windowLength) * 100)}%`,
-                        }}
-                      />
-                    </span>
+                    <Meter
+                      className="w-37.5 shrink-0"
+                      value={(v.daysVisited / windowLength) * 100}
+                    />
                     <span className="font-mono text-fine text-ink">{v.daysVisited}</span>
                   </span>
                   <Disclosure title="Daily history" inset={false}>

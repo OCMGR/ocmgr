@@ -1,0 +1,341 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
+import { api, unwrap } from '../api/client.js';
+import { useSessionScope } from '../api/screen-request.js';
+import { ActionMenu } from '../ui/ActionMenu.js';
+import { Confirm } from '../ui/Confirm.js';
+import { Meter } from '../ui/Meter.js';
+import { usePhone } from '../ui/Shell.js';
+import { StatusWord } from '../ui/StatusWord.js';
+import {
+  CellAnchor,
+  PhoneTableHead,
+  phoneGutter,
+  Table,
+  TableBody,
+  TableFooter,
+  TableHead,
+  TableRow,
+  Td,
+  Th,
+} from '../ui/Table.js';
+import { useToast } from '../ui/Toast.js';
+import { useRowLinks } from '../ui/useRowLinks.js';
+import { useWidth } from '../ui/useWidth.js';
+import { textLink } from './OutcomeBuilder.js';
+import {
+  audience,
+  type Counts,
+  goal,
+  measured,
+  type Options,
+  type Plan,
+  rate,
+} from './outcome-model.js';
+
+/** The change in a success rate, in points, with the one word style every delta uses. */
+export function Change({
+  now,
+  last,
+  unit,
+}: {
+  now: number | null;
+  last: number | null;
+  unit: string;
+}) {
+  if (now === null || last === null) return <span className="text-muted">—</span>;
+  const points = Math.abs(now - last);
+  return points ? (
+    <StatusWord
+      family="delta"
+      state={now > last ? 'up' : 'down'}
+      value={`${points} ${points === 1 ? unit : `${unit}s`}`}
+    />
+  ) : (
+    <StatusWord family="delta" state="flat" />
+  );
+}
+
+const done = {
+  active: 'Tracking started',
+  paused: 'Tracking paused',
+  archived: 'Outcome archived',
+  draft: 'Outcome saved',
+} as const;
+
+/**
+ * Pause, resume or archive an outcome, from its row or its own page. Draw
+ * `dialog` outside the table: inside a cell it would take the cell's one line
+ * and alignment, and it would close when its row leaves the list.
+ */
+export function useOutcomeActions() {
+  const cache = useQueryClient();
+  const current = useSessionScope();
+  const toast = useToast();
+  const [archiving, setArchiving] = useState<Plan>();
+  const save = useMutation({
+    mutationFn: async ({ plan, state }: { plan: Plan; state: Plan['state'] }) =>
+      unwrap(
+        await api.POST('/v1/outcomes', {
+          body: {
+            id: plan.id,
+            revision: plan.revision,
+            name: plan.name,
+            definition: plan.definition,
+            state,
+            request_key: crypto.randomUUID(),
+          },
+        }),
+      ),
+    onSuccess: (_, { state }) => {
+      if (current()) toast({ message: done[state] });
+    },
+    onError: (error) => {
+      if (current()) toast({ tone: 'error', message: error.message });
+    },
+    onSettled: () => {
+      setArchiving(undefined);
+      // A refused change can mean that someone else changed the outcome first.
+      if (current()) return cache.invalidateQueries({ queryKey: ['outcomes'] });
+    },
+  });
+  const menu = (plan: Plan) => {
+    const to = (label: string, state: Plan['state']) => ({
+      label,
+      disabled: save.isPending,
+      onSelect: () => save.mutate({ plan, state }),
+    });
+    const items = [
+      plan.state === 'active'
+        ? to('Pause', 'paused')
+        : to(plan.state === 'draft' ? 'Start tracking' : 'Resume tracking', 'active'),
+    ];
+    if (plan.state !== 'archived')
+      items.push({
+        label: 'Archive',
+        disabled: save.isPending,
+        onSelect: () => setArchiving(plan),
+      });
+    return <ActionMenu name={plan.name} items={items} />;
+  };
+  const dialog = archiving && (
+    <Confirm
+      title={`Archive “${archiving.name}”?`}
+      action="Archive"
+      busy={save.isPending}
+      onClose={() => setArchiving(undefined)}
+      onConfirm={() => save.mutate({ plan: archiving, state: 'archived' })}
+    >
+      {archiving.state === 'draft'
+        ? 'It moves to Archived. You can start tracking it later.'
+        : 'It moves to Archived and takes no new entries. Pending entries still finish, and all results are kept. You can resume tracking later.'}
+    </Confirm>
+  );
+  return { menu, dialog };
+}
+
+export type OutcomeSort = 'started' | 'rate';
+
+export function OutcomeList({
+  plans,
+  options: o,
+  days,
+  owner,
+  search,
+  sort,
+  onSort,
+}: {
+  plans: readonly Plan[];
+  options: Options;
+  days: number;
+  owner: boolean;
+  /** Kept on each row's link, so a chosen member survives opening an outcome. */
+  search: { member?: string };
+  sort: OutcomeSort;
+  onSort: (sort: OutcomeSort) => void;
+}) {
+  const phone = usePhone();
+  const rowLinks = useRowLinks();
+  const [box, width] = useWidth();
+  const { menu, dialog } = useOutcomeActions();
+  const wide = width > 1100,
+    medium = width > 860,
+    roomy = width > 680;
+  const counted = (id: string, current: boolean): Counts | undefined =>
+    o.summary.find((s) => s.plan === id && s.current === current);
+  const rows = plans
+    .map((plan) => {
+      const now = counted(plan.id, true);
+      return { plan, now, score: rate(now), last: rate(counted(plan.id, false)) };
+    })
+    .sort(
+      (a, b) =>
+        (sort === 'rate' ? (b.score ?? -1) - (a.score ?? -1) : 0) ||
+        Date.parse(b.plan.since) - Date.parse(a.plan.since),
+    );
+  const year = new Date().getFullYear();
+  const started = (plan: Plan) => {
+    if (plan.state === 'draft') return 'Not started';
+    const at = new Date(plan.since);
+    return at.toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      ...(at.getFullYear() === year ? {} : { year: 'numeric' }),
+    });
+  };
+  const columns = phone ? 2 : 3 + (roomy ? 2 : 0) + (wide ? 2 : 0) + Number(owner);
+  const marked = !phone && medium && rows.some((r) => r.score !== null && r.last !== null);
+  return (
+    <div ref={box} className="contain-inline-size">
+      <Table label="Outcomes" ref={rowLinks} className={phoneGutter}>
+        {phone ? (
+          <PhoneTableHead first="Outcome" second="Success rate" secondWidth="w-[112px]" />
+        ) : (
+          <TableHead>
+            <Th>Outcome</Th>
+            {wide && <Th width="w-[17%]">Audience</Th>}
+            {roomy && (
+              <Th
+                width="w-[104px]"
+                sorted={sort === 'started' ? 'descending' : undefined}
+                onSort={() => onSort('started')}
+              >
+                Started
+              </Th>
+            )}
+            <Th width="w-[104px]" align="right">
+              Goal met
+            </Th>
+            {wide && (
+              <Th width="w-[84px]" align="right">
+                Pending
+              </Th>
+            )}
+            <Th
+              width={medium ? 'w-[200px]' : 'w-[120px]'}
+              align="right"
+              sorted={sort === 'rate' ? 'descending' : undefined}
+              onSort={() => onSort('rate')}
+            >
+              Success rate
+            </Th>
+            {roomy && (
+              <Th width={owner ? 'w-[100px]' : 'w-[108px]'} align="right">
+                Change
+              </Th>
+            )}
+            {owner && (
+              <Th width="w-[60px]">
+                <span className="sr-only">Actions</span>
+              </Th>
+            )}
+          </TableHead>
+        )}
+        <TableBody>
+          {rows.map(({ plan, now, score, last }) => {
+            const who = audience(plan.definition, o);
+            const what = goal(plan.definition, o);
+            const total = measured(now);
+            const met = total ? `${now?.met ?? 0} of ${total}` : 'None yet';
+            const pending = now?.pending ?? 0;
+            return (
+              <TableRow key={plan.id} className="cursor-pointer">
+                <Td kind="anchor" wrap={!phone && !wide} className="max-md:py-2.5">
+                  <CellAnchor
+                    fold={
+                      !phone &&
+                      !wide && [
+                        what,
+                        who,
+                        roomy ? `${pending} pending` : `${started(plan)} · ${pending} pending`,
+                        !roomy && last !== null && <Change now={score} last={last} unit="point" />,
+                      ]
+                    }
+                    secondary={
+                      phone ? (
+                        <>
+                          <span className="block truncate">{what}</span>
+                          <span className="block truncate">{who}</span>
+                          <span className="block truncate">
+                            {started(plan)} · {pending} pending
+                          </span>
+                        </>
+                      ) : wide ? (
+                        what
+                      ) : undefined
+                    }
+                  >
+                    <Link data-row-link to="/outcomes" search={{ ...search, plan: plan.id }}>
+                      {plan.name}
+                    </Link>
+                  </CellAnchor>
+                </Td>
+                {phone ? (
+                  <Td kind="figure" align="right">
+                    {score === null ? '—' : `${score}%`}
+                    <span className="block text-fine font-normal text-muted">
+                      {met}
+                      <span className="block">
+                        <Change now={score} last={last} unit="point" />
+                      </span>
+                    </span>
+                  </Td>
+                ) : (
+                  <>
+                    {wide && (
+                      <Td kind="meta" title={who}>
+                        {who}
+                      </Td>
+                    )}
+                    {roomy && <Td kind="meta">{started(plan)}</Td>}
+                    <Td kind={total ? 'value' : 'meta'} align="right" className="tabular-nums">
+                      {met}
+                    </Td>
+                    {wide && (
+                      <Td kind="meta" align="right">
+                        {pending}
+                      </Td>
+                    )}
+                    <Td kind="figure" align="right">
+                      <span className="flex items-center justify-end gap-3 pl-2">
+                        {medium && (
+                          <Meter
+                            tone="quiet"
+                            value={score ?? 0}
+                            mark={score === null ? undefined : (last ?? undefined)}
+                          />
+                        )}
+                        <span className="w-11 shrink-0">{score === null ? '—' : `${score}%`}</span>
+                      </span>
+                    </Td>
+                    {roomy && (
+                      <Td align="right">
+                        <Change now={score} last={last} unit="point" />
+                      </Td>
+                    )}
+                    {owner && <Td align="right">{menu(plan)}</Td>}
+                  </>
+                )}
+              </TableRow>
+            );
+          })}
+        </TableBody>
+        <TableFooter
+          colSpan={columns}
+          action={
+            owner && (
+              <Link className={textLink} to="/destinations/webhooks">
+                Send results to a webhook →
+              </Link>
+            )
+          }
+        >
+          {rows.length} {rows.length === 1 ? 'outcome' : 'outcomes'}
+          {marked && ` · the mark on each bar is the previous ${days} days`}
+        </TableFooter>
+      </Table>
+      {dialog}
+    </div>
+  );
+}
