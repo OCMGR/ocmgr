@@ -119,9 +119,16 @@ it('refuses an unknown source carried in a routing draft', async () => {
   await pickSlackTarget(user, 'C0WINS');
   await user.click(screen.getByRole('button', { name: 'Create rule' }));
   expect(await screen.findByText('Choose a supported activity source.')).toBeVisible();
+  // The message sits by the button, so the field it is about has to name it.
+  const source = screen.getByLabelText('Source');
+  expect(source).toBeInvalid();
+  expect(source).toHaveAccessibleDescription('Choose a supported activity source.');
   expect(
     recorded.filter((r) => r.path === '/v1/routing-rules' && r.method === 'POST'),
   ).toHaveLength(0);
+  await user.selectOptions(source, 'github');
+  expect(source).toBeValid();
+  expect(screen.queryByText('Choose a supported activity source.')).toBeNull();
 });
 it('keeps conflicting segment draft fields visible until the author resolves them', async () => {
   const { user } = mountAt('/activity?segment=seg-1&source=github&tone=negative');
