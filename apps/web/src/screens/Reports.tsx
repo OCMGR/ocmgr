@@ -47,6 +47,7 @@ import { Table, TableBody, TableHead, TableMessage, TableRow, Td, Th } from '../
 import { useToast } from '../ui/Toast.js';
 import { CommunityPulse } from './CommunityPulse.js';
 import { useShareLink } from './Links.js';
+import { PinnedOutcome } from './OutcomeTrend.js';
 import {
   ReportStar,
   ReportTagEditor,
@@ -590,6 +591,11 @@ function ReportDetail({
     ),
   );
   function parameterLabel(key: string) {
+    if (result.data?.outcome)
+      return (
+        ({ 1: 'Plan ID', 2: 'Version', 3: 'Rolling days' } as Record<string, string>)[key] ??
+        `Parameter ${key}`
+      );
     if (!dateKeys.has(key)) return `Parameter ${key}`;
     if (report.default_key && key === '1') return 'Start date';
     if (report.default_key && key === '2') return 'End date (exclusive)';
@@ -1079,6 +1085,7 @@ function PinnedReport({ report, card = false }: { report: Report; card?: boolean
       >
         {report.name}
       </Link>
+      {run.data?.outcome && <PinnedOutcome trend={run.data.outcome} />}
       <SavedReportChart
         compact
         hasChart={report.chart !== null}

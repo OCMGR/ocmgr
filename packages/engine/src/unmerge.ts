@@ -56,6 +56,7 @@ import { captureSplitMembership, recordFinalSplits } from './graph-split-events.
 import { gatewayRotationStatus } from './hookdeck.js';
 import { parseInstantBound } from './instant.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
+import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
 import { clampLimit, decodeCursor, encodeCursor } from './query-helpers.js';
 import { reviewSavepoint } from './review-decide.js';
@@ -1397,6 +1398,36 @@ export async function listConnections(
         )
     ).map((row) => [row.connectionId, row.failingSince]),
   );
+  // A failed piece poll leaves no run row, so only its poll state records it.
+  const pollFailed = new Set(
+    (
+      await tx
+        .select({
+          connectionId: schema.pieceStates.connectionId,
+          lastError: schema.pieceStates.lastError,
+          walkWarning: schema.pieceStore.value,
+        })
+        .from(schema.pieceStates)
+        .leftJoin(
+          schema.pieceStore,
+          and(
+            eq(schema.pieceStore.connectionId, schema.pieceStates.connectionId),
+            eq(schema.pieceStore.key, PIECE_WALK_WARNING_KEY),
+          ),
+        )
+        .where(
+          and(
+            inArray(
+              schema.pieceStates.connectionId,
+              selected.map((row) => row.id),
+            ),
+            isNotNull(schema.pieceStates.lastError),
+          ),
+        )
+    )
+      .filter((row) => pieceSourceFailed(row.lastError, row.walkWarning))
+      .map((row) => row.connectionId),
+  );
   const result: ConnectionView[] = [];
   for (const row of selected) {
     const provider = providerOf(row);
@@ -1481,6 +1512,7 @@ export async function listConnections(
           !verify.data.ok &&
           verify.data.details.status === 401,
         ...(run ? { runStatus: run.status } : {}),
+        pollFailed: pollFailed.has(row.id),
         unresolvedDeliveryFailed: unresolvedDeliveries.has(row.id),
         hasRun: !!run,
         lastEventAt: row.lastEventAt,

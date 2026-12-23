@@ -1,6 +1,6 @@
 /** GitHub App credentials and manifest conversion. Never log credential responses. */
 import { createHash, sign } from 'node:crypto';
-import type { ConnectorContext } from '@ocmgr/core';
+import { type ConnectorContext, ConnectorSetupError } from '@ocmgr/core';
 import { policyFetch, readJsonBounded, requestAppBroker } from '@ocmgr/egress';
 import { z } from 'zod';
 import type { GitHubConfig } from './config.js';
@@ -360,8 +360,10 @@ export function createGitHubAppAuth(options: { fetch?: typeof fetch; now?: () =>
       const credentials = appCredentials(ctx);
       if (!credentials.app_id && !credentials.pem) {
         if (!ctx.credentials.token)
-          throw new GitHubAppError(
+          // A webhook-only source has nothing to backfill with. No retry changes that.
+          throw new ConnectorSetupError(
             'GitHub token missing: set GITHUB_TOKEN or connect a GitHub App',
+            true,
           );
         return ctx.credentials.token;
       }

@@ -1,6 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createReport, RunReportOutput } from '@ocmgr/engine';
+import {
+  createReport,
+  outcomeReportOutput,
+  ReportOutput,
+  RunReportOutput,
+  saveOutcome,
+  saveOutcomeInput,
+} from '@ocmgr/engine';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -39,6 +47,61 @@ describe.skipIf(databaseUrl() === null)('MCP report image content', () => {
       expect(listed.structuredContent).toMatchObject({
         reports: [{ name: 'Weekly', tags: ['Growth', 'Weekly review'] }],
       });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+  it('takes the outcome trend through MCP into a live, themed dashboard chart', async () => {
+    const workspaceId = await seedWorkspace(t.system);
+    const plan = await t.db.tenant(workspaceId, async (tx) => {
+      const p = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          name: 'Returns',
+          request_key: 'returns',
+          state: 'active',
+          definition: { start: 'first', goal: 'contribution', hours: 24 },
+        }),
+      );
+      await tx.execute(sql`insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,state)
+      select id,revision,definition,gen_random_uuid(),gen_random_uuid(),now()-interval '2 days',now()-interval '1 day','met' from outcome_plans where id=${p.id}`);
+      return p;
+    });
+    const server = createMcpServer(
+      directContext({ db: t.db, workspaceId, writeEnabled: true, agentChannel: true }),
+    );
+    const client = new Client({ name: 'outcome-report-test', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    await client.connect(b);
+    try {
+      const result = await client.callTool({
+        name: 'get_outcome_report',
+        arguments: { id: plan.id, days: 30 },
+      });
+      const { revision, trend } = outcomeReportOutput.parse(result.structuredContent);
+      const saved = await client.callTool({
+        name: 'create_report',
+        arguments: {
+          name: 'Returns',
+          sql: trend.source,
+          chart: trend.chart,
+          params: { 1: plan.id, 2: revision, 3: 30 },
+        },
+      });
+      const run = await client.callTool({
+        name: 'run_report',
+        arguments: { id: ReportOutput.parse(saved.structuredContent).id, format: 'vega' },
+      });
+      const report = RunReportOutput.parse(run.structuredContent);
+      expect(report).toMatchObject({
+        spec: trend.chart,
+        config: expect.any(Object),
+        outcome: { candidate: { met: 1, measured: 1 } },
+      });
+      expect(report.rows).toContainEqual(expect.objectContaining({ series: 'Candidate', rate: 1 }));
+      expect(JSON.stringify(report.rows)).not.toContain('member');
     } finally {
       await client.close();
       await server.close();
