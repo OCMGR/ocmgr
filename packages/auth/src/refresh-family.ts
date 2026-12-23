@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { DBAdapter, Where } from 'better-auth';
 
 interface RefreshFamily {
   id: string;
@@ -14,20 +15,17 @@ export function withRefreshFamily<T>(fn: () => T): T {
   return requests.run({}, fn);
 }
 
-interface Condition {
-  field: string;
-  value: unknown;
-  operator?: string;
-  connector?: string;
-}
+type GrantFamily = RefreshFamily & { referenceId: string };
 
 const TOKEN_MODELS = ['oauthAccessToken', 'oauthRefreshToken'];
 
 /** Whether `where` is exactly these conditions, all joined with AND, in any order. */
-function isExactly(where: Condition[], expected: Condition[]): boolean {
+function isExactly(where: Where[], expected: Where[]): boolean {
   return (
     where.length === expected.length &&
-    where.every((condition) => (condition.connector ?? 'AND') === 'AND') &&
+    where.every(
+      (c) => (c.connector ?? 'AND') === 'AND' && (c.mode ?? 'sensitive') === 'sensitive',
+    ) &&
     expected.every((wanted) =>
       where.some(
         (condition) =>
@@ -40,7 +38,7 @@ function isExactly(where: Condition[], expected: Condition[]): boolean {
 }
 
 /** Deletes that already name one authorization code's or one refresh token's rows. */
-function namesOneGrantsTokens(model: string, where: Condition[]): boolean {
+function namesOneGrantsTokens(model: string, where: Where[]): boolean {
   const value = where[0]?.value;
   if (typeof value !== 'string' || value === '') return false;
   return (
@@ -50,19 +48,17 @@ function namesOneGrantsTokens(model: string, where: Condition[]): boolean {
 }
 
 /** The provider's own family delete, for the token this request presented. */
-function isFamilyDelete(model: string, where: Condition[], family: RefreshFamily): boolean {
+function isFamilyDelete(model: string, where: Where[], family: RefreshFamily): boolean {
   return isExactly(where, [
     { field: 'clientId', value: family.clientId },
     { field: 'userId', value: family.userId },
-    ...(model === 'oauthAccessToken' ? [{ field: 'refreshId', operator: 'ne', value: null }] : []),
+    ...(model === 'oauthAccessToken'
+      ? [{ field: 'refreshId', operator: 'ne' as const, value: null }]
+      : []),
   ]);
 }
 
-type Adapter = {
-  findOne: <T>(data: { model: string; where: never[] }) => Promise<T | null>;
-  findMany: <T>(data: { model: string; where?: never[] }) => Promise<T[]>;
-  deleteMany: (data: { model: string; where: never[] }) => Promise<number>;
-};
+type Adapter = Pick<DBAdapter, 'findOne' | 'findMany' | 'deleteMany'>;
 
 /**
  * The provider invalidates refresh families by (client, user). OCMGR has an
@@ -80,7 +76,8 @@ type Adapter = {
  */
 export function scopeRefreshFamilies<A extends Adapter>(
   adapter: A,
-  endGrant: (family: RefreshFamily) => Promise<void>,
+  endGrant: (family: GrantFamily) => Promise<void>,
+  deleteLinkedAccess: (family: GrantFamily) => Promise<number>,
 ): A {
   const findOne = adapter.findOne;
   const findMany = adapter.findMany;
@@ -92,7 +89,7 @@ export function scopeRefreshFamilies<A extends Adapter>(
       data.model === 'oauthRefreshToken' &&
       request !== undefined &&
       request.family === undefined &&
-      data.where.some((condition: { field: string }) => condition.field === 'token') &&
+      data.where.some((condition) => condition.field === 'token') &&
       result !== null
     ) {
       request.family = {
@@ -104,7 +101,7 @@ export function scopeRefreshFamilies<A extends Adapter>(
     }
     return result;
   }) as A['findOne'];
-  const scoped = <T extends { model: string; where?: never[] }>(data: T): T => {
+  const scoped = <T extends { model: string; where?: Where[] | undefined }>(data: T): T => {
     const family = requests.getStore()?.family;
     if (data.model !== 'oauthRefreshToken' || family === undefined) return data;
     return {
@@ -123,19 +120,23 @@ export function scopeRefreshFamilies<A extends Adapter>(
     findMany(scoped(data))) as A['findMany'];
   adapter.deleteMany = (async (data: Parameters<A['deleteMany']>[0]) => {
     if (!TOKEN_MODELS.includes(data.model)) return deleteMany(data);
-    const where = data.where as Condition[];
+    const { where } = data;
     if (namesOneGrantsTokens(data.model, where)) return deleteMany(data);
     const family = requests.getStore()?.family;
     if (family === undefined || !isFamilyDelete(data.model, where, family))
       throw new Error(`refused an unrecognised bulk delete of ${data.model}`);
-    // A rotation can have committed its CAS but not inserted its successor.
-    // Ending the immutable consent lifetime fences that late row, its JWT,
-    // and pending authorization codes through the existing live-grant checks.
-    if (data.model === 'oauthRefreshToken' && family.referenceId) await endGrant(family);
-    const scope: Condition = family.referenceId
+    if (family.referenceId) {
+      const grant = { ...family, referenceId: family.referenceId };
+      if (data.model === 'oauthAccessToken') return deleteLinkedAccess(grant);
+      // A rotation can have committed its CAS but not inserted its successor.
+      // Ending the immutable consent lifetime fences that late row, its JWT,
+      // and pending authorization codes through the existing live-grant checks.
+      await endGrant(grant);
+    }
+    const scope: Where = family.referenceId
       ? { field: 'referenceId', value: family.referenceId }
       : { field: data.model === 'oauthRefreshToken' ? 'id' : 'refreshId', value: family.id };
-    return deleteMany({ ...data, where: [...data.where, scope as never] });
+    return deleteMany({ ...data, where: [...where, scope] });
   }) as A['deleteMany'];
   return adapter;
 }

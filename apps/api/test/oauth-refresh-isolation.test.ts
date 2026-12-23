@@ -60,14 +60,34 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
       expect(tokens.status).toBe(200);
       return tokens.body.refresh_token as string;
     };
-    const refresh = (token: string) =>
+    const refresh = (token: string, scope?: string) =>
       client.token(server, {
         grant_type: 'refresh_token',
         refresh_token: token,
+        ...(scope ? { scope } : {}),
         resource: h.resource,
       });
     return { client, jar, email, connect, refresh };
   };
+  it('keeps only offline refresh tokens usable after browser sign-out', async () => {
+    const user = await userClient('logout');
+    const offline = await user.connect();
+    const narrowed = await user.refresh(await user.connect(), 'read');
+    expect(narrowed.status).toBe(200);
+    expect(narrowed.body.scope).toBe('read');
+    expect.assert(narrowed.body.refresh_token);
+    const out = await fetch(`${h.url}/auth/sign-out`, {
+      method: 'POST',
+      headers: { cookie: user.jar.join('; '), origin: h.url, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(out.status).toBe(200);
+    expect(await user.refresh(narrowed.body.refresh_token)).toMatchObject({
+      status: 400,
+      body: { error: 'invalid_grant' },
+    });
+    expect((await user.refresh(offline)).status).toBe(200);
+  });
   it('invalidates a replayed grant successor while a concurrent unrelated refresh survives', async () => {
     const a = await userClient('replay-a');
     const b = await userClient('replay-b');
@@ -309,7 +329,7 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
     const tokenB = await connect(resourceB);
     // The MCP tokens are JWTs. A refresh family can also hold opaque access
     // tokens, which the provider ends by client and person, not by grant.
-    const opaque = async (resource: string) => {
+    const opaque = async (resource: string, legacy = false) => {
       const [refresh] = await h.t.system
         .select()
         .from(schema.oauthRefreshToken)
@@ -326,7 +346,7 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
         token: id,
         clientId,
         userId: refresh.userId,
-        referenceId: refresh.referenceId,
+        referenceId: legacy ? null : refresh.referenceId,
         refreshId: refresh.id,
         scopes: refresh.scopes,
         expiresAt: new Date(Date.now() + 60_000),
@@ -334,7 +354,10 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
       return id;
     };
     const opaqueA = await opaque(h.resource);
+    // The foreign key identifies the parent even when the access row has no grant ID.
+    const linkedA = await opaque(h.resource, true);
     const opaqueB = await opaque(resourceB);
+    const linkedB = await opaque(resourceB, true);
     const revoked = await fetch(`${h.url}/auth/oauth/connectors/revoke`, {
       method: 'POST',
       headers: { cookie: owner.join('; '), origin: h.url, 'content-type': 'application/json' },
@@ -357,7 +380,10 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
       .select({ id: schema.oauthAccessToken.id })
       .from(schema.oauthAccessToken)
       .where(eq(schema.oauthAccessToken.userId, user?.id as string));
-    expect(left.map((row) => row.id)).toContain(opaqueB);
-    expect(left.map((row) => row.id)).not.toContain(opaqueA);
+    const ids = left.map((row) => row.id);
+    expect(ids).toContain(opaqueB);
+    expect(ids).toContain(linkedB);
+    expect(ids).not.toContain(opaqueA);
+    expect(ids).not.toContain(linkedA);
   });
 });

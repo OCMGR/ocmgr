@@ -935,26 +935,54 @@ export function createAuth(options: CreateAuthOptions) {
      * the requested workspace's (`findConsentForRequest`, in `connectors.ts`).
      */
     database: (betterAuthOptions: Parameters<typeof adapter>[0]) =>
-      scopeRefreshFamilies(findConsentForRequest(adapter(betterAuthOptions)), async (family) => {
-        const ended = await db
-          .delete(authSchema.oauthConsent)
-          .where(
-            and(
-              eq(authSchema.oauthConsent.id, family.referenceId as string),
-              eq(authSchema.oauthConsent.clientId, family.clientId),
-              eq(authSchema.oauthConsent.userId, family.userId),
-            ),
-          )
-          .returning({ id: authSchema.oauthConsent.id });
-        // A replayed refresh token is the one sign a token may have been
-        // stolen; the connector otherwise just vanishes from Settings.
-        if (ended.length > 0)
-          options.log?.('oauth refresh token replay ended a connector grant', {
-            client_id: family.clientId,
-            user_id: family.userId,
-            grant_id: family.referenceId,
-          });
-      }),
+      scopeRefreshFamilies(
+        findConsentForRequest(adapter(betterAuthOptions)),
+        async (family) => {
+          const ended = await db
+            .delete(authSchema.oauthConsent)
+            .where(
+              and(
+                eq(authSchema.oauthConsent.id, family.referenceId),
+                eq(authSchema.oauthConsent.clientId, family.clientId),
+                eq(authSchema.oauthConsent.userId, family.userId),
+              ),
+            )
+            .returning({ id: authSchema.oauthConsent.id });
+          // A replayed refresh token is the one sign a token may have been
+          // stolen; the connector otherwise just vanishes from Settings.
+          if (ended.length > 0)
+            options.log?.('oauth refresh token replay ended a connector grant', {
+              client_id: family.clientId,
+              user_id: family.userId,
+              grant_id: family.referenceId,
+            });
+        },
+        async (family) => {
+          // The access row's copy of referenceId is nullable. Follow the actual
+          // parent before ON DELETE SET NULL clears refreshId.
+          const { oauthAccessToken: access, oauthRefreshToken: refresh } = authSchema;
+          const parents = db
+            .select({ id: refresh.id })
+            .from(refresh)
+            .where(
+              and(
+                eq(refresh.clientId, family.clientId),
+                eq(refresh.userId, family.userId),
+                eq(refresh.referenceId, family.referenceId),
+              ),
+            );
+          const result = await db
+            .delete(access)
+            .where(
+              and(
+                eq(access.clientId, family.clientId),
+                eq(access.userId, family.userId),
+                inArray(access.refreshId, parents),
+              ),
+            );
+          return result.rowCount ?? 0;
+        },
+      ),
     // No password sign-in: see the header comment.
     emailAndPassword: { enabled: false },
     // Account deletion cascades memberships and nulls API-key issuers. Keep

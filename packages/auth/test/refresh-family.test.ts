@@ -1,11 +1,9 @@
+import type { DBAdapter } from 'better-auth';
 import { describe, expect, it, vi } from 'vitest';
 import { scopeRefreshFamilies, withRefreshFamily } from '../src/refresh-family.js';
 
-type Data = {
-  model: string;
-  where: { field: string; value: unknown; operator?: string; connector?: string }[];
-};
-const eq = (field: string, value: unknown) => ({ field, value });
+type Data = Parameters<DBAdapter['deleteMany']>[0];
+const eq = (field: string, value: string | null) => ({ field, value });
 /** The exact deletes `@better-auth/oauth-provider` makes to end a refresh family. */
 const accessTokens: Data = {
   model: 'oauthAccessToken',
@@ -23,38 +21,47 @@ const refreshTokens: Data = {
 function fixture(referenceId: string | null) {
   const deleted: Data[] = [];
   const endGrant = vi.fn(async () => undefined);
+  const deleteLinkedAccess = vi.fn(async () => 1);
   const adapter = scopeRefreshFamilies(
     {
-      findOne: async <T>(_data: { model: string; where: never[] }) =>
+      findOne: async <T>(_data: Data) =>
         ({ id: 'refresh', clientId: 'client', userId: 'user', referenceId }) as T,
       findMany: async <T>() => [] as T[],
-      deleteMany: async (data: { model: string; where: never[] }) => {
+      deleteMany: async (data: Data) => {
         deleted.push(data);
         return 0;
       },
     },
     endGrant,
+    deleteLinkedAccess,
   );
-  const read = () =>
-    adapter.findOne({ model: 'oauthRefreshToken', where: [eq('token', 'hash')] as never[] });
-  const remove = (data: Data) => adapter.deleteMany(data as never);
-  return { deleted, endGrant, read, remove };
+  const read = () => adapter.findOne({ model: 'oauthRefreshToken', where: [eq('token', 'hash')] });
+  const remove = (data: Data) => adapter.deleteMany(data);
+  return { deleted, endGrant, deleteLinkedAccess, read, remove };
 }
 
 describe('refresh family scope', () => {
   it("ends only the replayed grant's access and refresh tokens", async () => {
-    const { deleted, endGrant, read, remove } = fixture('grant');
+    const { deleted, endGrant, deleteLinkedAccess, read, remove } = fixture('grant');
     await withRefreshFamily(async () => {
       await read();
       await remove(accessTokens);
       await remove(refreshTokens);
+      await remove(accessTokens);
     });
-    expect(deleted).toHaveLength(2);
-    for (const data of deleted) expect(data.where).toContainEqual(eq('referenceId', 'grant'));
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]?.where).toContainEqual(eq('referenceId', 'grant'));
     expect(endGrant).toHaveBeenCalledOnce();
+    expect(deleteLinkedAccess).toHaveBeenCalledTimes(2);
+    expect(deleteLinkedAccess).toHaveBeenCalledWith({
+      id: 'refresh',
+      clientId: 'client',
+      userId: 'user',
+      referenceId: 'grant',
+    });
   });
   it('limits a token without a grant to its own rows', async () => {
-    const { deleted, endGrant, read, remove } = fixture(null);
+    const { deleted, endGrant, deleteLinkedAccess, read, remove } = fixture(null);
     await withRefreshFamily(async () => {
       await read();
       await remove(accessTokens);
@@ -63,6 +70,7 @@ describe('refresh family scope', () => {
     expect(deleted[0]?.where).toContainEqual(eq('refreshId', 'refresh'));
     expect(deleted[1]?.where).toContainEqual(eq('id', 'refresh'));
     expect(endGrant).not.toHaveBeenCalled();
+    expect(deleteLinkedAccess).not.toHaveBeenCalled();
   });
   it('leaves deletes that name one refresh token or authorization code alone', async () => {
     const { deleted, endGrant, read, remove } = fixture('grant');
@@ -103,6 +111,13 @@ describe('refresh family scope', () => {
     ['another client', { ...refreshTokens, where: [eq('clientId', 'other'), user] }],
     ['another person', { ...accessTokens, where: [client, eq('userId', 'other'), linked] }],
     ['another operator', { ...refreshTokens, where: [client, { ...user, operator: 'ne' }] }],
+    [
+      'case-insensitive token ID',
+      {
+        model: 'oauthAccessToken',
+        where: [{ ...eq('refreshId', 'refresh'), mode: 'insensitive' }],
+      },
+    ],
     ['an OR', { ...refreshTokens, where: [client, { ...user, connector: 'OR' }] }],
     [
       'a different refresh value',
