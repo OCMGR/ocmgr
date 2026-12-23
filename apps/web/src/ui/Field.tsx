@@ -45,6 +45,27 @@ export function TextInput({
   );
 }
 
+/** HTML allows longer years, but instant filters require YYYY-MM-DD. */
+export function DateFilterInput({
+  value,
+  onChange,
+  max = '9999-12-31',
+  ...props
+}: AriaAttributes & { value: string; max?: string; onChange: (day: string) => void }) {
+  return (
+    <TextInput
+      {...props}
+      type="date"
+      max={max}
+      value={value}
+      onChange={(event) => {
+        const day = event.target.value;
+        if (!day || (day.length === 10 && day <= max)) onChange(day);
+      }}
+    />
+  );
+}
+
 const CONTROLS = new Set(['input', 'select', 'textarea']);
 
 /**

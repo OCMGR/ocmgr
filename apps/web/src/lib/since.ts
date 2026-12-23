@@ -29,6 +29,13 @@ export function localMidnight(day: string, next = false): string {
   return at.toISOString();
 }
 
+/** A datetime-local value must also fit the API's four-digit UTC year. */
+export function localInstant(value: string): string | undefined {
+  const at = new Date(value);
+  const year = at.getUTCFullYear();
+  return year >= 1 && year <= 9999 ? at.toISOString() : undefined;
+}
+
 /** The 90-day window the review detail and the member page both read. */
 export const NINETY_DAYS = 90;
 

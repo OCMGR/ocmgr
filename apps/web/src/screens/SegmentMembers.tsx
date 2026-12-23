@@ -32,7 +32,9 @@ import {
   useSetSegmentStatus,
 } from '../api/segments.js';
 import { memberTotalLabel } from '../lib/member-total.js';
+import { localInstant } from '../lib/since.js';
 import { SearchInput, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
 import { Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
@@ -107,6 +109,7 @@ export function SegmentMembers({
 }) {
   const status = useSegmentStatus(id);
   const [snoozeUntil, setSnoozeUntil] = useState('');
+  const snoozeAt = localInstant(snoozeUntil);
   const vocabulary = (status.data?.statuses ?? []) as SegmentStatusDef[];
   const setStatus = useSetSegmentStatus();
   const canWrite = useCanWrite();
@@ -313,22 +316,27 @@ export function SegmentMembers({
                 <TextInput
                   type="datetime-local"
                   aria-label="Snooze until"
+                  aria-invalid={!!snoozeUntil && !snoozeAt}
                   value={snoozeUntil}
                   onChange={(event) => setSnoozeUntil(event.target.value)}
                 />
+                {snoozeUntil && !snoozeAt && (
+                  <ErrorLine as="span">Choose a date between years 1 and 9999.</ErrorLine>
+                )}
                 <Control
-                  disabled={!snoozeUntil || setStatus.isPending}
-                  onClick={() =>
+                  disabled={!snoozeAt || setStatus.isPending}
+                  onClick={() => {
+                    if (!snoozeAt) return;
                     change(
                       {
                         segmentId: id,
                         memberIds: [...selection.ids],
-                        snooze_until: new Date(snoozeUntil).toISOString(),
+                        snooze_until: snoozeAt,
                       },
                       selection.clearIfUnchanged,
                       'error',
-                    )
-                  }
+                    );
+                  }}
                 >
                   Snooze
                 </Control>

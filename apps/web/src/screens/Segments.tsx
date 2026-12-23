@@ -739,7 +739,7 @@ function Detail({
        * screen (ADR 0036, decision 2): the form opens with it filled in, and
        * the preview below prices it before anybody presses Create.
        */
-      const tree = decodeFilter(seed) ?? null;
+      const tree = decodeFilter(seed, 'member') ?? null;
       const templateName =
         TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(tree))?.name ?? '';
       setName(templateName);

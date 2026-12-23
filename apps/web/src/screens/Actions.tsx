@@ -5,7 +5,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
 import { byDay, clock, localMidnight, zone } from '../lib/since.js';
-import { Select, TextInput } from '../ui/Field.js';
+import { DateFilterInput, Select } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
 import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -125,7 +125,7 @@ export function Actions({
       >
         <label className="flex items-center gap-2 text-fine text-muted">
           From
-          <TextInput type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+          <DateFilterInput value={since} onChange={setSince} />
         </label>
         {!member && (
           <MemberCondition

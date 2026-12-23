@@ -71,7 +71,7 @@ const SORTS: { value: MemberSort; label: string }[] = [
 
 export function Members() {
   const phone = usePhone();
-  const search = useSearch({ from: '/members' });
+  const raw = useSearch({ from: '/members' });
   const navigate = useNavigate();
   const stats = useStats();
   const download = useMemberExport();
@@ -82,7 +82,13 @@ export function Members() {
     'ocmgr.columns.members',
     MEMBERS_COLUMNS.map((c) => c.key),
   );
-  const tree = useMemo(() => decodeFilter(search.filter), [search.filter]);
+  const tree = useMemo(() => decodeFilter(raw.filter, 'member'), [raw.filter]);
+  // A discarded tree must not count as a narrowing or enable Save as segment.
+  const search = useMemo<typeof raw>(() => {
+    if (!raw.filter || tree) return raw;
+    const { filter: _, ...rest } = raw;
+    return rest;
+  }, [raw, tree]);
 
   const filter: MembersFilter = useMemo(
     () => ({

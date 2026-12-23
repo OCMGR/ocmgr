@@ -248,47 +248,66 @@ function uuidReference(value: string): string {
     : value;
 }
 
+// URL values can also be JSON arrays. A single-element array stringifies to
+// the same spelling as its element, but is never a valid menu selection.
+function isChoice(value: unknown, choices: readonly string[]): value is string {
+  return typeof value === 'string' && choices.includes(value);
+}
+
 const attentionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/attention',
   component: Attention,
-  validateSearch: (search: Record<string, unknown>) => ({
-    ...uuidParam(search, 'item'),
-    ...uuidParam(search, 'connection_id'),
-    ...(['sources', 'automations', 'deliveries', 'access'].includes(String(search.area))
-      ? { area: String(search.area) }
-      : {}),
-    ...(['issue', 'request'].includes(String(search.kind)) ? { kind: String(search.kind) } : {}),
-    ...(['active', 'closed', 'open', 'in_progress', 'needs_input'].includes(String(search.state))
-      ? { state: String(search.state) }
-      : {}),
-    ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
-    ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
-    ...(search.preferences === true ? { preferences: true } : {}),
-  }),
+  validateSearch: discarding(
+    ['area', 'kind', 'state', 'assignee', 'service', 'preferences'],
+    (search: Record<string, unknown>) => ({
+      ...uuidParam(search, 'item'),
+      ...uuidParam(search, 'connection_id'),
+      ...(isChoice(search.area, ['sources', 'automations', 'deliveries', 'access'])
+        ? { area: search.area }
+        : {}),
+      ...(isChoice(search.kind, ['issue', 'request']) ? { kind: search.kind } : {}),
+      ...(isChoice(search.state, ['active', 'closed', 'open', 'in_progress', 'needs_input'])
+        ? { state: search.state }
+        : {}),
+      ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
+      ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+      ...(search.preferences === true ? { preferences: true } : {}),
+    }),
+  ),
 });
 const automationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/automations',
   component: screen(() => import('./screens/Automations.js').then((m) => m.Automations)),
-  validateSearch: (search: Record<string, unknown>) => ({
-    ...uuidParam(search, 'dispatch'),
-    ...uuidParam(search, 'run'),
-    ...uuidParam(search, 'item'),
-    ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
-    ...(text(search.workflow) ? { workflow: text(search.workflow)?.slice(0, 128) } : {}),
-    ...(text(search.executor) ? { executor: text(search.executor)?.slice(0, 256) } : {}),
-    ...(calendarDay(search.since) ? { since: search.since } : {}),
-    ...(calendarDay(search.until) ? { until: search.until } : {}),
-    ...(['datum', 'slack'].includes(String(search.origin))
-      ? { origin: String(search.origin) }
-      : {}),
-    ...(['running', 'waiting', 'failed', 'completed', 'skipped', 'unknown', 'no_update'].includes(
-      String(search.state),
-    )
-      ? { state: String(search.state) }
-      : {}),
-  }),
+  validateSearch: discarding(
+    ['view', 'workflow', 'executor', 'since', 'until', 'origin', 'state'],
+    (search: Record<string, unknown>) => ({
+      ...uuidParam(search, 'dispatch'),
+      ...uuidParam(search, 'run'),
+      ...uuidParam(search, 'item'),
+      ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
+      ...(text(search.workflow)?.trim()
+        ? { workflow: text(search.workflow)?.trim().slice(0, 128) }
+        : {}),
+      ...(text(search.executor)?.trim()
+        ? { executor: text(search.executor)?.trim().slice(0, 256) }
+        : {}),
+      ...dayRange(search),
+      ...(isChoice(search.origin, ['datum', 'slack']) ? { origin: search.origin } : {}),
+      ...(isChoice(search.state, [
+        'running',
+        'waiting',
+        'failed',
+        'completed',
+        'skipped',
+        'unknown',
+        'no_update',
+      ])
+        ? { state: search.state }
+        : {}),
+    }),
+  ),
 });
 const outboxSearch = discarding(
   ['destination', 'view', 'event', 'item', 'delivery', 'kind', 'state', 'assignee', 'service'],
@@ -344,7 +363,9 @@ const hooksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/destinations/webhooks',
   component: screen(() => import('./screens/Webhooks.js').then((m) => m.Webhooks)),
-  validateSearch: (s: Record<string, unknown>) => (s.issues === true ? { issues: true } : {}),
+  validateSearch: discarding(['issues'], (s: Record<string, unknown>) =>
+    s.issues === true ? { issues: true } : {},
+  ),
 });
 const hookHistoryRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -656,6 +677,15 @@ function calendarDay(value: unknown): value is string {
   return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === day;
 }
 
+// Both screens send the midnight *after* the last day as an exclusive
+// bound. It must still fit a four-digit year. A reversed pair is unusable.
+function dayRange({ since, until }: Record<string, unknown>): { since?: string; until?: string } {
+  const range: { since?: string; until?: string } = {};
+  if (calendarDay(since)) range.since = since;
+  if (calendarDay(until) && until < '9999-12-31') range.until = until;
+  return range.since && range.until && range.since > range.until ? {} : range;
+}
+
 /**
  * A free-text or id parameter, kept as typed text. `parseSearch` preserves
  * numeric strings; booleans such as `?q=true` still need converting back to
@@ -718,7 +748,7 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
   const title = text(search.title);
   const connection = text(search.connection);
   return {
-    ...(['positive', 'neutral', 'negative', 'mixed', 'unclear'].includes(String(search.tone))
+    ...(isChoice(search.tone, ['positive', 'neutral', 'negative', 'mixed', 'unclear'])
       ? { tone: search.tone as ShownTone }
       : {}),
     // A UUID or nothing, as the routing draft reads it: a malformed id would
@@ -743,17 +773,16 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
     ...(search.sort === 'oldest' || search.sort === 'newest'
       ? { sort: search.sort as 'oldest' | 'newest' }
       : {}),
-    ...(calendarDay(search.until) ? { until: search.until } : {}),
+    ...dayRange(search),
     ...(source !== undefined ? { source } : {}),
     // Triage: the unanswered questions, a type, a day, and a title's words.
     ...(search.reply === true ? { reply: true as const } : {}),
     ...(type !== undefined ? { type } : {}),
-    ...(calendarDay(search.since) ? { since: search.since } : {}),
     ...(title !== undefined ? { title } : {}),
     // Contributions is the default and is spelled by its absence: `/activity`
     // is the feed, and only the other view needs saying.
     ...uuidParam(search, 'item'),
-    ...(['presence', 'milestones', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
+    ...(isChoice(search.view, ['presence', 'milestones', 'threads', 'reply', 'first', 'all'])
       ? { view: search.view as 'presence' | 'milestones' | 'threads' | 'reply' | 'first' | 'all' }
       : {}),
     // Presence's range and source: a preset, or a custom pair of days.

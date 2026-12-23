@@ -47,7 +47,7 @@ import {
   wireDepth,
 } from '../lib/segment-filter.js';
 import { Checkbox } from '../ui/Checkbox.js';
-import { SearchInput, Select, TextInput } from '../ui/Field.js';
+import { DateFilterInput, SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import { Segmented } from '../ui/LogTable.js';
@@ -827,16 +827,11 @@ function Value({
   if (op === 'before' || op === 'after') {
     const iso = typeof value === 'string' ? value : '';
     return (
-      <TextInput
-        type="date"
+      <DateFilterInput
         aria-label={label}
         value={iso.slice(0, 10)}
         // A cleared box is '' — an unfinished condition — not a date to parse.
-        onChange={(e) =>
-          onChange(
-            e.target.value === '' ? '' : new Date(`${e.target.value}T00:00:00.000Z`).toISOString(),
-          )
-        }
+        onChange={(day) => onChange(day ? `${day}T00:00:00.000Z` : '')}
       />
     );
   }

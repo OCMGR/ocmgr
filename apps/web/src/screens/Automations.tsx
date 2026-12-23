@@ -5,7 +5,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
-import { Select, TextInput } from '../ui/Field.js';
+import { DateFilterInput, Select, TextInput } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Control, controlClass, textLink } from '../ui/primitives.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
@@ -170,12 +170,15 @@ export function Automations() {
   });
   const close = () => void navigate({ to: '/automations', search: filters, replace: true });
   const rows = results.data?.pages.flatMap((p) => p.runs) ?? [];
-  const apply = (name: string, value: string) =>
-    void navigate({
-      to: '/automations',
-      search: { ...filters, [name]: value || undefined },
-      replace: true,
-    });
+  const apply = (name: string, value: string) => {
+    const next = { ...filters, [name]: value || undefined };
+    if (next.since && next.until && next.since > next.until) {
+      // Keep the day just edited when it crosses the other end of the range.
+      if (name === 'since') delete next.until;
+      else delete next.since;
+    }
+    void navigate({ to: '/automations', search: next, replace: true });
+  };
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
   if (detail) return <RunDetail id={detail} key={detail} pending={!run} filters={filters} />;
   // Only owners see workspace-wide runs. Actions and deep links are independent.
@@ -321,10 +324,10 @@ export function Automations() {
                   {(['since', 'until'] as const).map((k) => (
                     <label key={k} className="flex items-center gap-2 text-fine text-muted">
                       {k === 'since' ? 'From' : 'To'}
-                      <TextInput
-                        type="date"
+                      <DateFilterInput
                         value={filters[k] ?? ''}
-                        onChange={(e) => apply(k, e.target.value)}
+                        max={k === 'until' ? '9999-12-30' : '9999-12-31'}
+                        onChange={(day) => apply(k, day)}
                       />
                     </label>
                   ))}

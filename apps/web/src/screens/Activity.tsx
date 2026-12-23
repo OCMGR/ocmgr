@@ -383,7 +383,10 @@ function ActivityList({
         : {
             ...base,
             ...range,
-            since: range.since ?? localMidnight(windowStart),
+            // An older "up to" link ends before the default strip even starts.
+            since:
+              range.since ??
+              (search.until && search.until < windowStart ? undefined : localMidnight(windowStart)),
             sort: search.sort,
             firstContribution: search.first,
           };
