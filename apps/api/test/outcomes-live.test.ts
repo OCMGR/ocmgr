@@ -172,7 +172,9 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
           .values({
             identityId: m.id,
             connectionId: k,
-            occurredAt: new Date(),
+            // The event must fall between plan activation and tag removal,
+            // both timestamped by Postgres, even when Docker's clock differs.
+            occurredAt: sql`clock_timestamp()`,
             type: 'message',
             externalId: 'first',
           })
@@ -193,6 +195,10 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
         });
         await tx.execute(sql`delete from member_tags where tag_id=${tag.id}`);
         await enrolActivities(tx, [a.id]);
+        const cases = await tx.execute(
+          sql`select id from outcome_cases where plan_id=${plan.id} and activity_id=${a.id}`,
+        );
+        expect(cases.rows).toHaveLength(1);
       });
       expect(await post('outcomes/preview', { definition })).toMatchObject({
         eligible: 1,

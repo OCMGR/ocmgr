@@ -3,7 +3,7 @@ import { createDb, schema } from '@ocmgr/db';
 import type { EventsClient, PublishInput } from '@ocmgr/events';
 import { recordEvent } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -40,6 +40,39 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
   afterAll(async () => {
     await t?.close();
   });
+  it('preserves the exact tracking cutoff on rename and uses database time on reactivation', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const input = saveOutcomeInput.parse({
+        name: 'Return',
+        state: 'active',
+        request_key: randomUUID(),
+        definition: { start: 'first', goal: 'contribution', hours: 24 },
+      });
+      const { id, revision } = await saveOutcome(tx, input);
+      const edit = { ...input, id, revision, name: 'Next visit' };
+      await tx.execute(
+        sql`update outcome_plans set since='2026-01-01T00:00:00.123456Z' where id=${id}`,
+      );
+      await saveOutcome(tx, { ...edit, request_key: randomUUID() });
+      const exact = await tx.execute(
+        sql`select since='2026-01-01T00:00:00.123456Z'::timestamptz as unchanged from outcome_plans where id=${id}`,
+      );
+      expect.soft(exact.rows[0]?.unchanged).toBe(true);
+      await saveOutcome(tx, { ...edit, state: 'paused', request_key: randomUUID() });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2000-01-01T00:00:00Z'));
+        await saveOutcome(tx, { ...edit, request_key: randomUUID() });
+      } finally {
+        vi.useRealTimers();
+      }
+      const resumed = await tx.execute(
+        sql`select since between now() and clock_timestamp() as current from outcome_plans where id=${id}`,
+      );
+      expect(resumed.rows[0]?.current).toBe(true);
+    });
+  });
   it('tracks a distinct return, keeps open windows out of the rate and isolates workspaces', async () => {
     const ws = await seedWorkspace(t.system);
     const p = await t.db.tenant(ws, (tx) =>
@@ -63,7 +96,7 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
           identityId: m.id,
           type: 'message',
           externalId: 'a',
-          occurredAt: new Date(),
+          occurredAt: sql`clock_timestamp()`,
         })
         .returning();
       if (!a) throw new Error('Missing activity');
