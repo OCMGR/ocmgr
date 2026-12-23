@@ -20,6 +20,43 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.6] - 2026-12-23
+
+### Added
+
+- Make member, organization, source and link pages consistent ([#130](https://github.com/OCMGR/ocmgr/pull/130))
+- Move through menus with the arrow keys, and filter a member's history in one row ([#135](https://github.com/OCMGR/ocmgr/pull/135))
+- Report member actions from Zapier with the paired workflow connection ([#136](https://github.com/OCMGR/ocmgr/pull/136))
+- Rebuild Outbox, Needs attention and agent actions from the shared design components ([#140](https://github.com/OCMGR/ocmgr/pull/140))
+- Link OpenClaw runs back to the gateway they ran on ([#127](https://github.com/OCMGR/ocmgr/pull/127))
+- Link Hermes runs back to their chat in the Hermes Webapp ([#128](https://github.com/OCMGR/ocmgr/pull/128))
+- Home and Reports use the shared components, and read better on a phone ([#141](https://github.com/OCMGR/ocmgr/pull/141))
+- Make routing rules easier to scan and surface connection problems first ([#113](https://github.com/OCMGR/ocmgr/pull/113))
+- Make switches, copy buttons, statuses and messages look and work the same everywhere ([#145](https://github.com/OCMGR/ocmgr/pull/145))
+- Webhooks and source and destination setup use the shared components, and tables stay readable on small screens ([#148](https://github.com/OCMGR/ocmgr/pull/148))
+- Make every Settings page readable on narrow windows and consistent with the rest of Datum ([#149](https://github.com/OCMGR/ocmgr/pull/149))
+- Say which fields to check when Datum refuses a Zapier action report ([#153](https://github.com/OCMGR/ocmgr/pull/153))
+- Compare outcome trends, forecast pending results and pin live charts to Home ([#155](https://github.com/OCMGR/ocmgr/pull/155))
+
+### Fixed
+
+- Let n8n and other paired workflows report member actions with a report-only key ([#134](https://github.com/OCMGR/ocmgr/pull/134))
+- Let ChatGPT connect to Datum and refresh its tools again ([#138](https://github.com/OCMGR/ocmgr/pull/138))
+- Stop asking for an answer or review once an automation run has moved on ([#137](https://github.com/OCMGR/ocmgr/pull/137))
+- Let an agent report an event after it saves the same reporting plan again ([#143](https://github.com/OCMGR/ocmgr/pull/143))
+- Send community action signals for the member the action is about now, never an erased one ([#120](https://github.com/OCMGR/ocmgr/pull/120))
+- Stop the deep health check always reporting event delivery as down ([#142](https://github.com/OCMGR/ocmgr/pull/142))
+- Mark the source a routing rule can't use, and start Webhooks afresh after leaving a new secret ([#150](https://github.com/OCMGR/ocmgr/pull/150))
+- Show an agent's API key name in Outbox instead of its ID ([#151](https://github.com/OCMGR/ocmgr/pull/151))
+- Keep Presence links filtered, validate dates and preserve outcome tracking cutoffs ([#152](https://github.com/OCMGR/ocmgr/pull/152))
+- Recover failed GitHub App webhooks again, and flag sources whose polls fail ([#156](https://github.com/OCMGR/ocmgr/pull/156))
+- Clear every Needs attention note when a member is erased ([#157](https://github.com/OCMGR/ocmgr/pull/157))
+- Count missed outcomes for members known from CSV files and Slack exports ([#158](https://github.com/OCMGR/ocmgr/pull/158))
+
+### Security
+
+- Upgrade better-auth to 1.7.31, past a high-severity advisory ([#147](https://github.com/OCMGR/ocmgr/pull/147))
+
 ## [0.3.5] - 2026-12-22
 
 ### Added
@@ -235,6 +272,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.6]: https://github.com/OCMGR/ocmgr/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/OCMGR/ocmgr/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/OCMGR/ocmgr/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/OCMGR/ocmgr/compare/v0.3.2...v0.3.3
