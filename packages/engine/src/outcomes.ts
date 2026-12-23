@@ -2,9 +2,11 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
+import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import { firstContributionSql } from './query.js';
+import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
 import { threadReplyContributionSql } from './thread-activity.js';
@@ -394,6 +396,13 @@ export async function previewOutcome(
   };
 }
 
+// A file or migration reports nothing after its import, so waiting for another
+// read would leave every miss incomplete while successes count. The `csv` kind
+// also holds Common Room migrations. A Slack row without a selector is an
+// export, as in LEGACY_SOURCE_KINDS (@ocmgr/connectors-registry).
+const importedSql = (k: SQL) =>
+  sql`(${k}.kind='csv' or ${k}.kind='slack' and coalesce(${k}.config->>'connector','slack-export')='slack-export')`;
+
 // Evaluate once at the deadline. Recheck missing evidence after one and
 // seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
@@ -415,7 +424,14 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
 
-  await tx.execute(sql`with due as materialized (
+  // `last_read` is read once per batch, newest runs first, so its cost does not
+  // follow a source's history. A zero-page close read nothing.
+  await tx.execute(sql`with sources as materialized (
+ select k.id,k.kind,k.status,${importedSql(sql`k`)} imported,
+ (select max(r.finished_at) from (select finished_at from ingest_runs where workspace_id=k.workspace_id and connection_id=k.id
+ and status='succeeded' and ${NOT_ZERO_PAGE_CLOSE} order by started_at desc limit 20) r) last_read
+ from connections k where k.workspace_id=${tx.workspaceId} and k.kind<>'enrichment' and ${carrierConnectionSql(sql`k`)} is not true
+ ), due as materialized (
  select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
  where id in (select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid) and member_id is not null
  ), decisions as materialized (
@@ -423,10 +439,21 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  when c.deadline>now() then 'pending'
  when x.ref is not null then 'met'
  when c.goal='segment' then case when exists(select from segments where id=(c.definition->>'goalSegment')::uuid and deleted_at is null and evaluated_at>=c.deadline and definition_version=(c.definition->>'segmentVersion')::int) then 'missed' else 'incomplete' end
- when coalesce((select bool_and(k.status='active' and exists(select from ingest_runs r where r.connection_id=k.id and r.status='succeeded' and r.finished_at>=c.deadline))
- from connections k where case when c.goal='team_reply' then k.id=c.connection_id
- when c.source is not null then k.kind::text=c.source
- else exists(select from identities i where i.member_id=c.member_id and i.source_kind=k.kind) end),false) then 'missed'
+ when c.goal='team_reply' then case when exists(select from sources k where k.id=c.connection_id and k.status='active' and k.last_read>=c.deadline) then 'missed' else 'incomplete' end
+ when (select coalesce(
+ bool_and(k.status='active' and coalesce(k.last_read>=c.deadline,false)) filter(where k.expected),
+ -- No live account to watch. Any live source could show a return, so ask for
+ -- one read since the deadline and none known to be broken. A goal on a source
+ -- that only has imports needs a newer import.
+ case when c.source is null then bool_or(k.status='active' and k.last_read>=c.deadline)
+ and not bool_or(k.status in ('error','needs_reauth') and k.last_read is not null)
+ else exists(select from sources f where f.imported and f.kind::text=c.source and f.status='active' and f.last_read>=c.deadline) end,false)
+ from (select s.*,case
+ -- A write-only destination can share a kind, but it is never read.
+ when c.source is not null then s.kind::text=c.source and s.last_read is not null
+ else exists(select from identities i join sources o on o.id=i.connection_id
+ where i.member_id=c.member_id and (o.id=s.id or o.imported and o.kind=s.kind)) end expected
+ from sources s where not s.imported) k) then 'missed'
  else 'incomplete' end decision,alert.posted_at
  from due c left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
  left join lateral (

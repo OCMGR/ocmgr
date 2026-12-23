@@ -2,6 +2,8 @@
 
 An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case.
 
+A case becomes missed only when Datum can see that nothing arrived. For a contribution or an activity, each live source on which the member has an account must sync after the deadline. Files, Slack exports, Common Room migrations, enrichment and records added by hand do not hold a case back, because they do not sync again. If a member is known only from a file, one live source must sync after the deadline and no live source can have an error. If the goal names a source that has only files, import a newer file.
+
 Pausing stops enrolment. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
 
 ## Interfaces
