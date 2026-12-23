@@ -13,7 +13,7 @@ import { recordOptionalScope } from '../src/optional-scope.js';
 import { rebuildOrganisations } from '../src/organisations.js';
 import { writePieceStore } from '../src/piece-store.js';
 import { recomputeProfiles } from '../src/profiles.js';
-import { startIngestRun } from '../src/runs.js';
+import { finishIngestRun, startIngestRun } from '../src/runs.js';
 import { runTonePass } from '../src/tone.js';
 
 vi.mock('../src/backfill-batches.js', async (actual) => ({
@@ -217,6 +217,16 @@ beforeEach(() => {
       ]);
       return result(id);
     });
+});
+
+it('records skipped Slack history on both queued and terminal runs', async () => {
+  const f = fixture();
+  f.c.backfill = async (ctx) => ({ ...page(ctx), stats: { historySkipped: 1 } });
+  const partial = { completedIngest: true, counts: { partialRead: 1 } };
+  await f.run({ queuedPageId: 'page' });
+  expect(f.updates.find((u) => u.table === schema.ingestRuns)?.value).toMatchObject(partial);
+  await f.run();
+  expect(vi.mocked(finishIngestRun).mock.calls.at(-1)?.[2]).toMatchObject(partial);
 });
 
 it('runs bounded locks, keys, profiles and post-commit hooks for every batch; finalizes only once', async () => {

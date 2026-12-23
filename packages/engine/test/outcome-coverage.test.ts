@@ -39,8 +39,8 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
     );
     if (read !== 'never')
       await tx.execute(
-        sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at)
-            values (${id},'backfill','succeeded',now()-interval '1 day',now()-make_interval(mins => ${read === 'after' ? 5 : 600}::int))`,
+        sql`insert into ingest_runs(connection_id,kind,status,completed_ingest,started_at,finished_at)
+            values (${id},'backfill','succeeded',true,now()-interval '1 day',now()-make_interval(mins => ${read === 'after' ? 5 : 600}::int))`,
       );
     return id;
   }
@@ -111,7 +111,7 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
     inWorkspace(async (tx) => {
       const exported = await source(tx, 'slack', 'before', { connector: 'slack-export' });
       await source(tx, 'github', 'after');
-      const slack = await source(tx, 'slack', 'before', { connector: 'slack' });
+      const slack = await source(tx, 'slack', 'before', { connector: 'slack', history: true });
       expect(await result(tx, [exported])).toBe('incomplete');
       await tx.execute(
         sql`update ingest_runs set finished_at=now(),started_at=now() where connection_id=${slack}`,
@@ -124,12 +124,12 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
         connector: 'slack-export',
         teamId: 'T1',
       });
-      await source(tx, 'slack', 'after', { connector: 'slack', teamId: 'T1' });
-      await source(tx, 'slack', 'before', { connector: 'slack', teamId: 'T2' });
+      await source(tx, 'slack', 'after', { connector: 'slack', history: true, teamId: 'T1' });
+      await source(tx, 'slack', 'before', { connector: 'slack', history: true, teamId: 'T2' });
       expect(await result(tx, [exported])).toBe('missed');
       const unknown = await source(tx, 'slack', 'before', { connector: 'slack-export' });
       expect(await result(tx, [unknown])).toBe('incomplete');
-      await source(tx, 'slack', 'before', { connector: 'slack' });
+      await source(tx, 'slack', 'before', { connector: 'slack', history: true });
       expect(await result(tx, [exported])).toBe('incomplete');
     }));
   it('ignores a successful sink poll even if the destination is later paused', () =>
@@ -247,6 +247,118 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       await source(tx, 'csv', 'after', { connector: 'csv' });
       expect(await result(tx, [first], 'csv')).toBe('missed');
     }));
+  /** One more successful run, just now. */
+  const run = (tx: TenantTx, id: string, kind: string, counts = {}, completed = false) =>
+    tx.execute(sql`insert into ingest_runs(connection_id,kind,status,completed_ingest,counts,finished_at)
+      values (${id},${kind}::ingest_run_kind,'succeeded',${completed},${JSON.stringify(counts)}::jsonb,now())`);
+  it.each([
+    ['a page of an unfinished import', 'backfill', { pages: 1 }],
+    ['a page of an unfinished poll', 'poll', { pages: 1 }],
+    ['a piece poll that stopped part way', 'poll', { partialRead: 1 }],
+    ['a replayed delivery', 'webhook', { partialRead: 1 }],
+  ])('does not take %s as a full read', (_name, kind, counts) =>
+    inWorkspace(async (tx) => {
+      const live = await source(tx, 'github', 'before');
+      await run(tx, live, kind, counts);
+      expect(await result(tx, [live])).toBe('incomplete');
+      await run(tx, live, kind, { pages: 1 }, true);
+      expect(await result(tx, [live])).toBe('missed');
+    }),
+  );
+  it.each(['webhook', 'push', 'poll'])('takes an ordinary %s as a read', (kind) =>
+    inWorkspace(async (tx) => {
+      const live = await source(tx, 'generic', 'before', { connector: 'piece:typeform' });
+      await run(tx, live, kind, { activityEvents: 0 });
+      expect(await result(tx, [live])).toBe('missed');
+    }),
+  );
+  it('requires a file walk to finish even when its run kind is import', () =>
+    inWorkspace(async (tx) => {
+      const csv = await source(tx, 'csv', 'never', { connector: 'csv' });
+      await run(tx, csv, 'import', { pages: 1 });
+      expect(await result(tx, [csv], 'csv')).toBe('incomplete');
+      await run(tx, csv, 'import', { pages: 1 }, true);
+      expect(await result(tx, [csv], 'csv')).toBe('missed');
+    }));
+  it('rejects a partial read even when the poll completed', () =>
+    inWorkspace(async (tx) => {
+      const slack = await source(tx, 'slack', 'never', { connector: 'slack', history: true });
+      await run(tx, slack, 'poll', { pages: 1, partialRead: 1 }, true);
+      expect(await result(tx, [slack])).toBe('incomplete');
+    }));
+  it('accepts a Common Room migration that took over a week', () =>
+    inWorkspace(async (tx) => {
+      const file = await source(tx, 'csv', 'never', { connector: 'commonroom' });
+      await run(tx, file, 'import');
+      await tx.execute(
+        sql`update ingest_runs set started_at=now()-interval '8 days' where connection_id=${file}`,
+      );
+      expect(await result(tx, [file], 'csv')).toBe('missed');
+    }));
+  it('does not take a replayed CSV delivery as a newer import', () =>
+    inWorkspace(async (tx) => {
+      const csv = await source(tx, 'csv', 'before', { connector: 'csv' });
+      await run(tx, csv, 'import', { partialRead: 1 });
+      expect(await result(tx, [csv], 'csv')).toBe('incomplete');
+      await run(tx, csv, 'import');
+      expect(await result(tx, [csv], 'csv')).toBe('missed');
+    }));
+  it('waits for deliveries that could hold the return', () =>
+    inWorkspace(async (tx) => {
+      const live = await source(tx, 'github', 'after');
+      const file = await source(tx, 'csv', 'before', { connector: 'csv' });
+      const receive = (adapter: string, hours: number) =>
+        tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,adapter,verified,received_at)
+          values (${live},${randomUUID()},${adapter},true,now()-make_interval(hours => ${hours}::int))`);
+      const settle = () => tx.execute(sql`update inbound_events set status='processed'`);
+      // Received since the deadline: an ordinary queue, which is never empty for long.
+      await receive('connector', 0);
+      expect(await result(tx, [live])).toBe('missed');
+      await receive('connector', 2);
+      expect(await result(tx, [live])).toBe('incomplete');
+      expect(await result(tx, [file])).toBe('incomplete');
+      await settle();
+      expect(await result(tx, [live])).toBe('missed');
+      // A poll page held at the usage cap can hold activity from before the deadline.
+      await receive('usage-deferred', 0);
+      expect(await result(tx, [live])).toBe('incomplete');
+      await settle();
+      expect(await result(tx, [file])).toBe('missed');
+    }));
+  it.each(['paused', 'disconnected'])(
+    'ignores waiting deliveries on a %s source for a file-only member',
+    (status) =>
+      inWorkspace(async (tx) => {
+        const file = await source(tx, 'csv', 'before', { connector: 'csv' });
+        await source(tx, 'github', 'after');
+        const stopped = await source(tx, 'discourse', 'never', {}, status);
+        await tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,adapter,verified,received_at)
+        values (${stopped},'waiting','connector',true,now()-interval '2 hours'),
+               (${stopped},'held','usage-deferred',true,now())`);
+        expect(await result(tx, [file])).toBe('missed');
+      }),
+  );
+  it('waits for the first verified Slack event before any webhook has run', () =>
+    inWorkspace(async (tx) => {
+      const github = await source(tx, 'github', 'after');
+      const slack = await source(tx, 'slack', 'after', { connector: 'slack' });
+      await tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,adapter,verified,received_at)
+        values (${slack},'first','connector',true,now()-interval '2 hours')`);
+      expect(await result(tx, [slack, github])).toBe('incomplete');
+    }));
+  it('reads Slack without history only through its events', () =>
+    inWorkspace(async (tx) => {
+      const github = await source(tx, 'github', 'after');
+      const slack = await source(tx, 'slack', 'after', { connector: 'slack' });
+      // No history and no events: a member list, which cannot show a return.
+      expect(await result(tx, [slack])).toBe('missed');
+      expect(await result(tx, [slack, github])).toBe('missed');
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at)
+        values (${slack},'webhook','succeeded',now()-interval '3 hours',now()-interval '3 hours')`);
+      expect(await result(tx, [slack])).toBe('incomplete');
+      await run(tx, slack, 'webhook');
+      expect(await result(tx, [slack])).toBe('missed');
+    }));
   it('checks the chosen source when the goal names one', () =>
     inWorkspace(async (tx) => {
       const github = await source(tx, 'github', 'after');
@@ -254,7 +366,7 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       const csv = await source(tx, 'csv', 'before', { connector: 'csv' });
       expect(await result(tx, [github], 'slack')).toBe('incomplete');
       expect(await result(tx, [github], 'csv')).toBe('incomplete');
-      await source(tx, 'slack', 'after', { connector: 'slack' });
+      await source(tx, 'slack', 'after', { connector: 'slack', history: true });
       expect(await result(tx, [github], 'slack')).toBe('missed');
       await tx.execute(
         sql`update ingest_runs set finished_at=now(),started_at=now() where connection_id=${csv}`,

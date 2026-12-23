@@ -588,7 +588,7 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
       expect(performance.now() - before).toBeLessThan(5000);
     });
   });
-  it('checks 200 expired cases across long successful and failed run histories', async () => {
+  it('checks 200 expired cases across long run histories and a backlog of newer deliveries', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const plan = await saveOutcome(
@@ -610,6 +610,9 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         select k.id,'poll',case when k.id=${broken} then 'failed' else 'succeeded' end::ingest_run_status,
           now()-i*interval '1 hour',now()-i*interval '1 hour'
         from connections k cross join lateral generate_series(0,case when k.id=${broken} then ${n * 25}::int else ${n}::int end) i`);
+      const backlog = process.env.DATABASE_PERFORMANCE_BENCHMARK ? 50000 : 5000;
+      await tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,adapter,verified,received_at)
+        select ${live},i::text,'connector',true,now() from generate_series(1,${backlog}) i`);
       await tx.execute(sql`with people as (
         insert into members(id) select gen_random_uuid() from generate_series(1,200) returning id
       )

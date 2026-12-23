@@ -8,7 +8,7 @@ import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import { buildTrend, outcomeTrend } from './outcome-trend.js';
 import { firstContributionSql } from './query.js';
-import { NOT_ZERO_PAGE_CLOSE, piecePollFailedSql } from './runs.js';
+import { FULL_READ, piecePollFailedSql } from './runs.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
 import { threadReplyContributionSql } from './thread-activity.js';
@@ -430,6 +430,17 @@ export function connectorsWithoutActivity() {
   return withoutActivity;
 }
 
+// Without `history`, a Slack poll reads the member list and leaves messages to
+// the Events API, so only a delivery shows that Slack was checked.
+const slackEventsOnlySql = (k: SQL) =>
+  sql`(${k}.config->>'connector'='slack' and ${k}.config->>'history' is distinct from 'true'
+ and ${k}.config#>>'{tightknit,enabled}' is distinct from 'true')`;
+
+// Read since the deadline, with nothing from before it still waiting. A page
+// held at the usage cap can hold older activity whenever it was received.
+const checkedSql = (k: SQL) =>
+  sql`(${k}.status='active' and coalesce(${k}.last_read>=c.deadline,false) and not coalesce(${k}.held or ${k}.waiting_since<=c.deadline,false))`;
+
 // Evaluate once at the deadline. Recheck missing evidence after one and
 // seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
@@ -451,36 +462,48 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
 
-  // Look up reads once per batch. A zero-page close and an avatar hashing
-  // run read nothing. Keep the question's own connection for team replies.
-  await tx.execute(sql`with sources as materialized (
+  // Look up reads once per batch. The floor on `started_at` keeps a source that
+  // has stopped reading from costing its whole history. Imports can take longer.
+  await tx.execute(sql`with due as materialized (
+ select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
+ where id in (select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid) and member_id is not null
+ ), waiting as materialized (
+ select connection_id,min(received_at) since,bool_or(adapter='usage-deferred') held
+ from inbound_events where workspace_id=${tx.workspaceId} and status='received' and verified
+   and (received_at <= (select max(deadline) from due) or adapter='usage-deferred')
+ group by connection_id
+ ), sources as materialized (
  select k.id,k.kind,k.status,${importedSql(sql`k`)} imported,
- coalesce(k.config->>'connector','') not in ${connectorsWithoutActivity()} reports_activity,
+ coalesce(k.config->>'connector','') not in ${connectorsWithoutActivity()}
+   and (${slackEventsOnlySql(sql`k`)} is not true or w.connection_id is not null
+     or exists(select from ingest_runs r where r.workspace_id=k.workspace_id and r.connection_id=k.id and r.kind='webhook')) reports_activity,
+ w.since waiting_since,w.held,
  case when k.kind='slack' then nullif(trim(k.config->>'teamId'),'') end team_id,
  ${piecePollFailedSql(sql`k`)} poll_failed,
  (select max(r.finished_at) from (
    select finished_at from ingest_runs where workspace_id=k.workspace_id and connection_id=k.id
-     and status='succeeded' and ${NOT_ZERO_PAGE_CLOSE} and not (counts ? 'avatarObservations')
+     and ${FULL_READ} and (kind='webhook' or ${slackEventsOnlySql(sql`k`)} is not true)
+     and finished_at>=(select min(deadline) from due)
+     and started_at >= case when ${importedSql(sql`k`)} then '-infinity'::timestamptz
+       else (select min(deadline) from due)-interval '7 days' end
    order by started_at desc limit 20
  ) r) last_read
- from connections k where k.workspace_id=${tx.workspaceId} and k.kind<>'enrichment' and ${carrierConnectionSql(sql`k`)} is not true
- ), due as materialized (
- select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
- where id in (select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid) and member_id is not null
+ from connections k left join waiting w on w.connection_id=k.id where k.workspace_id=${tx.workspaceId} and k.kind<>'enrichment' and ${carrierConnectionSql(sql`k`)} is not true
  ), decisions as materialized (
  select c.id,x.ref,x.at_time,case
  when c.deadline>now() then 'pending'
  when x.ref is not null then 'met'
  when c.goal='segment' then case when exists(select from segments where id=(c.definition->>'goalSegment')::uuid and deleted_at is null and evaluated_at>=c.deadline and definition_version=(c.definition->>'segmentVersion')::int) then 'missed' else 'incomplete' end
- when c.goal='team_reply' then case when exists(select from sources k where k.id=c.connection_id and k.status='active' and k.last_read>=c.deadline) then 'missed' else 'incomplete' end
+ when c.goal='team_reply' then case when exists(select from sources k where k.id=c.connection_id and ${checkedSql(sql`k`)}) then 'missed' else 'incomplete' end
  when (select coalesce(
- bool_and(k.status='active' and coalesce(k.last_read>=c.deadline,false)) filter(where k.expected),
+ bool_and(${checkedSql(sql`k`)}) filter(where k.expected),
  -- No live account to watch. Any live source could show a return, so ask for
  -- one read since the deadline and none known to be broken. A goal on a source
  -- that only has imports needs a newer import.
- case when c.source is null then bool_or(k.status='active' and k.last_read>=c.deadline)
- and not bool_or(k.status in ('error','needs_reauth') or k.poll_failed)
- else exists(select from sources f where f.imported and f.kind::text=c.source and f.status='active' and f.last_read>=c.deadline) end,false)
+ case when c.source is null then bool_or(${checkedSql(sql`k`)})
+ and not bool_or(k.status in ('error','needs_reauth') or k.poll_failed
+   or (k.status='active' and coalesce(k.held or k.waiting_since<=c.deadline,false)))
+ else exists(select from sources f where f.imported and f.kind::text=c.source and ${checkedSql(sql`f`)}) end,false)
  from (
    select s.*,case when c.source is not null then s.kind::text=c.source
      else exists(

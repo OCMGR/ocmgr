@@ -259,11 +259,13 @@ describe.skipIf(databaseUrl() === null)('piece transactional state', () => {
     // movement until the first complete ingest, as an undeferred poll is.
     const [run] = await t.db.tenant(ws, (tx) =>
       tx
-        .select({ kind: schema.ingestRuns.kind })
+        .select({ kind: schema.ingestRuns.kind, counts: schema.ingestRuns.counts })
         .from(schema.activityEvents)
         .innerJoin(schema.ingestRuns, eq(schema.ingestRuns.id, schema.activityEvents.ingestRunId)),
     );
     expect(run?.kind).toBe('poll');
+    // Late evidence, so it does not show that the source was checked since.
+    expect(run?.counts).toHaveProperty('partialRead', 1);
   });
 
   it('keeps the first piece walk free and bills the second poll', async () => {
@@ -329,10 +331,12 @@ describe.skipIf(databaseUrl() === null)('piece transactional state', () => {
     await t.db.tenant(ws, (tx) => seedIdentity(tx, connection.id, { externalId: 'id:known' }));
     const firstPage = await poll();
     expect(firstPage.runs.every((r) => !r.completedIngest)).toBe(true);
+    expect(firstPage.runs.every((r) => r.counts.partialRead === 1)).toBe(true);
     expect(firstPage.counts.events_in).toBe(0);
     expect(firstPage.counts.events_in_backfill).toBeGreaterThan(0);
     const firstWalk = await poll();
     expect(firstWalk.runs.filter((r) => r.completedIngest)).toHaveLength(1);
+    expect(firstWalk.runs.filter((r) => r.counts.partialRead)).toHaveLength(1);
     expect(firstWalk.counts.events_in).toBe(0);
     expect(firstWalk.counts.events_in_backfill).toBeGreaterThan(
       firstPage.counts.events_in_backfill ?? 0,
@@ -438,6 +442,8 @@ describe.skipIf(databaseUrl() === null)('piece transactional state', () => {
     expect((await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).state?.enabled).toBe(
       false,
     );
+    const runs = await t.db.tenant(ws, (tx) => tx.select().from(schema.ingestRuns));
+    expect(runs.find((r) => r.id === disabled?.id)?.counts.partialRead).toBe(1);
     if (disabled) await acknowledgePieceEffects(t.db, ws, connection.id, disabled.id);
   });
 });

@@ -380,6 +380,8 @@ describe.skipIf(databaseUrl() === null)('automatic inbound processing respects p
     ]);
     await f.run(replay.inbound_event_id);
     expect((await f.detail(replay.inbound_event_id)).status).toBe('processed');
+    const [run] = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.ingestRuns));
+    expect(run?.counts.partialRead).toBe(1);
     expect(f.dispatch).toHaveBeenCalledOnce();
   });
 
