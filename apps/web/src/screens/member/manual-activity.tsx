@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
+import { localInstant } from '../../lib/since.js';
 import { Field, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control } from '../../ui/primitives.js';
@@ -12,6 +13,8 @@ export function AddActivity({ memberId }: { memberId: string }) {
   const [title, setTitle] = useState('');
   const [ref, setRef] = useState('');
   const [date, setDate] = useState('');
+  const occurredAt = localInstant(date);
+  const invalidDate = !!date && !occurredAt;
   // A failed response may follow an accepted push: retry its exact payload.
   const submission = useRef<{ draft: string; id: string; occurredAt: string } | null>(null);
   const [receipt, setReceipt] = useState(false);
@@ -70,12 +73,13 @@ export function AddActivity({ memberId }: { memberId: string }) {
           className="flex flex-wrap items-end gap-2 rounded-panel border border-rule p-3"
           onSubmit={(e) => {
             e.preventDefault();
+            if (invalidDate) return;
             const draft = JSON.stringify([memberId, type, title, ref, date]);
             if (submission.current?.draft !== draft) {
               submission.current = {
                 draft,
                 id: crypto.randomUUID(),
-                occurredAt: date ? new Date(date).toISOString() : new Date().toISOString(),
+                occurredAt: occurredAt ?? new Date().toISOString(),
               };
             }
             mutation.mutate({
@@ -123,18 +127,24 @@ export function AddActivity({ memberId }: { memberId: string }) {
             <TextInput
               disabled={mutation.isPending}
               aria-label="Activity date"
+              aria-invalid={invalidDate}
               type="datetime-local"
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
           </Field>
-          <Control type="submit" disabled={!type.trim() || !title.trim() || mutation.isPending}>
+          <Control
+            type="submit"
+            disabled={!type.trim() || !title.trim() || invalidDate || mutation.isPending}
+          >
             Add activity
           </Control>
           <Control disabled={mutation.isPending} onClick={() => setOpen(false)}>
             Cancel
           </Control>
-          <ErrorLine>{mutation.error?.message}</ErrorLine>
+          <ErrorLine>
+            {invalidDate ? 'Choose a valid local date and time.' : mutation.error?.message}
+          </ErrorLine>
         </form>
       )}
     </div>

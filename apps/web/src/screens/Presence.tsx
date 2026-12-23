@@ -12,6 +12,7 @@
  * exists.
  */
 
+import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +31,7 @@ import {
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
+import { encodeFilter } from '../lib/filter-url.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, TextInput } from '../ui/Field.js';
@@ -1149,6 +1151,11 @@ function PresenceCohort({
   const [alternative, setAlternative] = useState(0);
   const name =
     alternative === 0 ? label : `${label} (presence${alternative === 1 ? '' : ` ${alternative}`})`;
+  // A previous summary can belong to a different team scope while this one loads.
+  const parsed = cohort && !stale ? safeParseSegmentFilter(cohort.filter) : undefined;
+  const members = parsed?.ok
+    ? { filter: encodeFilter(parsed.filter), ...(includeTeam ? { team: true as const } : {}) }
+    : undefined;
   const collision = save.data?.status === 'A segment with this name exists';
   const forbidden = save.error instanceof ApiError && save.error.code === 'FORBIDDEN';
   const submit = () => {
@@ -1263,19 +1270,19 @@ function PresenceCohort({
           </span>
         </div>
       ))}
-      {cohort && kind === 'lurkers' && (
+      {members && kind === 'lurkers' && (
         <Link
           to="/members"
-          search={{ filter: JSON.stringify(cohort.filter), ...(includeTeam ? { team: true } : {}) }}
+          search={members}
           className="pressable mt-2 inline-flex h-search-m items-center rounded-control border border-input-rule px-4 text-base md:hidden"
         >
           See who
         </Link>
       )}
-      {cohort && cohort.count > cohort.sample.length && (
+      {members && cohort && cohort.count > cohort.sample.length && (
         <Link
           to="/members"
-          search={{ filter: JSON.stringify(cohort.filter), ...(includeTeam ? { team: true } : {}) }}
+          search={members}
           className={cx(
             'inline-block py-1 text-fine text-muted hover:text-ink',
             kind === 'lurkers' && 'max-md:hidden',

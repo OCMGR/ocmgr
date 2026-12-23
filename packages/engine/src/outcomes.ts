@@ -201,7 +201,11 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
     .set({
       ...values,
       revision: old.revision + Number(changed),
-      since: changed || (old.state !== 'active' && q.state === 'active') ? new Date() : old.since,
+      // Match the database clock used on creation. Leave other edits alone:
+      // a round trip through Date would truncate the cutoff to milliseconds.
+      ...(changed || (old.state !== 'active' && q.state === 'active')
+        ? { since: sql`clock_timestamp()` }
+        : {}),
     })
     .where(eq(plans.id, q.id))
     .returning();

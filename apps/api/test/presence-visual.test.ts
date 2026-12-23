@@ -14,7 +14,7 @@ import { launchAcceptanceBrowser } from '../../web/scripts/acceptance-browser.js
 import { apiHarness, databaseUrl, PUBLIC_URL } from './harness.js';
 
 it.skipIf(process.env.OCMGR_PRESENCE_VISUAL !== '1' || databaseUrl() === null)(
-  'renders real daily presence and quiet filters in the browser',
+  'opens the quiet cohort from daily presence as a filtered Members list',
   async () => {
     const h = await apiHarness({
       auth: true,
@@ -54,6 +54,14 @@ it.skipIf(process.env.OCMGR_PRESENCE_VISUAL !== '1' || databaseUrl() === null)(
           records: [
             { externalId: 'quiet', day, basis: 'event', firstAt: at, lastAt: at },
             { externalId: 'writer', day, basis: 'event', firstAt: at, lastAt: at },
+            // Both meet the visit threshold. Only the reader has no contributions.
+            ...['quiet', 'writer'].flatMap((externalId) =>
+              [1, 2].map((days) => ({
+                externalId,
+                day: new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10),
+                basis: 'daily_active' as const,
+              })),
+            ),
           ],
         });
         await tx.insert(schema.activityEvents).values({
@@ -86,16 +94,23 @@ it.skipIf(process.env.OCMGR_PRESENCE_VISUAL !== '1' || databaseUrl() === null)(
         });
       });
       await page.goto(`${PUBLIC_URL}/presence`);
-      await page.getByText('Alex Reader', { exact: true }).waitFor();
-      await page.getByText('Sam Contributor', { exact: true }).waitFor();
-      await page.getByLabel('No recorded contributions in this community and period').check();
-      await page.getByText('Sam Contributor', { exact: true }).waitFor({ state: 'hidden' });
-      expect(await page.getByText('Alex Reader', { exact: true }).isVisible()).toBe(true);
+      const present = page.getByRole('region', { name: 'Everyone present' });
+      await present.getByText('Alex Reader', { exact: true }).waitFor();
+      await present.getByText('Sam Contributor', { exact: true }).waitFor();
+      const quiet = page.getByRole('region', { name: 'Lurkers' });
+      await quiet.getByRole('link', { name: /Alex Reader/ }).waitFor();
+      expect(await quiet.getByRole('link', { name: /Sam Contributor/ }).count()).toBe(0);
       await mkdir(resolve(import.meta.dirname, '../../web/screenshots'), { recursive: true });
       await page.screenshot({
         path: resolve(import.meta.dirname, '../../web/screenshots/live-presence.png'),
         fullPage: true,
       });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await quiet.getByRole('link', { name: 'See who' }).click();
+      await page.waitForURL((url) => url.pathname === '/members' && url.searchParams.has('filter'));
+      const members = page.getByRole('table');
+      await members.getByText('Alex Reader', { exact: true }).waitFor();
+      expect(await members.getByText('Sam Contributor', { exact: true }).count()).toBe(0);
     } finally {
       await browser.close();
       await h.close();
