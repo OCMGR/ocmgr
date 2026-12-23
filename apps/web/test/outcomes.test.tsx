@@ -469,8 +469,20 @@ it('keeps the webhook selector, delivery filter and history link together', asyn
 });
 
 it('selects issue events when following the setup link on the open webhook page', async () => {
-  const { router } = mountAt('/destinations/webhooks');
-  await screen.findByRole('checkbox', { name: 'Activity recorded' });
+  const { router, user } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Updates');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const create = screen.getByRole('button', { name: 'Create webhook' });
+  expect(create).toBeEnabled();
   await router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
-  expect(await screen.findByRole('checkbox', { name: 'Issue opened' })).toBeVisible();
+  const issue = await screen.findByRole('checkbox', { name: 'Issue opened' });
+  expect(issue).not.toBeChecked();
+  expect(create).toBeDisabled();
+  await user.click(issue);
+  expect(create).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Analytics events' }));
+  expect(await screen.findByRole('checkbox', { name: 'Activity recorded' })).not.toBeChecked();
+  expect(router.state.location.search.issues).toBeUndefined();
+  expect(create).toBeDisabled();
 });

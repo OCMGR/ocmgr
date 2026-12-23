@@ -77,10 +77,16 @@ export function microsecondBound(iso: string, rounding: 'ceil' | 'floor'): strin
   const extra = /\.(\d{6})(\d+)Z$/.exec(iso);
   if (!extra) return iso;
   const prefix = iso.slice(0, extra.index);
-  const micros = Number(extra[1]);
   if (rounding === 'floor' || !/[1-9]/.test(extra[2] as string)) {
     return `${prefix}.${extra[1]}Z`;
   }
+  return nextMicrosecond(iso);
+}
+
+/** The first PostgreSQL tick strictly after a UTC ISO timestamp with seconds. */
+export function nextMicrosecond(iso: string): string {
+  const [prefix, fraction = ''] = iso.slice(0, -1).split('.');
+  const micros = Number(fraction.slice(0, 6).padEnd(6, '0'));
   if (micros === 999_999) return new Date(Date.parse(`${prefix}.999Z`) + 1).toISOString();
   return `${prefix}.${String(micros + 1).padStart(6, '0')}Z`;
 }

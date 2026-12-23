@@ -12,6 +12,7 @@ import {
   advanceSourceField,
   CRM_CLEAR_MODE_KEY,
   CrmAssertion,
+  compareInstants,
   compareSourceFieldReads,
   contactProfileFieldStates,
   microsecondBound,
@@ -29,6 +30,16 @@ const { connections, crmClearRebuilds, crmFieldStates } = schema;
 // Match observation storage. Rounding up can put a clear after the value
 // that followed it, or move it into a different replay window.
 export const crmTimestamp = (at: string) => sql`${microsecondBound(at, 'floor')}::timestamptz`;
+
+// Older snapshots stored milliseconds, newer ones store microseconds. Compare
+// the common precision first, then the remaining fraction from the validated
+// UTC JSON. Trim trailing zeros so equivalent spellings tie.
+export const latestCrmOrder = sql`
+  date_trunc('milliseconds', a.source_updated_at) desc nulls last,
+  rtrim(split_part(a.data->>'sourceUpdatedAt', '.', 2), '0Z') collate "C" desc,
+  date_trunc('milliseconds', a.fetched_at) desc,
+  rtrim(split_part(a.data->>'fetchedAt', '.', 2), '0Z') collate "C" desc,
+  a.id desc`;
 
 export function crmClearsRetract(config: Readonly<Record<string, unknown>> | null): boolean {
   return config?.[CRM_CLEAR_MODE_KEY] === 'retract';
@@ -116,6 +127,13 @@ export interface CrmFieldRead {
   stored: CrmAssertion | null;
 }
 
+function newerSnapshot(a: CrmAssertion, b: CrmAssertion): boolean {
+  return (
+    compareSourceFieldReads({ ...a, propertyUpdatedAt: null }, { ...b, propertyUpdatedAt: null }) >
+    0
+  );
+}
+
 /**
  * Settle each read's fields. A delayed read cannot decide anything: the newest
  * snapshot does, and it is reconsidered here because the delayed read's own
@@ -129,13 +147,7 @@ export async function applyCrmFieldStates(
 ): Promise<void> {
   const settled = reads.map(({ identityId, read, stored }) => {
     const parsed = stored === null ? null : CrmAssertion.safeParse(stored);
-    const older = parsed?.success
-      ? compareSourceFieldReads(
-          { ...parsed.data, propertyUpdatedAt: null },
-          { ...read, propertyUpdatedAt: null },
-        ) > 0
-      : false;
-    const newest = older && parsed?.success ? parsed.data : read;
+    const newest = parsed?.success && newerSnapshot(parsed.data, read) ? parsed.data : read;
     return { identityId, newest, states: contactProfileFieldStates(newest) };
   });
   const records = await storedRecords(
@@ -253,6 +265,8 @@ export async function crmReassertions(
     tx,
     contacts.map((c) => c.identityId),
   );
+  if (records.size === 0) return out;
+  const tied = new Map<string, { identityId: string; assertion: CrmAssertion }>();
   for (const { identityId, assertion } of contacts) {
     for (const [field, state] of contactProfileFieldStates(assertion)) {
       const record = records.get(crmFieldKey(identityId, field));
@@ -263,10 +277,32 @@ export async function crmReassertions(
         fetchedAt: assertion.fetchedAt,
       };
       if (compareSourceFieldReads(read, record) <= 0) continue;
-      out.set(crmFieldKey(identityId, field), {
+      const key = crmFieldKey(identityId, field);
+      const at = microsecondBound(assertion.sourceUpdatedAt ?? assertion.fetchedAt, 'floor');
+      if (compareInstants(at, record.clearedAt) <= 0) tied.set(key, { identityId, assertion });
+      else tied.delete(key);
+      out.set(key, {
         clearedAt: record.clearedAt,
         observedAt: assertion.sourceUpdatedAt,
       });
+    }
+  }
+  // A restore at the clear time must be moved forward one database tick.
+  // Before doing that, check the original timestamps in one batch so a
+  // delayed value rounded to that same tick cannot undo a later clear.
+  if (tied.size) {
+    const ids = [...new Set([...tied.values()].map((v) => v.identityId))];
+    const { rows } = await tx.execute<{ identity_id: string; data: CrmAssertion }>(sql`
+      select distinct on (a.identity_id) a.identity_id, a.data
+      from crm_assertions a
+      where a.workspace_id = ${tx.workspaceId}::uuid and a.connection_id = ${connectionId}::uuid
+        and a.identity_id = any(${sql.param(ids)}::uuid[])
+        and a.redacted_at is null and a.data is not null
+      order by a.identity_id, ${latestCrmOrder}`);
+    const latest = new Map(rows.map((r) => [r.identity_id, r.data]));
+    for (const [key, { identityId, assertion }] of tied) {
+      const snapshot = latest.get(identityId);
+      if (snapshot && newerSnapshot(snapshot, assertion)) out.delete(key);
     }
   }
   return out;
