@@ -1009,7 +1009,7 @@ function WorkspacePresence({
                           {person.daysVisited}
                         </Td>
                         {!compact && (
-                          <Td align="right" kind="meta">
+                          <Td align="right" kind="meta" wrap>
                             {grouped(person.contributions)}
                           </Td>
                         )}

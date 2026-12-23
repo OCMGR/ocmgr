@@ -122,11 +122,26 @@ describe('Settings sections', () => {
     fireEvent.change(hours, { target: { value: '0.5' } });
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('whole number of hours');
+    expect(hours).toHaveAccessibleDescription(/whole number of hours/);
     expect(recorded.some((r) => r.path === '/v1/settings' && r.method === 'PATCH')).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(domains).toHaveValue('lattice.dev');
     expect(hours).toHaveValue('4');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+
+    // A refusal about the domains is not the reply window's fault.
+    server.use(
+      http.patch('/v1/settings', () =>
+        HttpResponse.json(
+          { error: { code: 'USAGE', message: 'example is not a domain.' } },
+          { status: 400 },
+        ),
+      ),
+    );
+    fireEvent.change(domains, { target: { value: 'example' } });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('example is not a domain.');
+    expect(hours).not.toHaveAccessibleDescription();
   });
 });
 

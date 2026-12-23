@@ -176,7 +176,12 @@ export function Webhooks() {
   );
   return (
     <>
-      <SettingsLeaveGuard dirty={false} pending={create.isPending} secret={!!secret} />
+      <SettingsLeaveGuard
+        dirty={false}
+        pending={create.isPending}
+        secret={!!secret}
+        onLeave={() => setSecret(null)}
+      />
       <PageHeader
         title="Webhooks"
         parent={{ label: 'Destinations', to: '/destinations' }}

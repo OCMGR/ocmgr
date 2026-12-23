@@ -9,6 +9,8 @@ import { SettingsSection } from '../../ui/SettingsSection.js';
 import { message } from './shared.js';
 import { MAX_REPLY_SLA_HOURS, useTeamSettings } from './use-team.js';
 
+const HOURS_ERROR = `The reply window is a whole number of hours, from 1 to ${MAX_REPLY_SLA_HOURS.toLocaleString('en')} (a year).`;
+
 /**
  * Your own domains, and the reply window.
  *
@@ -88,7 +90,8 @@ export function Team({ isOwner }: { isOwner: boolean }) {
           <span className="flex items-center gap-2.5">
             <TextInput
               aria-label="Flag unanswered questions after"
-              aria-describedby={failure === null ? undefined : 'team-error'}
+              aria-describedby={failure === HOURS_ERROR ? 'team-error' : undefined}
+              aria-invalid={failure === HOURS_ERROR || undefined}
               value={slaText}
               onChange={(e) => setHours(e.target.value)}
               inputMode="numeric"
@@ -137,9 +140,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
                 hoursChanged &&
                 (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_REPLY_SLA_HOURS)
               ) {
-                setFailure(
-                  `The reply window is a whole number of hours, from 1 to ${MAX_REPLY_SLA_HOURS.toLocaleString('en')} (a year).`,
-                );
+                setFailure(HOURS_ERROR);
                 return;
               }
               const teamDomains = text

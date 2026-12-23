@@ -307,7 +307,8 @@ export function ScimSection({
             <>
               {revoking && (
                 <>
-                  Token ending {revoking.id.slice(-4)}, expires {dayMonthYear(revoking.expiresAt)}.
+                  Token ID ending {revoking.id.slice(-4)}, expires{' '}
+                  {dayMonthYear(revoking.expiresAt)}.
                   <br />
                 </>
               )}

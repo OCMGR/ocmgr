@@ -7,7 +7,7 @@ import {
   useTestSsoProvider,
 } from '../../api/sso.js';
 import { providerHref } from '../../lib/redirect.js';
-import { type SsoPreset, ssoPreset, ssoPresets } from '../../lib/sso.js';
+import { type SsoPreset, ssoPreset, ssoPresets, ssoProviderInfo } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyField } from '../../ui/Copy.js';
 import { Disclosure } from '../../ui/Disclosure.js';
@@ -371,8 +371,8 @@ export function SsoProviderSheet({
             }
           }}
         >
-          {info.label} stops signing in people from {domain}. They will use an email link. Setting
-          up a new provider creates a new redirect URI.
+          {saved ? ssoProviderInfo(saved).name : info.label} stops signing in people from {domain}.
+          They will use an email link. Setting up a new provider creates a new redirect URI.
         </Confirm>
       )}
     </Overlay>
