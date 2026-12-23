@@ -231,8 +231,10 @@ export function datumPasskeys(db: AuthDb, publicUrl: string) {
   }
   return {
     ...plugin,
-    // Replace the ceremonies: upstream 1.7.7 verifies with UV=false and cannot
-    // restrict algorithms. Keep its model and metadata, never its weaker routes.
+    // Replace the ceremonies. Upstream 1.7.31 can require user verification and
+    // restrict algorithms, but it does not refuse people whose workspace requires
+    // SSO, count a passkey as a second factor or compare the counter as it updates
+    // it. Keep its model and metadata, never its routes.
     endpoints: {
       generatePasskeyRegistrationOptions: createAuthEndpoint(
         '/passkey/generate-register-options',

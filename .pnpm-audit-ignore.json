@@ -1,12 +1,5 @@
 {
   "$schema": "./.pnpm-audit-ignore.schema.json",
   "version": 1,
-  "ignore": [
-    {
-      "id": "GHSA-q747-mqgr-4gh7",
-      "reason": "Only better-auth's phoneNumber plugin is affected, and Datum neither enables it nor stores phone numbers for sign-in. Remove this once better-auth and its two patches move to 1.7.16 or later.",
-      "expires": "2027-01-05",
-      "owner": "Datum maintainers"
-    }
-  ]
+  "ignore": []
 }

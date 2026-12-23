@@ -54,7 +54,7 @@ function view(row: Row, clientId: string): EnterpriseClient {
     secretRotatedAt: secretRotatedAt?.toISOString() ?? null,
   });
 }
-// Matches oauth-provider 1.7.7 defaultHasher/storeClientSecret('hashed') and
+// Matches oauth-provider 1.7.31 defaultHasher/storeClientSecret('hashed') and
 // verifyStoredClientSecret: SHA-256 of UTF-8, unpadded base64url. No private imports.
 function hashSecret(secret: string) {
   return createHash('sha256').update(secret, 'utf8').digest('base64url');

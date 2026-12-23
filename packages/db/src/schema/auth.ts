@@ -441,10 +441,9 @@ export const oauthClientResource = pgTable(
  * `session_id` is a plain column rather than a foreign key on purpose. Better
  * Auth records which browser session authorised the grant, and a cascade from
  * `auth_session` would mean that signing out of the web UI silently revoked
- * every agent the person had connected — a surprise whose only symptom is
- * Claude.ai asking them to reconnect. Revocation is a deliberate act with a
- * button behind it (Settings → Agents & connectors), not a side effect of
- * closing a tab.
+ * every agent the person had connected. Better Auth checks the session at
+ * refresh time. Grants with offline_access can outlive it, but a refresh
+ * downscoped to omit offline_access remains bound to that session.
  */
 export const oauthRefreshToken = pgTable(
   'auth_oauth_refresh_token',
