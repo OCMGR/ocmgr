@@ -114,12 +114,20 @@ export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-c
  * The header of a two-lane phone table: read out, never drawn. The first lane
  * is the name and its muted lines, the second a status over a time.
  */
-export function PhoneTableHead({ first, second }: { first: string; second: string }) {
+export function PhoneTableHead({
+  first,
+  second,
+  secondWidth = 'w-[140px]',
+}: {
+  first: string;
+  second: string;
+  secondWidth?: string;
+}) {
   return (
     <>
       <colgroup>
         <col />
-        <col className="w-[140px]" />
+        <col className={secondWidth} />
       </colgroup>
       <thead className="sr-only">
         <tr>

@@ -87,6 +87,7 @@ it('shows a secret once, whole, until the person says it is saved', async () => 
     </ToastHost>,
   );
   const secret = screen.getByText('whsec_abc').closest('[role=status]');
+  expect(secret).toHaveFocus();
   expect(secret).toHaveTextContent('Signing secretDatum does not show it again.');
   expect(screen.getByRole('button', { name: 'Copy secret' })).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'I’ve saved it' }));

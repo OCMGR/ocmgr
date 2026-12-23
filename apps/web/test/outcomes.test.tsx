@@ -8,7 +8,7 @@ import {
   question,
   sentence,
 } from '../src/screens/outcome-model.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
 const id = 'c477c54d-73f4-4601-8f67-28c737f23180';
@@ -166,6 +166,43 @@ it('sets up a custom segment goal and previews without creating or sending', asy
   expect(await screen.findByText('Estimate only.')).toBeVisible();
   expect(body).toMatchObject({ definition: { goal: 'segment', goalSegment: id } });
 });
+it('keeps the signing secret available until the owner saves it or confirms leaving', async () => {
+  const created = deferredResponse();
+  server.use(
+    http.post('/v1/signal-webhooks', async () => {
+      await created.promise;
+      return HttpResponse.json({ signingSecret: 'sample-secret' });
+    }),
+  );
+  const { user, queryClient } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Activity');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const history = screen.getByRole('link', { name: 'Delivery history' });
+  await user.click(screen.getByRole('button', { name: 'Create webhook' }));
+  try {
+    await user.click(history);
+    expect(await screen.findByRole('dialog', { name: 'Please wait' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Stay here' }));
+  } finally {
+    created.resolve();
+  }
+  const secret = await screen.findByText('sample-secret');
+  for (const mutation of queryClient.getMutationCache().getAll()) {
+    expect(mutation.state.data).toBeUndefined();
+  }
+  await user.click(history);
+  expect(await screen.findByRole('dialog', { name: 'Keep your new credential' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stay here' }));
+  await user.click(screen.getByRole('button', { name: 'Copy secret' }));
+  expect(await navigator.clipboard.readText()).toBe('sample-secret');
+  expect(secret).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
+  expect(secret).not.toBeInTheDocument();
+  await user.click(history);
+  expect(await screen.findByRole('table', { name: 'Webhook deliveries' })).toBeVisible();
+});
+
 it('separates operational subscriptions and requires a test receipt', async () => {
   const { user } = mountAt('/destinations/webhooks');
   await screen.findByText('Service desk');
