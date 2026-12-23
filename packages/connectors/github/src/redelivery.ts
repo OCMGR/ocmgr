@@ -1,11 +1,20 @@
 /** App-level recovery with tenant-bound claim dispatch. No installation tokens. */
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import { policyFetch, readJsonBounded, readTextBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 import { githubAppJwt } from './app.js';
 import { GitHubAppError } from './errors.js';
 
+/**
+ * GitHub's delivery ids are 64-bit integers past 2^53, so `JSON.parse` rounds
+ * them to the id of a delivery that does not exist. Keep the digits GitHub sent.
+ * `context` (JSON.parse source text access) is in every supported Node, but not
+ * yet in TypeScript's library types.
+ */
+const exactDeliveryId = (key: string, value: unknown, context?: { source?: string }) =>
+  key === 'id' && typeof value === 'number' ? (context?.source ?? String(value)) : value;
+
 const Delivery = z.object({
-  id: z.number().int().positive(),
+  id: z.string().regex(/^[1-9]\d{0,19}$/),
   guid: z.string().min(1).max(200),
   installation_id: z.number().nullable(),
   delivered_at: z.iso.datetime({ offset: true }),
@@ -86,10 +95,14 @@ export async function redeliverGitHubFailures(options: {
   const seen = new Set<string>();
   while (path && result.pages < GITHUB_REDELIVERY_MAX_PAGES && now() - started < 55_000) {
     const response = await request(path);
-    const parsed = z
-      .array(Delivery)
-      .max(100)
-      .safeParse(await readJsonBounded(response));
+    const text = await readTextBounded(response);
+    let body: unknown;
+    try {
+      body = JSON.parse(text, exactDeliveryId);
+    } catch {
+      throw new GitHubAppError('GitHub returned unreadable hook deliveries.');
+    }
+    const parsed = z.array(Delivery).max(100).safeParse(body);
     if (!parsed.success) throw new GitHubAppError('GitHub returned invalid hook deliveries.');
     result.pages++;
     for (const delivery of parsed.data) {
