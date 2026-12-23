@@ -49,19 +49,28 @@ export function ResultDot({
 export function DotPill({
   tone,
   children,
+  wrap = false,
   className,
   ...props
-}: ComponentProps<'span'> & { tone: DotTone }) {
+}: ComponentProps<'span'> & {
+  tone: DotTone;
+  /** For words a person wrote: they take a second line, where a cut would hide them. */
+  wrap?: boolean;
+}) {
   return (
     <span
       {...props}
       className={cx(
-        'inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-pill border border-rule px-2 text-badge text-ink',
+        'inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-pill border border-rule px-2 text-badge text-ink',
+        wrap ? 'py-0.5' : 'whitespace-nowrap',
         className,
       )}
     >
       <StatusDot tone={tone} />
-      <span className="truncate" title={textTitle(children)}>
+      <span
+        className={wrap ? 'min-w-0 wrap-anywhere' : 'truncate'}
+        title={wrap ? undefined : textTitle(children)}
+      >
         {children}
       </span>
     </span>

@@ -49,10 +49,12 @@ import type { SourceTab } from '../lib/source-tabs.js';
 import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
+import { CopyButton } from '../ui/Copy.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
-import { Field, inputClass } from '../ui/Field.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { LogCell, LogRow, LogTable } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -63,7 +65,7 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { DETAIL_TABS, grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import type { DotTone } from '../ui/StatusDot.js';
-import { ResultDot } from '../ui/StatusDot.js';
+import { DotPill, ResultDot } from '../ui/StatusDot.js';
 import { StatusWord } from '../ui/StatusWord.js';
 import { Switch } from '../ui/Switch.js';
 import { tabClass } from '../ui/Tabs.js';
@@ -386,12 +388,11 @@ function ConnectionScreen({
         <Header area={area} name={connections.isPending ? '' : 'Not found'} />
         <div className="px-4 md:px-6 py-6 text-base text-muted">
           {connections.error ? (
-            <p role="alert">
+            <ErrorLine onRetry={() => void connections.refetch()}>
               {connections.error instanceof ApiError && connections.error.code === 'DATABASE'
                 ? "Can't reach the database. Try again shortly."
-                : connections.error.message}{' '}
-              <Control onClick={() => void connections.refetch()}>Retry</Control>
-            </p>
+                : connections.error.message}
+            </ErrorLine>
           ) : connections.isPending ? (
             <SourceSkeleton />
           ) : (
@@ -609,21 +610,19 @@ function ConnectionScreen({
             }
             name={name}
             status={
-              <span
-                className={cx(
-                  'inline-flex shrink-0 items-center gap-1.5 rounded-chip px-2 py-0.5 text-fine font-medium',
+              <DotPill
+                tone={
                   archivedJudgment
-                    ? 'bg-wash text-muted'
+                    ? 'quiet'
                     : stopped || health.state === 'attention'
-                      ? 'bg-danger/10 text-danger'
+                      ? 'danger'
                       : health.state === 'healthy'
-                        ? 'bg-healthy/10 text-healthy'
-                        : 'bg-wash text-ink',
-                )}
+                        ? 'healthy'
+                        : 'waiting'
+                }
               >
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
                 {stateLabel}
-              </span>
+              </DotPill>
             }
             meta={
               <>
@@ -734,9 +733,9 @@ function ConnectionScreen({
           </p>
         )}
         {lastVerify?.status === 'error' && (
-          <p role="alert" className="border-b border-rule px-4 md:px-6 py-3 text-base">
+          <ErrorLine className="px-4 md:px-6 py-3">
             {lastVerify.error ? uiErrorMessage(lastVerify.error) : null}
-          </p>
+          </ErrorLine>
         )}
         {lastVerify?.status === 'success' && lastVerify.data?.details.retryable === true && (
           <p role="status" className="border-b border-rule px-4 md:px-6 py-3 text-base">
@@ -1130,7 +1129,9 @@ function ConnectionScreen({
                     ) : isCompletedCsv(c) ? (
                       <span className="text-base">{health.sentence}</span>
                     ) : (
-                      <StatusWord family="source" state={health.state} />
+                      <span className="shrink-0">
+                        <StatusWord family="source" state={health.state} />
+                      </span>
                     )}
                   </div>
                   {isOwner &&
@@ -1174,7 +1175,7 @@ function ConnectionScreen({
                       </span>
                     </div>
                   )}
-                  {setup.error && <p role="alert">{setup.error.message}</p>}
+                  <ErrorLine>{setup.error?.message}</ErrorLine>
                 </SettingsSection>
 
                 {setup.data?.ownApp && (
@@ -1850,11 +1851,7 @@ function Capabilities({
           );
         })}
       </ul>
-      {pin.error && (
-        <p role="alert" className="py-2 text-cell">
-          {pin.error.message}
-        </p>
-      )}
+      <ErrorLine className="py-2">{pin.error?.message}</ErrorLine>
       {repin && (
         <Confirm
           title={`Change this connection from ${configured} to ${team}?`}
@@ -1882,16 +1879,15 @@ function Capabilities({
             className="flex flex-col gap-4"
           >
             <Field label="App configuration token">
-              <input
+              <TextInput
                 type="password"
                 autoComplete="off"
                 value={configToken}
                 onChange={(e) => setConfigToken(e.target.value)}
-                className={inputClass}
                 required
               />
             </Field>
-            {renew.error && <p role="alert">{renew.error.message}</p>}
+            <ErrorLine>{renew.error?.message}</ErrorLine>
             <div className="flex justify-end gap-2">
               <Control
                 onClick={() => {
@@ -2559,8 +2555,7 @@ function AccessSettings({
         }}
       >
         <Field label={file ? 'Import path' : tokenSource?.label} className="w-full">
-          <input
-            className={inputClass}
+          <TextInput
             type={file ? 'text' : 'password'}
             autoComplete="off"
             required
@@ -2611,7 +2606,7 @@ function AccessSettings({
             </Control>
           )}
         </div>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        <ErrorLine>{save.error?.message}</ErrorLine>
         {save.data && !('status' in save.data) && (
           <p role="status">
             {save.data.ok ? 'Token verified' : 'Token saved · verification failed'}
@@ -2667,12 +2662,11 @@ function PresenceSettings({
       >
         {kindOf(c) === 'piece:posthog' && (
           <Field label="Community hostname">
-            <input
+            <TextInput
               required
               placeholder="forum.example.com"
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              className={inputClass}
             />
           </Field>
         )}
@@ -2693,9 +2687,9 @@ function PresenceSettings({
         </Control>
       </form>
       {existing.error && (
-        <p role="alert">Could not load presence settings: {existing.error.message}</p>
+        <ErrorLine>Could not load presence settings: {existing.error.message}</ErrorLine>
       )}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      <ErrorLine>{save.error?.message}</ErrorLine>
       {save.isSuccess && (
         <p role="status">{save.data.enabled ? 'Presence enabled.' : 'Presence paused.'}</p>
       )}
@@ -2737,10 +2731,9 @@ function SlackSigningSecret({ connectionId }: { connectionId: string }) {
     >
       <SettingsLeaveGuard dirty={Boolean(secret)} pending={save.isPending} />
       <Field label="Slack signing secret" className="w-full">
-        <input
+        <TextInput
           type="password"
           autoComplete="off"
-          className={inputClass}
           value={secret}
           disabled={save.isPending}
           onChange={(event) => {
@@ -2758,7 +2751,7 @@ function SlackSigningSecret({ connectionId }: { connectionId: string }) {
       {save.status === 'success' && (
         <p role="status">Signing secret saved. Prepare the webhook URL next.</p>
       )}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      <ErrorLine>{save.error?.message}</ErrorLine>
     </form>
   );
 }
@@ -2773,8 +2766,6 @@ function WebhookSettings({
   state: ReturnType<typeof usePrepareConnectionWebhook>;
   onPrepare: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [rotationIntent, setRotationIntent] = useState<'start' | 'finish'>();
   // A dry run writes nothing, so opening Settings can offer rotation and show a
@@ -2815,8 +2806,6 @@ function WebhookSettings({
         <Control
           disabled={state?.status === 'pending' || rotate.isPending}
           onClick={() => {
-            setCopied(false);
-            setCopyError(false);
             setRevealed(false);
             rotate.reset();
             onPrepare();
@@ -2848,14 +2837,12 @@ function WebhookSettings({
       )}
       {result?.deliveryTokenRotation !== 'pending' &&
         preview.data?.deliveryTokenRotation === 'pending' && (
-          <p role="alert" className="text-fine text-muted">
-            {safeStatus(preview.data.hint)}
-          </p>
+          <ErrorLine>{safeStatus(preview.data.hint)}</ErrorLine>
         )}
       {rotate.error && (
-        <p role="alert">
+        <ErrorLine>
           Could not complete rotation. Refresh the webhook URL to check its status, then retry.
-        </p>
+        </ErrorLine>
       )}
       {rotationIntent && (
         <Confirm
@@ -2877,12 +2864,12 @@ function WebhookSettings({
         </Confirm>
       )}
       {state?.status === 'error' && (
-        <p role="alert" className="text-base">
+        <ErrorLine>
           {safeStatus(
             state.error?.message ??
               'Could not prepare the webhook URL. Retry, or ask the instance operator to check webhook configuration.',
           )}
-        </p>
+        </ErrorLine>
       )}
       {result && (
         <div className="flex min-w-0 flex-col gap-3 rounded-panel border border-rule p-3">
@@ -2905,30 +2892,34 @@ function WebhookSettings({
           </div>
           {result.url && (
             <>
-              <label className="flex min-w-0 flex-col gap-1 text-fine text-muted">
-                <span>
-                  Webhook URL
-                  {secret && (
-                    <>
-                      {' '}
-                      ·{' '}
-                      <Tooltip
-                        content="Treat this URL as a credential; keep it private."
-                        docsHref={docsUrl('sources/connect')}
-                      >
-                        Secret URL
-                      </Tooltip>
-                    </>
-                  )}
-                </span>
-                <input
+              <Field
+                label={
+                  <>
+                    Webhook URL
+                    {secret && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <Tooltip
+                          content="Treat this URL as a credential; keep it private."
+                          docsHref={docsUrl('sources/connect')}
+                        >
+                          Secret URL
+                        </Tooltip>
+                      </>
+                    )}
+                  </>
+                }
+              >
+                <TextInput
                   readOnly
+                  mono
                   aria-label={`Webhook URL for ${c.name}`}
                   value={secret && !revealed ? maskWebhookUrl(result.url) : result.url}
                   onFocus={(event) => event.currentTarget.select()}
-                  className="w-full rounded-control border border-input-rule bg-ground p-2 font-mono text-fine text-ink"
+                  className="w-full"
                 />
-              </label>
+              </Field>
               <div className="flex gap-2">
                 {secret && (
                   <Control
@@ -2938,26 +2929,18 @@ function WebhookSettings({
                     {revealed ? 'Hide' : 'Reveal'}
                   </Control>
                 )}
-                <Control
-                  aria-label={`${copied ? 'Copied' : 'Copy'} webhook URL for ${c.name}`}
-                  onClick={async () => {
-                    try {
-                      if (result.url) await navigator.clipboard.writeText(result.url);
-                      setCopied(true);
-                      setCopyError(false);
-                    } catch {
-                      setCopyError(true);
-                    }
-                  }}
+                <CopyButton
+                  value={result.url}
+                  label={`Copy webhook URL for ${c.name}`}
+                  failed={
+                    secret && !revealed
+                      ? 'Could not copy. Reveal the URL and copy it by hand.'
+                      : undefined
+                  }
                 >
-                  {copied ? 'Copied' : 'Copy URL'}
-                </Control>
+                  Copy URL
+                </CopyButton>
               </div>
-              {copyError && (
-                <p role="status" className="text-fine">
-                  Couldn't copy the URL.
-                </p>
-              )}
             </>
           )}
         </div>
@@ -3037,11 +3020,7 @@ function PresenceToggle({
         {source?.lastSuccessAt &&
           ` · last ${source.mode === 'push' ? 'pushed' : 'synced'} ${when(source.lastSuccessAt)}`}
       </p>
-      {save.error && (
-        <p role="alert" className="text-fine text-ink">
-          {save.error.message}
-        </p>
-      )}
+      <ErrorLine>{save.error?.message}</ErrorLine>
     </div>
   );
 }

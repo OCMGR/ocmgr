@@ -5,7 +5,7 @@
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { PresenceChart, windowDays } from '../src/screens/Presence.js';
 import { mountAt } from './render.js';
 import { recorded, reset, server } from './server.js';
@@ -61,6 +61,16 @@ it('shows visits apart from contributions, and exposes collection uncertainty', 
   expect(screen.queryByText(/Observed visits, separate from contributions/)).toBeNull();
   expect(screen.queryByText(/observed days are a lower bound/)).toBeNull();
   expect(screen.queryByText(/· snapshot/)).toBeNull();
+});
+
+it('keeps visits from different sources distinct when the sidebar narrows the table', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(470);
+  mountAt('/activity?view=presence');
+  const table = within(await screen.findByRole('table', { name: 'People seen' }));
+  const row = await table.findByRole('row', { name: /Quiet member/ });
+  expect(table.queryByRole('columnheader', { name: 'Source' })).toBeNull();
+  expect(row).toHaveTextContent('forum.example.com');
+  expect(within(row).getAllByRole('cell')).toHaveLength(3);
 });
 
 it('draws the window as a column a day, from the tool’s own counts', async () => {
@@ -403,7 +413,7 @@ it('shows unavailable statistics and chart after a failed read, without empty or
     ),
   );
   mountAt('/activity?view=presence');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Presence is unavailable right now.');
+  expect(await screen.findByText('Presence is unavailable right now.')).toBeVisible();
   const chart = screen.getByRole('region', { name: 'People present each day' });
   expect(chart).toHaveAttribute('aria-busy', 'false');
   expect(chart).toHaveTextContent('Presence chart unavailable');

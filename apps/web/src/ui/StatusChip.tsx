@@ -39,9 +39,7 @@ export function StatusChip({
       data-testid="status-chip"
       data-tone={def?.tone ?? 'muted'}
     >
-      <span className="truncate" title={def?.label ?? status}>
-        {def?.label ?? status}
-      </span>
+      <span className="min-w-0 wrap-anywhere">{def?.label ?? status}</span>
     </span>
   );
 }
@@ -59,6 +57,7 @@ export function StatusPill({
   return (
     <DotPill
       tone={colour === 'muted' ? 'waiting' : colour}
+      wrap
       className="max-w-[140px]"
       data-testid="status-chip"
       data-tone={colour}

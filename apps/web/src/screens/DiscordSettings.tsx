@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { verifyConnection } from '../api/verification.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -50,28 +52,22 @@ export function DiscordSettings({
           if (!save.isPending) save.mutate();
         }}
       >
-        <label className="flex items-start gap-2 text-base">
-          <input
-            type="checkbox"
-            checked={selection.messages}
-            disabled={save.isPending}
-            onChange={(event) =>
-              setSelection((previous) => ({ ...previous, messages: event.target.checked }))
-            }
-          />
-          <span>Read message activity</span>
-        </label>
-        <label className="flex items-start gap-2 text-base">
-          <input
-            type="checkbox"
-            checked={selection.enabled}
-            disabled={save.isPending}
-            onChange={(event) =>
-              setSelection((previous) => ({ ...previous, enabled: event.target.checked }))
-            }
-          />
-          <span>Sync automatically every 15 minutes</span>
-        </label>
+        <Checkbox
+          label="Read message activity"
+          checked={selection.messages}
+          disabled={save.isPending}
+          onChange={(event) =>
+            setSelection((previous) => ({ ...previous, messages: event.target.checked }))
+          }
+        />
+        <Checkbox
+          label="Sync automatically every 15 minutes"
+          checked={selection.enabled}
+          disabled={save.isPending}
+          onChange={(event) =>
+            setSelection((previous) => ({ ...previous, enabled: event.target.checked }))
+          }
+        />
         <p className="text-fine text-muted">
           Automatic sync checks members, messages and accessible public threads. It is not a message
           edit or deletion feed. With automatic sync off, use Run now to import updates.
@@ -80,10 +76,10 @@ export function DiscordSettings({
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
         {save.error && (
-          <p role="alert">
+          <ErrorLine>
             {stored ? 'Settings saved. ' : ''}
             {save.error.message}
-          </p>
+          </ErrorLine>
         )}
         {save.data && (
           <p role="status">

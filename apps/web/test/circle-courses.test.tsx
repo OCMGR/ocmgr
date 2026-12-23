@@ -39,7 +39,7 @@ it('keeps Headless fields hidden until opted in and clears unsaved credentials o
     }),
   );
   const { user, client, refreshConfig } = mount({ headlessMemberId: '2', courseIds: ['10'] });
-  await user.click(screen.getByText('Course quiz results (optional)'));
+  await user.click(screen.getByText('Course quiz results'));
   await user.type(screen.getByLabelText('Headless Auth token'), 'synthetic-secret-do-not-cache');
   await user.click(screen.getByLabelText('Import quiz results'));
   expect(screen.queryByLabelText('Headless Auth token')).toBeNull();
@@ -73,7 +73,7 @@ it('stores optional access through the existing vault path and never renders raw
     }),
   );
   const { user, client } = mount();
-  await user.click(screen.getByText('Course quiz results (optional)'));
+  await user.click(screen.getByText('Course quiz results'));
   expect(screen.queryByLabelText('Headless Auth token')).toBeNull();
   await user.click(screen.getByLabelText('Import quiz results'));
   await user.type(screen.getByLabelText('Headless Auth token'), 'synthetic-secret');
@@ -98,7 +98,7 @@ it('says what is missing when the form cannot be saved, without sending it', asy
     }),
   );
   const { user } = mount();
-  await user.click(screen.getByText('Course quiz results (optional)'));
+  await user.click(screen.getByText('Course quiz results'));
   await user.click(screen.getByLabelText('Import quiz results'));
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -178,7 +178,7 @@ it('preserves the shared fixed actor when courses are disabled with a chat diagn
     courseIds: ['10'],
     chatAccessCheck: { spaceId: '11', roomUuid: '78491644-48b5-4c66-9248-fb4287e5dcf9' },
   });
-  await user.click(screen.getByText('Course quiz results (optional)'));
+  await user.click(screen.getByText('Course quiz results'));
   await user.click(screen.getByLabelText('Import quiz results'));
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await waitFor(() =>
@@ -199,7 +199,7 @@ it('keeps the fixed actor when courses are disabled while attendance events are 
     courseIds: ['10'],
     attendanceEvents: [{ eventId: '30', spaceId: '20' }],
   });
-  await user.click(screen.getByText('Course quiz results (optional)'));
+  await user.click(screen.getByText('Course quiz results'));
   await user.click(screen.getByLabelText('Import quiz results'));
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await waitFor(() =>
@@ -223,7 +223,7 @@ it('asks for a restart when the selection changes, not when only the token does'
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
-  await user.click(screen.getByText('Course quiz results (optional)'));
+  await user.click(screen.getByText('Course quiz results'));
   await user.type(screen.getByLabelText('Headless Auth token'), 'synthetic-secret');
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await screen.findByRole('status');

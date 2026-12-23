@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CopyButton, CopyField } from '../src/ui/Copy.js';
 import { Field, TextInput } from '../src/ui/Field.js';
 import { DoneLine, ErrorLine } from '../src/ui/FormMessage.js';
+import { SecretOnce } from '../src/ui/SecretOnce.js';
 import { DotPill, ResultDot } from '../src/ui/StatusDot.js';
 import { Switch } from '../src/ui/Switch.js';
 import { Tile } from '../src/ui/Tile.js';
@@ -74,6 +75,27 @@ it('copies, says so, and says what to do when the browser refuses', async () => 
   write.mockRejectedValue(new Error('denied'));
   await user.click(screen.getByRole('button', { name: 'Copy codes' }));
   expect(await screen.findByText('Download the codes instead.')).toBeVisible();
+});
+
+it('shows a secret once, whole, until the person says it is saved', async () => {
+  const done = vi.fn();
+  render(
+    <ToastHost>
+      <SecretOnce title="Signing secret" value="whsec_abc" onDone={done}>
+        Datum does not show it again.
+      </SecretOnce>
+    </ToastHost>,
+  );
+  const panel = screen.getByRole('region', { name: 'Signing secret' });
+  expect(panel).toHaveFocus();
+  expect(panel).toHaveAccessibleDescription('Datum does not show it again.');
+  // Nothing around the value may read it out by itself.
+  expect(
+    screen.getByText('whsec_abc').closest('[role=status], [role=alert], [aria-live]'),
+  ).toBeNull();
+  expect(screen.getByRole('button', { name: 'Copy secret' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'I’ve saved it' }));
+  expect(done).toHaveBeenCalledOnce();
 });
 
 it('names a text box from its field and hides dots and tiles from a screen reader', () => {

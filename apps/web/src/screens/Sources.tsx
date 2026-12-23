@@ -11,6 +11,7 @@ import { shortAgo } from '../lib/since.js';
 import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Select } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Explore } from '../ui/IntegrationCatalogue.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Control, cx, MenuItem, MoreMenu, menuRow } from '../ui/primitives.js';
@@ -330,14 +331,17 @@ export function Sources() {
         </Link>
       )}
       {search.error && (
-        <p role="alert" className="px-6 py-3 text-base">
+        <ErrorLine className="px-6 py-3">
           {search.error === 'access_denied'
             ? 'Authorization was cancelled. Connect the source when you are ready.'
             : 'The provider could not complete authorization. Try connecting again.'}
-        </p>
+        </ErrorLine>
       )}
       {(connections.error || allError || pause.error) && (
-        <p role="alert" className="px-6 py-3 text-base text-ink">
+        <ErrorLine
+          className="px-6 py-3"
+          onRetry={connections.error ? () => void connections.refetch() : undefined}
+        >
           {connections.error instanceof ApiError && connections.error.code === 'DATABASE'
             ? "Couldn't load sources. Try again in a moment."
             : connections.error instanceof ApiError && connections.error.code === 'FORBIDDEN'
@@ -345,12 +349,7 @@ export function Sources() {
               : (connections.error && uiErrorMessage(connections.error)) ||
                 allError ||
                 (pause.error && uiErrorMessage(pause.error))}
-          {connections.error && (
-            <Control className="ml-2" onClick={() => void connections.refetch()}>
-              Retry
-            </Control>
-          )}
-        </p>
+        </ErrorLine>
       )}
       <div className="min-h-0 grow overflow-auto md:px-7 md:py-6">
         {connections.isSuccess && (

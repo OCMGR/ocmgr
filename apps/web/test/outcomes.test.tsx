@@ -8,7 +8,7 @@ import {
   question,
   sentence,
 } from '../src/screens/outcome-model.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
 const id = 'c477c54d-73f4-4601-8f67-28c737f23180';
@@ -166,10 +166,99 @@ it('sets up a custom segment goal and previews without creating or sending', asy
   expect(await screen.findByText('Estimate only.')).toBeVisible();
   expect(body).toMatchObject({ definition: { goal: 'segment', goalSegment: id } });
 });
+it('keeps the signing secret available until the owner saves it or confirms leaving', async () => {
+  const created = deferredResponse();
+  server.use(
+    http.post('/v1/signal-webhooks', async () => {
+      await created.promise;
+      return HttpResponse.json({ signingSecret: 'sample-secret' });
+    }),
+  );
+  const { user, queryClient } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Activity');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const history = screen.getByRole('link', { name: 'Delivery history' });
+  await user.click(screen.getByRole('button', { name: 'Create webhook' }));
+  try {
+    await user.click(history);
+    expect(await screen.findByRole('dialog', { name: 'Please wait' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Stay here' }));
+  } finally {
+    created.resolve();
+  }
+  const secret = await screen.findByText('sample-secret');
+  for (const mutation of queryClient.getMutationCache().getAll()) {
+    expect(mutation.state.data).toBeUndefined();
+  }
+  await user.click(history);
+  expect(await screen.findByRole('dialog', { name: 'Keep your new credential' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stay here' }));
+  await user.click(screen.getByRole('button', { name: 'Copy secret' }));
+  expect(await navigator.clipboard.readText()).toBe('sample-secret');
+  expect(secret).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
+  expect(secret).not.toBeInTheDocument();
+  await user.click(history);
+  expect(await screen.findByRole('table', { name: 'Webhook deliveries' })).toBeVisible();
+});
+
+it('says a delivery is queued again, reads it again and says why a page failed', async () => {
+  let state = 'failed';
+  const older = deferredResponse();
+  const hook = { id, name: 'Service desk', topics: [], enabled: true, tested: true, filters: {} };
+  server.use(
+    http.get('/v1/signal-webhooks', async ({ request }) => {
+      if (new URL(request.url).searchParams.has('cursor')) {
+        await older.promise;
+        return HttpResponse.json(
+          { error: { code: 'FORBIDDEN', message: 'This page has expired.' } },
+          { status: 403 },
+        );
+      }
+      return HttpResponse.json({
+        topics: [],
+        hooks: [hook],
+        deliveries: [
+          {
+            id: 'd1',
+            hook: id,
+            topic: 'activity.created',
+            state,
+            test: false,
+            created: '2026-12-22T10:00:00Z',
+          },
+        ],
+        next: 'more',
+      });
+    }),
+    http.post('/v1/signal-webhooks/manage', () => {
+      state = 'retry';
+      return HttpResponse.json({ state: 'queued' });
+    }),
+  );
+  const { user } = mountAt('/outbox/webhooks');
+  await user.click(await screen.findByRole('button', { name: 'Next page' }));
+  try {
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  } finally {
+    older.resolve();
+  }
+  expect(await screen.findByText(/This page has expired\./)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('Delivery status'), 'failed');
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  await waitFor(() => expect(retry).toBeEnabled());
+  await user.click(retry);
+  expect(await screen.findByText('Retry queued.')).toBeVisible();
+  const table = within(screen.getByRole('table', { name: 'Webhook deliveries' }));
+  expect(await table.findByText('Retry queued')).toBeVisible();
+});
+
 it('separates operational subscriptions and requires a test receipt', async () => {
   const { user } = mountAt('/destinations/webhooks');
   await screen.findByText('Service desk');
-  expect(screen.getByRole('button', { name: 'Enable' })).toBeDisabled();
+  expect(screen.getByRole('switch', { name: 'Enabled Service desk' })).toBeDisabled();
   const tabs = screen.getByRole('button', { name: 'Needs attention' });
   await user.click(tabs);
   expect(screen.getByText('attention.opened')).toBeVisible();

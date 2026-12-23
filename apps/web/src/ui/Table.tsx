@@ -86,7 +86,7 @@ export function Th({
   align?: 'left' | 'right';
   sorted?: 'ascending' | 'descending';
   /** A fixed lane: `w-[180px]`. Leave one column without it to take the slack. */
-  width?: string;
+  width?: string | undefined;
 }) {
   return (
     <th
@@ -114,12 +114,20 @@ export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-c
  * The header of a two-lane phone table: read out, never drawn. The first lane
  * is the name and its muted lines, the second a status over a time.
  */
-export function PhoneTableHead({ first, second }: { first: string; second: string }) {
+export function PhoneTableHead({
+  first,
+  second,
+  secondWidth = 'w-[140px]',
+}: {
+  first: string;
+  second: string;
+  secondWidth?: string;
+}) {
   return (
     <>
       <colgroup>
         <col />
-        <col className="w-[140px]" />
+        <col className={secondWidth} />
       </colgroup>
       <thead className="sr-only">
         <tr>
@@ -152,15 +160,18 @@ export function TableMessage({ colSpan, children }: { colSpan: number; children:
 export function TableLoadError({
   colSpan,
   what,
+  reason,
   onRetry,
 }: {
   colSpan: number;
   what: string;
+  /** The server's own sentence, for a read that can be refused. */
+  reason?: string | undefined;
   onRetry: () => void;
 }) {
   return (
     <TableMessage colSpan={colSpan}>
-      <LoadError what={what} onRetry={onRetry} />
+      <LoadError what={what} reason={reason} onRetry={onRetry} />
     </TableMessage>
   );
 }

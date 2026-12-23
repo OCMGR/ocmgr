@@ -367,6 +367,7 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | A status | `ResultDot` in a line or cell, `DotPill` beside a name, `StatusDot` alone (`ui/StatusDot.tsx`) | Coloured words, a dot drawn by hand |
 | A thing with no photo | `Tile` (`ui/Tile.tsx`) | A letter in a box of its own size |
 | Copy something | `CopyButton`, `CopyField`, `useCopy` (`ui/Copy.tsx`) | `navigator.clipboard`, a button that turns into "Copied" |
+| A secret shown one time | `SecretOnce` (`ui/SecretOnce.tsx`) | A key in a plain paragraph |
 | Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
 | One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
 | The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
@@ -536,6 +537,10 @@ set up yet.
 "Copy" and at most two more words. A toast says "Copied." When the browser
 refuses, the toast says to select the text. A value to take somewhere else is a
 `CopyField`: a read-only mono box with the button beside it.
+
+**Secret** (`SecretOnce`). A key or signing secret that Datum shows one time: what
+it is, one or two sentences on where it goes, the whole value, "Copy secret" and
+"I’ve saved it". The value wraps, so nobody saves half of it.
 
 **Tile** (`Tile`). An icon or a first letter on `bg-wash`: 32px in a row, 40px at the
 top of a sheet, 56px in a hero.

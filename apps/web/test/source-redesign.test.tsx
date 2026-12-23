@@ -334,7 +334,7 @@ it.each(['/sources', '/sources/c1'])(
       ),
     ).toBe(true);
     server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [slack] })));
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(
       await screen.findByRole('link', {
         name: path === '/sources' ? 'Slack' : 'Slack setup guide ↗',

@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { docsUrl } from '../lib/docs.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -84,10 +86,8 @@ export function SnowflakeSettings({
         }}
       >
         {fields.map(({ key, label }) => (
-          <label key={key} className="w-full text-base">
-            {label}
-            <input
-              className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
+          <Field key={key} label={label} className="w-full">
+            <TextInput
               value={selection[key]}
               required
               pattern="[A-Za-z_][A-Za-z0-9_$]*"
@@ -99,12 +99,12 @@ export function SnowflakeSettings({
                 save.reset();
               }}
             />
-          </label>
+          </Field>
         ))}
         <Control type="submit" disabled={!dirty || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save table settings'}
         </Control>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        <ErrorLine>{save.error?.message}</ErrorLine>
         {save.isSuccess && (
           <p role="status">Table settings saved. Verify each destination before sending records.</p>
         )}

@@ -22,12 +22,13 @@ export async function checkOutcomes(request: BrowserRequest) {
       await page.goto(origin + '/destinations/webhooks');
       await page.getByRole('heading', { name: 'Webhooks', exact: true }).waitFor();
       await page.getByText('member.split', { exact: true }).waitFor();
-      await page.getByRole('link', { name: 'Delivery history →' }).click();
+      await page.getByRole('link', { name: 'Delivery history' }).click();
       await page.getByRole('heading', { name: 'Webhook deliveries', exact: true }).waitFor();
       await page.getByText('Accounts moved to separate profiles', { exact: true }).waitFor();
       await page.getByLabel('Delivery status').selectOption('delivered');
-      await page.locator('.oc-row b').filter({ hasText: 'delivered' }).first().waitFor();
-      assert.equal(await page.locator('.oc-row b').filter({ hasText: 'delivered' }).count(), 9);
+      const delivered = page.getByRole('cell', { name: 'Delivered', exact: true });
+      await delivered.first().waitFor();
+      assert.equal(await delivered.count(), 9);
       assert(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'));
       await page.close();
     }

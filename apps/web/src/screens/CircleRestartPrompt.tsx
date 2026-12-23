@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import type { operations } from '../api/schema.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 type ImportResult = operations['run_backfill']['responses'][202]['content']['application/json'];
@@ -35,12 +36,12 @@ export function CircleRestartPrompt({
         <p role="status">Import queued with the saved settings.</p>
       )}
       {restart.data?.status === 'no_worker' && (
-        <p role="alert">No worker is available. Start a worker, then retry.</p>
+        <ErrorLine>No worker is available. Start a worker, then retry.</ErrorLine>
       )}
       {restart.data?.status === 'dry_run' && (
-        <p role="alert">Import was not started. Retry with dry-run mode off.</p>
+        <ErrorLine>Import was not started. Retry with dry-run mode off.</ErrorLine>
       )}
-      {restart.error && <p role="alert">Could not restart the import. Try again.</p>}
+      {restart.error && <ErrorLine>Could not restart the import. Try again.</ErrorLine>}
     </div>
   );
 }
