@@ -1,7 +1,7 @@
 import { ROUTING_RULE_TEMPLATES, SourceKind } from '@ocmgr/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
-import { type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   api,
@@ -34,9 +34,9 @@ import {
   Control,
   CrossIcon,
   cx,
-  MoreIcon,
-  SWITCH_KNOB,
-  SWITCH_TRACK,
+  Menu,
+  MenuItem,
+  MoreMenu,
 } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { grouped, usePhone } from '../../ui/Shell.js';
@@ -46,10 +46,12 @@ import {
   SlackTargetPicker,
 } from '../../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
+import { StatusDot } from '../../ui/StatusDot.js';
+import { Switch } from '../../ui/Switch.js';
 import { TabBar, TabCount, tabClass } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
-import { popoverOwnsKey, usePopover } from '../../ui/usePopover.js';
+import { popoverOwnsKey } from '../../ui/usePopover.js';
 import { eventVerb, SOURCE_TYPES } from '../Activity.js';
 import { AgentRules } from './agent-rules.js';
 import { message } from './shared.js';
@@ -1143,31 +1145,26 @@ export function RuleRow({
             docsHref={docsUrl('routing', 'configure')}
             disabledReason={toggleDisabled}
           >
-            <button
-              type="button"
-              role="switch"
-              aria-checked={rule.enabled}
+            <Switch
+              on={rule.enabled}
               aria-label={name}
               disabled={toggleDisabled}
-              onClick={onToggle}
-              className={SWITCH_TRACK(rule.enabled)}
-            >
-              <span className={SWITCH_KNOB} />
-            </button>
+              onChange={onToggle}
+            />
           </Tooltip>
         </div>
-        <RowMenu label={`More actions for ${name}`}>
+        <MoreMenu triggerClassName="min-h-0! max-md:size-11" label={`More actions for ${name}`}>
           {(close) => (
             <>
-              <RowMenuItem
+              <MenuItem
                 onClick={() => {
                   close();
                   onEdit();
                 }}
               >
                 Edit
-              </RowMenuItem>
-              <RowMenuItem
+              </MenuItem>
+              <MenuItem
                 disabled={busy || blocked}
                 onClick={() => {
                   close();
@@ -1175,8 +1172,8 @@ export function RuleRow({
                 }}
               >
                 Send a test message
-              </RowMenuItem>
-              <RowMenuItem
+              </MenuItem>
+              <MenuItem
                 disabled={busy}
                 onClick={() => {
                   close();
@@ -1184,10 +1181,10 @@ export function RuleRow({
                 }}
               >
                 Archive
-              </RowMenuItem>
+              </MenuItem>
             </>
           )}
-        </RowMenu>
+        </MoreMenu>
       </div>
     </div>
   );
@@ -1294,7 +1291,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
             {connectionLabel(r)}
           </span>
           <span className="flex items-center gap-1.5 text-muted">
-            <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-healthy" />
+            <StatusDot tone="healthy" />
             Connected
           </span>
         </div>
@@ -1436,97 +1433,6 @@ function SkippedCards({ rule, onClose }: { rule: RoutingRule; onClose: () => voi
         ))
       )}
     </Overlay>
-  );
-}
-/** A small popover menu, closed by a click outside or Escape. */
-function Popover({
-  trigger,
-  children,
-  align = 'right',
-}: {
-  trigger: (props: { open: boolean; toggle: () => void; ref: Ref<HTMLButtonElement> }) => ReactNode;
-  children: (close: () => void) => ReactNode;
-  align?: 'left' | 'right';
-}) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  }, []);
-  const position = usePopover(open, triggerRef, menu, () => setOpen(false), align, 'below', {
-    anchorParent: true,
-    viewport: 'phone',
-  });
-  return (
-    <div className="relative shrink-0">
-      {trigger({ open, ref: triggerRef, toggle: () => setOpen((o) => !o) })}
-      {open &&
-        createPortal(
-          <div
-            ref={menu}
-            style={position}
-            role="menu"
-            className={cx(
-              'popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[200px] flex-col rounded-panel bg-ground py-1',
-            )}
-          >
-            {children(close)}
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
-}
-
-function RowMenu({
-  label,
-  children,
-}: {
-  label: string;
-  children: (close: () => void) => ReactNode;
-}) {
-  return (
-    <Popover
-      trigger={({ open, toggle, ref }) => (
-        <button
-          ref={ref}
-          type="button"
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={toggle}
-          className="flex size-8 min-h-0! max-md:size-11 items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink"
-        >
-          <MoreIcon />
-        </button>
-      )}
-    >
-      {children}
-    </Popover>
-  );
-}
-
-function RowMenuItem({
-  children,
-  disabled = false,
-  onClick,
-}: {
-  children: ReactNode;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onClick}
-      className="min-h-0! px-3 py-1.5 text-left text-base text-ink hover:bg-wash disabled:opacity-45"
-    >
-      {children}
-    </button>
   );
 }
 
@@ -2167,25 +2073,17 @@ function RuleSheet({
                 ),
               )}
               {addable.length > 0 && (
-                <Popover
+                <Menu
+                  label="+ Add condition"
                   align="left"
-                  trigger={({ open, toggle, ref }) => (
-                    <button
-                      ref={ref}
-                      type="button"
-                      aria-haspopup="menu"
-                      aria-expanded={open}
-                      disabled={pending}
-                      onClick={toggle}
-                      className="pressable flex h-7 items-center rounded-control border border-dashed border-input-rule px-2.5 text-base text-muted hover:text-ink"
-                    >
-                      + Add condition
-                    </button>
-                  )}
+                  rowsOnly
+                  chevron={false}
+                  disabled={pending}
+                  triggerClassName="pressable flex h-7 items-center rounded-control border border-dashed border-input-rule px-2.5 text-base text-muted hover:text-ink"
                 >
                   {(closeMenu) =>
                     addable.map((key) => (
-                      <RowMenuItem
+                      <MenuItem
                         key={key}
                         onClick={() => {
                           closeMenu();
@@ -2194,10 +2092,10 @@ function RuleSheet({
                         }}
                       >
                         {CONDITIONS[key].menu}
-                      </RowMenuItem>
+                      </MenuItem>
                     ))
                   }
-                </Popover>
+                </Menu>
               )}
             </div>
             {incompatible && (

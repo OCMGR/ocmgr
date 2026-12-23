@@ -28,12 +28,14 @@ import { providerHref } from '../lib/redirect.js';
 import { ago } from '../lib/since.js';
 import { isShownSource } from '../lib/source-health.js';
 import { Textarea } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, CopyIcon, cx, InfoIcon, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, Page, PageHeader, usePhone } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import {
   CellAnchor,
   PhoneTableHead,
@@ -328,12 +330,7 @@ function CopyText({ text }: { text: string }) {
 }
 function DigestError({ error, retry }: { error: Error; retry: () => void }) {
   const code = error instanceof ApiError ? error.code : 'INTERNAL';
-  if (code === 'FORBIDDEN')
-    return (
-      <p role="alert" className="text-base text-muted">
-        You don’t have access to this workspace.
-      </p>
-    );
+  if (code === 'FORBIDDEN') return <ErrorLine>You don’t have access to this workspace.</ErrorLine>;
   const what = 'this period’s numbers';
   return (
     <div className="flex flex-col items-start gap-x-4 gap-y-2 md:flex-row md:items-center">
@@ -866,8 +863,8 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
 function StatSkeleton() {
   return (
     <>
-      <span className="my-1 h-7 w-20 animate-pulse rounded-chip bg-wash" />
-      <span className="h-3 w-28 animate-pulse rounded-chip bg-wash" />
+      <Skeleton className="my-1 h-7 w-20" />
+      <Skeleton className="h-3 w-28" />
     </>
   );
 }
@@ -883,9 +880,9 @@ function QueueSkeleton() {
           key={key}
           className="raised flex flex-col gap-2 rounded-sheet bg-raised px-[18px] py-4"
         >
-          <span className="h-9 w-24 animate-pulse rounded-chip bg-wash" />
-          <span className="h-4 w-2/3 animate-pulse rounded-chip bg-wash" />
-          <span className="h-4 w-28 animate-pulse rounded-chip bg-wash" />
+          <Skeleton className="h-9 w-24" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-28" />
         </div>
       ))}
     </div>

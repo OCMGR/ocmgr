@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
 import { clearSessionData } from '../../api/session-cache.js';
-import { Field, inputClass } from '../../ui/Field.js';
+import { Field, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 
@@ -83,7 +84,7 @@ export function EraseMember({
           original sources.
         </p>
         {preview.isPending && <p role="status">Checking the member’s erasure scope…</p>}
-        {preview.error && <p role="alert">{preview.error.message}</p>}
+        <ErrorLine>{preview.error?.message}</ErrorLine>
         {scope && (
           <>
             <p className="text-base">
@@ -99,7 +100,7 @@ export function EraseMember({
             )}
             <p className="font-mono text-fine break-all">{scope.memberId}</p>
             <Field label="Type the member ID to confirm">
-              <input
+              <TextInput
                 value={typedId}
                 disabled={erase.isPending}
                 autoComplete="off"
@@ -107,21 +108,19 @@ export function EraseMember({
                   setTypedId(event.target.value);
                   setConfirmedVersion(scopeVersion);
                 }}
-                className={inputClass}
               />
             </Field>
             <Field label="Request or ticket reference (no personal details)">
-              <input
+              <TextInput
                 value={reason}
                 maxLength={500}
                 disabled={erase.isPending}
                 onChange={(event) => setReason(event.target.value)}
-                className={inputClass}
               />
             </Field>
           </>
         )}
-        {erase.error && <p role="alert">{erase.error.message}</p>}
+        <ErrorLine>{erase.error?.message}</ErrorLine>
         {(preview.error || erase.error) && (
           <Control
             disabled={erase.isPending}

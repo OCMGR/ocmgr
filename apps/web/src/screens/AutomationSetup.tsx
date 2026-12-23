@@ -4,6 +4,7 @@ import errorWorkflow from '../../../../deploy/n8n/datum-error.json';
 import workflow from '../../../../deploy/n8n/datum-workflow.json';
 import { api, unwrap } from '../api/client.js';
 import { useApiKeys } from '../api/session.js';
+import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { Control, Panel } from '../ui/primitives.js';
 
 export const automationNames: Record<string, string> = {
@@ -24,12 +25,7 @@ export function Reporter({
   return (
     <label className="flex flex-col gap-1 text-fine text-muted">
       Reporting connection
-      <select
-        value={value}
-        required={!optional}
-        onChange={(e) => change(e.target.value)}
-        className="rounded-control border border-rule bg-ground p-2 text-ink"
-      >
+      <Select value={value} required={!optional} onChange={(e) => change(e.target.value)}>
         <option value="">
           {optional ? 'No individual step reports' : 'Choose a report-only key'}
         </option>
@@ -40,7 +36,7 @@ export function Reporter({
               {k.name}
             </option>
           ))}
-      </select>
+      </Select>
       Create a dedicated “Workflow reports only” key in Settings → Access. Store the token in the
       workflow’s credentials.
     </label>
@@ -168,24 +164,16 @@ export function ClaudeReporting({ id }: { id: string }) {
           routine. Saving replaces the plan for future sends and stops reports for earlier runs.
         </p>
         <Reporter value={key} change={setKey} />
-        <label>
-          Workflow name
-          <input
-            className="mt-1 block w-full rounded-control border border-rule bg-ground p-2"
-            value={name}
-            maxLength={80}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <label>
-          Steps in order, separated by commas
-          <input
-            className="mt-1 block w-full rounded-control border border-rule bg-ground p-2"
+        <Field label="Workflow name">
+          <TextInput value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Steps in order, separated by commas">
+          <TextInput
             placeholder="Collect highlights, Prepare digest, Post to the team"
             value={labels}
             onChange={(e) => setLabels(e.target.value)}
           />
-        </label>
+        </Field>
         <div className="flex gap-3">
           <Control disabled={busy || !key || !name.trim()} onClick={() => void save(true)}>
             Save reporting plan
@@ -195,18 +183,16 @@ export function ClaudeReporting({ id }: { id: string }) {
           </Control>
         </div>
         <p role="status">{notice}</p>
-        <label>
-          Instructions for your Claude routine
-          <textarea
+        <Field label="Instructions for your Claude routine">
+          <Textarea
             readOnly
             rows={5}
-            className="mt-1 block w-full rounded-control bg-wash p-3"
             value={
               'Use the paired Datum reporter. Call start_workflow_run with the subscription and delivery in this event. Report observed progress with report_workflow_progress using increasing sequences and stable update IDs. Report waiting with approval_required if a decision is needed. Report a final outcome. Never include member details. ' +
               steps.map((s) => `${s.key} = ${s.label}`).join(', ')
             }
           />
-        </label>
+        </Field>
       </div>
     </details>
   );

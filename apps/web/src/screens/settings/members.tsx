@@ -3,9 +3,9 @@ import { useState } from 'react';
 import type { Workspace } from '../../api/auth.js';
 import { resetTwoFactor } from '../../api/auth.js';
 import { signInLabel, useWorkspaceUsers, WORKSPACE_USERS_KEY } from '../../api/two-factor.js';
-import { useCopyText } from '../../lib/clipboard.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyButton } from '../../ui/Copy.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Control, cx, MoreMenu, Panel } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
@@ -397,7 +397,6 @@ function UnsentInvitation({
   expiresAt: string;
   dismiss: () => void;
 }) {
-  const copy = useCopyText();
   return (
     <Panel className="gap-3 p-4">
       <h3 className="text-cell font-semibold text-ink">No email was sent to {email}</h3>
@@ -407,9 +406,7 @@ function UnsentInvitation({
       </p>
       <code className="break-all rounded-control bg-wash p-3 font-mono text-fine">{url}</code>
       <div className="flex gap-2">
-        <Control onClick={() => copy(url, 'Copy failed. Select the link and copy it manually.')}>
-          Copy invitation link
-        </Control>
+        <CopyButton value={url}>Copy invitation link</CopyButton>
         <Control variant="ghost" onClick={dismiss}>
           Done
         </Control>

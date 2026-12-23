@@ -6,14 +6,16 @@ import {
   useUpdateGatewayClient,
 } from '../../api/gateway-clients.js';
 import { useAgentConnections } from '../../api/trusted-issuers.js';
+import { useCopy } from '../../ui/Copy.js';
 import { Control, cx, MoreMenu } from '../../ui/primitives.js';
-import { useToast } from '../../ui/Toast.js';
+import { ResultDot } from '../../ui/StatusDot.js';
+import { Tile } from '../../ui/Tile.js';
 import { AgentAccessConfirm } from './connection-confirm.js';
 import { GatewayClientSheet } from './gateway-client-sheet.js';
 import { message } from './shared.js';
 
 export function GatewayClients() {
-  const toast = useToast();
+  const copy = useCopy();
   const clients = useGatewayClients();
   const rows = clients.data?.clients ?? [];
   const agents = useAgentConnections();
@@ -119,12 +121,7 @@ export function GatewayClients() {
                   <tr key={client.id} className="group h-row border-t border-rule hover:bg-wash">
                     <td className="px-4">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className="flex size-7 shrink-0 items-center justify-center rounded-control bg-wash text-base font-semibold"
-                        >
-                          {client.name[0]?.toUpperCase()}
-                        </span>
+                        <Tile name={client.name} />
                         <div className="min-w-0">
                           <p className="truncate text-row font-medium" title={client.name}>
                             {client.name}
@@ -183,16 +180,12 @@ export function GatewayClients() {
                       )}
                     </td>
                     <td className="pr-4">
-                      <span className="inline-flex items-center gap-2 whitespace-nowrap text-base text-ink">
-                        <span
-                          aria-hidden="true"
-                          className={cx(
-                            'size-1.5 shrink-0 rounded-full',
-                            client.enabled ? 'bg-healthy' : 'bg-faint',
-                          )}
-                        />
+                      <ResultDot
+                        tone={client.enabled ? 'healthy' : 'quiet'}
+                        className="whitespace-nowrap"
+                      >
                         {client.enabled ? 'Enabled' : 'Disabled'}
-                      </span>
+                      </ResultDot>
                     </td>
                     <td className="pr-3">
                       <MoreMenu
@@ -225,17 +218,12 @@ export function GatewayClients() {
                                 onClick={async () => {
                                   close();
                                   if (action === 'Copy client ID') {
-                                    try {
-                                      await navigator.clipboard.writeText(client.clientId);
-                                      toast({ message: 'Client ID copied.' });
-                                    } catch {
-                                      setManualCopyId(client.id);
-                                      toast({
-                                        message:
-                                          'Clipboard unavailable. Copy the selected client ID manually.',
-                                        tone: 'error',
-                                      });
-                                    }
+                                    const copied = await copy(client.clientId, {
+                                      what: 'Client ID',
+                                      failed:
+                                        'Clipboard unavailable. Copy the selected client ID manually.',
+                                    });
+                                    if (!copied) setManualCopyId(client.id);
                                     return;
                                   }
                                   if (action === 'Edit') setSheet({ client });

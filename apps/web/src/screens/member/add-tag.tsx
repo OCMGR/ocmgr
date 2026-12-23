@@ -1,4 +1,4 @@
-import { Field, inputClass } from '../../ui/Field.js';
+import { Field, TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { useAddTag } from './use-add-tag.js';
@@ -27,12 +27,11 @@ export function AddTag({
       width="max-w-[480px]"
     >
       <Field label="Tag name">
-        <input
+        <TextInput
           disabled={busy}
           value={tag}
           onChange={(e) => setTag(e.target.value)}
           placeholder="champion"
-          className={inputClass}
         />
       </Field>
       <p className="text-fine text-muted">

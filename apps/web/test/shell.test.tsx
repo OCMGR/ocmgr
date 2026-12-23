@@ -326,9 +326,7 @@ describe('settings', () => {
     expect(await navigator.clipboard.readText()).toBe('https://ocmgr.test/invitations/inv-unsent');
     vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard);
     await user.click(screen.getByRole('button', { name: 'Copy invitation link' }));
-    expect(
-      await screen.findByText('Copy failed. Select the link and copy it manually.'),
-    ).toBeVisible();
+    expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
     expect(screen.getByText('https://ocmgr.test/invitations/inv-unsent')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText('https://ocmgr.test/invitations/inv-unsent')).toBeNull();

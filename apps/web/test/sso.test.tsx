@@ -318,7 +318,7 @@ describe('Security settings', () => {
       );
       expect(screen.getByText(new RegExp(detail))).toBeVisible();
       expect(screen.getAllByText(new RegExp(field)).length).toBeGreaterThan(0);
-      await user.click(screen.getByRole('button', { name: 'Copy sign-in start url' }));
+      await user.click(screen.getByRole('button', { name: 'Copy sign-in start URL' }));
       expect(await navigator.clipboard.readText()).toBe(
         'https://ocmgr.test/auth/sso/start?providerId=sso-1',
       );
@@ -548,7 +548,7 @@ describe('SAML setup sheet', () => {
       displayName: 'Acme Login',
     });
     expect(screen.getByRole('alert')).toHaveTextContent('fewer than 30 days');
-    await user.click(screen.getByRole('button', { name: 'Copy entity id' }));
+    await user.click(screen.getByRole('button', { name: 'Copy entity ID' }));
     expect(await navigator.clipboard.readText()).toBe(samlProvider.saml?.entityId);
     await user.click(screen.getByRole('button', { name: 'Refresh metadata' }));
     await waitFor(() => expect(saves.at(-1)).toMatchObject({ refreshMetadata: true }));

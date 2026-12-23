@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import type { PhotoSource } from '../../api/auth.js';
 import { activeWorkspace, useProfile, useSession } from '../../api/session.js';
-import { inputClass } from '../../ui/Field.js';
+import { TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, cx } from '../../ui/primitives.js';
 import { UserAvatar } from '../../ui/UserAvatar.js';
 
@@ -141,15 +142,14 @@ export function Profile() {
                 save();
               }}
             >
-              <input
-                // biome-ignore lint/a11y/noAutofocus: the field the person just asked to edit
+              <TextInput
                 autoFocus
                 aria-label="Name"
                 maxLength={120}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
-                className={cx(inputClass, 'w-full md:w-56')}
+                className="w-full md:w-56"
               />
               <Control
                 variant="accent"
@@ -178,9 +178,9 @@ export function Profile() {
         </div>
       </div>
       {error ? (
-        <p className="text-fine" role="alert">
+        <ErrorLine>
           {error instanceof Error ? error.message : 'That did not work. Try again.'}
-        </p>
+        </ErrorLine>
       ) : null}
     </section>
   );

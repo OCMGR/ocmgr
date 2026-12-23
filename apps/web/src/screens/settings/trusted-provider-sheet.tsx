@@ -9,9 +9,10 @@ import {
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control, cx } from '../../ui/primitives.js';
+import { ResultDot } from '../../ui/StatusDot.js';
+import { Switch } from '../../ui/Switch.js';
 import { idpLabel } from './idp-label.js';
 import { message, samePolicyValues } from './shared.js';
-import { SsoStatus } from './sso-shared.js';
 
 export function TrustedProviderSheet({
   initial,
@@ -203,7 +204,7 @@ export function TrustedProviderSheet({
                 </dd>
                 <dt className="text-fine text-muted">Check</dt>
                 <dd>
-                  <SsoStatus on>Public, reachable</SsoStatus>
+                  <ResultDot tone="healthy">Public, reachable</ResultDot>
                 </dd>
               </dl>
             ) : (
@@ -265,24 +266,13 @@ export function TrustedProviderSheet({
             className={cx(inputClass, 'w-full font-mono text-fine')}
           />
         </Field>
-        <label className="flex items-center justify-between gap-4">
-          <span>
-            <span className="block text-base">Enable now</span>
-            <span className="mt-1 block text-fine text-muted">
-              Agents can sign in as soon as you add it.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Enable now"
-            aria-checked={enabled}
-            checked={enabled}
-            disabled={busy}
-            onChange={(event) => setEnabled(event.target.checked)}
-            className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-rule after:m-0.5 after:block after:size-4 after:rounded-full after:bg-ground after:transition-transform checked:bg-ink checked:after:translate-x-4 disabled:opacity-50"
-          />
-        </label>
+        <Switch
+          label="Enable now"
+          description="Agents can sign in as soon as you add it."
+          on={enabled}
+          disabled={busy}
+          onChange={setEnabled}
+        />
         {failure && (
           <p role="alert" className="rounded-sheet bg-panel p-4 text-base text-ink">
             {message(failure)}

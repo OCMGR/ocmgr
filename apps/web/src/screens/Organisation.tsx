@@ -31,7 +31,8 @@ import { shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
-import { Field, inputClass, Textarea } from '../ui/Field.js';
+import { Field, Textarea, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { viaLabel } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
 import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
@@ -50,6 +51,7 @@ import {
 } from '../ui/primitives.js';
 import { Scope, ScopeStatus } from '../ui/Scope.js';
 import { grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { CellAnchor, Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
@@ -278,14 +280,14 @@ function OrganisationPage() {
             className="grid grow md:grid-cols-[minmax(0,1fr)_340px]"
           >
             <div className="space-y-6 p-6">
-              <div className="h-7 w-64 animate-pulse bg-wash" />
-              <div className="h-24 animate-pulse bg-wash" />
+              <Skeleton className="h-7 w-64" />
+              <Skeleton className="h-24" />
               {['a', 'b', 'c', 'd', 'e'].map((id) => (
-                <div key={id} className="h-row-compact animate-pulse bg-wash" />
+                <Skeleton key={id} className="h-row-compact" />
               ))}
             </div>
             <div className="border-l border-rule p-6">
-              <div className="h-40 animate-pulse bg-wash" />
+              <Skeleton className="h-40" />
             </div>
           </div>
         )}
@@ -389,12 +391,13 @@ function OrganisationPage() {
                         Restore
                       </Control>
                     )}
-                    {exclusion.error && <p role="alert">{errorCopy(exclusion.error).message}</p>}
+                    {exclusion.error && !restoring && (
+                      <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
+                    )}
                     {sinks.isError && (
-                      <p role="alert">
-                        Couldn't check CRM records.{' '}
-                        <Control onClick={() => void sinks.refetch()}>Retry</Control>
-                      </p>
+                      <ErrorLine onRetry={() => void sinks.refetch()}>
+                        Couldn't check CRM records.
+                      </ErrorLine>
                     )}
                   </section>
                 ) : (
@@ -614,10 +617,9 @@ function OrganisationPage() {
                 </p>
                 <OrganisationCleanup />
                 {sinks.isError && (
-                  <p role="alert">
-                    Couldn't check CRM records.{' '}
-                    <Control onClick={() => void sinks.refetch()}>Retry</Control>
-                  </p>
+                  <ErrorLine onRetry={() => void sinks.refetch()}>
+                    Couldn't check CRM records.
+                  </ErrorLine>
                 )}
                 <Field label="Reason (optional)">
                   <Textarea
@@ -626,7 +628,9 @@ function OrganisationPage() {
                     onChange={(e) => setReason(e.target.value)}
                   />
                 </Field>
-                {exclusion.error && <p role="alert">{errorCopy(exclusion.error).message}</p>}
+                {exclusion.error && !restoring && (
+                  <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
+                )}
                 <div className="flex justify-end gap-2">
                   <Control disabled={exclusion.isPending} onClick={() => setExcluding(false)}>
                     Cancel
@@ -697,7 +701,9 @@ function OrganisationPage() {
                 onConfirm={restore}
               >
                 Re-create the company record in {organisationSinks.map((s) => s.name).join(', ')}.
-                {exclusion.error && <span role="alert"> {errorCopy(exclusion.error).message}</span>}
+                {exclusion.error && (
+                  <ErrorLine as="span">{errorCopy(exclusion.error).message}</ErrorLine>
+                )}
               </Confirm>
             )}
           </>
@@ -866,7 +872,7 @@ function KeyPeople({
             ['a', 'b', 'c', 'd', 'e'].map((id) => (
               <TableRow key={id} density="compact" className="max-md:h-16">
                 <Td colSpan={5}>
-                  <span className="block h-4 animate-pulse bg-wash" />
+                  <Skeleton className="h-4" />
                 </Td>
               </TableRow>
             ))}
@@ -969,9 +975,7 @@ function RecentActivity({
         </Link>
       </div>
       {query.isPending &&
-        ['a', 'b', 'c', 'd', 'e'].map((id) => (
-          <div key={id} className="h-row-compact animate-pulse bg-wash" />
-        ))}
+        ['a', 'b', 'c', 'd', 'e'].map((id) => <Skeleton key={id} className="h-row-compact" />)}
       {query.isError && <LoadError what="activity" onRetry={() => void query.refetch()} />}
       {query.data?.events.length === 0 && (
         <p className="text-base text-muted">No activity from {o.name ?? o.id} yet.</p>
@@ -1146,7 +1150,7 @@ function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] })
               );
             }}
           >
-            <input
+            <TextInput
               aria-label="Tag this organization"
               value={draft}
               ref={input}
@@ -1155,7 +1159,7 @@ function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] })
                 if (e.key === 'Escape') setAdding(false);
               }}
               placeholder="customer"
-              className="w-[140px] rounded-control border border-input-rule bg-ground px-2 py-[3px] text-badge text-ink outline-none focus:border-accent"
+              className="w-[140px]"
             />
           </form>
         ) : (
@@ -1363,7 +1367,7 @@ function OrganisationAliases({
         }}
       >
         <Field label="Organization to fold in">
-          <input
+          <TextInput
             aria-label="Alternate organization key"
             list="alias-organisations"
             value={alias}
@@ -1377,7 +1381,6 @@ function OrganisationAliases({
               if (!removing) setConfirmedAlias(undefined);
               if (mutation.error) mutation.reset();
             }}
-            className={inputClass}
           />
         </Field>
         <datalist id="alias-organisations">
@@ -1391,15 +1394,14 @@ function OrganisationAliases({
             ))}
         </datalist>
         {shapeError && (
-          <p id="alias-key-shape" role="alert" className="text-base">
+          <ErrorLine id="alias-key-shape">
             Enter a key like domain:acme.io or github:acme.
-          </p>
+          </ErrorLine>
         )}
         {matches.isError && (
-          <p role="alert">
-            Couldn't search organizations.{' '}
-            <Control onClick={() => void matches.refetch()}>Retry</Control>
-          </p>
+          <ErrorLine onRetry={() => void matches.refetch()}>
+            Couldn't search organizations.
+          </ErrorLine>
         )}
         {!confirmedAlias && (
           <Control type="submit" disabled={!alias.trim() || mutation.isPending || !sinksReady}>
@@ -1438,7 +1440,7 @@ function OrganisationAliases({
         </>
       )}
       {!sinksReady && <p className="text-fine text-muted">CRM status unavailable.</p>}
-      {mutation.error && <p role="alert">{aliasErrorMessage(mutation.error, name)}</p>}
+      {mutation.error && <ErrorLine>{aliasErrorMessage(mutation.error, name)}</ErrorLine>}
     </Overlay>
   );
 }

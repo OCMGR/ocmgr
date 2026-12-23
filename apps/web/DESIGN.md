@@ -351,8 +351,9 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | --- | --- | --- |
 | Switch what a page shows | `TabBar`, `Tab`, `tabClass` (`ui/Tabs.tsx`) | A pink underline, filled chips |
 | Filter one list | `Segmented` (`ui/LogTable.tsx`) | A row of buttons with one filled |
-| Text, search, select, long text | `Field`, `SearchInput`, `Select`, `Textarea` (`ui/Field.tsx`) | A restyled raw `<select>` |
-| Yes or no | `Checkbox` (`ui/Checkbox.tsx`) or the switch | A native checkbox with its own classes |
+| Text, search, select, long text | `Field` around `TextInput`, `SearchInput`, `Select` or `Textarea` (`ui/Field.tsx`) | A raw `<input>` or `<select>`, even with `inputClass` |
+| Yes or no, saved with the form | `Checkbox` (`ui/Checkbox.tsx`) | A native checkbox with its own classes |
+| On or off, at once | `Switch` (`ui/Switch.tsx`) | A black switch, a checkbox drawn as one |
 | Two to four choices with a sentence each | `RadioCard` (`ui/RadioCard.tsx`) | |
 | A section's heading | `SectionHeading` (`ui/SectionHeading.tsx`) | A one-off `<h2>` size |
 | Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
@@ -361,10 +362,15 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | A chart with nothing to draw yet | `ChartLoading`, `ChartMessage` (`ui/ChartFrame.tsx`) | A blank space, a red sentence |
 | Something to act on now | `Callout` (`ui/Callout.tsx`) | A paragraph in a box |
 | A part that didn't load | `LoadError` (`ui/LoadError.tsx`) | A new sentence or style |
+| What a form or button answers | `ErrorLine`, `DoneLine` (`ui/FormMessage.tsx`), or a toast | A `<p role="alert">` of its own, red words |
+| A part still loading | `Skeleton` (`ui/Skeleton.tsx`), one per line it stands for | `animate-pulse` in a screen |
+| A status | `ResultDot` in a line or cell, `DotPill` beside a name, `StatusDot` alone (`ui/StatusDot.tsx`) | Coloured words, a dot drawn by hand |
+| A thing with no photo | `Tile` (`ui/Tile.tsx`) | A letter in a box of its own size |
+| Copy something | `CopyButton`, `CopyField`, `useCopy` (`ui/Copy.tsx`) | `navigator.clipboard`, a button that turns into "Copied" |
 | Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
 | One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
 | The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
-| Pick or act from a menu | `Menu`, `MenuItem` (`ui/primitives.tsx`); `moveInMenu` for a menu of its own | A tick before the label, a count inside it, `selected` on an action |
+| Pick or act from a menu | `Menu`, `MoreMenu`, `MenuItem` (`ui/primitives.tsx`); `ActionMenu` (`ui/ActionMenu.tsx`) for a list of actions, some unavailable for a reason | A tick before the label, a count inside it, `selected` on an action |
 | Explain a row in a list people pick from | `Tooltip` with `list`, and `dock` if the list scrolls (`ui/Tooltip.tsx`) | A bubble over the next row |
 | A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
 | The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
@@ -423,8 +429,9 @@ search: 32px, the 13px glass, 10px side padding, a muted noun placeholder,
 `type="search"`. 220px wide in a toolbar; full width at the top of a picker or
 a narrow column. Do not restyle an `<input>` to look like one.
 
-**Field** (`Field` and `inputClass` in `ui/Field.tsx`). A 12px muted label
-sits 6px above a 32px single-line control or a text area. An optional muted
+**Field** (`Field` and `TextInput` in `ui/Field.tsx`). A 12px muted label
+sits 6px above a 32px single-line control or a text area. A `TextInput` takes a
+width and nothing else; `mono` is for a key, a URL or a query. An optional muted
 hint goes below it. Fields in a form are 16px apart. A side sheet's form
 groups them 28px apart under a 12px muted group label ("When", "Post to").
 
@@ -507,6 +514,35 @@ A text area defaults to three rows with 8px of vertical padding.
 **Checkbox and radio card** (`Checkbox`, `RadioCard`). A 14px box in the
 accent with a 13px label and one muted line. Two to four choices that each
 need a sentence are radio cards: the chosen one has an accent border and wash.
+
+**Switch** (`Switch`). 36 × 20px, pink when on. It takes effect at once, or it is
+the last choice before a sheet's submit. With a `label` it is a row: the words and
+at most one muted line on the left, the switch on the right.
+
+**Form message** (`ErrorLine`, `DoneLine`). What went wrong or what happened, in
+13px on a line of its own by the button that caused it. An error is ink and read
+out at once; the result of a success is muted. `onRetry` adds "Try again". Both
+draw nothing with nothing to say, so pass `save.error?.message` as it is.
+
+**Loading** (`Skeleton`). A `bg-wash` bar in the place and size of what is coming,
+still when motion is reduced. The parent says what is loading (`role="status"`).
+
+**Status** (`StatusDot`, `ResultDot`, `DotPill`). A 6px dot carries the colour and
+the words stay ink. Green is working, red is broken, ink went wrong in a list
+where red would shout, grey is waiting, pale grey is off, and an outline is not
+set up yet.
+
+**Copy** (`CopyButton`, `CopyField`, `useCopy`). The copy icon and "Copy", or
+"Copy" and at most two more words. A toast says "Copied." When the browser
+refuses, the toast says to select the text. A value to take somewhere else is a
+`CopyField`: a read-only mono box with the button beside it.
+
+**Tile** (`Tile`). An icon or a first letter on `bg-wash`: 32px in a row, 40px at the
+top of a sheet, 56px in a hero.
+
+**Action menu** (`ActionMenu`). The ⋯ button at the end of a row. Its first row takes
+focus when it opens. An action that can't be used now stays in the list, muted,
+and says why on hover and on focus.
 
 **Load error** (`LoadError`). "Couldn’t load <things>." in muted 13px and an
 outline "Try again". `reason` adds the server's own sentence where a read can

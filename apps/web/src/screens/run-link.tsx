@@ -3,6 +3,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import { originalRunHref, webHref } from '../lib/href.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 
 import { Control, cx, textLink } from '../ui/primitives.js';
 
@@ -116,9 +117,7 @@ export function RunLinkView({
     run.link && <p className="text-muted">{run.link}</p>
   );
   const failed = decide.isError && (
-    <span role="alert" className="text-fine text-ink">
-      Couldn’t save your choice. Try again.
-    </span>
+    <ErrorLine as="span">Couldn’t save your choice. Try again.</ErrorLine>
   );
   if (reported?.state === 'undecided')
     return (

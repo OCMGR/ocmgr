@@ -23,7 +23,8 @@ import { useChartTheme } from '../ui/Chart.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Disclosure } from '../ui/Disclosure.js';
-import { Field, inputClass, SearchInput, Select, Textarea } from '../ui/Field.js';
+import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import {
@@ -41,6 +42,7 @@ import {
 import { rowCount, SavedReportChart } from '../ui/SavedReportChart.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { Table, TableBody, TableHead, TableMessage, TableRow, Td, Th } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { CommunityPulse } from './CommunityPulse.js';
@@ -346,11 +348,7 @@ export function Reports() {
               </div>
             )}
           </div>
-          {restore.isError && (
-            <p role="alert" className="py-3 text-base text-ink md:px-4 min-[69rem]:px-6">
-              {restore.error.message}
-            </p>
-          )}
+          <ErrorLine className="py-3 md:px-4 min-[69rem]:px-6">{restore.error?.message}</ErrorLine>
           {list.isError && (
             <LoadError
               what="reports"
@@ -710,9 +708,7 @@ function ReportDetail({
         </div>
       </header>
       {(error || save.error || remove.error) && (
-        <p className="text-base text-ink" role="alert">
-          {error ?? save.error?.message ?? remove.error?.message}
-        </p>
+        <ErrorLine>{error ?? save.error?.message ?? remove.error?.message}</ErrorLine>
       )}
       {canWrite && editing && (
         <Card heading={<SectionHeading level="card" title="Edit report" />}>
@@ -735,8 +731,7 @@ function ReportDetail({
             }}
           >
             <Field label="Name">
-              <input
-                className={inputClass}
+              <TextInput
                 disabled={save.isPending}
                 value={name}
                 maxLength={160}
@@ -792,8 +787,8 @@ function ReportDetail({
                   <option>false</option>
                 </Select>
               ) : typeof value === 'number' ? (
-                <input
-                  className={cx(inputClass, 'w-[100px] tabular-nums')}
+                <TextInput
+                  className="w-[100px] tabular-nums"
                   disabled={save.isPending}
                   type="number"
                   step="any"
@@ -810,8 +805,8 @@ function ReportDetail({
                   }}
                 />
               ) : (
-                <input
-                  className={cx(inputClass, 'w-[160px]')}
+                <TextInput
+                  className="w-[160px]"
                   disabled={save.isPending}
                   type="text"
                   value={value ?? ''}
@@ -1010,11 +1005,9 @@ export function PinnedReports() {
   const pinned = (query.data?.reports ?? []).filter((r) => r.pinned);
   if (query.isPending)
     return (
-      <div
-        role="status"
-        aria-label="Loading pinned reports"
-        className="h-24 animate-pulse bg-wash"
-      />
+      <div role="status" aria-label="Loading pinned reports">
+        <Skeleton className="h-24" />
+      </div>
     );
   if (query.isError)
     return (

@@ -16,6 +16,7 @@ import { Checkbox } from '../../ui/Checkbox.js';
 import type { Columns, MemberTableProps } from '../../ui/MemberTable.js';
 import { Avatar, Control, cx } from '../../ui/primitives.js';
 import { grouped } from '../../ui/Shell.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
 import { Sparkline } from '../../ui/Sparkline.js';
 import { Table } from '../../ui/Table.js';
@@ -215,17 +216,17 @@ export function MembersTable({
             skeletons.map((key) => (
               <tr key={key} className="h-row border-b border-rule" data-testid="member-skeleton">
                 <td className="pl-6">
-                  <span className="block size-3.5 animate-pulse rounded-kbd bg-wash" />
+                  <Skeleton className="size-3.5" />
                 </td>
                 <td>
                   <span className="flex items-center gap-2.5">
-                    <span className="size-8 animate-pulse rounded-full bg-wash" />
-                    <span className="h-3 w-40 animate-pulse rounded-chip bg-wash" />
+                    <Skeleton round className="size-8" />
+                    <Skeleton className="h-3 w-40" />
                   </span>
                 </td>
                 {[...visible, ...extra].map((c) => (
                   <td key={c.key} className="pr-4">
-                    <span className="block h-3 w-3/4 animate-pulse rounded-chip bg-wash" />
+                    <Skeleton className="h-3 w-3/4" />
                   </td>
                 ))}
               </tr>

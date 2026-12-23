@@ -46,7 +46,9 @@ import {
   toFilter,
   wireDepth,
 } from '../lib/segment-filter.js';
-import { inputClass, SearchInput } from '../ui/Field.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { SearchInput, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import { Segmented } from '../ui/LogTable.js';
 import { ChevronDown, Control, cx, Tag } from '../ui/primitives.js';
@@ -352,11 +354,10 @@ function Group({
         <div className="hidden md:flex items-center gap-2 text-base text-muted">
           <span className="mr-2 text-base font-semibold text-ink">Conditions</span>
           <span>Match</span>
-          <select
+          <Select
             aria-label="How these conditions combine"
             value={node.match}
             onChange={(e) => set({ match: e.target.value as MatchKind })}
-            className={input}
           >
             {MATCHES.map((m) => (
               <option
@@ -367,7 +368,7 @@ function Group({
                 {m.value}
               </option>
             ))}
-          </select>
+          </Select>
           <span>of these</span>
           <span className="grow" />
           <Tooltip
@@ -491,11 +492,11 @@ function Group({
       data-testid={depth === 0 ? 'filter-root' : 'filter-group'}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <Select
           aria-label="How these conditions combine"
           value={node.match}
           onChange={(e) => set({ match: e.target.value as MatchKind })}
-          className={cx(input, 'w-full')}
+          className="w-full"
         >
           {MATCHES.map((m) => (
             <option
@@ -506,7 +507,7 @@ function Group({
               {m.label}
             </option>
           ))}
-        </select>
+        </Select>
         <span className="text-fine text-muted">of these</span>
         <Tooltip
           content={
@@ -692,7 +693,7 @@ function Condition({
           errorId={errorId}
           onPick={(next) => onChange(conditionFor(next))}
         />
-        <select
+        <Select
           aria-label={`Operator for ${label}`}
           value={condition.op}
           onChange={(e) => {
@@ -703,14 +704,14 @@ function Condition({
             if (condition.where !== undefined) next.where = condition.where;
             onChange(next);
           }}
-          className={cx(input, 'w-full')}
+          className="w-full"
         >
           {operators.map((op) => (
             <option key={op} value={op}>
               {operatorLabel(op)}
             </option>
           ))}
-        </select>
+        </Select>
         <div
           className={
             condition.op === 'any_of' || condition.op === 'none_of' ? 'contents' : 'min-w-0'
@@ -748,9 +749,9 @@ function Condition({
         ×
       </button>
       {error && (
-        <p id={errorId} role="alert" className="col-span-full text-fine text-danger">
+        <ErrorLine id={errorId} className="col-span-full">
           {error}
-        </p>
+        </ErrorLine>
       )}
       {showsWhere && !collapsed && (
         <Where
@@ -771,8 +772,6 @@ function Condition({
 // The value, by type
 // ---------------------------------------------------------------------------
 
-const input = cx(inputClass, 'min-w-0');
-
 function Value({
   field,
   condition,
@@ -789,13 +788,13 @@ function Value({
     const days = typeof value === 'object' && !Array.isArray(value) ? value.days : 30;
     return (
       <span className="inline-flex items-center gap-1.5">
-        <input
+        <TextInput
           type="number"
           min={1}
           aria-label={label}
           value={days}
           onChange={(e) => onChange({ days: Math.max(1, Number(e.target.value) || 1) })}
-          className={cx(input, 'w-20')}
+          className="w-20"
         />
         <span className="text-base text-muted">days</span>
       </span>
@@ -806,20 +805,20 @@ function Value({
     const pair = Array.isArray(value) && value.length === 2 ? (value as [number, number]) : [0, 0];
     return (
       <span className="inline-flex items-center gap-1.5">
-        <input
+        <TextInput
           type="number"
           aria-label={`${label}, from`}
           value={Number(pair[0])}
           onChange={(e) => onChange([Number(e.target.value) || 0, Number(pair[1])])}
-          className={cx(input, 'w-20')}
+          className="w-20"
         />
         <span className="text-base text-muted">and</span>
-        <input
+        <TextInput
           type="number"
           aria-label={`${label}, to`}
           value={Number(pair[1])}
           onChange={(e) => onChange([Number(pair[0]), Number(e.target.value) || 0])}
-          className={cx(input, 'w-20')}
+          className="w-20"
         />
       </span>
     );
@@ -828,7 +827,7 @@ function Value({
   if (op === 'before' || op === 'after') {
     const iso = typeof value === 'string' ? value : '';
     return (
-      <input
+      <TextInput
         type="date"
         aria-label={label}
         value={iso.slice(0, 10)}
@@ -838,7 +837,6 @@ function Value({
             e.target.value === '' ? '' : new Date(`${e.target.value}T00:00:00.000Z`).toISOString(),
           )
         }
-        className={input}
       />
     );
   }
@@ -855,38 +853,37 @@ function Value({
 
   if (field.type === 'boolean') {
     return (
-      <select
+      <Select
         aria-label={label}
         value={value === false ? 'false' : 'true'}
         onChange={(e) => onChange(e.target.value === 'true')}
-        className={input}
       >
         <option value="true">true</option>
         <option value="false">false</option>
-      </select>
+      </Select>
     );
   }
 
   if (field.type === 'number') {
     return (
-      <input
+      <TextInput
         type="number"
         aria-label={label}
         value={typeof value === 'number' ? value : 0}
         onChange={(e) => onChange(Number(e.target.value) || 0)}
-        className={cx(input, 'w-24')}
+        className="w-24"
       />
     );
   }
 
   return (
-    <input
+    <TextInput
       type="text"
       aria-label={label}
       value={typeof value === 'string' ? value : ''}
       placeholder={exampleHint(field) ?? (field.type === 'text' ? 'value' : '')}
       onChange={(e) => onChange(e.target.value)}
-      className={cx(input, 'min-w-[160px]')}
+      className="min-w-[160px]"
     />
   );
 }
@@ -973,7 +970,7 @@ function ManyValues({
     <span className="contents">
       {wantsOrganisations ? (
         <>
-          <input
+          <TextInput
             type="text"
             list={listId}
             aria-label={`Add a value for ${field.label}`}
@@ -997,7 +994,7 @@ function ManyValues({
               add(draft);
               setDraft('');
             }}
-            className={cx(input, 'w-[200px] max-w-full')}
+            className="w-[200px] max-w-full"
           />
           <datalist id={listId} data-testid={`suggestions-${field.id}`}>
             {organisationOptions
@@ -1008,7 +1005,7 @@ function ManyValues({
           </datalist>
         </>
       ) : options.length > 0 ? (
-        <select
+        <Select
           aria-label={`Add a value for ${field.label}`}
           value=""
           onChange={(e) => {
@@ -1017,7 +1014,7 @@ function ManyValues({
           }}
           // Constrain the select: its longest option must not push it over the
           // preview beside it.
-          className={cx(input, 'w-[112px] max-w-full')}
+          className="w-[112px] max-w-full"
         >
           <option value="">Add</option>
           {options
@@ -1027,7 +1024,7 @@ function ManyValues({
                 {label(o)}
               </option>
             ))}
-        </select>
+        </Select>
       ) : (
         /*
          * The empty value row.
@@ -1039,7 +1036,7 @@ function ManyValues({
          * typed and then clicked away from is a value they meant, and losing it
          * silently is worse than either.
          */
-        <input
+        <TextInput
           type="text"
           aria-label={`Add a value for ${field.label}`}
           value={draft}
@@ -1055,7 +1052,7 @@ function ManyValues({
             add(draft);
             setDraft('');
           }}
-          className={cx(input, 'w-[160px] max-w-full')}
+          className="w-[160px] max-w-full"
         />
       )}
       {value.length > 0 && (
@@ -1135,7 +1132,7 @@ function Where({
   return (
     <div className="col-span-full flex w-full flex-wrap items-center gap-2 border-t border-rule pt-2 pl-1">
       <span className="text-fine text-muted">counting</span>
-      <select
+      <Select
         aria-label="Activity source"
         value={w.source ?? ''}
         onChange={(e) =>
@@ -1143,7 +1140,6 @@ function Where({
             source: e.target.value === '' ? undefined : (e.target.value as ActivityWhere['source']),
           })
         }
-        className={input}
       >
         <option value="">any source</option>
         {sources.map((s) => (
@@ -1151,8 +1147,8 @@ function Where({
             {s.label}
           </option>
         ))}
-      </select>
-      <input
+      </Select>
+      <TextInput
         type="text"
         aria-label="Activity types"
         placeholder="any type"
@@ -1161,19 +1157,19 @@ function Where({
           setTypesText(e.target.value);
           set({ types: parseTypes(e.target.value) });
         }}
-        className={cx(input, 'w-[180px]')}
+        className="w-[180px]"
       />
-      <input
+      <TextInput
         type="text"
         aria-label="Activity channel"
         placeholder="any channel"
         value={w.channel ?? ''}
         onChange={(e) => set({ channel: e.target.value })}
-        className={cx(input, 'w-[150px]')}
+        className="w-[150px]"
       />
       <span className="inline-flex items-center gap-1.5">
         <span className="text-fine text-muted">in the last</span>
-        <input
+        <TextInput
           type="number"
           min={1}
           aria-label="Activity window in days"
@@ -1185,44 +1181,35 @@ function Where({
                 e.target.value === '' ? undefined : Math.max(1, Number(e.target.value) || 1),
             })
           }
-          className={cx(input, 'w-20')}
+          className="w-20"
         />
         <span className="text-fine text-muted">days</span>
       </span>
-      <label className="inline-flex items-center gap-1.5 text-fine text-muted">
-        <input
-          type="checkbox"
-          checked={w.needs_reply === true}
-          onChange={(e) => set({ needs_reply: e.target.checked ? true : undefined })}
-        />
-        still needs a reply
-      </label>
+      <Checkbox
+        label="still needs a reply"
+        checked={w.needs_reply === true}
+        onChange={(e) => set({ needs_reply: e.target.checked ? true : undefined })}
+      />
       {/*
        * The documented "contribution only" (`is_contribution`) filter, which
        * Home's newcomers use. A saved `false` (lifecycle events only) is
        * CLI/API territory; it shows as unticked and is kept until changed.
        */}
-      <label className="inline-flex items-center gap-1.5 text-fine text-muted">
-        <input
-          type="checkbox"
-          checked={w.is_contribution === true}
-          onChange={(e) => set({ is_contribution: e.target.checked ? true : undefined })}
-        />
-        contributions only
-      </label>
+      <Checkbox
+        label="contributions only"
+        checked={w.is_contribution === true}
+        onChange={(e) => set({ is_contribution: e.target.checked ? true : undefined })}
+      />
       {/*
        * Activity's "Started by the member": no reactions, stars, forks or
        * account events. With `activity.first_at` it is a first contribution,
        * which is how Home's See newcomers link opens Members.
        */}
-      <label className="inline-flex items-center gap-1.5 text-fine text-muted">
-        <input
-          type="checkbox"
-          checked={w.initiated_by_member === true}
-          onChange={(e) => set({ initiated_by_member: e.target.checked ? true : undefined })}
-        />
-        started by the member
-      </label>
+      <Checkbox
+        label="started by the member"
+        checked={w.initiated_by_member === true}
+        onChange={(e) => set({ initiated_by_member: e.target.checked ? true : undefined })}
+      />
     </div>
   );
 }

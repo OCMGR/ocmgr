@@ -7,11 +7,12 @@ import {
 } from '../../api/sso.js';
 import { providerHref } from '../../lib/redirect.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyField } from '../../ui/Copy.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control, cx } from '../../ui/primitives.js';
 import { message } from './shared.js';
-import { CopyField, SsoStartUrl, SsoSteps } from './sso-shared.js';
+import { SsoStartUrl, SsoSteps } from './sso-shared.js';
 
 export function SamlProviderSheet({
   provider,

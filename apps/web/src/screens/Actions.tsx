@@ -5,14 +5,15 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
 import { byDay, clock, localMidnight, zone } from '../lib/since.js';
-import { inputClass, Select } from '../ui/Field.js';
+import { Select, TextInput } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
-import { ResultDot, type ResultTone } from '../ui/LogTable.js';
 import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, panelStack, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { usePhone } from '../ui/Shell.js';
+import type { DotTone } from '../ui/StatusDot.js';
+import { ResultDot } from '../ui/StatusDot.js';
 import {
   CellAnchor,
   GroupHead,
@@ -37,7 +38,7 @@ type Query = NonNullable<operations['list_community_actions']['parameters']['que
 function resultLabel(kind: string, state: string) {
   return kind === 'slack_workflow' && state === 'attempted' ? 'No final result' : wording(state);
 }
-const tones: Record<string, ResultTone> = {
+const tones: Record<string, DotTone> = {
   succeeded: 'healthy',
   approved: 'healthy',
   failed: 'attention',
@@ -124,12 +125,7 @@ export function Actions({
       >
         <label className="flex items-center gap-2 text-fine text-muted">
           From
-          <input
-            type="date"
-            className={inputClass}
-            value={since}
-            onChange={(e) => setSince(e.target.value)}
-          />
+          <TextInput type="date" value={since} onChange={(e) => setSince(e.target.value)} />
         </label>
         {!member && (
           <MemberCondition

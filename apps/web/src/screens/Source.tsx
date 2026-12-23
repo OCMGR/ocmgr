@@ -21,15 +21,7 @@ import {
   useRouter,
   useSearch,
 } from '@tanstack/react-router';
-import {
-  type CSSProperties,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import { createPortal } from 'react-dom';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { connectionStartHref } from '../api/browser-session.js';
 import { ApiError, api, type Connection, type Json200, unwrap } from '../api/client.js';
 import { useConnections } from '../api/queries.js';
@@ -62,18 +54,20 @@ import { Disclosure } from '../ui/Disclosure.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
 import { Field, inputClass } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
-import { LogCell, LogRow, LogTable, ResultDot, type ResultTone } from '../ui/LogTable.js';
+import { LogCell, LogRow, LogTable } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { SetupGuide } from '../ui/OwnAppSteps.js';
-import { Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { Control, cx, MenuItem, MoreMenu, menuRow } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { DETAIL_TABS, grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import type { DotTone } from '../ui/StatusDot.js';
+import { ResultDot } from '../ui/StatusDot.js';
 import { StatusWord } from '../ui/StatusWord.js';
+import { Switch } from '../ui/Switch.js';
 import { tabClass } from '../ui/Tabs.js';
 import { Tooltip } from '../ui/Tooltip.js';
-import { usePopover } from '../ui/usePopover.js';
 import { BettermodeSettings } from './BettermodeSettings.js';
 import { CircleAttendance } from './CircleAttendance.js';
 import { CircleChatCheck } from './CircleChatCheck.js';
@@ -504,11 +498,11 @@ function ConnectionScreen({
   );
   const sourceMenu =
     isOwner && !archivedJudgment ? (
-      <ActionsMenu label={`Actions for ${name}`}>
+      <MoreMenu label={`Actions for ${name}`}>
         {(close) => (
           <>
             {kind !== 'slack-export' && (
-              <Control
+              <MenuItem
                 disabled={verify.isPending}
                 onClick={() => {
                   checkAgain();
@@ -516,15 +510,15 @@ function ConnectionScreen({
                 }}
               >
                 Check again
-              </Control>
+              </MenuItem>
             )}
             {reconnect && (
-              <a href={reconnect} className="p-1 text-base text-accent-text">
+              <a href={reconnect} role="menuitem" className={menuRow}>
                 Reconnect
               </a>
             )}
             {webhook && (
-              <Control
+              <MenuItem
                 disabled={prepare.isPending}
                 onClick={() => {
                   prepareWebhook();
@@ -532,13 +526,13 @@ function ConnectionScreen({
                 }}
               >
                 Webhook URL
-              </Control>
+              </MenuItem>
             )}
             {/* Only a reconnect makes a connection that cannot
                         authenticate active again; the API refuses Pause and
                         Resume on it. */}
             {!stopped && (
-              <Control
+              <MenuItem
                 disabled={pause.isPending}
                 onClick={() => {
                   pause.mutate(c);
@@ -546,11 +540,11 @@ function ConnectionScreen({
                 }}
               >
                 {c.status === 'paused' ? 'Resume' : 'Pause'}
-              </Control>
+              </MenuItem>
             )}
           </>
         )}
-      </ActionsMenu>
+      </MoreMenu>
     ) : null;
 
   return (
@@ -1428,85 +1422,6 @@ function Header({
   );
 }
 
-/** The `···` beside Run now: the same popover the Sources rows use. */
-export function ActionsMenu({
-  label,
-  children,
-  bare = false,
-}: {
-  label: string;
-  bare?: boolean;
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const [up, setUp] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const position = usePopover(
-    open,
-    trigger,
-    menu,
-    () => setOpen(false),
-    'right',
-    up ? 'above' : 'below',
-    { anchorParent: true, viewport: 'phone' },
-  );
-  const close = useCallback(() => {
-    setOpen(false);
-    ref.current?.querySelector<HTMLButtonElement>(':scope > button')?.focus();
-  }, []);
-  /*
-   * Open upward when there is more room above the trigger than below within
-   * its scroll container, so the table does not clip the last rows' menus.
-   */
-  const toggle = () => {
-    if (!open && ref.current) {
-      const trigger = ref.current.getBoundingClientRect();
-      let box: Element | null = ref.current.parentElement;
-      while (box && !/(auto|scroll|hidden)/.test(getComputedStyle(box).overflowY))
-        box = box.parentElement;
-      const bounds = box?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
-      const below = bounds.bottom - trigger.bottom;
-      setUp(below < 180 && trigger.top - bounds.top > below);
-    }
-    setOpen(!open);
-  };
-  return (
-    <div className="relative" ref={ref}>
-      <Control
-        ref={trigger}
-        variant={bare ? 'ghost' : 'outline'}
-        aria-label={label}
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        ···
-      </Control>
-      {open &&
-        createPortal(
-          <div
-            ref={menu}
-            // Plain buttons, not menu items, as before it was portalled.
-            data-testid="source-actions-panel"
-            style={
-              {
-                ...position,
-                '--popover-origin': up ? 'bottom right' : 'top right',
-              } as CSSProperties
-            }
-            className={cx(
-              'popover-enter floating fixed z-40 max-md:overflow-y-auto flex w-40 flex-col gap-1 rounded-control bg-ground p-2 text-left',
-            )}
-          >
-            {children(close)}
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
-}
-
 function Fact({
   label,
   children,
@@ -2270,7 +2185,7 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
       ? `${kindLabel} · ${run.status === 'deferred' ? 'waiting to retry' : run.status}`
       : runSummary(run, run.kind === 'presence' ? kindLabel : undefined);
   const error = run.status === 'failed' && 'error' in run && run.error ? run.error : undefined;
-  const tone: ResultTone =
+  const tone: DotTone =
     run.status === 'failed'
       ? 'attention'
       : run.status === 'running' || run.status === 'completed' || run.status === 'succeeded'
@@ -3100,22 +3015,12 @@ function PresenceToggle({
             content="Records who was active each day. Missing days mean unknown, not absent."
             docsHref={docsUrl('activity/presence')}
           >
-            <button
-              type="button"
-              role="switch"
-              aria-checked={on}
+            <Switch
+              on={on}
               aria-label={kindOf(c) === 'slack' ? 'Accept presence imports' : 'Collect presence'}
               disabled={sources.isPending || sources.isError || save.isPending}
-              onClick={() => save.mutate(!on)}
-              className={SWITCH_TRACK(on)}
-              style={on ? { backgroundColor: 'var(--color-solid)' } : undefined}
-            >
-              <span
-                aria-hidden="true"
-                className={SWITCH_KNOB}
-                style={{ backgroundColor: 'var(--color-solid-ink)' }}
-              />
-            </button>
+              onChange={(next) => save.mutate(next)}
+            />
           </Tooltip>
         )}
       </Fact>

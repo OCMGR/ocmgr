@@ -11,6 +11,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -688,12 +689,26 @@ export function Menu({
   renderTrigger = (button) => button,
   triggerClassName,
   chevron = true,
+  role = 'menu',
+  name,
+  triggerTitle,
+  rowsOnly = false,
+  disabled,
 }: {
   label: ReactNode;
+  /** `dialog` when it holds a small form rather than rows to pick. */
+  role?: 'menu' | 'dialog';
+  /** What a screen reader hears when `label` is a picture or a value: "Status for Ada". */
+  name?: string | undefined;
+  triggerTitle?: string | undefined;
+  /** Nothing inside but rows to press: focus goes to the first one at once, and Tab leaves. */
+  rowsOnly?: boolean;
+  disabled?: boolean;
   renderTrigger?: (button: ReactElement) => ReactElement;
   triggerClassName?: string;
   chevron?: boolean;
-  children: (close: () => void) => ReactNode;
+  /** `panel` is the menu itself, for a `Tooltip`'s `list`. */
+  children: (close: () => void, panel: RefObject<HTMLDivElement | null>) => ReactNode;
   align?: 'left' | 'right';
   /** `above` for a trigger near the bottom of the screen — the bulk action bar's. */
   placement?: 'below' | 'above';
@@ -720,10 +735,10 @@ export function Menu({
     (first ?? menu.current)?.focus();
   }, []);
   useEffect(() => {
-    if (!open || !keyboardOpen.current) return;
+    if (!open || !(rowsOnly || keyboardOpen.current)) return;
     keyboardOpen.current = false;
     focusFirst();
-  }, [open, focusFirst]);
+  }, [open, rowsOnly, focusFirst]);
   return (
     <div className="relative" ref={ref}>
       {renderTrigger(
@@ -745,8 +760,11 @@ export function Menu({
               setOpen(true);
             }
           }}
-          aria-haspopup="menu"
+          disabled={disabled}
+          aria-haspopup={role}
           aria-expanded={open}
+          aria-label={name}
+          title={triggerTitle}
           // 2px less on the chevron's side: an icon carries less visual weight
           // than the text, so equal padding reads as the icon pushed outward.
           className={
@@ -764,11 +782,22 @@ export function Menu({
       )}
       {open &&
         createPortal(
+          // biome-ignore lint/a11y/noStaticElementInteractions: role is always menu or dialog; only a menu handles keys.
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both roles take a label.
           <div
             ref={menu}
-            role="menu"
+            role={role}
+            aria-label={name}
             tabIndex={-1}
-            onKeyDown={(e) => moveInMenu(e, menu.current)}
+            onKeyDown={(e) => {
+              if (rowsOnly && e.key === 'Tab') {
+                // Keep usePopover from processing the same Tab a second time.
+                e.stopPropagation();
+                // A linked tooltip may already have moved focus. Otherwise let
+                // Tab continue from the trigger to its neighbour.
+                if (!e.defaultPrevented) close();
+              } else if (role === 'menu') moveInMenu(e, menu.current);
+            }}
             style={
               {
                 ...position,
@@ -779,7 +808,7 @@ export function Menu({
               'popover-enter floating fixed z-40 flex min-w-[220px] max-w-[calc(100vw-16px)] flex-col overflow-y-auto rounded-panel bg-ground py-1',
             )}
           >
-            {children(close)}
+            {children(close, menu)}
           </div>,
           document.body,
         )}
@@ -787,6 +816,7 @@ export function Menu({
   );
 }
 
+/** The ⋯ button and its menu, for a row, a card or a page with two or more actions. */
 export function MoreMenu({
   label,
   triggerClassName,
@@ -794,13 +824,15 @@ export function MoreMenu({
 }: {
   label: string;
   triggerClassName?: string;
-  children: (close: () => void) => ReactNode;
+  children: (close: () => void, panel: RefObject<HTMLDivElement | null>) => ReactNode;
   align?: 'left' | 'right';
   placement?: 'below' | 'above';
 }) {
   return (
     <Menu
       {...props}
+      name={label}
+      rowsOnly
       chevron={false}
       triggerClassName={cx(
         'inline-flex size-8 items-center justify-center rounded-control text-muted hover:text-ink hover:bg-wash',
@@ -820,6 +852,11 @@ export function MoreMenu({
   );
 }
 
+/** The look of a menu row, for a row that is a link: `<Link role="menuitem" className={menuRow}>`. */
+const rowShape =
+  'flex w-full items-center gap-2 px-3 py-[7px] text-left text-base hover:bg-wash disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent aria-disabled:cursor-not-allowed aria-disabled:text-muted aria-disabled:hover:bg-transparent';
+export const menuRow = `${rowShape} text-ink`;
+
 /**
  * One row in a `Menu`. A choice passes `selected` and gets a tick after its
  * label; an action leaves it out and is announced as an action. The tick sits on the right so every label
@@ -830,23 +867,31 @@ export function MenuItem({
   children,
   selected,
   trailing,
+  unavailable = false,
   onClick,
-}: {
-  children: ReactNode;
+  ...props
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'role' | 'onClick' | 'className'> & {
+  ref?: Ref<HTMLButtonElement>;
   selected?: boolean;
   trailing?: ReactNode;
+  /** Off for a reason its tooltip gives, so a keyboard can still reach it. `disabled` skips the row. */
+  unavailable?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
+      {...props}
       type="button"
       {...(selected === undefined
         ? { role: 'menuitem' }
         : { role: 'menuitemradio', 'aria-checked': selected })}
-      onClick={onClick}
+      aria-disabled={unavailable || undefined}
+      onClick={() => {
+        if (!unavailable) onClick();
+      }}
       className={cx(
-        'flex items-center gap-2 px-3 py-[7px] text-left text-base hover:bg-wash',
-        selected ? 'font-semibold text-ink' : 'text-muted',
+        rowShape,
+        selected ? 'font-semibold text-ink' : selected === undefined ? 'text-ink' : 'text-muted',
       )}
     >
       <span className="min-w-0 grow">{children}</span>
@@ -879,13 +924,3 @@ export function Stub({ children, why }: { children: ReactNode; why: string }) {
     </span>
   );
 }
-
-/**
- * The shared on/off switch for Routing, Destinations and source settings.
- */
-export const SWITCH_TRACK = (on: boolean) =>
-  cx(
-    'flex h-5 min-h-0! w-9 shrink-0 items-center rounded-[10px] p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-    on ? 'justify-end bg-accent' : 'justify-start bg-input-rule',
-  );
-export const SWITCH_KNOB = 'size-4 rounded-full bg-white';

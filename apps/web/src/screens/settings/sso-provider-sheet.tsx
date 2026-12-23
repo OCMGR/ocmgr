@@ -9,12 +9,14 @@ import {
 import { providerHref } from '../../lib/redirect.js';
 import { type SsoPreset, ssoPreset, ssoPresets } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyField } from '../../ui/Copy.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control, cx } from '../../ui/primitives.js';
+import { Tile } from '../../ui/Tile.js';
 import { SamlProviderSheet } from './saml-provider-sheet.js';
 import { message } from './shared.js';
-import { CopyField, LetterTile, SsoStartUrl, SsoSteps } from './sso-shared.js';
+import { SsoStartUrl, SsoSteps } from './sso-shared.js';
 
 export function SsoProviderSheet({
   provider,
@@ -119,7 +121,7 @@ export function SsoProviderSheet({
                     setPreset(key);
                   }}
                 />
-                <LetterTile>{ssoPresets[key].tile}</LetterTile>
+                <Tile>{ssoPresets[key].tile}</Tile>
                 <span className="min-w-0">
                   <span className="block text-base font-semibold">{ssoPresets[key].label}</span>
                   <span className="text-fine text-muted">
@@ -142,7 +144,7 @@ export function SsoProviderSheet({
                 checked={protocol === 'saml'}
                 onChange={() => setProtocol('saml')}
               />
-              <LetterTile>S</LetterTile> SAML 2.0
+              <Tile>S</Tile> SAML 2.0
             </label>
           </fieldset>
           {domains.length > 1 && (

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cx, textTitle } from './primitives.js';
+import { StatusDot } from './StatusDot.js';
 
 /**
  * A callout (DESIGN.md, "Callout"): a dot, one title, one muted line, one
@@ -33,12 +34,8 @@ export function Callout({
         className,
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cx(
-          'size-1.5 shrink-0 rounded-full',
-          tone === 'accent' ? 'bg-accent' : tone === 'attention' ? 'bg-danger' : 'bg-muted',
-        )}
+      <StatusDot
+        tone={tone === 'accent' ? 'accent' : tone === 'attention' ? 'danger' : 'waiting'}
       />
       <span
         role={tone === 'attention' ? 'alert' : 'status'}

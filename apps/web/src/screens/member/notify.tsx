@@ -5,6 +5,7 @@ import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, messagingLabel, provider } from '../../lib/messaging.js';
 import { uiErrorMessage } from '../../lib/ui-error-text.js';
 import { Field, Select } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { DestinationSummary } from '../../ui/SlackTargetPicker.js';
@@ -89,11 +90,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
             {provider(connection) === 'Teams' &&
               ' Teams requires a different account to send the notifications.'}
           </p>
-          {create.error && (
-            <p role="alert" className="text-base">
-              {uiErrorMessage(create.error)}
-            </p>
-          )}
+          {create.error && <ErrorLine>{uiErrorMessage(create.error)}</ErrorLine>}
           <div className="flex justify-end gap-2">
             <Control disabled={create.isPending} onClick={() => setOpen(false)}>
               Cancel

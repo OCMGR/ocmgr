@@ -31,7 +31,6 @@ import {
 } from '../api/queries.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession } from '../api/session.js';
-import { useCopyText } from '../lib/clipboard.js';
 import { docsUrl } from '../lib/docs.js';
 import { ago } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -39,7 +38,7 @@ import { Disclosure } from '../ui/Disclosure.js';
 import { Field, inputClass, Select } from '../ui/Field.js';
 import { Explore, type Integration } from '../ui/IntegrationCatalogue.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { Control, cx, Panel } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
@@ -51,21 +50,22 @@ import { Reporting } from './ProtectedActions.js';
 import {
   ADD_SINK_PREFIX,
   DeliveryCard,
-  IconTile,
-  type MenuAction,
-  RowMenu,
+  DestinationStatus,
   type RowStatus,
   recordOptions,
   SINK_PREFIX,
   SinkForm,
   SinkPage,
   SinkRow,
-  StatusPill,
   sinkSourceKind,
   toneText,
   WebhookIcon,
 } from './Sinks.js';
 import './plumbing-mobile.css';
+import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
+import { CopyButton } from '../ui/Copy.js';
+import { Switch } from '../ui/Switch.js';
+import { Tile } from '../ui/Tile.js';
 import { EventSubscriptions } from './settings/event-subscriptions.js';
 
 const message = (err: unknown): string =>
@@ -574,8 +574,9 @@ function EventDestinationRow({
       stats={d.deliveryStats}
       enabled={d.disabledAt === null}
       disabled={!isOwner || busy}
+      disabledReason={isOwner && busy ? 'Saving the last change.' : undefined}
       onToggle={() => actions[0]?.onSelect()}
-      menu={isOwner ? <RowMenu name={host(d.target) ?? d.id} items={actions} /> : undefined}
+      menu={isOwner ? <ActionMenu name={host(d.target) ?? d.id} items={actions} /> : undefined}
     >
       <SettingsLeaveGuard dirty={false} pending={busy} />
       {d.type === 'claude_routine' && (
@@ -587,7 +588,6 @@ function EventDestinationRow({
 }
 
 function Secret({ value, dismiss }: { value: string; dismiss: () => void }) {
-  const copy = useCopyText();
   return (
     <Panel className="gap-3 p-4">
       <Tooltip
@@ -598,11 +598,7 @@ function Secret({ value, dismiss }: { value: string; dismiss: () => void }) {
       </Tooltip>
       <code className="break-all rounded-control bg-wash p-3 font-mono text-fine">{value}</code>
       <div className="flex gap-2">
-        <Control
-          onClick={() => copy(value, 'Copy failed. Select the secret and copy it manually.')}
-        >
-          Copy secret
-        </Control>
+        <CopyButton value={value}>Copy secret</CopyButton>
         <Control variant="ghost" onClick={dismiss}>
           I’ve saved it
         </Control>
@@ -661,15 +657,15 @@ function DestinationPage({
         {destination.error && <p role="alert">{message(destination.error)}</p>}
         {d && (
           <div className="flex flex-wrap items-center gap-4">
-            <IconTile>
+            <Tile>
               <WebhookIcon />
-            </IconTile>
+            </Tile>
             <div className="flex min-w-0 grow flex-col gap-1">
               <div className="flex min-w-0 items-center gap-2.5">
                 <h3 className="truncate text-hero font-semibold text-ink">
                   {d.config?.workflow ?? host(d.target) ?? d.target ?? d.id}
                 </h3>
-                <StatusPill status={destinationStatus(d)} />
+                <DestinationStatus status={destinationStatus(d)} />
               </div>
               <span className="truncate text-base text-muted">
                 {TYPE_LABEL[d.type] ?? d.type}
@@ -1297,17 +1293,12 @@ function PersonalData({ isOwner }: { isOwner: boolean }) {
         docsHref={docsUrl('events/destinations', 'personal-data-in-event-bodies')}
         disabledReason={!isOwner}
       >
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on}
+        <Switch
+          on={on}
           aria-labelledby="personal-data-label"
           disabled={disabled}
-          onClick={() => (on ? change() : setConfirm(true))}
-          className={SWITCH_TRACK(on)}
-        >
-          <span aria-hidden="true" className={SWITCH_KNOB} />
-        </button>
+          onChange={() => (on ? change() : setConfirm(true))}
+        />
       </Tooltip>
       {confirm && (
         <Confirm

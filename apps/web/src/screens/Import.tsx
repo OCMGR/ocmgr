@@ -14,8 +14,8 @@ import { useConnections } from '../api/queries/connections.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { csvMappings, importCommands } from '../csv-import.js';
-import { useCopyText } from '../lib/clipboard.js';
 import { csvHeader, csvUploadBatches } from '../lib/csv-upload.js';
+import { CopyButton } from '../ui/Copy.js';
 import { Control, Panel } from '../ui/primitives.js';
 import { Page, PageHeader } from '../ui/Shell.js';
 
@@ -28,7 +28,6 @@ export function Import() {
 }
 
 function ImportForm() {
-  const copy = useCopyText();
   const selection = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const segments = useSegments();
@@ -288,16 +287,7 @@ function ImportForm() {
                 <pre className="overflow-x-auto rounded-panel border border-rule bg-wash px-4 py-3 font-mono text-fine text-ink">
                   {commands.join('\n')}
                 </pre>
-                <Control
-                  onClick={() =>
-                    copy(
-                      commands.join('\n'),
-                      'Copy failed. Select the commands and copy them manually.',
-                    )
-                  }
-                >
-                  Copy commands
-                </Control>
+                <CopyButton value={commands.join('\n')}>Copy commands</CopyButton>
               </section>
             )}
           </>

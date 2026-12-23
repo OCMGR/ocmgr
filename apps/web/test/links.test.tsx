@@ -231,7 +231,7 @@ describe('the list', () => {
     await user.click(
       within(card).getByRole('button', { name: 'Copy goto.community/october-issue' }),
     );
-    expect(await screen.findByText('Could not copy. Select the link and copy it.')).toBeVisible();
+    expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
   });
 
   it('shows each link as a card and copies the short link', async () => {

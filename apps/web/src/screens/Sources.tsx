@@ -13,12 +13,14 @@ import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Select } from '../ui/Field.js';
 import { Explore } from '../ui/IntegrationCatalogue.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
-import { Control, cx } from '../ui/primitives.js';
+import { Control, cx, MenuItem, MoreMenu, menuRow } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
+import { StatusDot } from '../ui/StatusDot.js';
 import { Table, TableBody } from '../ui/Table.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
-import { ActionsMenu, reconnectHref } from './Source.js';
+import { reconnectHref } from './Source.js';
 import { sourceOptions } from './SourceConnect.js';
 
 const reasons = {
@@ -362,9 +364,7 @@ export function Sources() {
               <div key={label} className="px-5">
                 <div className="text-base text-muted">{label}</div>
                 <div className="mt-1 flex items-center gap-2 text-fact font-semibold tabular-nums">
-                  {label === 'Syncing' && !!syncing && (
-                    <span className="size-2 rounded-full bg-healthy" />
-                  )}
+                  {label === 'Syncing' && !!syncing && <StatusDot tone="healthy" />}
                   {connections.isPending ? '—' : value}
                 </div>
               </div>
@@ -455,20 +455,20 @@ export function Sources() {
                     >
                       <td className="px-6">
                         <div className="flex gap-2.5">
-                          <span className="size-7 rounded-control bg-wash" />
+                          <Skeleton className="size-7" />
                           <div className="flex flex-col gap-2">
-                            <span className="h-3 w-32 bg-wash" />
-                            <span className="h-2 w-16 bg-wash" />
+                            <Skeleton className="h-3 w-32" />
+                            <Skeleton className="h-2 w-16" />
                           </div>
                         </div>
                       </td>
                       <td>
-                        <div className="h-3 w-28 bg-wash" />
+                        <Skeleton className="h-3 w-28" />
                       </td>
                       <td />
                       <td />
                       <td className="hidden md:table-cell pl-4">
-                        <div className="h-1 w-30 bg-wash" />
+                        <Skeleton className="h-1 w-30" />
                       </td>
                       <td />
                       <td />
@@ -757,10 +757,10 @@ export function Sources() {
                               </td>
                               <td className="hidden md:table-cell pr-3">
                                 {isOwner && (
-                                  <ActionsMenu bare label={`Actions for ${sourceName(c)}`}>
+                                  <MoreMenu label={`Actions for ${sourceName(c)}`}>
                                     {(close) => (
                                       <>
-                                        <Control
+                                        <MenuItem
                                           onClick={() => {
                                             verify.mutate(c.id);
                                             open(c.id);
@@ -768,11 +768,12 @@ export function Sources() {
                                           }}
                                         >
                                           Verify
-                                        </Control>
+                                        </MenuItem>
                                         {reconnectHref(c) && (
                                           <a
                                             href={reconnectHref(c)}
-                                            className="p-1 text-base text-accent-text"
+                                            role="menuitem"
+                                            className={menuRow}
                                           >
                                             Reconnect
                                           </a>
@@ -780,7 +781,7 @@ export function Sources() {
                                         {connectors.data?.connectors.some(
                                           (x) => x.kind === k && x.webhook,
                                         ) && (
-                                          <Control
+                                          <MenuItem
                                             onClick={() => {
                                               void navigate({
                                                 to: '/sources/$id',
@@ -792,10 +793,10 @@ export function Sources() {
                                             }}
                                           >
                                             Webhook URL
-                                          </Control>
+                                          </MenuItem>
                                         )}
                                         {['slack-export', 'csv'].includes(k) && (
-                                          <Control
+                                          <MenuItem
                                             onClick={() => {
                                               open(c.id, 'settings');
                                               close();
@@ -804,10 +805,10 @@ export function Sources() {
                                             {k === 'slack-export'
                                               ? 'Upload another ZIP'
                                               : 'Import newer export'}
-                                          </Control>
+                                          </MenuItem>
                                         )}
                                         {!['needs_reauth', 'disconnected'].includes(c.status) && (
-                                          <Control
+                                          <MenuItem
                                             disabled={pause.isPending}
                                             onClick={() => {
                                               pause.mutate(c);
@@ -815,11 +816,11 @@ export function Sources() {
                                             }}
                                           >
                                             {c.status === 'paused' ? 'Resume' : 'Pause'}
-                                          </Control>
+                                          </MenuItem>
                                         )}
                                       </>
                                     )}
-                                  </ActionsMenu>
+                                  </MoreMenu>
                                 )}
                               </td>
                             </tr>

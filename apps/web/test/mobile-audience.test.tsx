@@ -152,6 +152,44 @@ it('opens the discard confirmation on rules Cancel and keeps unsaved changes', a
   expect(name).toHaveValue(`${SEGMENTS[0]?.name} edited`);
 });
 
+it('opens a folded name on its error and keeps it open while the person corrects it', async () => {
+  server.use(
+    http.patch('/v1/segments/:id', () =>
+      HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'A segment called “Speakers” already exists.' } },
+        { status: 409 },
+      ),
+    ),
+  );
+  const { user } = mountAt('/segments?open=seg-1&tab=filter');
+  const fold = await screen.findByText('Name and description');
+  const section = fold.closest('details');
+  await user.click(fold);
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.type(name, ' edited');
+  await user.click(fold);
+  expect(section).not.toHaveAttribute('open');
+  await user.click(screen.getByRole('button', { name: 'Save rules' }));
+  expect(await screen.findByText(/already exists/)).toBeVisible();
+  expect(section).toHaveAttribute('open');
+  await user.type(name, '!');
+  expect(screen.queryByText(/already exists/)).toBeNull();
+  expect(section).toHaveAttribute('open');
+});
+
+it('opens the name again when a new segment is refused over it', async () => {
+  const { user } = mountAt('/segments?open=new');
+  const fold = await screen.findByText('Name and description');
+  const section = fold.closest('details');
+  expect(section).toHaveAttribute('open');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), String(SEGMENTS[0]?.name));
+  await user.click(fold);
+  expect(section).not.toHaveAttribute('open');
+  await user.click(screen.getByRole('button', { name: 'Create segment' }));
+  expect(await screen.findByText(/already exists/)).toBeVisible();
+  expect(section).toHaveAttribute('open');
+});
+
 it('switches tag counts by kind, and the row menu opens the existing editor', async () => {
   const { user } = mountAt('/tags');
   await user.click(await screen.findByRole('button', { name: 'Companies 2' }));

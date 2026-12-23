@@ -91,6 +91,28 @@
           }
         }
       }
+    },
+    {
+      "includes": ["apps/web/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "noLabelWithoutControl": {
+              "level": "error",
+              "options": {
+                "inputComponents": [
+                  "TextInput",
+                  "Select",
+                  "Textarea",
+                  "SearchInput",
+                  "Checkbox",
+                  "Switch"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

@@ -34,12 +34,11 @@ const ALLOWED: Record<string, string> = {
   'screens/FilterBuilder.tsx': 'a filter control with a validation error',
   'ui/Callout.tsx':
     'the dot of an attention callout: a source or destination that needs fixing, as Sources marks a source',
+  'ui/StatusDot.tsx': 'the dot of something broken, beside its ink words',
   'ui/StatusChip.tsx':
     'a segment status its owner marked with the danger tone, as a chip or a table pill (ADR 0036)',
   'screens/settings/agent-rules.tsx':
     'a Claude routine whose deliveries are failing: the refusal under its rule, as Destinations shows it',
-  'screens/settings/gateway-helpers.tsx':
-    'a gateway that needs sign-in or failed upstream: the dot beside its status word, as Sources marks a source',
   'screens/settings/routing.tsx':
     'a routing rule that needs attention — its skipped count and the dot beside the reason, as Sources marks a source — and a condition a segment rule cannot hold',
   'screens/Organisations.tsx': 'negative change in active community members over 90 days',

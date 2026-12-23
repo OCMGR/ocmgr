@@ -328,6 +328,16 @@ export function Tooltip({
         onPointerDown: (event) => {
           original.onPointerDown?.(event);
           touched.current = event.pointerType === 'touch';
+          // An unavailable menu action has no tap behaviour of its own.
+          if (
+            touched.current &&
+            list &&
+            event.currentTarget.getAttribute('aria-disabled') === 'true'
+          ) {
+            event.preventDefault();
+            toggle();
+            return;
+          }
           if (isInteractive) {
             dismissed.current = true;
             close();
@@ -389,6 +399,9 @@ export function Tooltip({
                 ? { pointerEvents: 'none', transition: 'opacity var(--motion-exit) ease' }
                 : {}),
             }}
+            // A list's outside-pointer listener must not unmount a portalled
+            // help link between pointerdown and click.
+            onPointerDown={list ? (event) => event.stopPropagation() : undefined}
             onPointerEnter={() => {
               hovering.current = true;
               clearTimeout(closing.current);

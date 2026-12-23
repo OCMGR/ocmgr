@@ -1,28 +1,6 @@
-import { Field, inputClass } from '../../ui/Field.js';
-import { Control, CopyIcon, cx } from '../../ui/primitives.js';
-import { useToast } from '../../ui/Toast.js';
+import { CopyField } from '../../ui/Copy.js';
+import { cx } from '../../ui/primitives.js';
 
-export function LetterTile({ children }: { children: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="flex size-9 shrink-0 items-center justify-center rounded-control bg-wash text-base font-semibold text-ink"
-    >
-      {children}
-    </span>
-  );
-}
-export function SsoStatus({ on, children }: { on: boolean; children: string }) {
-  return (
-    <span className="inline-flex items-center gap-2 text-base text-ink">
-      <span
-        aria-hidden="true"
-        className={cx('size-1.5 shrink-0 rounded-full', on ? 'bg-healthy' : 'border border-muted')}
-      />
-      {children}
-    </span>
-  );
-}
 export function SsoSteps({ labels, step }: { labels: string[]; step: number }) {
   return (
     <ol aria-label="Setup progress" className="flex flex-wrap items-center gap-4 py-3">
@@ -42,38 +20,6 @@ export function SsoSteps({ labels, step }: { labels: string[]; step: number }) {
         </li>
       ))}
     </ol>
-  );
-}
-export function CopyField({ label, value }: { label: string; value: string }) {
-  const toast = useToast();
-  return (
-    <Field label={label} as="div">
-      <div className="flex min-w-0 gap-2">
-        <input
-          aria-label={label}
-          readOnly
-          value={value}
-          className={cx(inputClass, 'w-full min-w-0 font-mono text-fine')}
-        />
-        <Control
-          aria-label={`Copy ${label.toLowerCase()}`}
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(value);
-              toast({ message: 'Copied.' });
-            } catch {
-              toast({
-                message: 'Could not copy. Select the value and copy it manually.',
-                tone: 'error',
-              });
-            }
-          }}
-        >
-          <CopyIcon />
-          Copy
-        </Control>
-      </div>
-    </Field>
   );
 }
 

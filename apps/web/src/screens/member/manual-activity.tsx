@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
-import { Field, inputClass } from '../../ui/Field.js';
+import { Field, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control } from '../../ui/primitives.js';
 
 export function AddActivity({ memberId }: { memberId: string }) {
@@ -88,7 +89,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
           }}
         >
           <Field label="Type">
-            <input
+            <TextInput
               disabled={mutation.isPending}
               aria-label="Activity type"
               required
@@ -97,38 +98,34 @@ export function AddActivity({ memberId }: { memberId: string }) {
               value={type}
               placeholder="talk"
               onChange={(e) => setType(e.target.value)}
-              className={inputClass}
             />
           </Field>
           <Field label="Title">
-            <input
+            <TextInput
               disabled={mutation.isPending}
               aria-label="Activity title"
               required
               maxLength={200}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className={inputClass}
             />
           </Field>
           <Field label="Reference">
-            <input
+            <TextInput
               disabled={mutation.isPending}
               aria-label="Activity reference"
               type="url"
               value={ref}
               onChange={(e) => setRef(e.target.value)}
-              className={inputClass}
             />
           </Field>
           <Field label="Date">
-            <input
+            <TextInput
               disabled={mutation.isPending}
               aria-label="Activity date"
               type="datetime-local"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className={inputClass}
             />
           </Field>
           <Control type="submit" disabled={!type.trim() || !title.trim() || mutation.isPending}>
@@ -137,7 +134,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
           <Control disabled={mutation.isPending} onClick={() => setOpen(false)}>
             Cancel
           </Control>
-          {mutation.isError && <p role="alert">{mutation.error.message}</p>}
+          <ErrorLine>{mutation.error?.message}</ErrorLine>
         </form>
       )}
     </div>

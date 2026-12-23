@@ -8,13 +8,16 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
 import { agentSessionHref } from '../lib/href.js';
 import { Callout } from '../ui/Callout.js';
-import { Field, inputClass, Select, Textarea } from '../ui/Field.js';
+import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
-import { ResultDot, type ResultTone, Segmented } from '../ui/LogTable.js';
+import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, controlClass, cx, panelStack, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import type { DotTone } from '../ui/StatusDot.js';
+import { ResultDot } from '../ui/StatusDot.js';
 import {
   CellAnchor,
   PhoneTableHead,
@@ -116,7 +119,7 @@ const impact = (i: Item) =>
     : i.kind === 'request'
       ? 'Decision'
       : `${i.impact} ${i.impact === 1 ? 'update' : 'updates'}`;
-const tones: Record<string, ResultTone> = {
+const tones: Record<string, DotTone> = {
   open: 'attention',
   needs_input: 'attention',
   in_progress: 'waiting',
@@ -311,8 +314,8 @@ export function Attention() {
             </option>
           ))}
         </Select>
-        <input
-          className={cx(inputClass, 'w-[126px]')}
+        <TextInput
+          className="w-[126px]"
           placeholder="Service"
           aria-label="Service"
           value={filter.service ?? ''}
@@ -825,7 +828,7 @@ function Issue({
                 </>
               ))}
             {save.isError && (
-              <p role="alert">Couldn’t apply this change. Refresh and check your access.</p>
+              <ErrorLine>Couldn’t apply this change. Refresh and check your access.</ErrorLine>
             )}
           </>
         )}

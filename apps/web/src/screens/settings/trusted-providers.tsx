@@ -8,6 +8,8 @@ import {
   useUpdateTrustedIssuer,
 } from '../../api/trusted-issuers.js';
 import { Control, cx, MoreMenu } from '../../ui/primitives.js';
+import { ResultDot } from '../../ui/StatusDot.js';
+import { Tile } from '../../ui/Tile.js';
 import { AgentAccessConfirm } from './connection-confirm.js';
 import { idpLabel } from './idp-label.js';
 import { message } from './shared.js';
@@ -117,12 +119,7 @@ function OwnerTrustedProviders({
                   <tr key={provider.id} className="group h-row border-t border-rule hover:bg-wash">
                     <td className="px-4">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className="flex size-7 shrink-0 items-center justify-center rounded-control bg-wash text-base font-semibold"
-                        >
-                          {label[0]?.toUpperCase()}
-                        </span>
+                        <Tile name={label} />
                         <div className="min-w-0">
                           <p className="truncate text-row font-medium" title={label}>
                             {label}
@@ -177,16 +174,12 @@ function OwnerTrustedProviders({
                       )}
                     </td>
                     <td className="pr-4">
-                      <span className="inline-flex items-center gap-2 whitespace-nowrap text-base text-ink">
-                        <span
-                          aria-hidden="true"
-                          className={cx(
-                            'size-1.5 shrink-0 rounded-full',
-                            provider.enabled ? 'bg-healthy' : 'bg-faint',
-                          )}
-                        />
+                      <ResultDot
+                        tone={provider.enabled ? 'healthy' : 'quiet'}
+                        className="whitespace-nowrap"
+                      >
                         {provider.enabled ? 'Enabled' : 'Disabled'}
-                      </span>
+                      </ResultDot>
                     </td>
                     <td className="pr-3">
                       {isOwner && (

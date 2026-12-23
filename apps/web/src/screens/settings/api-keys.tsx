@@ -1,6 +1,7 @@
 import { useSession } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyButton } from '../../ui/Copy.js';
 import { ChevronDown, Control, cx, Panel } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { message } from './shared.js';
@@ -111,21 +112,7 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
             {minted.token}
           </code>
           <div className="flex items-center gap-2">
-            <Control
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(minted.token);
-                  toast({ message: 'Copied.' });
-                } catch {
-                  toast({
-                    message: 'Could not copy. Select the key and copy it manually.',
-                    tone: 'error',
-                  });
-                }
-              }}
-            >
-              Copy
-            </Control>
+            <CopyButton value={minted.token} label="Copy API key" />
             <Control variant="ghost" onClick={() => setMinted(null)}>
               Done
             </Control>

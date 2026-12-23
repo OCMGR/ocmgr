@@ -9,16 +9,17 @@ import {
   useScimConnection,
 } from '../../api/scim.js';
 import type { SsoProvider } from '../../api/sso.js';
-import { useCopyText } from '../../lib/clipboard.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
 import { ssoProviderInfo } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { inputClass } from '../../ui/Field.js';
+import { CopyButton } from '../../ui/Copy.js';
+import { TextInput } from '../../ui/Field.js';
 import { Control, cx } from '../../ui/primitives.js';
+import { ResultDot } from '../../ui/StatusDot.js';
+import { Tile } from '../../ui/Tile.js';
 import { connectionSubject } from './connection-confirm.js';
 import { message } from './shared.js';
-import { SsoStatus } from './sso-shared.js';
 
 type Change = ScimConnection['events'][number];
 function changeText(event: Change) {
@@ -57,7 +58,6 @@ export function ScimSection({
   const rotate = useRotateScim();
   const revoke = useRevokeScim();
   const remove = useRemoveScim();
-  const copy = useCopyText();
   const [token, setToken] = useState<ScimToken | null>(null);
   const [confirm, setConfirm] = useState<'disconnect' | { credentialId: string } | null>(null);
   const label = provider ? ssoProviderInfo(provider).name : 'Your identity provider';
@@ -129,10 +129,7 @@ export function ScimSection({
           <div className="@container overflow-hidden rounded-sheet border border-rule bg-raised">
             <div className="grid items-center gap-4 p-4 @min-[640px]:grid-cols-[minmax(0,1fr)_110px_100px_auto] @min-[740px]:grid-cols-[minmax(150px,1fr)_140px_150px_220px]">
               <div className="flex min-w-0 items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className="flex size-7 shrink-0 items-center justify-center rounded-control bg-wash"
-                >
+                <Tile>
                   <svg
                     aria-hidden="true"
                     width="16"
@@ -144,7 +141,7 @@ export function ScimSection({
                   >
                     <path d="M4 8a8 8 0 0 1 13-3l3 3M20 3v5h-5M20 16a8 8 0 0 1-13 3l-3-3M4 21v-5h5" />
                   </svg>
-                </span>
+                </Tile>
                 <div className="min-w-0">
                   <p className="truncate text-row font-medium">{label}</p>
                   <p className="mt-1 text-fine text-muted">
@@ -152,9 +149,9 @@ export function ScimSection({
                   </p>
                 </div>
               </div>
-              <SsoStatus on={Boolean(data.lastRequestAt)}>
+              <ResultDot tone={data.lastRequestAt ? 'healthy' : 'empty'}>
                 {data.lastRequestAt ? 'Connected' : `Waiting for ${label}`}
-              </SsoStatus>
+              </ResultDot>
               <p className="text-fine text-muted">
                 {data.lastRequestAt ? `Last sync ${ago(data.lastRequestAt)}` : 'No requests yet'}
               </p>
@@ -181,36 +178,26 @@ export function ScimSection({
                 token ? 'bg-accent-wash' : 'bg-panel',
               )}
             >
-              <div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
+              <div className="grid items-center gap-2 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
                 <span className="text-fine text-muted">SCIM base URL</span>
                 <code className="break-all font-mono text-[12px]">{data.baseUrl}</code>
-                <button
-                  type="button"
-                  className="text-fine text-muted hover:text-ink"
-                  onClick={() => void copy(data.baseUrl, 'Select the URL and copy it manually.')}
-                >
-                  Copy
-                </button>
+                <div>
+                  <CopyButton value={data.baseUrl} label="Copy SCIM base URL" />
+                </div>
               </div>
               {token && (
                 <div className="grid gap-3 sm:grid-cols-[120px_minmax(0,1fr)]">
                   <span className="text-fine text-muted">Token</span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap gap-2">
-                      <input
+                      <TextInput
                         aria-label="SCIM token"
                         readOnly
+                        mono
                         value={token.token}
-                        className={cx(inputClass, 'min-w-0 grow font-mono text-[12px]')}
+                        className="grow"
                       />
-                      <Control
-                        variant="solid"
-                        onClick={() =>
-                          void copy(token.token, 'Select the token and copy it manually.')
-                        }
-                      >
-                        Copy token
-                      </Control>
+                      <CopyButton value={token.token}>Copy token</CopyButton>
                     </div>
                     <p className="mt-2 text-fine text-accent-text">
                       Copy the token now. You won't see it again. It expires on{' '}
