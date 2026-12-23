@@ -664,8 +664,10 @@ it('selects only the reports on screen and never tags rows past the page', async
 });
 
 it.each([
-  { cast: '::timestamptz', defaultKey: 'active-weekly', label: 'Start date' },
-  { cast: ' :: DATE', defaultKey: null, label: 'Date 1' },
+  { cast: '$1::timestamptz', defaultKey: 'active-weekly', label: 'Start date' },
+  { cast: 'CAST($1 AS date)', defaultKey: null, label: 'Date 1' },
+  { cast: '($1)::timestamp', defaultKey: null, label: 'Date 1' },
+  { cast: '$1 :: DATE', defaultKey: null, label: 'Date 1' },
 ])(
   'preserves empty text and restores a $cast parameter to its default',
   async ({ cast, defaultKey, label }) => {
@@ -673,7 +675,7 @@ it.each([
       id: 'a1000000-0000-4000-8000-000000000011',
       chart: null,
       default_key: defaultKey,
-      sql: `select coalesce($1${cast}, current_date), $2::text`,
+      sql: `select coalesce(${cast}, current_date), $2::text, '$2::date' as example`,
       params: { 1: null, 2: 'active' },
     });
     const calls: unknown[] = [];

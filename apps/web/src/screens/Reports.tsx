@@ -571,6 +571,33 @@ function hasColorScale(chart: unknown): boolean {
     (key) => Array.isArray(node[key]) && node[key].some(hasColorScale),
   );
 }
+/** Display hints only. The server uses the parsed SQL to bind blank dates.
+ * Skip literals, quoted names and comments before looking for direct casts. */
+function reportDateKeys(sql: string) {
+  const tokens =
+    sql
+      .toLowerCase()
+      .match(/'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n\r]*|\/\*[\s\S]*?\*\/|\$\d+|\w+|::|\S/g)
+      ?.filter((token) => !token.startsWith('--') && !token.startsWith('/*')) ?? [];
+  const keys = new Set<string>();
+  for (const [index, token] of tokens.entries()) {
+    if (!/^\$\d+$/.test(token)) continue;
+    let left = index - 1;
+    let right = index + 1;
+    while (tokens[left] === '(' && tokens[right] === ')') {
+      left--;
+      right++;
+    }
+    const cast = tokens[right] === 'as' && tokens[left] === '(' && tokens[left - 1] === 'cast';
+    if (
+      (cast || tokens[right] === '::') &&
+      /^(date|timestamp|timestamptz)$/.test(tokens[right + 1] ?? '')
+    )
+      keys.add(token.slice(1));
+  }
+  return keys;
+}
+
 function ReportDetail({
   report,
   onEditTags,
@@ -582,14 +609,8 @@ function ReportDetail({
 }) {
   const canWrite = useCanWrite();
   const currentSession = useSessionScope();
-  // Match the date casts handled by savedParams in analytics-reports.
   // Only the built-in reports promise an exclusive end date.
-  const dateKeys = new Set(
-    Array.from(
-      report.sql.matchAll(/\$(\d+)\s*::\s*(?:timestamptz|timestamp|date)\b/gi),
-      (match) => match[1],
-    ),
-  );
+  const dateKeys = reportDateKeys(report.sql);
   function parameterLabel(key: string) {
     if (result.data?.outcome)
       return (

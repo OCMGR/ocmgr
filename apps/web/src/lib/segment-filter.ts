@@ -175,6 +175,7 @@ export {
   describeFilter,
   describeWhere,
   fieldLabel,
+  filterDateInput,
   shortDate,
 } from '@ocmgr/core/segment-description';
 

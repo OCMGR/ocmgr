@@ -314,6 +314,8 @@ export function validateQuery(
   statement: Statement;
   sql: string;
   parameters: string[];
+  /** Direct date/time casts, including CAST($1 AS date) and ($1)::date. */
+  dateParameters: ReadonlySet<string>;
   /** The result's column names as the guard derives them; null is `?column?`. */
   columns: AnalyticsColumns;
 } {
@@ -328,6 +330,7 @@ export function validateQuery(
   if (!['select', 'with', 'union', 'union all'].includes(statement.type))
     refuse('Only SELECT is allowed');
   const parameters = new Set<string>();
+  const dateParameters = new Set<string>();
   const quantifiedCalls = new WeakSet<object>();
   const quantifiedArrays = new WeakSet<object>();
   // A whole-row reference can be cast to text, or nested into another CTE's
@@ -748,6 +751,13 @@ export function validateQuery(
         (t.doubleQuoted && t.name.includes(' '))
       )
         refuse('Only built-in scalar casts are allowed');
+      const operand = n.operand as { type: string; name?: string };
+      if (
+        operand.type === 'parameter' &&
+        operand.name &&
+        ['date', 'timestamp', 'timestamptz'].includes(castColumnNames[t.name] ?? '')
+      )
+        dateParameters.add(operand.name.slice(1));
     }
     if ((n.type === 'binary' || n.type === 'unary') && !operators.has(String(n.op)))
       refuse(`Operator ${String(n.op)} is outside the analytics vocabulary`);
@@ -820,20 +830,30 @@ export function validateQuery(
     statement,
     sql: emitted,
     parameters: [...parameters],
+    dateParameters,
     columns: outputOf(statement),
   };
 }
+export function validateBindings(
+  source: string,
+  params: z.infer<typeof QueryInput>['params'],
+  options: GuardOptions = {},
+) {
+  const validated = validateQuery(source, options);
+  for (const key of validated.parameters)
+    if (!Object.hasOwn(params, key)) refuse(`Missing parameter ${key}`);
+  for (const key of Object.keys(params))
+    if (!validated.parameters.includes(key)) refuse(`Unused parameter ${key}`);
+  return validated;
+}
+
 /** Tokenise the regenerated SQL, preserving quoted strings/identifiers exactly. */
 export function boundQuery(
   source: string,
   params: z.infer<typeof QueryInput>['params'],
   options: GuardOptions = {},
 ): SQL {
-  const validated = validateQuery(source, options);
-  for (const key of validated.parameters)
-    if (!Object.hasOwn(params, key)) refuse(`Missing parameter ${key}`);
-  for (const key of Object.keys(params))
-    if (!validated.parameters.includes(key)) refuse(`Unused parameter ${key}`);
+  const validated = validateBindings(source, params, options);
   const parts: SQL[] = [];
   const re = /'(?:''|[^'])*'|"(?:""|[^"])*"|\$([1-9][0-9]*)/g;
   let last = 0;
