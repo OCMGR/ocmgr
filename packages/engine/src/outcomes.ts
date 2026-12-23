@@ -6,9 +6,8 @@ import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js'
 import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
-import { PIECE_POLL_DELAYS, PIECE_WALK_WARNING } from './piece-store.js';
 import { firstContributionSql } from './query.js';
-import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
+import { NOT_ZERO_PAGE_CLOSE, piecePollFailedSql } from './runs.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
 import { threadReplyContributionSql } from './thread-activity.js';
@@ -453,10 +452,7 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  select k.id,k.kind,k.status,${importedSql(sql`k`)} imported,
  coalesce(k.config->>'connector','') not in ${connectorsWithoutActivity()} reports_activity,
  case when k.kind='slack' then nullif(trim(k.config->>'teamId'),'') end team_id,
- exists(select from piece_states p
-   left join piece_store w on w.workspace_id=p.workspace_id and w.connection_id=p.connection_id and w.key=${PIECE_WALK_WARNING}
-   where p.workspace_id=k.workspace_id and p.connection_id=k.id
-     and p.last_error not in ${PIECE_POLL_DELAYS} and to_jsonb(p.last_error) is distinct from w.value) poll_failed,
+ ${piecePollFailedSql(sql`k`)} poll_failed,
  (select max(r.finished_at) from (
    select finished_at from ingest_runs where workspace_id=k.workspace_id and connection_id=k.id
      and status='succeeded' and ${NOT_ZERO_PAGE_CLOSE} and not (counts ? 'avatarObservations')

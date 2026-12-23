@@ -1,6 +1,8 @@
 /** `ingest_runs` bookkeeping: one row per run, finished with counts or an error. */
 import { schema, type TenantTx } from '@ocmgr/db';
-import { and, asc, desc, eq, gt, lte, sql } from 'drizzle-orm';
+import { PIECE_BUSY_MESSAGE } from '@ocmgr/pieces-host';
+import { and, asc, desc, eq, gt, lte, type SQL, sql } from 'drizzle-orm';
+import { PIECE_RATE_LIMIT_MESSAGE } from './piece-store.js';
 
 export type IngestRunKind = (typeof schema.INGEST_RUN_KINDS)[number];
 
@@ -140,6 +142,20 @@ export const isZeroPageClose = (run: { status: string; counts: Record<string, un
 
 /** {@link isZeroPageClose} for a query. `counts` has no `pages` on a webhook run. */
 export const NOT_ZERO_PAGE_CLOSE = sql`(status <> 'succeeded' or (counts->>'pages') is distinct from '0')`;
+
+/**
+ * Whether the last poll of a piece source failed, over a `connections` alias. A
+ * failed poll can leave the connection active and no run behind. Waiting for a
+ * slot or a provider's limit is not a failure, nor is the warning of a walk that
+ * committed (`sourceFailing` in piece-jobs.ts).
+ */
+export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
+  select from piece_states p
+  left join piece_store w on w.workspace_id = p.workspace_id
+    and w.connection_id = p.connection_id and w.key = 'ocmgr:walkWarning'
+  where p.workspace_id = ${k}.workspace_id and p.connection_id = ${k}.id
+    and p.last_error not in (${PIECE_BUSY_MESSAGE}, ${PIECE_RATE_LIMIT_MESSAGE})
+    and to_jsonb(p.last_error) is distinct from w.value)`;
 
 /**
  * The connector counters a run keeps. `warnings` on a report reach only whoever

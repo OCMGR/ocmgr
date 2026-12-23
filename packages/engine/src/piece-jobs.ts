@@ -68,9 +68,7 @@ import {
 } from './piece-optional-walk.js';
 import {
   mergePieceLifecycle,
-  PIECE_POLL_DELAYS,
   PIECE_RATE_LIMIT_MESSAGE,
-  PIECE_WALK_WARNING,
   PieceStateConflictError,
   readPieceStore,
   writePieceStore,
@@ -106,8 +104,9 @@ function sourceFailing(loaded: {
   return (
     loaded.connection.status === 'error' ||
     (lastError !== null &&
-      !PIECE_POLL_DELAYS.includes(lastError) &&
-      lastError !== loaded.store[PIECE_WALK_WARNING])
+      lastError !== PIECE_BUSY_MESSAGE &&
+      lastError !== PIECE_RATE_LIMIT_MESSAGE &&
+      lastError !== loaded.store['ocmgr:walkWarning'])
   );
 }
 export interface PieceJobRuntime extends PieceRuntime {
@@ -631,7 +630,7 @@ export async function pollPiece(
     await writePieceStore(tx, connectionId, revision, {
       ...store,
       // A committed walk can carry a warning without failing the poll.
-      ...(walkError || store[PIECE_WALK_WARNING] ? { [PIECE_WALK_WARNING]: walkError } : {}),
+      ...(walkError || store['ocmgr:walkWarning'] ? { 'ocmgr:walkWarning': walkError } : {}),
       'ocmgr:effects': effects,
     });
     return effects;
