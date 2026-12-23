@@ -15336,6 +15336,10 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "settling": {
+                          "type": "number",
+                          "description": "Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck."
                         }
                       },
                       "required": [
@@ -15346,7 +15350,8 @@
                         "baseline",
                         "difference",
                         "forecast",
-                        "end"
+                        "end",
+                        "settling"
                       ]
                     },
                     "entries": {
@@ -28004,6 +28009,10 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "settling": {
+                          "type": "number",
+                          "description": "Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck."
                         }
                       },
                       "required": [
@@ -28011,7 +28020,8 @@
                         "baseline",
                         "difference",
                         "forecast",
-                        "end"
+                        "end",
+                        "settling"
                       ],
                       "description": "Matched counts, 95% difference interval and projected final rates for a saved outcome trend. Rates and bounds are fractions."
                     },

@@ -273,6 +273,8 @@ export function OutcomeTrend({ result, days }: { result: Results; days: number }
       <p className="border-t border-rule pt-3 text-fine text-muted">
         Cumulative success by deadline (UTC) · Baseline aligned from the previous {days} days.
         {trend.end && ' Shading shows the 95% forecast range.'}
+        {trend.settling > 0 &&
+          ` ${trend.settling.toLocaleString()} recent results are left out until sources confirm them, usually within a day.`}
       </p>
     </section>
   );

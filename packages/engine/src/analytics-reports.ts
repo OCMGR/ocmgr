@@ -487,6 +487,7 @@ async function runOutcome(
       difference: trend.difference,
       forecast: trend.forecast,
       end: trend.end,
+      settling: trend.settling,
     },
     rows: trend.rows,
     columns,

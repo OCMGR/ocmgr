@@ -11055,6 +11055,8 @@ export interface operations {
                 measured: number;
               }[];
               end: string | null;
+              /** @description Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck. */
+              settling: number;
             };
             entries: {
               id: string;
@@ -15339,6 +15341,8 @@ export interface operations {
                 measured: number;
               }[];
               end: string | null;
+              /** @description Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck. */
+              settling: number;
             };
             report: {
               /** Format: uuid */

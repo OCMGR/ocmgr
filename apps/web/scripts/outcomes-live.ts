@@ -48,14 +48,14 @@ export async function checkOutcomeChart(request: BrowserRequest, id: string) {
       await page.getByText('Projected final rate').waitFor();
       await page.locator('.vega-embed svg').first().waitFor();
       await page.getByText('Today', { exact: true }).first().waitFor();
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'));
       if (width === 1440) await page.getByRole('button', { name: 'Pin to Home' }).click();
       await page.getByRole('button', { name: 'Unpin from Home' }).waitFor();
       await page.goto(`${origin}/`);
       const pinned = page.getByRole('region', { name: 'Pinned reports' });
       await pinned.getByText(/95% forecast range/).waitFor();
       await pinned.getByRole('img', { name: /Newcomers returning/ }).waitFor();
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'));
       await pinned.getByRole('link', { name: /Newcomers returning/ }).click();
       await page
         .getByRole('button', { name: width === 1440 ? 'Run report' : /Share Newcomers returning/ })

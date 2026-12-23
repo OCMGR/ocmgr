@@ -341,6 +341,46 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
       ).toBe(0);
     });
   });
+  it('leaves the latest results out of the trend until misses have had their first recheck', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const p = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          name: 'Return',
+          state: 'active',
+          request_key: randomUUID(),
+          definition: { start: 'first', goal: 'contribution', hours: 24 },
+        }),
+      );
+      const k = await seedConnection(tx),
+        back = await seedIdentity(tx, k),
+        away = await seedIdentity(tx, k);
+      await tx.execute(
+        sql`insert into activity_events(connection_id,identity_id,type,external_id,occurred_at) values (${k},${back.id},'message','return',now()-interval '3 hours')`,
+      );
+      // The source last ran before these deadlines, so only the success is known.
+      for (const m of [back, away])
+        await tx.execute(
+          sql`insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,next_check)
+              select id,revision,definition,gen_random_uuid(),${m.memberId},now()-interval '25 hours',now()-interval '1 hour',now() from outcome_plans where id=${p.id}`,
+        );
+      await evaluateOutcomes(tx);
+      const report = () => outcomeReport(tx, { id: p.id, days: 7, limit: 10 }, true);
+      const early = await report();
+      expect(early.counts).toMatchObject({ met: 1, missed: 0, incomplete: 1 });
+      expect(early.trend).toMatchObject({ candidate: { met: 0, measured: 0 }, settling: 2 });
+      await tx.execute(
+        sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at) values (${k},'poll','succeeded',now(),now())`,
+      );
+      await tx.execute(sql`update outcome_cases set next_check=now() where state='incomplete'`);
+      await evaluateOutcomes(tx);
+      expect((await report()).trend).toMatchObject({
+        candidate: { met: 1, measured: 2 },
+        settling: 0,
+      });
+    });
+  });
   it('orders merge and split corrections per destination without exposing raw graph ids', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

@@ -684,7 +684,7 @@ function Results({
                 title={d.follow ? label(o.workflows, d.follow) : 'Alert delivery'}
                 detail={
                   `${c.acted} reported · ${c.afterReport} met after · ${c.beforeReport} before · ${c.withoutReport} without a report` +
-                  (c.sameTime > 0 ? ` ${c.sameTime} at the same time.` : '')
+                  (c.sameTime > 0 ? ` · ${c.sameTime} at the same time` : '')
                 }
                 action={
                   <button

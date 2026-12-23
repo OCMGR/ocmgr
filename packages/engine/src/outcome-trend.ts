@@ -32,10 +32,24 @@ export const outcomeTrend = z.object({
   difference: interval.extend({ estimate: z.number() }).nullable(),
   forecast: z.array(interval.extend({ measured: z.number() })),
   end: z.string().nullable(),
+  settling: z
+    .number()
+    .describe(
+      'Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck.',
+    ),
 });
 type Sample = z.infer<typeof sample>;
 type Point = z.infer<typeof point>;
-type Bucket = { offset: number; current: boolean; met: number; missed: number; pending: number };
+/** `awaiting`: incomplete before the first recheck. `overdue`: pending past the evaluation grace. */
+type Bucket = {
+  offset: number;
+  current: boolean;
+  met: number;
+  missed: number;
+  pending: number;
+  awaiting: number;
+  overdue: number;
+};
 const z95 = 1.95996398454;
 function wilson({ met, measured: n }: Sample) {
   const p = met / n,
@@ -120,14 +134,34 @@ export function buildTrend(
       });
   };
   const history: Sample[] = [];
+  // A success counts at its deadline, but a miss waits up to a day for a source
+  // run to confirm it. Counting that stretch would inflate the current rate
+  // against a baseline that has settled, so hold it back from both cohorts.
+  const held = Math.min(
+    ...buckets.filter((b) => b.offset <= 0 && b.awaiting).map((b) => b.offset),
+    1,
+  );
+  const heldBaseline = { met: 0, measured: 0 };
   let pending = 0,
+    due = 0,
+    settling = 0,
     overdue = false;
   for (const bucket of buckets) {
     if (bucket.current) {
-      pending += bucket.pending;
-      if (bucket.pending && bucket.offset <= 0) overdue = true;
+      if (bucket.offset > 0) pending += bucket.pending;
+      else due += bucket.pending;
+      if (bucket.overdue) overdue = true;
     }
-    if (bucket.offset > 0 || !(bucket.met + bucket.missed)) continue;
+    if (bucket.offset > 0) continue;
+    if (bucket.offset >= held) {
+      if (bucket.current) settling += bucket.met + bucket.missed + bucket.awaiting;
+      else {
+        heldBaseline.met += bucket.met;
+        heldBaseline.measured += bucket.met + bucket.missed;
+      }
+      continue;
+    }
+    if (!(bucket.met + bucket.missed)) continue;
     const target = bucket.current ? candidate : baseline;
     target.met += bucket.met;
     target.measured += bucket.met + bucket.missed;
@@ -137,21 +171,27 @@ export function buildTrend(
   }
   observed('Baseline', baseline, 0);
   observed('Candidate', candidate, 0);
-  const futureBase = { ...baseline };
+  const futureBase = {
+    met: baseline.met + heldBaseline.met,
+    measured: baseline.measured + heldBaseline.measured,
+  };
   const forecast: z.infer<typeof outcomeTrend>['forecast'] = [];
   const n = candidate.measured;
+  // Known but held results stay unresolved here: conditioning on successes
+  // alone would carry the same bias into the forecast.
+  let projected = settling + due;
+  const remaining = projected + pending;
   let end: string | null = null;
-  if (n && independent && pending && !overdue && prediction(candidate, pending)) {
+  if (n && independent && pending && !overdue && prediction(candidate, remaining)) {
     // Reconstruct earlier intervals for the same final cohort size, rather
     // than suggesting its unknown outcomes have already been measured.
     for (const threshold of [n / 4, n / 2, n]) {
       const sample = history.find((s) => s.measured >= threshold);
       if (!sample || sample.measured === forecast.at(-1)?.measured) continue;
-      const bounds = prediction(sample, n + pending - sample.measured);
+      const bounds = prediction(sample, n + remaining - sample.measured);
       if (bounds) forecast.push({ measured: sample.measured, ...bounds });
     }
   }
-  let projected = 0;
   function project(offset: number) {
     const bounds = prediction(candidate, projected);
     if (!bounds) return;
@@ -166,9 +206,13 @@ export function buildTrend(
     });
   }
   if (forecast.length) project(0);
+  // The baseline's own newest results can be settling too when its window is
+  // longer than the period. Its line ends where they start.
+  let settled = true;
   for (const b of buckets) {
     if (b.offset <= 0) continue;
-    if (!b.current && b.met + b.missed) {
+    if (!b.current && b.awaiting) settled = false;
+    if (!b.current && settled && b.met + b.missed) {
       futureBase.met += b.met;
       futureBase.measured += b.met + b.missed;
       observed('Baseline', futureBase, b.offset);
@@ -186,5 +230,6 @@ export function buildTrend(
     difference: independent ? difference(candidate, baseline) : null,
     forecast,
     end,
+    settling,
   };
 }

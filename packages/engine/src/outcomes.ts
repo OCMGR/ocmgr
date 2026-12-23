@@ -537,7 +537,13 @@ export async function outcomeSummary(
   // moves future baseline results into the comparison, even within one day.
   const step = Math.ceil((days * 24) / 120) * 3600;
   const recent = sql`started_at>=now()-make_interval(days=>${days}::int)`;
-  type Bucket = z.infer<typeof reportCounts> & { current: boolean; bucket: number; asof: number };
+  type Bucket = z.infer<typeof reportCounts> & {
+    current: boolean;
+    bucket: number;
+    asof: number;
+    awaiting: number;
+    overdue: number;
+  };
   const { rows } = await tx.execute<Bucket>(sql`with cohort as (
  select *, ${recent} as current_period from outcome_cases
  where ${scope} and started_at>=now()-make_interval(days=>${days * 2}::int)
@@ -545,6 +551,10 @@ export async function outcomeSummary(
  select current_period as current,
  ceil(extract(epoch from (deadline-now()+case when current_period then interval '0' else make_interval(days=>${days}::int) end))/${step})::int bucket,
  (extract(epoch from now())*1000)::double precision asof,
+ -- See evaluateOutcomes: the first recheck is a day after the deadline. The
+ -- evaluator runs every minute, so only a longer wait counts as overdue.
+ count(*) filter(where state='incomplete' and next_check<=deadline+interval '1 day')::int awaiting,
+ count(*) filter(where state='pending' and deadline<now()-interval '5 minutes')::int overdue,
  ${totals},
  count(*) filter(where state='met' and observed_at>action_at)::int "afterReport",
  count(*) filter(where state='met' and observed_at<action_at)::int "beforeReport",
