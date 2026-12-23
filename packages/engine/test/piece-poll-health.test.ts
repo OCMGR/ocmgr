@@ -102,6 +102,10 @@ describe.skipIf(databaseUrl() === null)('piece polling health timestamps', () =>
           .where(eq(schema.pieceStates.connectionId, connection.id)),
       );
       expect(state?.lastError).toBe(lastError);
+      // Only the provider's failure is the source's to fix.
+      const [view] = await t.db.tenant(ws, (tx) => listConnections(tx));
+      if (thrown) expect(view?.health).toMatchObject({ state: 'attention', reason: 'run_failed' });
+      else expect(view?.health.reason).not.toBe('run_failed');
       expect(PIECE_JOB_ADMISSION_MS + PIECE_READ_DEADLINE_MS).toBeLessThan(
         (poll.queue?.expireInSeconds ?? 0) * 1000,
       );

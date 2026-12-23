@@ -33,6 +33,7 @@ import {
   BackfillJobError,
   ConnectionNeedsReconnectError,
   ConnectionNotFoundError,
+  ConnectorError,
   PathOutsideImportRootError,
   RequestRefusedError,
   safeFailureReason,
@@ -415,9 +416,13 @@ export function backfillPageJob(runtime: BackfillRuntime) {
             await closeStoppedAttempt(ctx.db, payload);
             return;
           }
+          // The failed run and the source's status already say what to fix, and
+          // neither a retry nor a dead letter adds to that. The connector's own
+          // error arrives wrapped.
+          const setup = error instanceof ConnectorError ? error.cause : error;
           if (
             error instanceof PathOutsideImportRootError ||
-            (error instanceof ConnectorSetupError && error.permanent)
+            (setup instanceof ConnectorSetupError && setup.permanent)
           )
             return;
           const delay =
