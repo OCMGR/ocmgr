@@ -42,7 +42,9 @@ import type { SegmentDefinition } from '@ocmgr/core';
  */
 import {
   type ActivityWhere,
+  CUSTOM_BOOLEAN_WORDS,
   CUSTOM_FIELD_PREFIX,
+  customBooleanValue,
   customFieldName,
   DATE_OPERATORS,
   filterInstant,
@@ -89,6 +91,7 @@ import {
 } from './team-state.js';
 import { unansweredThreadSql } from './thread-activity.js';
 import { titleWithFactSql } from './thread-facts.js';
+import { trimmedTextSql } from './trim-sql.js';
 
 const {
   activityEvents,
@@ -506,9 +509,6 @@ function operatorsFor(type: SegmentFieldType): readonly string[] {
 // Activity
 // ---------------------------------------------------------------------------
 
-/** What a boolean custom field's text value counts as `true`. */
-const TRUTHY_WORDS = new Set(['true', 't', '1', 'yes']);
-
 /** `#support`, `support` and `Support` are one channel. */
 const channelKey = (raw: string): string => raw.trim().toLowerCase().replace(/^#/, '');
 
@@ -895,6 +895,8 @@ async function compileCustomField(
   const base = sql`select 1 from ${memberCustomValues} mcv
     where mcv.member_id = m.id and mcv.field_id = ${custom.id}::uuid
       and mcv.value is not null and mcv.value <> ''`;
+  // Typed writes validate trimmed text but retain the original spelling.
+  const trimmed = trimmedTextSql(sql`mcv.value`);
   if (type === 'boolean') {
     /*
      * Presence, before truth. `is_empty` on a boolean field has to mean
@@ -906,13 +908,15 @@ async function compileCustomField(
     const present = sql`exists (${base})`;
     if (op === 'is_empty') return sql`not ${present}`;
     if (op === 'is_not_empty') return present;
-    const truthy = sql`lower(mcv.value) in ('true', 't', '1', 'yes')`;
     // A custom field's `is` accepts a string as well as a boolean — the
     // compiler is the first thing that knows the field is boolean at all — so
     // `"true"` from a push means what `true` from a filter builder means.
-    const wanted =
-      value === true || (typeof value === 'string' && TRUTHY_WORDS.has(value.trim().toLowerCase()));
-    return sql`exists (${base} and ${wanted ? truthy : sql`not (${truthy})`})`;
+    const wanted = customBooleanValue(String(value));
+    if (wanted === undefined)
+      throw usage(`${path}.value`, `"${custom.name}" expects true or false`);
+    // An unrecognised imported value is present, but asserts neither truth value.
+    const words = CUSTOM_BOOLEAN_WORDS.filter((word) => customBooleanValue(word) === wanted);
+    return sql`exists (${base} and lower(${trimmed}) = any(${sql.param(words)}::text[]))`;
   }
   /*
    * The parser accepts `true`/`false` for a custom `is` / `is_not`, because
@@ -935,9 +939,10 @@ async function compileCustomField(
    */
   const column =
     type === 'number'
-      ? sql`(case when mcv.value ~ '^-?[0-9]+(\\.[0-9]+)?$' then mcv.value::numeric end)`
+      ? sql`(case when ${trimmed} ~ '^-?[0-9]+(\\.[0-9]+)?$'
+          and pg_input_is_valid(${trimmed}, 'numeric') then ${trimmed}::numeric end)`
       : type === 'date'
-        ? sql`(case when mcv.value ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' and pg_input_is_valid(mcv.value, 'timestamptz') then mcv.value::timestamptz end)`
+        ? sql`(case when ${trimmed} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' and pg_input_is_valid(${trimmed}, 'timestamptz') then ${trimmed}::timestamptz end)`
         : sql`mcv.value`;
   return existsCondition(base, column, type, op, value);
 }

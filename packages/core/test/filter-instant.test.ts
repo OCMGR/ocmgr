@@ -45,6 +45,12 @@ const CASES: Array<[string, string | undefined]> = [
   ['Mon, 01 Jun 2026 00:00:00 GMT', '2026-06-01T00:00:00.000Z'],
   // Days that do not exist are still refused.
   ['2026-02-30', undefined],
+  ['2026-02-29Z', undefined],
+  ['2026/02/29Z', undefined],
+  ['2024-02-29Z', '2024-02-29T00:00:00.000Z'],
+  ['2/31/03', undefined],
+  ['3/3/03', '2003-03-03T00:00:00.000Z'],
+  ['2/29/24 23:30 -07:00', '2024-03-01T06:30:00.000Z'],
   ['2026-02-30T10:00:00+0100', undefined],
   ['+002026-02-30T10:00:00Z', undefined],
   ['-000000-02-28', undefined],

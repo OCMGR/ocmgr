@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { SOURCE_TYPES, typeOptions, workspaceSources } from '../src/screens/Activity.js';
+import { eventVerb, SOURCE_TYPES, typeOptions, workspaceSources } from '../src/screens/Activity.js';
 
 /**
  * The engine's inventory of what each connector writes, read out of its test
@@ -34,6 +34,12 @@ function engineInventory(): Map<string, Set<string>> {
 }
 
 describe('the activity Type filter', () => {
+  it('displays custom activity names that overlap built-in object properties', () => {
+    expect(eventVerb('constructor')).toBe('Constructor');
+    expect(eventVerb('toString')).toBe('ToString');
+    expect(eventVerb('__proto__')).toBe('  proto  ');
+  });
+
   it('offers GitHub’s own word for a pull request', () => {
     const github = typeOptions(['github']);
     expect(github).toContainEqual({ value: 'pr', label: 'Opened a pull request' });

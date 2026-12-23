@@ -23,7 +23,7 @@
  * must survive the round trip.
  */
 
-const ISO_DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})$/;
+const ISO_DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})Z?$/i;
 const ISO_DATE_TIME =
   /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 /**
@@ -132,6 +132,16 @@ function calendarDateExists(year: number, month: number, day: number): boolean {
  */
 function writtenDay(text: string, read: Date): boolean {
   const words = text.replace(TIME_OF_DAY, ' ').replace(NAMED_ZONE, ' ');
+  // Compare numeric dates in order. A short year can otherwise double as
+  // the rolled-over month and day (2/31/03 becomes March 3).
+  const numeric = /^(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})(?:Z|GMT|UTC)?\s*$/i.exec(words);
+  if (numeric) {
+    const first = Number(numeric[1]);
+    const yearFirst = first === 0 || first > 31;
+    const month = yearFirst ? Number(numeric[2]) : first;
+    const day = Number(numeric[yearFirst ? 3 : 2]);
+    return read.getUTCMonth() + 1 === month && read.getUTCDate() === day;
+  }
   const named = (words.toLowerCase().match(/[a-z]{3,}/g) ?? []).flatMap((w) => {
     const i = MONTHS.indexOf(w.slice(0, 3) as (typeof MONTHS)[number]);
     return i === -1 ? [] : [i];

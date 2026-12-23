@@ -16,9 +16,18 @@ import { z } from 'zod';
 
 const INT = /^-?[0-9]+$/;
 const NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
+// Segment comparisons cast both integers and decimals to PostgreSQL numeric.
+const MAX_INTEGER_DIGITS = 131_072;
+const MAX_FRACTION_DIGITS = 16_383;
 const DATE_PREFIX = /^([0-9]{4})-([0-9]{2})-([0-9]{2})/;
-/** Every word the compiler reads as true, and their opposites. */
+/** The editor, segment compiler and contact API share the same vocabulary. */
 export const CUSTOM_BOOLEAN_WORDS = ['true', 'false', 't', 'f', '1', '0', 'yes', 'no'] as const;
+
+export function customBooleanValue(value: string): boolean | undefined {
+  const word = value.trim().toLowerCase();
+  if (!CUSTOM_BOOLEAN_WORDS.some((w) => w === word)) return undefined;
+  return ['true', 't', '1', 'yes'].includes(word);
+}
 
 function validDate(value: string): boolean {
   const m = DATE_PREFIX.exec(value);
@@ -46,6 +55,14 @@ export function customFieldValueProblem(
   fieldName = 'This field',
 ): string | undefined {
   const v = value.trim();
+  if ((valueType === 'number' || valueType === 'int') && v.length > MAX_FRACTION_DIGITS) {
+    const [whole = '', fraction = ''] = v.split('.', 2);
+    if (
+      whole.replace(/^-?0*/, '').length > MAX_INTEGER_DIGITS ||
+      fraction.length > MAX_FRACTION_DIGITS
+    )
+      return `${fieldName} exceeds the numeric range. Use at most 131,072 digits before the decimal point and 16,383 after it.`;
+  }
   const quoted = JSON.stringify(value);
   switch (valueType) {
     case 'int':
@@ -61,7 +78,7 @@ export function customFieldValueProblem(
         ? undefined
         : `${fieldName} is a date field, so its value must be a date such as 2026-12-01 — not ${quoted}.`;
     case 'boolean':
-      return (CUSTOM_BOOLEAN_WORDS as readonly string[]).includes(v.toLowerCase())
+      return customBooleanValue(v) !== undefined
         ? undefined
         : `${fieldName} is a yes/no (boolean) field, so its value must be true or false — not ${quoted}.`;
     default:
