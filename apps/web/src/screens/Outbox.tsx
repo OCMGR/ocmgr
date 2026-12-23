@@ -13,7 +13,7 @@ import {
 import { useDeliveryEvents } from '../api/queries/delivery-screen.js';
 import { useDestinations, useSinks } from '../api/queries.js';
 import type { operations } from '../api/schema.js';
-import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
+import { API_KEYS_KEY, activeWorkspace, useConnectors, useSession } from '../api/session.js';
 import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
@@ -348,6 +348,7 @@ function Deliveries({
   actions: ReactNode;
 }) {
   const search = useSearch({ from: '/outbox' });
+  const cache = useQueryClient();
 
   const session = useSession().data;
   const enabled = session?.workflows;
@@ -752,8 +753,10 @@ function Deliveries({
           label="Refresh deliveries"
           icon={<RefreshIcon />}
           onClick={() => {
-            // An agent that subscribed since the page opened has no name yet.
+            // An agent, or its key, can be newer than the names this page loaded.
             void subscriptions.refetch();
+            void connectors.refetch();
+            void cache.invalidateQueries({ queryKey: API_KEYS_KEY });
             if (active) {
               void receipt.refetch();
               return;

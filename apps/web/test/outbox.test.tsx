@@ -144,34 +144,59 @@ it('tells two agents apart when their keys share a name, and never takes a logo 
           ...receipt,
           id: `r${i}`,
           destinationId: s.id,
+          topic: ['member.created', 'member.updated', 'member.merged'][i],
         })),
       }),
     ),
   );
   mountAt('/outbox');
-  const first = await screen.findByRole('row', { name: /Claude tasks \(aaaa1111\)/ });
+  const first = await screen.findByRole('row', { name: /New member.*Claude tasks \(aaaa1111\)/ });
   expect(first.querySelector('img')).toBeNull();
-  expect(screen.getByRole('row', { name: /Claude tasks \(bbbb2222\)/ })).toBeVisible();
-  expect(screen.getByRole('row', { name: /Hermes/ })).not.toHaveTextContent('3333');
+  expect(
+    screen.getByRole('row', { name: /Member updated.*Claude tasks \(bbbb2222\)/ }),
+  ).toBeVisible();
+  expect(screen.getByRole('row', { name: /Hermes/ })).not.toHaveTextContent('cccc3333');
 });
-it('names an agent that subscribed after the page opened once deliveries are refreshed', async () => {
+it('names an agent whose key and subscription are newer than the page once deliveries are refreshed', async () => {
+  const newer = {
+    ...agentSubscription,
+    id: `sub_${'b'.repeat(64)}`,
+    principal: 'api:key-new',
+    clientId: 'api:key-new',
+  };
   let subscribed = false;
   server.use(
+    http.get('/v1/api-keys', () =>
+      HttpResponse.json({
+        keys: [
+          { id: 'key-1', name: 'OpenClaw' },
+          ...(subscribed ? [{ id: 'key-new', name: 'Hermes' }] : []),
+        ],
+      }),
+    ),
     http.get('/v1/events/subscriptions', () =>
       HttpResponse.json({
-        subscriptions: subscribed ? [agentSubscription] : [],
+        subscriptions: subscribed ? [agentSubscription, newer] : [agentSubscription],
         failedDeliveries: [],
       }),
     ),
     http.get('/v1/events/outbox', () =>
-      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: agentSubscription.id }] }),
+      HttpResponse.json({
+        deliveries: [agentSubscription, newer].map((s) => ({
+          ...receipt,
+          id: s.id,
+          destinationId: s.id,
+        })),
+      }),
     ),
   );
   const { user } = mountAt('/outbox');
-  expect(await screen.findByRole('row', { name: /sub_aaaa/ })).toBeVisible();
+  expect(await screen.findByRole('row', { name: /OpenClaw/ })).toBeVisible();
+  expect(screen.getByRole('row', { name: /sub_bbbb/ })).toBeVisible();
   subscribed = true;
   await user.click(screen.getByRole('button', { name: 'Refresh deliveries' }));
-  expect(await screen.findByRole('row', { name: /zapier push/ })).toBeVisible();
+  expect(await screen.findByRole('row', { name: /Hermes/ })).toBeVisible();
+  expect(screen.getByRole('row', { name: /OpenClaw/ })).toBeVisible();
 });
 it('does not ask for API keys when no agent uses one', async () => {
   const keys = vi.fn(() => HttpResponse.json({ keys: [] }));
