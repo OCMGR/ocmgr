@@ -70,10 +70,16 @@ export function SourceIntake({
     }
   }
   const rows = log.data?.pages.flatMap((p) => p.events) ?? [];
-  const close = () => {
-    setSelected(undefined);
-    replay.reset();
+  /*
+   * A replay that is still running is kept, so closing the delivery and opening
+   * it again can't send it twice. Its answer shows on the delivery it is about.
+   */
+  const select = (id: string | undefined) => {
+    setSelected(id);
+    if (!replay.isPending) replay.reset();
   };
+  const close = () => select(undefined);
+  const answered = replay.variables === event?.id;
   return (
     <section className="flex flex-col gap-3" aria-label="Intake log">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -147,10 +153,7 @@ export function SourceIntake({
               <button
                 type="button"
                 className="max-w-full truncate text-left hover:underline"
-                onClick={() => {
-                  setSelected(row.id);
-                  replay.reset();
-                }}
+                onClick={() => select(row.id)}
                 aria-label={`Inspect event ${row.id}`}
               >
                 {row.eventType ?? row.providerEventId}
@@ -198,12 +201,12 @@ export function SourceIntake({
                   Replay
                 </Control>
               </div>
-              {replay.data && (
+              {answered && replay.data && (
                 <p role="status" className="break-all text-fine">
                   Replay queued · {replay.data.inbound_event_id}
                 </p>
               )}
-              <ErrorLine>{replay.error?.message}</ErrorLine>
+              <ErrorLine>{answered && replay.error?.message}</ErrorLine>
               <div className="flex flex-col gap-2">
                 <h3 className="text-section font-semibold text-ink">What arrived</h3>
                 {event.payloadVisible ? (

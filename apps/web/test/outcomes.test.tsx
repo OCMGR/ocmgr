@@ -203,6 +203,58 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   expect(await screen.findByRole('table', { name: 'Webhook deliveries' })).toBeVisible();
 });
 
+it('says a delivery is queued again, reads it again and says why a page failed', async () => {
+  let state = 'failed';
+  const older = deferredResponse();
+  const hook = { id, name: 'Service desk', topics: [], enabled: true, tested: true, filters: {} };
+  server.use(
+    http.get('/v1/signal-webhooks', async ({ request }) => {
+      if (new URL(request.url).searchParams.has('cursor')) {
+        await older.promise;
+        return HttpResponse.json(
+          { error: { code: 'FORBIDDEN', message: 'This page has expired.' } },
+          { status: 403 },
+        );
+      }
+      return HttpResponse.json({
+        topics: [],
+        hooks: [hook],
+        deliveries: [
+          {
+            id: 'd1',
+            hook: id,
+            topic: 'activity.created',
+            state,
+            test: false,
+            created: '2026-12-22T10:00:00Z',
+          },
+        ],
+        next: 'more',
+      });
+    }),
+    http.post('/v1/signal-webhooks/manage', () => {
+      state = 'retry';
+      return HttpResponse.json({ state: 'queued' });
+    }),
+  );
+  const { user } = mountAt('/outbox/webhooks');
+  await user.click(await screen.findByRole('button', { name: 'Next page' }));
+  try {
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  } finally {
+    older.resolve();
+  }
+  expect(await screen.findByText(/This page has expired\./)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('Delivery status'), 'failed');
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  await waitFor(() => expect(retry).toBeEnabled());
+  await user.click(retry);
+  expect(await screen.findByText('Retry queued.')).toBeVisible();
+  const table = within(screen.getByRole('table', { name: 'Webhook deliveries' }));
+  expect(await table.findByText('Retry queued')).toBeVisible();
+});
+
 it('separates operational subscriptions and requires a test receipt', async () => {
   const { user } = mountAt('/destinations/webhooks');
   await screen.findByText('Service desk');

@@ -9,6 +9,7 @@ export function SettingsLeaveGuard({
   pending = false,
   secret = false,
   revealed = false,
+  onLeave,
 }: {
   dirty: boolean;
   pending?: boolean;
@@ -20,6 +21,8 @@ export function SettingsLeaveGuard({
    * says so rather than warning about a loss that is not one.
    */
   revealed?: boolean;
+  /** Leaving is confirmed: drop what the parent still holds, such as a secret. */
+  onLeave?: () => void;
 }) {
   const guarded = dirty || pending || secret || revealed;
   const blocker = useBlocker({
@@ -64,7 +67,13 @@ export function SettingsLeaveGuard({
       <div className="flex justify-end gap-2">
         <Control onClick={blocker.reset}>Stay here</Control>
         {!pending && (
-          <Control variant="accent" onClick={blocker.proceed}>
+          <Control
+            variant="accent"
+            onClick={() => {
+              blocker.proceed();
+              onLeave?.();
+            }}
+          >
             {secret ? 'Leave without keeping it' : revealed ? 'Leave' : 'Discard changes'}
           </Control>
         )}

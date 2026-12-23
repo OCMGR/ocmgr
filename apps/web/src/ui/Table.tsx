@@ -160,15 +160,18 @@ export function TableMessage({ colSpan, children }: { colSpan: number; children:
 export function TableLoadError({
   colSpan,
   what,
+  reason,
   onRetry,
 }: {
   colSpan: number;
   what: string;
+  /** The server's own sentence, for a read that can be refused. */
+  reason?: string | undefined;
   onRetry: () => void;
 }) {
   return (
     <TableMessage colSpan={colSpan}>
-      <LoadError what={what} onRetry={onRetry} />
+      <LoadError what={what} reason={reason} onRetry={onRetry} />
     </TableMessage>
   );
 }

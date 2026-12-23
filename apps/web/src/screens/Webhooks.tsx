@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
@@ -32,6 +32,7 @@ import {
   Td,
   Th,
 } from '../ui/Table.js';
+import { useToast } from '../ui/Toast.js';
 import { Toolbar } from '../ui/Toolbar.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { usePages, useShownPage } from '../ui/usePages.js';
@@ -69,6 +70,7 @@ const history = (
   </Link>
 );
 function useHooks(hook?: string, cursor?: string, state?: string) {
+  const cache = useQueryClient();
   const session = useSession().data,
     owner = activeWorkspace(session)?.role === 'owner';
   const query = useQuery({
@@ -91,7 +93,9 @@ function useHooks(hook?: string, cursor?: string, state?: string) {
   const action = useMutation({
     mutationFn: async (body: { id: string; action: 'test' | 'enable' | 'disable' | 'retry' }) =>
       unwrap(await api.POST('/v1/signal-webhooks/manage', { body })),
-    onSuccess: () => void query.refetch(),
+    // Every page and filter of the history can hold the row this changed.
+    onSuccess: () =>
+      cache.invalidateQueries({ queryKey: ['signal-hooks', session?.activeWorkspaceId] }),
   });
   return { owner, query, action };
 }
@@ -495,6 +499,7 @@ function Delivery({
 }
 
 export function WebhookHistory() {
+  const toast = useToast();
   const search = useSearch({ from: '/outbox/webhooks' });
   const workspace = useSession().data?.activeWorkspaceId;
   const [hook, choose] = useState(search.hook ?? ''),
@@ -588,6 +593,7 @@ export function WebhookHistory() {
               <TableLoadError
                 colSpan={columns}
                 what={page.failed ? 'newer deliveries' : 'the latest deliveries'}
+                reason={query.error.message}
                 onRetry={() => void query.refetch()}
               />
             )}
@@ -617,8 +623,14 @@ export function WebhookHistory() {
                     retry={
                       d.state === 'failed' && (
                         <Control
-                          disabled={action.isPending}
-                          onClick={() => action.mutate({ action: 'retry', id: d.id })}
+                          // Rows kept while another page loads or fails can be out of date.
+                          disabled={action.isPending || query.data === undefined}
+                          onClick={() =>
+                            action.mutate(
+                              { action: 'retry', id: d.id },
+                              { onSuccess: () => toast({ message: 'Retry queued.' }) },
+                            )
+                          }
                         >
                           Retry
                         </Control>
@@ -632,6 +644,7 @@ export function WebhookHistory() {
               <TableLoadError
                 colSpan={columns}
                 what="older deliveries"
+                reason={query.error?.message}
                 onRetry={() => void query.refetch()}
               />
             )}

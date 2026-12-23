@@ -86,9 +86,13 @@ it('shows a secret once, whole, until the person says it is saved', async () => 
       </SecretOnce>
     </ToastHost>,
   );
-  const secret = screen.getByText('whsec_abc').closest('[role=status]');
-  expect(secret).toHaveFocus();
-  expect(secret).toHaveTextContent('Signing secretDatum does not show it again.');
+  const panel = screen.getByRole('region', { name: 'Signing secret' });
+  expect(panel).toHaveFocus();
+  expect(panel).toHaveAccessibleDescription('Datum does not show it again.');
+  // Nothing around the value may read it out by itself.
+  expect(
+    screen.getByText('whsec_abc').closest('[role=status], [role=alert], [aria-live]'),
+  ).toBeNull();
   expect(screen.getByRole('button', { name: 'Copy secret' })).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'I’ve saved it' }));
   expect(done).toHaveBeenCalledOnce();

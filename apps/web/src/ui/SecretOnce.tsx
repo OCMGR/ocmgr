@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { CopyButton } from './Copy.js';
 import { Control } from './primitives.js';
 
@@ -22,21 +22,31 @@ export function SecretOnce({
   children?: ReactNode;
   onDone: () => void;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
-  // Creation and rotation can start several screens below this panel.
+  const id = useId();
+  const panel = useRef<HTMLElement>(null);
+  // Creation and rotation can start several screens below this panel. Focus
+  // reads out its name and what to do with it. The value is not in a live
+  // region, so a screen reader never says it unasked.
   useEffect(() => {
     panel.current?.focus();
   }, []);
   return (
-    <div
+    <section
       ref={panel}
       tabIndex={-1}
-      role="status"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={children == null ? undefined : `${id}-help`}
       className="flex flex-col gap-3 rounded-panel border border-accent bg-accent-wash p-4"
     >
       <div className="flex flex-col gap-1">
-        <p className="text-base font-semibold text-ink">{title}</p>
-        {children != null && <p className="text-base text-muted">{children}</p>}
+        <p id={`${id}-title`} className="text-base font-semibold text-ink">
+          {title}
+        </p>
+        {children != null && (
+          <p id={`${id}-help`} className="text-base text-muted">
+            {children}
+          </p>
+        )}
       </div>
       <code className="rounded-control border border-rule bg-ground px-3 py-2 font-mono text-fine break-all text-ink">
         {value}
@@ -47,6 +57,6 @@ export function SecretOnce({
           I’ve saved it
         </Control>
       </div>
-    </div>
+    </section>
   );
 }

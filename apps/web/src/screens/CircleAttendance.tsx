@@ -219,20 +219,18 @@ export function CircleAttendance({
           </Control>
         )}
         {selected.length > 0 && (
-          <div className="flex flex-col gap-1.5 w-full">
-            <Field label="Admin community member ID">
-              <TextInput
-                value={member}
-                inputMode="numeric"
-                disabled={pending || (memberShared && Boolean(initialMember))}
-                onChange={(event) => setMember(event.target.value)}
-              />
-            </Field>
-            <span className="mt-1 block text-fine text-muted">
-              The admin who saves each Circle workflow. Circle sends a test delivery naming this
-              member, and Datum refuses it from anyone else.
-            </span>
-          </div>
+          <Field
+            className="w-full"
+            label="Admin community member ID"
+            hint="The admin who saves each Circle workflow. Circle sends a test delivery naming this member, and Datum refuses it from anyone else."
+          >
+            <TextInput
+              value={member}
+              inputMode="numeric"
+              disabled={pending || (memberShared && Boolean(initialMember))}
+              onChange={(event) => setMember(event.target.value)}
+            />
+          </Field>
         )}
         <Control disabled={!dirty || pending} onClick={() => save.mutate()}>
           Save attendance events
@@ -274,22 +272,21 @@ export function CircleAttendance({
           {retained ? 'Back to selected events' : 'Read a deselected event'}
         </Control>
         {retained && (
-          <div className="flex flex-col gap-1.5 w-full">
-            <Field label="Event ID">
-              <TextInput
-                value={retainedEvent}
-                inputMode="numeric"
-                disabled={roster.isPending}
-                onChange={(event) => {
-                  setRetainedEvent(event.target.value);
-                  roster.reset();
-                }}
-              />
-            </Field>
-            <span className="mt-1 block text-fine text-muted">
-              Deselecting an event keeps the confirmations already collected for it.
-            </span>
-          </div>
+          <Field
+            className="w-full"
+            label="Event ID"
+            hint="Deselecting an event keeps the confirmations already collected for it."
+          >
+            <TextInput
+              value={retainedEvent}
+              inputMode="numeric"
+              disabled={roster.isPending}
+              onChange={(event) => {
+                setRetainedEvent(event.target.value);
+                roster.reset();
+              }}
+            />
+          </Field>
         )}
         {(initial.length > 0 || retained) && (
           <>
@@ -317,12 +314,14 @@ export function CircleAttendance({
                     <TableBody>
                       {roster.data.records.map((record) => (
                         <TableRow key={record.id} density="compact">
-                          <Td>
+                          <Td wrap>
                             <a href={`/members/${record.memberId}`} className="hover:underline">
                               {record.name ?? 'View member'}
                             </a>
                           </Td>
-                          <Td kind="meta">{new Date(record.observedAt).toLocaleString()}</Td>
+                          <Td kind="meta" wrap>
+                            {new Date(record.observedAt).toLocaleString()}
+                          </Td>
                         </TableRow>
                       ))}
                     </TableBody>

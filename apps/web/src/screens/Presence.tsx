@@ -878,6 +878,7 @@ function WorkspacePresence({
                     includeTeam={includeTeam}
                     cohort={summary.data?.cohorts[key]}
                     loading={summary.isPending}
+                    stale={summary.isPlaceholderData}
                   />
                 ))}
               </div>
@@ -1130,11 +1131,14 @@ function PresenceCohort({
   includeTeam,
   cohort,
   loading,
+  stale,
 }: {
   kind: keyof typeof COHORTS;
   includeTeam: boolean;
   cohort: PresenceCohortData | undefined;
   loading: boolean;
+  /** These people answer the filters before the last change. */
+  stale: boolean;
 }) {
   const canWrite = useCanWrite();
   const { label, help } = COHORTS[kind];
@@ -1145,7 +1149,7 @@ function PresenceCohort({
   const collision = save.data?.status === 'A segment with this name exists';
   const forbidden = save.error instanceof ApiError && save.error.code === 'FORBIDDEN';
   const submit = () => {
-    if (cohort)
+    if (cohort && !stale)
       save.mutate(
         { name, filter: cohort.filter },
         {
@@ -1193,7 +1197,7 @@ function PresenceCohort({
           >
             <button
               type="button"
-              disabled={!cohort || save.isPending || forbidden}
+              disabled={!cohort || stale || save.isPending || forbidden}
               onClick={submit}
               className={cx(
                 'daily-cohort-save text-fine font-semibold text-accent-text disabled:text-muted',

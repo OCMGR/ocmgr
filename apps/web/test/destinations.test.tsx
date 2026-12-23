@@ -238,6 +238,29 @@ it('links to the steps that turn delivery on when the profile is off', async () 
   );
   expect(screen.queryByText(/outpost|hookdeck/i)).toBeNull();
 });
+it('drops a new signing secret when the owner leaves without keeping it', async () => {
+  const detail = { ...destination, id: 'webhook-1' };
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, hosted: false, destinations: [detail] }),
+    ),
+    http.get('/v1/destinations/webhook-1', () => HttpResponse.json(detail)),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.post('/v1/destinations/webhook-1/rotate-secret', () =>
+      HttpResponse.json({ signingSecret: 'left-behind' }),
+    ),
+  );
+  const { user, router } = mountAt('/destinations?destination=webhook-1');
+  await user.click(await screen.findByRole('button', { name: 'Rotate signing secret' }));
+  await user.click(await screen.findByRole('button', { name: 'Rotate secret' }));
+  expect(await screen.findByText('left-behind')).toBeVisible();
+  void router.navigate({ to: '/destinations' });
+  await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
+  await waitFor(() => expect(router.state.location.search).not.toHaveProperty('destination'));
+  expect(screen.queryByText('left-behind')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('rotates a secret once and archives a destination back to the list', async () => {
   const detail = { ...destination, id: 'webhook-1' };
   let archived = false;
