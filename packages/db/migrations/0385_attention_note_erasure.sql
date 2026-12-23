@@ -1,31 +1,19 @@
 -- A note on a Needs attention item is free text with no link to a member, so
 -- erasure cannot tell which notes name the person. It clears every note in the
--- workspace, and needs to read the column to skip rows without one.
-GRANT SELECT (comment) ON attention_activity TO ocmgr_redactor;
+-- workspace, and reads the column to skip rows without one. Who acted, what
+-- they did and when stay.
+GRANT SELECT (workspace_id, comment) ON attention_activity TO ocmgr_redactor;
 --> statement-breakpoint
--- Until now erasure reached a note only through a workflow dispatch of the
--- member that still existed. Dispatches expire after 14 days, and most items
--- have none. Clear what earlier erasures left. Notes written since a
--- workspace's last erasure stay.
--- FORCE RLS applies to the migration owner: enumerate workspaces as the
--- sweeper, then repair each one inside its own tenant, as 0377 does.
-DO $$
-DECLARE
-  ws uuid;
-  tenants uuid[];
-  previous_workspace text := current_setting('app.workspace_id', true);
+-- On the erasure marker, as erase_action_holder (0383) does, so an older
+-- redactor still running during an upgrade clears notes too. redactMember
+-- writes the marker after it has deleted workflow dispatches: retention locks
+-- dispatches before attention rows, and the order must match.
+CREATE FUNCTION public.erase_attention_notes() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 BEGIN
-  SET LOCAL ROLE ocmgr_sweeper;
-  tenants := ARRAY(SELECT id FROM public.workspaces);
-  RESET ROLE;
-  FOREACH ws IN ARRAY tenants LOOP
-    PERFORM set_config('app.workspace_id', ws::text, true);
-    UPDATE attention_activity SET comment = NULL
-    WHERE workspace_id = ws AND comment IS NOT NULL AND created_at <= (
-      SELECT max(created_at) FROM audit_events
-      WHERE workspace_id = ws AND action = 'member.redacted'
-    );
-  END LOOP;
-  PERFORM set_config('app.workspace_id', coalesce(previous_workspace, ''), true);
-END;
-$$;
+ UPDATE attention_activity SET comment=NULL WHERE workspace_id=NEW.workspace_id AND comment IS NOT NULL;
+ RETURN NULL;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER erase_attention_notes AFTER INSERT ON public.audit_events
+ FOR EACH ROW WHEN (NEW.action='member.redacted' AND current_user='ocmgr_redactor')
+ EXECUTE FUNCTION public.erase_attention_notes();

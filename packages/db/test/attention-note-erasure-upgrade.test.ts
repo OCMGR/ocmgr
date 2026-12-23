@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,8 +31,8 @@ it.skipIf(databaseUrl() === null)(
             insert into attention_items(principal, kind, source, source_key, service, reason)
             values ('workspace', 'issue', 'sink', 'crm', 'CRM', 'failed') returning id)
             insert into attention_activity(item_id, actor, action, key, comment, created_at)
-            select id, 'user:ana', 'comment', k, k, now() + (days || ' days')::interval
-            from item, (values ('before', -3), ('since', -1)) n(k, days)`),
+            select id, 'user:ana', 'comment', k, k, now() - age::interval
+            from item, (values ('before', '3 days'), ('margin', '47.5 hours'), ('since', '46.5 hours')) n(k, age)`),
         );
       await t.superuser.query(
         `insert into audit_events(workspace_id, actor_type, action, subjects, created_at) values
@@ -49,11 +50,25 @@ it.skipIf(databaseUrl() === null)(
         )?.rows;
       expect(await notes(erased)).toEqual([
         { key: 'before', comment: null },
+        // Within the hour after the erasure's own time.
+        { key: 'margin', comment: null },
         { key: 'since', comment: 'since' },
       ]);
       expect(await notes(untouched)).toEqual([
         { key: 'before', comment: 'before' },
+        { key: 'margin', comment: 'margin' },
         { key: 'since', comment: 'since' },
+      ]);
+      // An older redactor only writes the marker, which is enough.
+      await t.db.redactor(erased, (tx) =>
+        tx.execute(sql`insert into audit_events(actor_type, action, subjects)
+          values ('user', 'member.redacted', ${JSON.stringify({ memberId: randomUUID() })}::jsonb)`),
+      );
+      expect((await notes(erased))?.map((n) => n.comment)).toEqual([null, null, null]);
+      expect((await notes(untouched))?.map((n) => n.comment)).toEqual([
+        'before',
+        'margin',
+        'since',
       ]);
     } finally {
       await t?.close();
