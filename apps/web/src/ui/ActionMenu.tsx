@@ -1,4 +1,3 @@
-import { docsUrl } from '../lib/docs.js';
 import { MenuItem, MoreMenu } from './primitives.js';
 import { Tooltip } from './Tooltip.js';
 
@@ -39,7 +38,7 @@ export function ActionMenu({ name, items }: { name: string; items: readonly Menu
               {item.title ? (
                 <Tooltip
                   content={item.title}
-                  docsHref={item.docsHref ?? docsUrl('events/destinations', 'when-delivery-is-off')}
+                  {...(item.docsHref && { docsHref: item.docsHref })}
                   list={panel}
                 >
                   {row}

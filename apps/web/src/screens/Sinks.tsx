@@ -642,6 +642,7 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
     : !sink.enabled
       ? 'Switch it on first'
       : undefined;
+  const setupDocs = docsUrl('sinks/crm-and-warehouse', 'switching-a-sink-on');
   const actions: MenuAction[] = [
     {
       label: verify.isPending ? 'Verifying…' : 'Verify',
@@ -651,12 +652,13 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
     {
       label: backfill.isPending ? 'Starting…' : 'Backfill',
       disabled: backfillBlocked !== undefined || backfill.isPending,
-      ...(backfillBlocked ? { title: backfillBlocked } : {}),
+      ...(backfillBlocked ? { title: backfillBlocked, docsHref: setupDocs } : {}),
       onSelect: () => setConfirming('backfill'),
     },
     {
       label: sink.enabled ? 'Switch off' : 'Switch on',
       disabled: (!verified && !sink.enabled) || update.isPending,
+      ...(!verified && !sink.enabled ? { title: 'Verify it first', docsHref: setupDocs } : {}),
       onSelect: () =>
         sink.enabled
           ? update.mutate(

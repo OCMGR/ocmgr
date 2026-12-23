@@ -30,10 +30,10 @@ const CEILINGS: { pattern: RegExp; use: string; ceiling: number }[] = [
   },
   { pattern: /border-b-2/g, use: 'TabBar, Tab or tabClass (ui/Tabs.tsx)', ceiling: 2 },
   { pattern: /role="alert"/g, use: 'ErrorLine (ui/FormMessage.tsx) or LoadError', ceiling: 154 },
-  { pattern: /role="switch"|SWITCH_TRACK\(/g, use: 'Switch (ui/Switch.tsx)', ceiling: 2 },
+  { pattern: /role=\{?["']switch["']/g, use: 'Switch (ui/Switch.tsx)', ceiling: 0 },
   { pattern: /navigator\.clipboard/g, use: 'CopyButton or useCopy (ui/Copy.tsx)', ceiling: 3 },
   { pattern: /\banimate-pulse\b/g, use: 'Skeleton (ui/Skeleton.tsx)', ceiling: 0 },
-  { pattern: /\busePopover\(/g, use: 'Menu, MoreMenu or ActionMenu', ceiling: 2 },
+  { pattern: /\busePopover\(/g, use: 'Menu, MoreMenu or ActionMenu', ceiling: 1 },
   {
     pattern: /\bsize-(?:1\.5|2|\[7px\])[^"'`]*\brounded-full\b/g,
     use: 'StatusDot or ResultDot (ui/StatusDot.tsx)',

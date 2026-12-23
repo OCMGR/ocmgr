@@ -98,7 +98,13 @@ describe('phone overlays', () => {
         name="Snowflake"
         items={[
           { label: 'Verify', onSelect: select },
-          { label: 'Backfill', onSelect: select, disabled: true, title: 'Verify first' },
+          {
+            label: 'Backfill',
+            onSelect: select,
+            disabled: true,
+            title: 'Verify first',
+            docsHref: '/help',
+          },
           { label: 'Archive', onSelect: select },
         ]}
       />,
@@ -201,7 +207,10 @@ describe('phone overlays', () => {
     expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toContain(
       'Send a test message',
     );
-    await user.click(menu.getByRole('menuitem', { name: 'Send a test message' }));
+    expect(menu.getByRole('menuitem', { name: 'Edit' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(menu.getByRole('menuitem', { name: 'Send a test message' })).toHaveFocus();
+    await user.keyboard('{Enter}');
     expect(await screen.findByText('Slack · Lattice')).toBeVisible();
     expect(recorded.some((r) => r.path.endsWith('/test'))).toBe(false);
     await user.click(await screen.findByRole('button', { name: 'Send sample' }));
