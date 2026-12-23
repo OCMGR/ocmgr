@@ -144,21 +144,19 @@ export const isZeroPageClose = (run: { status: string; counts: Record<string, un
 export const NOT_ZERO_PAGE_CLOSE = sql`(status <> 'succeeded' or (counts->>'pages') is distinct from '0')`;
 
 /**
- * The mark of a successful run that does not show the source was checked: a
- * replayed delivery, or a piece poll that stopped part way through its walk.
- * `completed_ingest` cannot say it for those, because a piece with nothing to
- * poll and a webhook never complete an ingest at all.
+ * Old deliveries and polls that skipped a read cannot prove coverage, even
+ * when the connector completed its walk.
  */
 export const PARTIAL_READ = { partialRead: 1 };
 
 /**
- * Whether a succeeded run read its source to the end, over an `ingest_runs`
- * row. A backfill, and a poll that walks pages, says so in `completed_ingest`;
- * avatar hashing is recorded as a backfill that never completes. Every other
- * run is whole unless it carries {@link PARTIAL_READ}.
+ * A backfill or any run with pages must complete its ingest. Upload receipts
+ * and migrations without pages can qualify without that flag. A zero-page
+ * close or {@link PARTIAL_READ} always rules out a read.
  */
-export const FULL_READ = sql`(status = 'succeeded' and ${NOT_ZERO_PAGE_CLOSE} and (completed_ingest
-  or (kind <> 'backfill' and not (kind = 'poll' and counts ? 'pages') and not (counts ? 'partialRead'))))`;
+export const FULL_READ = sql`(status = 'succeeded' and ${NOT_ZERO_PAGE_CLOSE}
+  and not (counts ? 'partialRead')
+  and (completed_ingest or (kind <> 'backfill' and not (counts ? 'pages'))))`;
 
 /**
  * Whether the last poll of a piece source failed, over a `connections` alias. A
@@ -182,6 +180,7 @@ export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
  */
 export function durableRunCounts(stats: Record<string, number> | undefined) {
   return {
+    ...(stats?.historySkipped ? PARTIAL_READ : {}),
     ...(stats?.unclassifiedActors ? { unclassifiedActors: stats.unclassifiedActors } : {}),
     ...(stats?.optionalPhaseSkipped ? { optionalSkips: stats.optionalPhaseSkipped } : {}),
     ...(stats?.reservedTeamTags ? { reservedTeamTags: stats.reservedTeamTags } : {}),

@@ -154,6 +154,38 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     expect(runs.find((r) => r.id === original.id)?.counts).not.toHaveProperty('partialRead');
     expect(runs.find((r) => r.id === copy.id)?.counts).toHaveProperty('partialRead', 1);
   });
+  it.each([
+    ['connector', 3600000, false],
+    ['connector', 3600001, true],
+    ['csv-upload', 3600001, false],
+  ] as const)('checks freshness of %s after %i ms', async (adapter, lag, partial) => {
+    const workspace = await seedWorkspace(t.system);
+    const received = new Date();
+    const receipt = await t.db.tenant(workspace, async (tx) => {
+      const upload = adapter === 'csv-upload';
+      const connectionId = await seedConnection(tx, upload ? 'csv' : 'generic');
+      if (upload) await tx.update(schema.connections).set({ config: { connector: 'csv' } });
+      return recordInbound(tx, {
+        connectionId,
+        adapter,
+        raw: Buffer.from(
+          upload ? '{"fragments":[],"activities":[]}' : '{"users":[{"id":"one","name":"One"}]}',
+        ),
+        verified: true,
+        now: received,
+      });
+    });
+    await processInbound(
+      t.db,
+      workspace,
+      receipt.inbound_event_id,
+      undefined,
+      () => new Date(received.getTime() + lag),
+    );
+    const [run] = await t.db.tenant(workspace, (tx) => tx.select().from(schema.ingestRuns));
+    expect(run?.status).toBe('succeeded');
+    expect(run?.counts.partialRead).toBe(partial ? 1 : undefined);
+  });
   it('records receipt-to-commit freshness once, excluding re-dispatch of existing effects', async () => {
     const receipt = await run((tx) =>
       pushSourceData(tx, {

@@ -117,6 +117,10 @@ import { trimmedTextSql } from './trim-sql.js';
 
 const e = schema.inboundEvents;
 
+// Retention clears the FK when the original expires. Intake reserves the replay suffix.
+const isReplay = (row: Pick<InboundRow, 'replayedFrom' | 'providerEventId'>) =>
+  row.replayedFrom !== null || row.providerEventId.includes('#replay-');
+
 /**
  * Pause stops automatic processing; it does not refuse intake.
  *
@@ -136,10 +140,7 @@ function automaticDelivery(
   row: Pick<InboundRow, 'adapter' | 'replayedFrom' | 'providerEventId'>,
 ): boolean {
   return (
-    // The FK is cleared when retention expires the original; the reserved
-    // suffix is durable evidence of the operator's replay (intake rejects it).
-    row.replayedFrom === null &&
-    !row.providerEventId.includes('#replay-') &&
+    !isReplay(row) &&
     (row.adapter === 'connector' ||
       row.adapter === 'usage-deferred' ||
       row.adapter === 'push' ||
@@ -410,9 +411,15 @@ export function adapterRunKind(adapter: string): 'push' | 'poll' | 'webhook' | '
       ? 'poll'
       : 'webhook';
 }
-/** Old evidence processed again or late: a replay, or a page the usage cap held back. */
-const resent = (row: { replayedFrom: string | null; adapter: string }) =>
-  row.replayedFrom !== null || row.adapter === 'usage-deferred';
+
+// After an hour in the queue, a webhook no longer shows that the source is current.
+const MAX_WEBHOOK_LAG_MS = 60 * 60 * 1000;
+const partialDelivery = (row: InboundRow, now: Date) =>
+  isReplay(row) ||
+  row.adapter === 'usage-deferred' ||
+  (adapterRunKind(row.adapter) === 'webhook' &&
+    now.getTime() - row.receivedAt.getTime() > MAX_WEBHOOK_LAG_MS);
+
 /**
  * The adapters this release knows how to process. During a rolling deploy a
  * worker can receive an adapter written by a newer release and must not guess
@@ -2645,7 +2652,7 @@ async function processInboundOnce(
           erasedDropped: applied.erasedDropped + manualDropped,
           activityEvents: applied.activityEvents,
           ...durableRunCounts(result.page.stats),
-          ...(resent(row) ? PARTIAL_READ : {}),
+          ...(partialDelivery(row, now()) ? PARTIAL_READ : {}),
           ...(applied.labels.reservedTeamTags
             ? { reservedTeamTags: applied.labels.reservedTeamTags }
             : {}),
@@ -3276,7 +3283,7 @@ export async function mergeInboundFetch(
                     erasedDropped: own.erasedDropped,
                     activityEvents: own.activityIds.length,
                     ...durableRunCounts(p.result.page.stats),
-                    ...(resent(p.row) ? PARTIAL_READ : {}),
+                    ...(partialDelivery(p.row, options.now()) ? PARTIAL_READ : {}),
                     ...(own.reservedTeamTags ? { reservedTeamTags: own.reservedTeamTags } : {}),
                   },
                 });

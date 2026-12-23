@@ -265,6 +265,7 @@ export async function pollPiece(
       fingerprint,
       typeformRequest(mapping, ctx, runtime),
     );
+    unfinished = !reconciled.complete;
     store = reconciled.store;
     page.stats = reconciled.page.stats;
     nextPollAt = new Date(now.getTime() + (reconciled.complete ? 15 * 60000 : 1000));
@@ -612,7 +613,7 @@ export async function pollPiece(
         observations: applied.observations,
         erasedDropped: applied.erasedDropped,
         activityEvents: applied.activityEvents,
-        ...(unfinished ? PARTIAL_READ : {}),
+        ...(!config.enabled || unfinished ? PARTIAL_READ : {}),
       },
     });
     // A successfully committed poll is a run even when the provider returned

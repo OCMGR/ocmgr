@@ -442,6 +442,8 @@ describe.skipIf(databaseUrl() === null)('piece transactional state', () => {
     expect((await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).state?.enabled).toBe(
       false,
     );
+    const runs = await t.db.tenant(ws, (tx) => tx.select().from(schema.ingestRuns));
+    expect(runs.find((r) => r.id === disabled?.id)?.counts.partialRead).toBe(1);
     if (disabled) await acknowledgePieceEffects(t.db, ws, connection.id, disabled.id);
   });
 });

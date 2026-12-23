@@ -463,18 +463,20 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
 
   // Look up reads once per batch. The floor on `started_at` keeps a source that
-  // has stopped reading from costing its whole history. Keep the question's own
-  // connection for team replies.
+  // has stopped reading from costing its whole history. Imports can take longer.
   await tx.execute(sql`with due as materialized (
  select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
  where id in (select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid) and member_id is not null
  ), waiting as materialized (
  select connection_id,min(received_at) since,bool_or(adapter='usage-deferred') held
- from inbound_events where workspace_id=${tx.workspaceId} and status='received' and verified group by connection_id
+ from inbound_events where workspace_id=${tx.workspaceId} and status='received' and verified
+   and (received_at <= (select max(deadline) from due) or adapter='usage-deferred')
+ group by connection_id
  ), sources as materialized (
  select k.id,k.kind,k.status,${importedSql(sql`k`)} imported,
  coalesce(k.config->>'connector','') not in ${connectorsWithoutActivity()}
-   and (${slackEventsOnlySql(sql`k`)} is not true or exists(select from ingest_runs r where r.workspace_id=k.workspace_id and r.connection_id=k.id and r.kind='webhook')) reports_activity,
+   and (${slackEventsOnlySql(sql`k`)} is not true or w.connection_id is not null
+     or exists(select from ingest_runs r where r.workspace_id=k.workspace_id and r.connection_id=k.id and r.kind='webhook')) reports_activity,
  w.since waiting_since,w.held,
  case when k.kind='slack' then nullif(trim(k.config->>'teamId'),'') end team_id,
  ${piecePollFailedSql(sql`k`)} poll_failed,
@@ -482,7 +484,8 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
    select finished_at from ingest_runs where workspace_id=k.workspace_id and connection_id=k.id
      and ${FULL_READ} and (kind='webhook' or ${slackEventsOnlySql(sql`k`)} is not true)
      and finished_at>=(select min(deadline) from due)
-     and started_at>=(select min(deadline) from due)-interval '7 days'
+     and started_at >= case when ${importedSql(sql`k`)} then '-infinity'::timestamptz
+       else (select min(deadline) from due)-interval '7 days' end
    order by started_at desc limit 20
  ) r) last_read
  from connections k left join waiting w on w.connection_id=k.id where k.workspace_id=${tx.workspaceId} and k.kind<>'enrichment' and ${carrierConnectionSql(sql`k`)} is not true
@@ -498,7 +501,8 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  -- one read since the deadline and none known to be broken. A goal on a source
  -- that only has imports needs a newer import.
  case when c.source is null then bool_or(${checkedSql(sql`k`)})
- and not bool_or(k.status in ('error','needs_reauth') or k.poll_failed or coalesce(k.held or k.waiting_since<=c.deadline,false))
+ and not bool_or(k.status in ('error','needs_reauth') or k.poll_failed
+   or (k.status='active' and coalesce(k.held or k.waiting_since<=c.deadline,false)))
  else exists(select from sources f where f.imported and f.kind::text=c.source and ${checkedSql(sql`f`)}) end,false)
  from (
    select s.*,case when c.source is not null then s.kind::text=c.source
