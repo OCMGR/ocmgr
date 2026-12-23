@@ -1405,6 +1405,7 @@ function Token({
   disabled = false,
   title,
   id,
+  problemId,
   children,
 }: {
   label: string;
@@ -1413,6 +1414,8 @@ function Token({
   disabled?: boolean;
   title?: string | undefined;
   id?: string;
+  /** The id of the message that says why this choice was refused. */
+  problemId?: string | undefined;
   children: ReactNode;
 }) {
   const token = (
@@ -1424,6 +1427,8 @@ function Token({
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
       className="max-w-full"
+      aria-invalid={problemId ? true : undefined}
+      aria-describedby={problemId}
     >
       {children}
     </Select>
@@ -1444,6 +1449,7 @@ const CONDITIONS: Record<ConditionKey, { label: string; aria: string; menu: stri
   tone: { label: 'Tone is', aria: 'Tone', menu: 'Tone' },
 };
 
+const SOURCE_PROBLEM = 'Choose a supported activity source.';
 const SEGMENT_TRIGGER = '__segment';
 const ACTIVITY_TRIGGER = '__activity';
 
@@ -1605,7 +1611,7 @@ function RuleSheet({
     const parsedSource =
       draft.source && !isSegment ? SourceKind.safeParse(draft.source) : undefined;
     if (parsedSource && !parsedSource.success) {
-      setFailure('Choose a supported activity source.');
+      setFailure(SOURCE_PROBLEM);
       return undefined;
     }
     return create.mutateAsync({
@@ -1829,7 +1835,11 @@ function RuleSheet({
                   value={draft.source}
                   disabled={pending || editing !== undefined}
                   title={editing !== undefined ? 'A saved rule keeps its source.' : undefined}
-                  onChange={(source) => set({ source, eventType: '' })}
+                  problemId={failure === SOURCE_PROBLEM ? 'routing-failure' : undefined}
+                  onChange={(source) => {
+                    set({ source, eventType: '' });
+                    if (failure === SOURCE_PROBLEM) setFailure(null);
+                  }}
                 >
                   <option value="">any source</option>
                   {sourceGroups.connected.length > 0 ? (
@@ -2109,7 +2119,7 @@ function RuleSheet({
             Save destination changes before sending a test.
           </p>
         )}
-        <ErrorLine>{failure}</ErrorLine>
+        <ErrorLine id="routing-failure">{failure}</ErrorLine>
       </form>
       <SheetFooter
         note={

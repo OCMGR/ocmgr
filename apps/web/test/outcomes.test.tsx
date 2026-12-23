@@ -201,6 +201,8 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   void router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
   await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
   await waitFor(() => expect(secret).not.toBeInTheDocument());
+  // They chose to leave it, so the page starts afresh rather than reporting a loss.
+  expect(screen.queryByText('Signing secret unavailable')).toBeNull();
   await user.click(history);
   expect(await screen.findByRole('table', { name: 'Webhook deliveries' })).toBeVisible();
 });

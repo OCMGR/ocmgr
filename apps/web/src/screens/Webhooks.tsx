@@ -180,7 +180,10 @@ export function Webhooks() {
         dirty={false}
         pending={create.isPending}
         secret={!!secret}
-        onLeave={() => setSecret(null)}
+        onLeave={() => {
+          setSecret(null);
+          create.reset();
+        }}
       />
       <PageHeader
         title="Webhooks"
