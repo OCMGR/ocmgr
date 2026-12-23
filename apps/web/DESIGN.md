@@ -157,7 +157,8 @@ Keep **one primary button per screen**. Secondary actions use the default
 
 **Buttons.** Hover changes a button's colour, background or shadow, never its
 weight or size: bold words are wider, so they would move what is beside them.
-Bold marks what is selected. `test/hover-size.test.ts` checks this.
+Bold marks what is selected. `test/hover-size.test.ts` looks for hover rules that
+set weight or size in the stylesheets and Tailwind classes.
 
 **Add buttons.** Where an "add" sits decides how it looks, never which
 section happened to be free of another primary:
