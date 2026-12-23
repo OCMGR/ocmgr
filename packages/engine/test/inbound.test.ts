@@ -4,7 +4,7 @@ import { SWEEPER_ROLE, schema } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
 import { PieceCapacityError } from '@ocmgr/pieces-host';
 import { installRegistry } from '@ocmgr/telemetry';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -143,6 +143,16 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     const copy = await run((tx) => getInbound(tx, replay.inbound_event_id));
     expect(copy.observedAt).toBe(original.observedAt);
     expect(copy.replayedFrom).toBe(original.id);
+    // A replay is old evidence, so Outcomes must not take it as a fresh read.
+    const runs = await run((tx) =>
+      tx
+        .select({ id: schema.inboundEvents.id, counts: schema.ingestRuns.counts })
+        .from(schema.inboundEvents)
+        .innerJoin(schema.ingestRuns, eq(schema.ingestRuns.id, schema.inboundEvents.ingestRunId))
+        .where(inArray(schema.inboundEvents.id, [original.id, copy.id])),
+    );
+    expect(runs.find((r) => r.id === original.id)?.counts).not.toHaveProperty('partialRead');
+    expect(runs.find((r) => r.id === copy.id)?.counts).toHaveProperty('partialRead', 1);
   });
   it('records receipt-to-commit freshness once, excluding re-dispatch of existing effects', async () => {
     const receipt = await run((tx) =>

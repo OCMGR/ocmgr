@@ -110,7 +110,7 @@ import {
 } from './manual-activity.js';
 import { PieceStateConflictError, readPieceStore, writePieceStore } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
-import { durableRunCounts, finishIngestRun } from './runs.js';
+import { durableRunCounts, finishIngestRun, PARTIAL_READ } from './runs.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
 import { trimmedTextSql } from './trim-sql.js';
@@ -410,6 +410,9 @@ export function adapterRunKind(adapter: string): 'push' | 'poll' | 'webhook' | '
       ? 'poll'
       : 'webhook';
 }
+/** Old evidence processed again or late: a replay, or a page the usage cap held back. */
+const resent = (row: { replayedFrom: string | null; adapter: string }) =>
+  row.replayedFrom !== null || row.adapter === 'usage-deferred';
 /**
  * The adapters this release knows how to process. During a rolling deploy a
  * worker can receive an adapter written by a newer release and must not guess
@@ -2642,6 +2645,7 @@ async function processInboundOnce(
           erasedDropped: applied.erasedDropped + manualDropped,
           activityEvents: applied.activityEvents,
           ...durableRunCounts(result.page.stats),
+          ...(resent(row) ? PARTIAL_READ : {}),
           ...(applied.labels.reservedTeamTags
             ? { reservedTeamTags: applied.labels.reservedTeamTags }
             : {}),
@@ -3272,6 +3276,7 @@ export async function mergeInboundFetch(
                     erasedDropped: own.erasedDropped,
                     activityEvents: own.activityIds.length,
                     ...durableRunCounts(p.result.page.stats),
+                    ...(resent(p.row) ? PARTIAL_READ : {}),
                     ...(own.reservedTeamTags ? { reservedTeamTags: own.reservedTeamTags } : {}),
                   },
                 });

@@ -2,7 +2,7 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { PIECE_BUSY_MESSAGE } from '@ocmgr/pieces-host';
 import { and, asc, desc, eq, gt, lte, type SQL, sql } from 'drizzle-orm';
-import { PIECE_RATE_LIMIT_MESSAGE } from './piece-store.js';
+import { PIECE_RATE_LIMIT_MESSAGE, PIECE_WALK_WARNING_KEY } from './piece-store.js';
 
 export type IngestRunKind = (typeof schema.INGEST_RUN_KINDS)[number];
 
@@ -144,15 +144,32 @@ export const isZeroPageClose = (run: { status: string; counts: Record<string, un
 export const NOT_ZERO_PAGE_CLOSE = sql`(status <> 'succeeded' or (counts->>'pages') is distinct from '0')`;
 
 /**
+ * The mark of a successful run that does not show the source was checked: a
+ * replayed delivery, or a piece poll that stopped part way through its walk.
+ * `completed_ingest` cannot say it for those, because a piece with nothing to
+ * poll and a webhook never complete an ingest at all.
+ */
+export const PARTIAL_READ = { partialRead: 1 };
+
+/**
+ * Whether a succeeded run read its source to the end, over an `ingest_runs`
+ * row. A backfill, and a poll that walks pages, says so in `completed_ingest`;
+ * avatar hashing is recorded as a backfill that never completes. Every other
+ * run is whole unless it carries {@link PARTIAL_READ}.
+ */
+export const FULL_READ = sql`(status = 'succeeded' and ${NOT_ZERO_PAGE_CLOSE} and (completed_ingest
+  or (kind <> 'backfill' and not (kind = 'poll' and counts ? 'pages') and not (counts ? 'partialRead'))))`;
+
+/**
  * Whether the last poll of a piece source failed, over a `connections` alias. A
  * failed poll can leave the connection active and no run behind. Waiting for a
  * slot or a provider's limit is not a failure, nor is the warning of a walk that
- * committed (`sourceFailing` in piece-jobs.ts).
+ * committed (`pieceSourceFailed` is the same test in code).
  */
 export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
   select from piece_states p
   left join piece_store w on w.workspace_id = p.workspace_id
-    and w.connection_id = p.connection_id and w.key = 'ocmgr:walkWarning'
+    and w.connection_id = p.connection_id and w.key = ${PIECE_WALK_WARNING_KEY}
   where p.workspace_id = ${k}.workspace_id and p.connection_id = ${k}.id
     and p.last_error not in (${PIECE_BUSY_MESSAGE}, ${PIECE_RATE_LIMIT_MESSAGE})
     and to_jsonb(p.last_error) is distinct from w.value)`;

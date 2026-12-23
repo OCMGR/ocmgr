@@ -402,6 +402,7 @@ describe.skipIf(databaseUrl() === null)('merged inbound receipts', () => {
     const after = await mergeSnapshot(t, f.ws);
     expect(after.activityCount).toBe(before.activityCount);
     expect(after.outboundCount).toBe(before.outboundCount);
+    expect(after.runs.filter((r) => r.counts.partialRead)).toHaveLength(ids.length);
     for (const [i, id] of ids.entries()) {
       const original = before.receipts.find((r) => r.id === f.ids[i]);
       const replay = after.receipts.find((r) => r.id === id);
