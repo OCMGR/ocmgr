@@ -450,3 +450,27 @@ it('words every start and goal around names it cannot predict', () => {
   ]);
   expect(say({}, { ...counts, met: 0, missed: 0 })[1]).toBe('Waiting for complete results.');
 });
+
+it('opens outcome results from a link with an uppercase plan ID', async () => {
+  mountAt(`/outcomes?plan=${id.toUpperCase()}`);
+  expect(await screen.findByRole('button', { name: /pending 20/i })).toBeVisible();
+});
+
+it('keeps the webhook selector, delivery filter and history link together', async () => {
+  const { user, router } = mountAt(`/outbox/webhooks?hook=${id}`);
+  const picker = await screen.findByLabelText('Webhook');
+  await waitFor(() => expect(picker).toHaveValue(id));
+  await user.selectOptions(picker, '');
+  await waitFor(() => expect(router.state.location.search.hook).toBeUndefined());
+  await user.selectOptions(picker, id);
+  await waitFor(() => expect(router.state.location.search.hook).toBe(id));
+  await router.navigate({ to: '/outbox/webhooks', search: {} });
+  await waitFor(() => expect(picker).toHaveValue(''));
+});
+
+it('selects issue events when following the setup link on the open webhook page', async () => {
+  const { router } = mountAt('/destinations/webhooks');
+  await screen.findByRole('checkbox', { name: 'Activity recorded' });
+  await router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
+  expect(await screen.findByRole('checkbox', { name: 'Issue opened' })).toBeVisible();
+});

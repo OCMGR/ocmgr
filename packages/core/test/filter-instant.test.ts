@@ -81,6 +81,10 @@ describe.each(ZONES)('filterInstant under TZ=%s', (zone) => {
     const source = '2026-06-01T10:00:00.123456';
     const local = new Date(source).toISOString();
     expect(preciseIsoTimestamp(source, local)).toBe(local.replace('.123Z', '.123456Z'));
+    const padded = '2026-06-01T10:00:00.06405700000';
+    expect(preciseIsoTimestamp(padded, new Date(padded).toISOString())).toBe(
+      new Date('2026-06-01T10:00:00.064').toISOString().replace('.064Z', '.064057Z'),
+    );
     const legacy = 'June 1, 2026 10:00';
     expect(preciseIsoTimestamp(legacy, new Date(legacy).toISOString())).toBe(
       new Date(legacy).toISOString(),

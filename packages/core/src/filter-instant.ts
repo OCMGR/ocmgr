@@ -59,11 +59,13 @@ export function preciseIsoTimestamp(source: string, parsedIso?: string): string 
   if (!instant) return parsedIso ?? new Date(source).toISOString();
   // Zeros past the millisecond add no precision. Dropping them keeps a source
   // that pads to microseconds (Calendly's `.000000Z`) on the familiar spelling.
-  const extra = instant.text.slice(instant.at.toISOString().length - 1, -1).replace(/0+$/, '');
+  const iso = instant.at.toISOString();
+  const extra = instant.text.slice(iso.length - 1, -1).replace(/0+$/, '');
   // Legacy input can use the caller's local timezone. Keep its interpretation
-  // of the date and second, and append only the remaining fractional digits.
-  const base = parsedIso ?? instant.at.toISOString();
-  return `${base.slice(0, -1)}${extra}Z`;
+  // of the date and second. Take all fractional digits from the source,
+  // including milliseconds that Date may have shifted on long fractions.
+  const base = parsedIso ?? iso;
+  return `${base.slice(0, -4)}${iso.slice(-4, -1)}${extra}Z`;
 }
 
 /**

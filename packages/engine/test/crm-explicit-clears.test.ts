@@ -159,6 +159,37 @@ describe.skipIf(databaseUrl() === null)('explicit CRM clears', () => {
     hs_linkedin_url: 'https://www.linkedin.com/in/ada',
   };
 
+  it('keeps a clear between two values in the same millisecond across reads and replays', async () => {
+    const { ws, connectionId } = await setup();
+    const change = (title: string, digits: number) => {
+      const updatedAt = `2026-09-11T10:00:00.00000${digits}Z`;
+      return {
+        id: '1',
+        updatedAt,
+        properties: { jobtitle: title },
+        propertiesWithHistory: { jobtitle: [{ value: title, timestamp: updatedAt }] },
+      };
+    };
+    const member = await read(ws, connectionId, change('Engineer', 1), 12);
+    await read(ws, connectionId, change('', 3), 13);
+    await read(ws, connectionId, change('Manager', 2), 14);
+    expect((await profile(ws, member)).attrs.title).toBeUndefined();
+    await read(ws, connectionId, change('VP', 4), 15);
+    expect((await profile(ws, member)).attrs.title).toBe('VP');
+    const before = await counts(ws);
+    await read(ws, connectionId, change('', 3), 16);
+    expect((await profile(ws, member)).attrs.title).toBe('VP');
+    expect(await counts(ws)).toEqual(before);
+    // Restore the original value. Its millisecond replay key already exists,
+    // and the new read carries more than PostgreSQL's six fractional digits.
+    await read(ws, connectionId, change('', 5), 17);
+    await read(ws, connectionId, change('Engineer', 67), 18);
+    expect((await profile(ws, member)).attrs.title).toBe('Engineer');
+    const restored = await counts(ws);
+    await read(ws, connectionId, change('Engineer', 67), 19);
+    expect(await counts(ws)).toEqual(restored);
+  });
+
   it('an explicit null and an explicit blank both stop the value showing, with history intact', async () => {
     const { ws, connectionId } = await setup();
     const member = await read(ws, connectionId, contact('1', 1, ADA));

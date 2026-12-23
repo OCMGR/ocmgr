@@ -1,4 +1,5 @@
 /** One explicit recovery implementation for CLI, REST and MCP. */
+import { compareInstants } from '@ocmgr/core';
 import { readUsageLimit } from '@ocmgr/db';
 import {
   eventsDeliverySince,
@@ -80,7 +81,7 @@ export async function publishRecordedEvents(
     const row = await run((tx) => getEvent(tx, eventId));
     if (row === undefined) continue;
     if (row.unpublishedAt !== null && input.since === undefined) continue;
-    if (input.since !== undefined && row.occurredAt < new Date(input.since)) continue;
+    if (input.since !== undefined && compareInstants(row.occurredAtIso, input.since) < 0) continue;
     result.matched += 1;
     if (row.unpublishedAt !== null) result.unpublished += 1;
     if (row.publishedAt !== null) {

@@ -1,11 +1,13 @@
 import {
   type CommunityNetwork,
+  instantMillis,
   type NetworkEvidence,
   NetworkEvidenceQuery,
   NetworkQuery,
   networkBetweenness,
   postgresMicrosecondBound,
   preciseIsoTimestamp,
+  subMillisecondDigits,
 } from '@ocmgr/core';
 import { anyEstimateDisproved, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
@@ -42,11 +44,10 @@ async function networkRelation(tx: TenantTx, raw: NetworkQuery) {
   // A positive interval can be shorter than a stored PostgreSQL microsecond.
   const stop = preciseIsoTimestamp(input.until ?? new Date().toISOString());
   const start = input.since === undefined ? undefined : preciseIsoTimestamp(input.since);
-  const stopMs = Date.parse(stop);
-  const startMs = start === undefined ? stopMs - 90 * 86_400_000 : Date.parse(start);
-  const extra = (instant: string) => /\.\d{3}(\d*)Z$/.exec(instant)?.[1] ?? '';
-  const stopDigits = extra(stop);
-  const startDigits = start === undefined ? stopDigits : extra(start);
+  const stopMs = instantMillis(stop);
+  const startMs = start === undefined ? stopMs - 90 * 86_400_000 : instantMillis(start);
+  const stopDigits = subMillisecondDigits(stop);
+  const startDigits = start === undefined ? stopDigits : subMillisecondDigits(start);
   const span = stopMs - startMs;
   const maxSpan = 366 * 86_400_000;
   if (

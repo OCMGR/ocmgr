@@ -1287,3 +1287,18 @@ it('stops asking for an answer once the run has moved on', async () => {
   expect(run.queryByText('Answer in n8n')).toBeNull();
   expect(run.queryByText('Needs input')).toBeNull();
 });
+
+it('opens and dismisses notification preferences without losing the attention filter', async () => {
+  server.use(
+    http.get('/v1/attention', () => HttpResponse.json({ items: [] })),
+    http.get('/v1/attention-notifications', () => HttpResponse.json({ settings: null })),
+  );
+  const { router, user } = mountAt('/attention?kind=issue');
+  await screen.findByRole('button', { name: 'Notifications' });
+  await router.navigate({ to: '/attention', search: { kind: 'issue', preferences: true } });
+  const dialog = await screen.findByRole('dialog', { name: 'Needs attention notifications' });
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(router.state.location.search).toMatchObject({ kind: 'issue' });
+  expect(router.state.location.search.preferences).toBeUndefined();
+});
