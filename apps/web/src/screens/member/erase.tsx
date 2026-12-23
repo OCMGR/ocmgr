@@ -83,6 +83,10 @@ export function EraseMember({
           event destinations receive nothing. This cannot be undone and does not erase data at the
           original sources.
         </p>
+        <p className="text-base">
+          This also clears the text of every Needs attention note in this workspace, because any of
+          them could name this person.
+        </p>
         {preview.isPending && <p role="status">Checking the member’s erasure scope…</p>}
         <ErrorLine>{preview.error?.message}</ErrorLine>
         {scope && (

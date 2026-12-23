@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { schema, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { visibleWorkflowItem } from '@ocmgr/events';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -539,6 +539,9 @@ export async function triage(
   eligible: string[] = [],
 ) {
   if (!a.human && !a.operator) return forbidden();
+  // Erasure clears every note under the exclusive fence. Take it before the item
+  // lock, so a note cannot commit behind an erasure that did not see it.
+  if (q.comment) await lockWorkspace(tx, 'shared');
   const [item] = await tx
     .select()
     .from(items)
