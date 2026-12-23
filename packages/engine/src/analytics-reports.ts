@@ -4,7 +4,7 @@ import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { runQuery } from './analytics.js';
-import { boundQuery, QueryInput, QueryResult } from './analytics-guard.js';
+import { QueryInput, QueryResult, validateBindings } from './analytics-guard.js';
 import { renderChart, validateChart } from './charts.js';
 import { csvCell } from './csv.js';
 import { runDescription } from './default-report-descriptions.js';
@@ -293,15 +293,12 @@ async function checkPins(tx: TenantTx, pin: boolean, wasPinned = false) {
  * Only a parameter the SQL casts to a date or time changes; an empty text
  * parameter is still a value.
  */
-function savedParams<T extends Record<string, string | number | boolean | null>>(
-  source: string,
-  params: T,
-): T {
-  const dated = (key: string) =>
-    new RegExp(`[$]${key}\\s*::\\s*(?:timestamptz|timestamp|date)\\b`, 'i').test(source);
-  return Object.fromEntries(
-    Object.entries(params).map(([key, value]) => [key, value === '' && dated(key) ? null : value]),
-  ) as T;
+function savedParams(source: string, params: z.infer<typeof Params>, allowArraySelect: boolean) {
+  if (source === outcomeSource) {
+    outcomeParams.parse(params);
+    return params;
+  }
+  return validateBindings(source, params, { allowArraySelect, blankDatesAsNull: true }).params;
 }
 /** Caller-created reports never supply server provenance. */
 export async function createReport(
@@ -331,12 +328,10 @@ async function insertReport(
   viaAgent = false,
 ): Promise<z.infer<typeof ReportOutput>> {
   const parsed = CreateReportInput.parse(raw);
-  const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
-  if (input.sql === outcomeSource) outcomeParams.parse(input.params);
-  else
-    boundQuery(input.sql, input.params, {
-      allowArraySelect: isCurrentDefaultReport(input.sql, defaultKey),
-    });
+  const input = {
+    ...parsed,
+    params: savedParams(parsed.sql, parsed.params, isCurrentDefaultReport(parsed.sql, defaultKey)),
+  };
   await lockWorkspace(tx, 'exclusive', 'reports.create');
   await checkPins(tx, input.pinned);
   const [row] = await tx
@@ -405,13 +400,14 @@ export async function updateReport(
     ...patch,
     tags,
   });
-  const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
-  if (input.sql === outcomeSource) outcomeParams.parse(input.params);
-  else
-    boundQuery(input.sql, input.params, {
-      allowArraySelect:
-        input.sql === before.sql && isCurrentDefaultReport(before.sql, before.default_key),
-    });
+  const input = {
+    ...parsed,
+    params: savedParams(
+      parsed.sql,
+      parsed.params,
+      parsed.sql === before.sql && isCurrentDefaultReport(before.sql, before.default_key),
+    ),
+  };
   await checkPins(tx, input.pinned, before.pinned);
   const [row] = await tx
     .update(schema.reports)
@@ -506,7 +502,7 @@ export async function runReport(
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
   const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id, actor));
-  const params = savedParams(report.sql, { ...report.params, ...input.params });
+  const params = { ...report.params, ...input.params };
   // MCP renders alternate themes and the web shows the header from this
   // caption. `report` stays the saved definition, so a client that copies it
   // into update_report cannot freeze one run's dates into the description.

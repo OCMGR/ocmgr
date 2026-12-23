@@ -34,6 +34,7 @@ import {
   emptyGroup,
   exampleHint,
   FILTER_DEPTH_LIMIT,
+  filterDateInput,
   groupCost,
   type MatchKind,
   nodeId,
@@ -826,11 +827,10 @@ function Value({
   }
 
   if (op === 'before' || op === 'after') {
-    const iso = typeof value === 'string' ? value : '';
     return (
       <DateFilterInput
         aria-label={label}
-        value={iso.slice(0, 10)}
+        value={typeof value === 'string' ? filterDateInput(value) : ''}
         // A cleared box is '' — an unfinished condition — not a date to parse.
         onChange={(day) => onChange(day ? `${day}T00:00:00.000Z` : '')}
       />
