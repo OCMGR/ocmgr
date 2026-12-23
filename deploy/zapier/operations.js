@@ -80,9 +80,13 @@ async function request(
    */
   if (response.status === 409 && isErasure(response.data, message))
     throw new z.errors.HaltedError(message);
-  // An address the server does not have is an old instance, not a wrong mapping.
+  // Only Datum's own refusals of a run or member get the hint. A missing route
+  // or a proxy's 404 is not a wrong mapping.
   const hint =
-    response.status === 404 && notFoundHint && !/^no route /.test(message)
+    notFoundHint &&
+    response.status === 404 &&
+    response.data?.error?.code === 'NOT_FOUND' &&
+    /^(Item unavailable\.$|no member )/.test(message)
       ? ` ${notFoundHint}`
       : '';
   if (response.status >= 400)

@@ -148,12 +148,9 @@ test('keeps samples inert and rejects contact connections and incomplete mapping
 
 test('a refused run or member names the fields to check, and other refusals keep their own message', async () => {
   const id = '373717a1-745e-477b-a620-125202fc68e2';
-  const refuse = (status, message) =>
+  const refuse = (status, data) =>
     creates.report_community_action.operation.perform(
-      {
-        errors: { Error, HaltedError: Error },
-        request: async () => ({ status, data: { error: { message } } }),
-      },
+      { errors: { Error, HaltedError: Error }, request: async () => ({ status, data }) },
       {
         ...b,
         inputData: {
@@ -165,14 +162,31 @@ test('a refused run or member names the fields to check, and other refusals keep
         },
       },
     );
-  await assert.rejects(
-    refuse(404, 'Item unavailable.'),
-    /^Error: Item unavailable\. Check that Run ID .* Member reference .* same connection\.$/,
-  );
+  const datum = (code, message) => ({ error: { code, message } });
+  for (const message of ['Item unavailable.', `no member ${id} in this workspace`])
+    await assert.rejects(refuse(404, datum('NOT_FOUND', message)), (error) => {
+      assert.ok(error.message.startsWith(`${message} Check that Run ID `), error.message);
+      assert.match(error.message, /Member reference .* same connection\.$/);
+      return true;
+    });
   for (const [status, message] of [
     [404, 'no route POST /v1/community-actions'],
     [409, 'Operation already belongs to another action.'],
     [409, 'Update already recorded with another outcome.'],
   ])
-    await assert.rejects(refuse(status, message), { message });
+    await assert.rejects(
+      refuse(status, datum(status === 404 ? 'NOT_FOUND' : 'CONFLICT', message)),
+      {
+        message,
+      },
+    );
+  // A proxy's 404 has no JSON body, or a body in its own shape.
+  const generic = 'OCMGR request failed. Check the action input and instance health.';
+  for (const [data, message] of [
+    [undefined, generic],
+    ['<html>Not found</html>', generic],
+    [{ error: 'not found' }, generic],
+    [{ message: 'Item unavailable.' }, 'Item unavailable.'],
+  ])
+    await assert.rejects(refuse(404, data), { message });
 });
