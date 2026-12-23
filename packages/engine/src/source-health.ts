@@ -13,6 +13,8 @@ export function sourceHealth(input: {
   /** A failed provider check explicitly rejected authentication, not form access. */
   authenticationRejected?: boolean;
   runStatus?: string;
+  /** The last poll of a piece source failed. Such a poll leaves no run to read. */
+  pollFailed?: boolean;
   /** A delivery in the last seven days failed and has no successful replay. */
   unresolvedDeliveryFailed?: boolean;
   hasRun: boolean;
@@ -72,6 +74,7 @@ export function sourceHealth(input: {
       input.status !== 'error' &&
       !input.emailScopeMissing &&
       !failedCheck &&
+      !input.pollFailed &&
       !input.unresolvedDeliveryFailed &&
       !input.presenceFailingSince;
     return unfinished ? { ...repair, state: 'never' } : repair;
@@ -80,7 +83,7 @@ export function sourceHealth(input: {
   if (input.verifyFailed && input.authenticationRejected)
     return attention('reconnect_required', 'reconnect');
   if (input.verifyFailed) return attention('verify_failed', 'verify');
-  if (input.runStatus === 'failed') return attention('run_failed', 'verify');
+  if (input.runStatus === 'failed' || input.pollFailed) return attention('run_failed', 'verify');
   if (input.unresolvedDeliveryFailed) return attention('delivery_failed', 'open_log');
   if (input.presenceFailingSince)
     return {

@@ -29,20 +29,19 @@ import {
 import { Toolbar } from '../ui/Toolbar.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { Builder, Chooser, textLink } from './OutcomeBuilder.js';
+import { OutcomeActions, OutcomeTrend } from './OutcomeTrend.js';
 import {
   audience,
   type Counts,
   duration,
   goal,
   goals,
-  headline,
   label,
   measured,
   type Options,
   type Plan,
   rate,
   sentence,
-  startPoint,
   startText,
   success,
   type Template,
@@ -611,42 +610,38 @@ function Results({
   const columns = phone ? 2 : 6;
   return (
     <>
-      <DetailHero as={phone ? 'h1' : 'h2'} name={p.name} meta={`${startTitle} → ${successTitle}`} />
-      <Toolbar
-        label="Report options"
+      <DetailHero
+        as={phone ? 'h1' : 'h2'}
+        name={phone ? p.name : goal(d, o)}
+        meta={phone ? goal(d, o) : undefined}
         end={
           <>
+            {period}
+            {p.revision > 1 && (
+              <Select
+                label="Version"
+                className="w-[110px]"
+                value={revision}
+                onChange={(e) => {
+                  choose(undefined);
+                  setRevision(+e.target.value);
+                }}
+              >
+                {(result?.revisions ?? [revision]).map((v) => (
+                  <option key={v} value={v}>
+                    Version {v}
+                  </option>
+                ))}
+              </Select>
+            )}
             <Control aria-expanded={rules} onClick={() => view(!rules)}>
               View rules
             </Control>
-            <Control
-              disabled={!result}
-              onClick={() => (exporting ? progress.current?.abort() : void download())}
-            >
-              {exporting ? 'Cancel export' : 'Export CSV'}
-            </Control>
+            {result?.trend && <OutcomeActions plan={p} days={days} result={result} />}
           </>
         }
-      >
-        {period}
-        {p.revision > 1 && (
-          <Select
-            label="Version"
-            className="w-[110px]"
-            value={revision}
-            onChange={(e) => {
-              choose(undefined);
-              setRevision(+e.target.value);
-            }}
-          >
-            {(result?.revisions ?? [revision]).map((v) => (
-              <option key={v} value={v}>
-                Version {v}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Toolbar>
+      />
+
       {error && (
         <ErrorLine className="px-4 pt-4 md:px-6">
           Couldn’t export results. Please try again.
@@ -676,42 +671,20 @@ function Results({
               </p>
             </Card>
           )}
-          <Summary
-            compare={
-              <Compare
-                now={c}
-                previous={result.previous}
-                note={`Only entries with a full ${duration(d.hours)} of data count.`}
-              />
-            }
-          >
-            <h2 className="text-fact font-semibold text-ink">{headline(d, o, c)}</h2>
-            <p className="text-row text-muted">
-              {goal(d, o)} of {startPoint(d, o)}. {audience(d, o)} at the start.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                className={textLink}
-                onClick={() => {
-                  choose(undefined);
-                  document.getElementById('oc-people')?.scrollIntoView?.();
-                }}
-              >
-                See who qualified →
-              </button>
-              <span className="text-fine text-muted">
-                {every} eligible · {c.pending} pending · {c.incomplete} incomplete
-              </span>
+          {result.trend ? (
+            <OutcomeTrend result={result} days={days} />
+          ) : (
+            <div className="p-6">
+              <Compare now={c} previous={result.previous} />
             </div>
-          </Summary>
+          )}
           {follow && (
             <div className="flex flex-col gap-3 px-4 pb-6 md:px-6">
               <Callout
                 title={d.follow ? label(o.workflows, d.follow) : 'Alert delivery'}
                 detail={
-                  `${c.acted} actions reported by the deadline. ${c.afterReport} met the goal after a report, ${c.beforeReport} before it and ${c.withoutReport} without a report.` +
-                  (c.sameTime > 0 ? ` ${c.sameTime} at the same time.` : '')
+                  `${c.acted} reported · ${c.afterReport} met after · ${c.beforeReport} before · ${c.withoutReport} without a report` +
+                  (c.sameTime > 0 ? ` · ${c.sameTime} at the same time` : '')
                 }
                 action={
                   <button
@@ -936,7 +909,9 @@ function Results({
                 )
               }
             >
-              These results show the order of events. Timing alone cannot establish cause.
+              <Control onClick={() => (exporting ? progress.current?.abort() : void download())}>
+                {exporting ? 'Cancel export' : 'Export CSV'}
+              </Control>
             </TableFooter>
           </Table>
         </>

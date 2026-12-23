@@ -170,7 +170,7 @@ describe.skipIf(databaseUrl() === null)('durable GitHub redelivery claims', () =
         claims
           .filter((claim) => claim.subjects.deliveryId !== undefined)
           .map((claim) => claim.subjects.deliveryId),
-      ).toEqual([deliveryId]);
+      ).toEqual([String(deliveryId)]);
     }
   });
   it('drains a 60-delivery installation backlog without repeating durable intents', async () => {

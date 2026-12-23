@@ -456,7 +456,7 @@ async function invokePrivateTool<I extends z.ZodType, O extends z.ZodType>(
           ...(reportRun
             ? {
                 reportRun: (run: Parameters<NonNullable<ToolContext['reportRun']>>[0]) =>
-                  reportRun(run, { agentPseudonymous: true }),
+                  reportRun(run, { agentPseudonymous: true, adminEnabled: ctx.adminEnabled }),
               }
             : {}),
           ...(analyticsDescribe

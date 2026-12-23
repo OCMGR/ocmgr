@@ -133,7 +133,7 @@ export interface ToolContext extends ApiKeyCapabilities {
   feedbackNotify?(record: FeedbackRecord, workspaceId: string): Promise<boolean>;
   reportRun?(
     input: Parameters<typeof runReport>[2],
-    privacy?: { agentPseudonymous?: boolean },
+    privacy?: Parameters<typeof runReport>[3],
   ): ReturnType<typeof runReport>;
   analyticsQuery?(
     input: Parameters<typeof runQuery>[2],

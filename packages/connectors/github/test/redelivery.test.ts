@@ -86,6 +86,29 @@ describe('GitHub App redelivery', () => {
       'https://api.github.com/app/hook/deliveries/1/attempts',
     );
   });
+  it('asks for the exact delivery when its id is past what a number can hold', async () => {
+    const id = '3853120732796035072';
+    const page = JSON.stringify([row(1)]).replace('"id":1,', `"id":${id},`);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(page))
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    const claim = vi.fn(async (_delivery: { id: string }) => true);
+    expect(await redeliverGitHubFailures({ ...base, fetch: fetcher, claim })).toMatchObject({
+      scanned: 1,
+      requested: 1,
+    });
+    expect(claim.mock.calls[0]?.[0].id).toBe(id);
+    expect(fetcher.mock.calls[1]?.[0]).toBe(
+      `https://api.github.com/app/hook/deliveries/${id}/attempts`,
+    );
+  });
+  it('refuses a list that is not JSON without repeating it', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('<html>'));
+    await expect(
+      redeliverGitHubFailures({ ...base, fetch: fetcher, claim: async () => true }),
+    ).rejects.toThrow('unreadable hook deliveries');
+  });
   it('follows cursor links but stops after five pages even if GitHub never ends', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
       Response.json([row(1, { status_code: 200 })], {
