@@ -47,6 +47,9 @@ const HISTORY_VERBS: Record<string, string> = {
   answer: 'Answered',
   article: 'Published',
 };
+/** A source names its own types, so one can also be a name every object inherits. */
+export const historyVerb = (type: string): string =>
+  Object.hasOwn(HISTORY_VERBS, type) ? (HISTORY_VERBS[type] as string) : eventVerb(type);
 export const shortDate = (value: string) =>
   new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 /** The viewer's own clock, as in the "All" history that shares these rows' filter. */
@@ -240,7 +243,7 @@ export function Contributions({
                       mark="none"
                     >
                       <span className="hidden truncate text-muted md:block">
-                        {HISTORY_VERBS[event.type] ?? eventVerb(event.type)}
+                        {historyVerb(event.type)}
                       </span>
                     </Tooltip>
                     <div className="min-w-0">

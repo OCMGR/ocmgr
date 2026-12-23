@@ -15,6 +15,7 @@
  * more pull requests in the last 30 days" into the incomplete "activity count
  * is at least 1".
  */
+import { customBooleanValue } from '@ocmgr/core';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAllTags, useConnections, useOrganisations } from '../api/queries.js';
@@ -847,12 +848,20 @@ function Value({
   }
 
   if (field.type === 'boolean') {
+    // The API also stores a custom field's words, such as `no`. A value that is
+    // neither needs a visible choice: shown as `true` it could not be picked.
+    const flag = typeof value === 'string' ? customBooleanValue(value) : value !== false;
     return (
       <Select
         aria-label={label}
-        value={value === false ? 'false' : 'true'}
+        value={flag === undefined ? '' : String(flag)}
         onChange={(e) => onChange(e.target.value === 'true')}
       >
+        {flag === undefined && (
+          <option value="" disabled>
+            Choose true or false
+          </option>
+        )}
         <option value="true">true</option>
         <option value="false">false</option>
       </Select>
