@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
-import type { Connector } from './session.js';
+import { activeWorkspace, type Connector, useApiKeys, useSession } from './session.js';
 
 export type AgentSubscription = Json200<'list_event_subscriptions'>['subscriptions'][number];
 
@@ -38,4 +38,22 @@ export function subscriptionAgent(
   } catch {
     return 'Unknown client';
   }
+}
+
+/** The API key that made a subscription, when an agent connected with one. */
+const subscriptionKey = (subscription: AgentSubscription) =>
+  [subscription.principal, subscription.clientId].find((id) => id?.startsWith('api:'))?.slice(4);
+
+/**
+ * What an owner called the key behind a subscription. Only owners can list keys,
+ * so it is "API key" for anyone else and until the names arrive.
+ */
+export function useSubscriptionKeyName() {
+  const owner = activeWorkspace(useSession().data)?.role === 'owner';
+  const subscriptions = useEventSubscriptions().data?.subscriptions;
+  const keys = useApiKeys(owner && !!subscriptions?.some(subscriptionKey)).data?.keys;
+  return (subscription: AgentSubscription) => {
+    const id = subscriptionKey(subscription);
+    return id && (keys?.find((key) => key.id === id)?.name || 'API key');
+  };
 }
