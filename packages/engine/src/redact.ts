@@ -671,6 +671,13 @@ export async function redactMember(
     await tx.execute(sql`select public.erase_workflow_dispatches(${tx.workspaceId}::uuid, array(
       select ${routine.eventId} from ${routine}
       where ${scopeWhere(scope, sql`${routine.memberId}`, sql`${routine.createdAt}`)}))`);
+    // A teammate's note on a Needs attention item is free text on a delivery, a
+    // source or a run. Nothing records whom it is about, so none can be shown
+    // not to name this person: every note in the workspace goes. Who acted, what
+    // they did and when stay. `triage` writes a note under the shared graph
+    // fence, so none can commit behind this.
+    const attention = schema.attentionActivity;
+    await tx.update(attention).set({ comment: null }).where(isNotNull(attention.comment));
     const attributed = await attributedLabels(tx, scope, erasedIds);
     const restorations = await labelRestorations(tx, scope, attributed);
     const labels = withoutRestored(attributed, restorations);
