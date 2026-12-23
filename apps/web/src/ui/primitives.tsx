@@ -693,6 +693,7 @@ export function Menu({
   name,
   triggerTitle,
   rowsOnly = false,
+  disabled,
 }: {
   label: ReactNode;
   /** `dialog` when it holds a small form rather than rows to pick. */
@@ -702,6 +703,7 @@ export function Menu({
   triggerTitle?: string | undefined;
   /** Nothing inside but rows to press: focus goes to the first one at once, and Tab leaves. */
   rowsOnly?: boolean;
+  disabled?: boolean;
   renderTrigger?: (button: ReactElement) => ReactElement;
   triggerClassName?: string;
   chevron?: boolean;
@@ -758,6 +760,7 @@ export function Menu({
               setOpen(true);
             }
           }}
+          disabled={disabled}
           aria-haspopup={role}
           aria-expanded={open}
           aria-label={name}
@@ -788,9 +791,11 @@ export function Menu({
             tabIndex={-1}
             onKeyDown={(e) => {
               if (rowsOnly && e.key === 'Tab') {
-                // The browser's own Tab then moves from the trigger to its neighbour.
+                // Keep usePopover from processing the same Tab a second time.
                 e.stopPropagation();
-                close();
+                // A linked tooltip may already have moved focus. Otherwise let
+                // Tab continue from the trigger to its neighbour.
+                if (!e.defaultPrevented) close();
               } else if (role === 'menu') moveInMenu(e, menu.current);
             }}
             style={
@@ -826,6 +831,7 @@ export function MoreMenu({
   return (
     <Menu
       {...props}
+      name={label}
       rowsOnly
       chevron={false}
       triggerClassName={cx(

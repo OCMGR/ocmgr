@@ -1,15 +1,7 @@
 import { ROUTING_RULE_TEMPLATES, SourceKind } from '@ocmgr/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
-import {
-  cloneElement,
-  type ReactElement,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
   api,
   type Connection,
@@ -1950,9 +1942,7 @@ function RuleSheet({
                 align="left"
                 chevron={false}
                 label="+ Add condition"
-                renderTrigger={(button) =>
-                  cloneElement(button as ReactElement<{ disabled: boolean }>, { disabled: pending })
-                }
+                disabled={pending}
                 triggerClassName="pressable flex h-7 items-center rounded-control border border-dashed border-input-rule px-2.5 text-base text-muted hover:text-ink"
               >
                 {(closeMenu) =>
