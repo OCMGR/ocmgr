@@ -166,7 +166,10 @@ test('a refused run or member names the fields to check, and other refusals keep
   for (const message of ['Item unavailable.', `no member ${id} in this workspace`])
     await assert.rejects(refuse(404, datum('NOT_FOUND', message)), (error) => {
       assert.ok(error.message.startsWith(`${message} Check that Run ID `), error.message);
-      assert.match(error.message, /Member reference .* same connection\.$/);
+      assert.match(
+        error.message,
+        /Member reference .* same connection, and the destination must be on in Datum\.$/,
+      );
       return true;
     });
   for (const [status, message] of [

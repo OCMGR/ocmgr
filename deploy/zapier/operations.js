@@ -711,10 +711,11 @@ function communityAction() {
         const data = await request(z, b, '/v1/community-actions', {
           method: 'POST',
           body: { run_id, member_id: member, kind, state, operation_key, update_id },
-          // Datum gives one answer for a wrong run and a wrong member, so that a
-          // reporting key cannot look up members. The hint names both fields.
+          // Datum gives one answer for a wrong run, a wrong member and a destination
+          // that is off, so that a reporting key cannot look up members. The hint
+          // names all three.
           notFoundHint:
-            'Check that Run ID comes from Report Workflow Progress and Member reference comes from New Datum Event in this Zap. All three steps must use the same connection.',
+            'Check that Run ID comes from Report Workflow Progress and Member reference comes from New Datum Event in this Zap. All three steps must use the same connection, and the destination must be on in Datum.',
         });
         return { id: data.id, run_id: data.run_id, kind: data.kind, state: data.state };
       },
