@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   createReport,
   outcomeReportOutput,
+  ReportOutput,
   RunReportOutput,
   saveOutcome,
   saveOutcomeInput,
@@ -91,7 +92,7 @@ describe.skipIf(databaseUrl() === null)('MCP report image content', () => {
       });
       const run = await client.callTool({
         name: 'run_report',
-        arguments: { id: saved.structuredContent?.id, format: 'vega' },
+        arguments: { id: ReportOutput.parse(saved.structuredContent).id, format: 'vega' },
       });
       const report = RunReportOutput.parse(run.structuredContent);
       expect(report).toMatchObject({
