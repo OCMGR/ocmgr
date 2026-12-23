@@ -4,7 +4,7 @@ import { type SourceKind, useActivityFeed, useStats } from '../../api/queries.js
 import { activityHref, displayUrl } from '../../lib/href.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
 import { localMidnight } from '../../lib/since.js';
-import { TextInput } from '../../ui/Field.js';
+import { DateFilterInput } from '../../ui/Field.js';
 import { ViaTag } from '../../ui/LinkVia.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { Control, cx, FilterChip, Lane, Menu, MenuItem, Panel } from '../../ui/primitives.js';
@@ -95,13 +95,7 @@ export function ActivityTab({ memberId }: { memberId: string }) {
           )}
         </Menu>
         <label className="text-fine text-muted">
-          Since{' '}
-          <TextInput
-            aria-label="Since"
-            type="date"
-            value={since}
-            onChange={(e) => setSince(e.target.value)}
-          />
+          Since <DateFilterInput aria-label="Since" value={since} onChange={setSince} />
         </label>
       </div>
       {query.isPending && <p className="text-base text-muted">Reading…</p>}

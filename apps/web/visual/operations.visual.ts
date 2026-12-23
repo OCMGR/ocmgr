@@ -368,4 +368,29 @@ test.describe('Local run periods', () => {
     expect(params.get('since')).toBe('2026-03-08T08:00:00.000Z');
     expect(params.get('until')).toBe('2026-03-09T07:00:00.000Z');
   });
+  test('a typed To date keeps From and loads the runs once', async ({ page }) => {
+    const ranges: (string | null)[][] = [];
+    page.on('request', (r) => {
+      const { pathname, searchParams } = new URL(r.url());
+      if (pathname === '/v1/automations')
+        ranges.push([searchParams.get('since'), searchParams.get('until')]);
+    });
+    await open(page, 'automations?since=2026-12-01');
+    await page.getByRole('button', { name: /More filters/ }).click();
+    const to = page.getByLabel('To', { exact: true });
+    // The first part of the date, then keys as a person types them.
+    await to.click({ position: { x: 14, y: 10 } });
+    await page.keyboard.type('12122026');
+    await expect(to).toHaveValue('2026-12-12');
+    expect(ranges).toHaveLength(1);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/since=2026-12-01&until=2026-12-12/);
+    await expect(page.getByLabel('From', { exact: true })).toHaveValue('2026-12-01');
+    await expect
+      .poll(() => ranges)
+      .toEqual([
+        ['2026-12-01T08:00:00.000Z', null],
+        ['2026-12-01T08:00:00.000Z', '2026-12-13T08:00:00.000Z'],
+      ]);
+  });
 });

@@ -18,7 +18,7 @@ export function daysAgo(days: number, now: number = Date.now()): string {
 
 // Interpret date filters in the same time zone as the displayed timestamps.
 export function localDate(at: Date) {
-  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+  return `${String(at.getFullYear()).padStart(4, '0')}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 }
 
 /** Convert a date input to the start of that local day or the following one.
@@ -26,6 +26,22 @@ export function localDate(at: Date) {
 export function localMidnight(day: string, next = false): string {
   const at = new Date(`${day}T00:00:00`);
   if (next) at.setHours(24, 0, 0, 0);
+  return at.toISOString();
+}
+
+/** Keep the wall time the user entered and require a four-digit UTC year. */
+export function localInstant(value: string): string | undefined {
+  if (!value || value.startsWith('0000')) return undefined;
+  const at = new Date(value);
+  const year = at.getUTCFullYear();
+  if (!Number.isFinite(year) || year < 1 || year > 9999) return undefined;
+  // Date silently advances through a spring clock change or an impossible day.
+  if (
+    localDate(at) !== value.slice(0, 10) ||
+    at.getHours() !== Number(value.slice(11, 13)) ||
+    at.getMinutes() !== Number(value.slice(14, 16))
+  )
+    return undefined;
   return at.toISOString();
 }
 

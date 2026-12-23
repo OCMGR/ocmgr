@@ -145,3 +145,55 @@ test('keeps samples inert and rejects contact connections and incomplete mapping
   ])
     await assert.rejects(op.perform(z, { ...b, inputData: { ...live, ...patch } }), /Map Run ID/);
 });
+
+test('a refused run or member names the fields to check, and other refusals keep their own message', async () => {
+  const id = '373717a1-745e-477b-a620-125202fc68e2';
+  const refuse = (status, data) =>
+    creates.report_community_action.operation.perform(
+      { errors: { Error, HaltedError: Error }, request: async () => ({ status, data }) },
+      {
+        ...b,
+        inputData: {
+          run_id: id,
+          member_ref: id,
+          kind: 'welcome',
+          state: 'succeeded',
+          action_key: 'welcome',
+        },
+      },
+    );
+  const datum = (code, message) => ({ error: { code, message } });
+  for (const message of ['Item unavailable.', `no member ${id} in this workspace`])
+    await assert.rejects(refuse(404, datum('NOT_FOUND', message)), (error) => {
+      assert.ok(error.message.startsWith(`${message} Check that Run ID `), error.message);
+      assert.match(error.message, /Member reference .* same connection\.$/);
+      return true;
+    });
+  for (const [status, message] of [
+    [404, 'no route POST /v1/community-actions'],
+    [409, 'Operation already belongs to another action.'],
+    [409, 'Update already recorded with another outcome.'],
+  ])
+    await assert.rejects(
+      refuse(status, datum(status === 404 ? 'NOT_FOUND' : 'CONFLICT', message)),
+      {
+        message,
+      },
+    );
+  // A proxy's 404 has no JSON body, or a body in its own shape.
+  const generic = 'OCMGR request failed. Check the action input and instance health.';
+  for (const [data, message] of [
+    [undefined, generic],
+    ['<html>Not found</html>', generic],
+    [{ error: 'not found' }, generic],
+    [{ message: 'Item unavailable.' }, 'Item unavailable.'],
+    [datum('NOT_FOUND', ['Item unavailable.']), 'Item unavailable.'],
+    [datum('OTHER', 'Item unavailable.'), 'Item unavailable.'],
+    [
+      datum('NOT_FOUND', 'Report not found in this workspace'),
+      'Report not found in this workspace',
+    ],
+    [datum('NOT_FOUND', 'no member area at this address'), 'no member area at this address'],
+  ])
+    await assert.rejects(refuse(404, data), { message });
+});

@@ -669,6 +669,20 @@ it('filters automation runs and agent actions by the local dates shown in the li
   const from = new Date(2024, 2, 10).toISOString();
   const to = new Date(2024, 2, 11).toISOString();
   await waitFor(() => expect(runs).toHaveBeenCalledWith(from, to));
+  await user.click(screen.getByRole('button', { name: /More filters/ }));
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2024-03-11' } });
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(to, null));
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2024-03-09' } });
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(null, from));
+  // A typed date passes through others that would clear To. Nothing applies until the box is left.
+  const typed = screen.getByLabelText('From');
+  fireEvent.focus(typed);
+  fireEvent.keyDown(typed, { key: '2' });
+  fireEvent.change(typed, { target: { value: '9000-03-08' } });
+  expect(screen.getByLabelText('To')).toHaveValue('2024-03-09');
+  fireEvent.change(typed, { target: { value: '2024-03-08' } });
+  fireEvent.blur(typed);
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(new Date(2024, 2, 8).toISOString(), from));
   await user.click(screen.getByRole('button', { name: 'Agent actions' }));
   fireEvent.change(await screen.findByLabelText('From'), { target: { value: '2024-03-10' } });
   await waitFor(() => expect(actions).toHaveBeenCalledWith(from));

@@ -126,7 +126,7 @@ export function Organisations() {
   const [sets, setSets] = useState(false);
   const [excluded, setExcluded] = useState(false);
   const selection = useMemberSelection();
-  const tree = useMemo(() => decodeFilter(search.filter), [search.filter]);
+  const tree = useMemo(() => decodeFilter(search.filter, 'organisation'), [search.filter]);
   const columns = useColumns(
     'ocmgr.columns.organisations.v2',
     COLUMNS.map((c) => c.key),
