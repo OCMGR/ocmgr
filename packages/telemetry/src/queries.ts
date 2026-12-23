@@ -60,13 +60,16 @@ export const STATISTICS_SQL = {
       from (select state, replay_lag from pg_stat_replication limit 1001) witness limit 1000) sampled`,
 
   // Seconds since each scheduled dump last worked: finished, and read back from the
-  // bucket when one is configured. A kind that never has counts from its first
-  // attempt, so a new instance whose every dump fails still ages.
+  // bucket when its target is a URL (the uploader stores https; a local dump
+  // stores a directory). A kind that never has counts from its first attempt, so a
+  // new instance whose every dump fails still ages. Skips are not attempts: an
+  // instance with nowhere to write has no series rather than an ageing one.
   dumps: `select kind, extract(epoch from now() - coalesce(
       max(finished_at) filter (where status = 'ok'
-        and (off_machine or coalesce(target, '') not like 's3://%')),
+        and (off_machine or coalesce(target, '') !~ '^[a-z][a-z0-9+.-]*://')),
       min(started_at)))::float8 as age
-    from ops.backup_runs where kind in ('full', 'decisions') group by kind`,
+    from ops.backup_runs where kind in ('full', 'decisions') and status <> 'skipped'
+    group by kind`,
 
   permission:
     "select pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') as readable, current_user as role",

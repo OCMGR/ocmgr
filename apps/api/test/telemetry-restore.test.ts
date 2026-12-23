@@ -119,7 +119,7 @@ describe.skipIf(!databaseUrl())('restore and archive gauges on a real Postgres',
     }
   });
 
-  it('ages each scheduled dump from its last verified success, through failures and skips', async () => {
+  it('ages each scheduled dump from its last verified success, ignoring failures and skips', async () => {
     const gauges = new Map<MetricName, ObservableGauge>();
     const reset = installRegistry({
       record() {},
@@ -158,23 +158,30 @@ describe.skipIf(!databaseUrl())('restore and archive gauges on a real Postgres',
     try {
       await tick();
       expect(hours()).toEqual({});
-      // Never worked: counts from the first attempt, whether it failed or was skipped.
+      // Never worked: counts from the first failure. Skips alone are not attempts.
       await run('full', 'failed', 60, '/data/backups');
       await run('full', 'failed', 36, '/data/backups');
       await run('decisions', 'skipped', 5, '');
       await run('restore_test', 'ok', 1, '');
       await tick();
-      expect(hours()).toEqual({ full: 60, decisions: 5 });
+      expect(hours()).toEqual({ full: 60 });
       // A verified upload and a local-only dump both count; later failures do not reset them.
-      await run('full', 'ok', 30, 's3://bucket/full', true);
+      await run('full', 'ok', 30, 'https://bucket.storage.invalid/full', true);
       await run('full', 'failed', 6, '/data/backups');
       await run('decisions', 'ok', 2, '/data/backups');
+      await run('decisions', 'skipped', 1, '/data/backups');
       await tick();
       expect(hours()).toEqual({ full: 30, decisions: 2 });
       // An upload that could not be read back is not a backup.
-      await run('full', 'ok', 1, 's3://bucket/unverified');
-      await tick();
-      expect(hours()).toEqual({ full: 30, decisions: 2 });
+      for (const target of [
+        'https://bucket.storage.invalid/full',
+        'http://minio:9000/bucket/full',
+        's3://bucket/full',
+      ]) {
+        await run('full', 'ok', 1, target);
+        await tick();
+        expect(hours(), target).toEqual({ full: 30, decisions: 2 });
+      }
       // The age keeps rising while the database cannot be read.
       failing = true;
       clock += 4 * 3_600_000;
