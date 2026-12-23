@@ -6,10 +6,11 @@ import {
   subscriptionAgent,
   subscriptionConnector,
   useEventSubscriptions,
+  useSubscriptionKeyName,
 } from '../../api/event-subscriptions.js';
 import { useAllTags } from '../../api/queries/tags.js';
 import { useSegments } from '../../api/segments.js';
-import { useApiKeys, useConnectors } from '../../api/session.js';
+import { useConnectors } from '../../api/session.js';
 import claudeLogo from '../../assets/agents/claude.svg';
 import openaiLogo from '../../assets/agents/openai.svg';
 import { docsUrl } from '../../lib/docs.js';
@@ -106,7 +107,6 @@ export function EventSubscriptions({
   const hash = useLocation({ select: (location) => location.hash });
   const subscriptions = useEventSubscriptions();
   const connectors = useConnectors();
-  const keys = useApiKeys(false);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const labels = useEventFilterLabels(
     subscriptions.data?.subscriptions.map((row) => row.arguments) ?? [],
@@ -133,15 +133,11 @@ export function EventSubscriptions({
       (!search.subscription || row.id === search.subscription)
     );
   });
+  const keyNameOf = useSubscriptionKeyName(rows);
   type Row = NonNullable<typeof rows>[number];
   const describe = (subscription: Row) => {
     const connector = subscriptionConnector(subscription, connectors.data?.connectors ?? []);
-    const keyPrincipal = [subscription.principal, subscription.clientId].find((id) =>
-      id?.startsWith('api:'),
-    );
-    const keyName = keyPrincipal
-      ? (keys.data?.keys.find((key) => key.id === keyPrincipal.slice(4))?.name ?? 'API key')
-      : undefined;
+    const keyName = keyNameOf(subscription);
     const client = keyName ?? connector?.name ?? subscription.clientId ?? 'Unknown client';
     const failures =
       subscriptions.data?.failedDeliveries.filter((failure) =>

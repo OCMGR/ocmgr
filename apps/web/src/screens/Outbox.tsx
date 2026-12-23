@@ -4,11 +4,16 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
-import { subscriptionConnector, useEventSubscriptions } from '../api/event-subscriptions.js';
+import {
+  subscriptionAgent,
+  subscriptionConnector,
+  useEventSubscriptions,
+  useSubscriptionKeyName,
+} from '../api/event-subscriptions.js';
 import { useDeliveryEvents } from '../api/queries/delivery-screen.js';
 import { useDestinations, useSinks } from '../api/queries.js';
 import type { operations } from '../api/schema.js';
-import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
+import { API_KEYS_KEY, activeWorkspace, useConnectors, useSession } from '../api/session.js';
 import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
@@ -343,6 +348,7 @@ function Deliveries({
   actions: ReactNode;
 }) {
   const search = useSearch({ from: '/outbox' });
+  const cache = useQueryClient();
 
   const session = useSession().data;
   const enabled = session?.workflows;
@@ -375,6 +381,7 @@ function Deliveries({
   }
   const destinations = useDestinations();
   const subscriptions = useEventSubscriptions();
+  const keyNameOf = useSubscriptionKeyName(subscriptions.data?.subscriptions);
   const connectors = useConnectors();
   const sinks = useSinks(true);
   const catalogue = useEventTopics();
@@ -415,20 +422,23 @@ function Deliveries({
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
     );
   for (const s of subscriptions.data?.subscriptions ?? []) {
+    const connector = subscriptionConnector(s, connectors.data?.connectors ?? []);
+    const keyName = keyNameOf(s);
     const name =
-      subscriptionConnector(s, connectors.data?.connectors ?? [])?.name ??
-      (/chatgpt|openai/i.test(s.clientId ?? '')
+      !connector && /chatgpt|openai/i.test(s.clientId ?? '')
         ? 'ChatGPT'
-        : /claude/i.test(s.clientId ?? '')
+        : !connector && /claude/i.test(s.clientId ?? '')
           ? 'Claude'
-          : (s.clientId ?? 'Agent'));
+          : subscriptionAgent(s, connector, keyName);
+    // A key can be called anything, so its name never picks a logo.
+    const brand = keyName ? '' : name;
     targets.set(s.id, {
       name,
       purpose: s.purpose || s.triggerLabel,
       runLabel: 'Open original run ↗',
-      icon: /chatgpt|openai/i.test(name) ? (
+      icon: /chatgpt|openai/i.test(brand) ? (
         logo(openaiLogo)
-      ) : /claude/i.test(name) ? (
+      ) : /claude/i.test(brand) ? (
         logo(claudeLogo)
       ) : (
         <DestinationsIcon />
@@ -743,6 +753,10 @@ function Deliveries({
           label="Refresh deliveries"
           icon={<RefreshIcon />}
           onClick={() => {
+            // An agent, or its key, can be newer than the names this page loaded.
+            void subscriptions.refetch();
+            void connectors.refetch();
+            void cache.invalidateQueries({ queryKey: API_KEYS_KEY });
             if (active) {
               void receipt.refetch();
               return;
