@@ -106,6 +106,25 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
     expect(await notes(elsewhere.ws)).toEqual([note]);
   });
 
+  // The erasure preview tells whoever repeats an erasure that this happens.
+  it('clears notes added since when an erasure is repeated', async () => {
+    const f = await fixture('sink');
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
+    await t.db.tenant(f.ws, async (tx) => {
+      const { item } = await getAttention(tx, owner, f.item);
+      await triage(tx, owner, {
+        id: item.id,
+        version: item.version,
+        key: 'since',
+        action: 'comment',
+        comment: note,
+      });
+    });
+    expect(await notes(f.ws)).toEqual([note]);
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
+    expect(await notes(f.ws)).toEqual([]);
+  });
+
   it('waits for a note being written, then clears it', async () => {
     const f = await fixture('sink');
     let erasing: Promise<unknown> | undefined;

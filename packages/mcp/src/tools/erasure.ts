@@ -36,7 +36,7 @@ export const RedactMemberResponse = z.object({
       alreadyErased: z
         .boolean()
         .describe(
-          'The erasure is already recorded. Confirming runs it again: it finishes any cleanup and downstream notice an interrupted run left, and erases nothing more.',
+          'The erasure is already recorded. Confirming runs it again: it finishes any cleanup and downstream notice an interrupted run left. It also clears every Needs attention note again, including notes added since. It erases nothing else.',
         ),
       ownIdentities: z.number().int().nonnegative(),
       twinIdentities: z.number().int().nonnegative(),

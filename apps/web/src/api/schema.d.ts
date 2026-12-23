@@ -19976,7 +19976,7 @@ export interface operations {
             preview?: {
               /** Format: uuid */
               memberId: string;
-              /** @description The erasure is already recorded. Confirming runs it again: it finishes any cleanup and downstream notice an interrupted run left, and erases nothing more. */
+              /** @description The erasure is already recorded. Confirming runs it again: it finishes any cleanup and downstream notice an interrupted run left. It also clears every Needs attention note again, including notes added since. It erases nothing else. */
               alreadyErased: boolean;
               ownIdentities: number;
               twinIdentities: number;

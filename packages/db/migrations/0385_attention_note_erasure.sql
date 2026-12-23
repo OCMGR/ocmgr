@@ -10,7 +10,7 @@ GRANT SELECT (workspace_id, comment) ON attention_activity TO ocmgr_redactor;
 -- dispatches before attention rows, and the order must match.
 CREATE FUNCTION public.erase_attention_notes() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 BEGIN
- UPDATE attention_activity SET comment=NULL WHERE workspace_id=NEW.workspace_id AND comment IS NOT NULL;
+ UPDATE public.attention_activity SET comment=NULL WHERE workspace_id=NEW.workspace_id AND comment IS NOT NULL;
  RETURN NULL;
 END $$;
 --> statement-breakpoint
