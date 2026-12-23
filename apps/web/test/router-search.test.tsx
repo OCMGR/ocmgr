@@ -105,6 +105,14 @@ describe('numeric text on the routes that read text', () => {
 });
 
 describe('operations links', () => {
+  it('preserves a valid four-digit year below 0100 and rejects year zero', async () => {
+    const { router } = mountAt('/automations?since=0000-01-01&until=0096-02-29');
+    await waitFor(() => expect(router.state.matches.at(-1)?.fullPath).toBe('/automations'));
+    const search: Record<string, unknown> | undefined = router.state.matches.at(-1)?.search;
+    expect(search?.until).toBe('0096-02-29');
+    expect(search?.since).toBeUndefined();
+  });
+
   it.each([
     [
       '/automations?since=invalid&until=2026-02-30&state=other&origin=other&workflow=[]&executor={}',

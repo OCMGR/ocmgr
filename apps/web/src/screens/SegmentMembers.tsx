@@ -321,7 +321,7 @@ export function SegmentMembers({
                   onChange={(event) => setSnoozeUntil(event.target.value)}
                 />
                 {snoozeUntil && !snoozeAt && (
-                  <ErrorLine as="span">Choose a date between years 1 and 9999.</ErrorLine>
+                  <ErrorLine as="span">Choose a valid local date and time.</ErrorLine>
                 )}
                 <Control
                   disabled={!snoozeAt || setStatus.isPending}

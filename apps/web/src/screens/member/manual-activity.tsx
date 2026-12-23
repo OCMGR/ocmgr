@@ -143,7 +143,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
             Cancel
           </Control>
           <ErrorLine>
-            {invalidDate ? 'Choose a date between years 1 and 9999.' : mutation.error?.message}
+            {invalidDate ? 'Choose a valid local date and time.' : mutation.error?.message}
           </ErrorLine>
         </form>
       )}

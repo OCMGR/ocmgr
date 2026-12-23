@@ -25,6 +25,7 @@ import { activeWorkspace, useSession } from './api/session.js';
 import { importRouteChunk } from './lib/chunk-reload.js';
 import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
 import { settingsSection } from './lib/settings.js';
+import { localDate } from './lib/since.js';
 import { SOURCE_TABS } from './lib/source-tabs.js';
 import { Activity } from './screens/Activity.js';
 import { Attention } from './screens/Attention.js';
@@ -669,12 +670,10 @@ function discarding<T extends object>(
  * `Date` quietly reads as 2 March.
  */
 function calendarDay(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (match === null) return false;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const at = new Date(year, month - 1, day);
-  return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === day;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000'))
+    return false;
+  // The numeric Date constructor interprets 00–99 as 1900–1999.
+  return localDate(new Date(`${value}T00:00:00`)) === value;
 }
 
 // Both screens send the midnight *after* the last day as an exclusive
