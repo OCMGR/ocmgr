@@ -20,9 +20,12 @@ function keyboardFocus(node: HTMLElement) {
   act(() => node.focus());
 }
 function touch(node: HTMLElement) {
-  const event = new Event('pointerdown', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'pointerType', { value: 'touch' });
-  fireEvent(node, event);
+  // A finger also enters before it presses and leaves when it lifts.
+  for (const type of ['pointerover', 'pointerdown', 'pointerup', 'pointerout']) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'pointerType', { value: 'touch' });
+    fireEvent(node, event);
+  }
 }
 describe('Tooltip', () => {
   it('waits 300ms, bridges the gap, stays hovered and closes after 100ms', () => {
@@ -318,6 +321,7 @@ describe('Tooltip', () => {
     );
     const trigger = screen.getByText('Label');
     touch(trigger);
+    advance(1000);
     expect(screen.getByRole('dialog')).toBeVisible();
     touch(trigger);
     expect(screen.queryByRole('dialog')).toBeNull();

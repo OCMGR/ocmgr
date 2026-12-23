@@ -6,7 +6,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScimConnection } from '../src/api/scim.js';
 import type { SsoProvider } from '../src/api/sso.js';
-import { mountAt } from './render.js';
+import { mountAt, watchMutations } from './render.js';
 import { recorded, server, setAuth } from './server.js';
 
 const provider: SsoProvider = {
@@ -207,9 +207,11 @@ describe('Provisioning (SCIM)', () => {
   });
   it('asks before the owner leaves a new token behind', async () => {
     mockScim();
-    const { user, router } = mountAt('/settings?section=security');
+    const { user, router, queryClient } = mountAt('/settings?section=security');
+    const seen = watchMutations(queryClient);
     await user.click(await screen.findByRole('button', { name: 'Rotate token' }));
     expect(await screen.findByText(plainToken)).toBeVisible();
+    expect(seen()).not.toContain(plainToken);
     void router.navigate({ to: '/settings', search: { section: 'members' } });
     await user.click(await screen.findByRole('button', { name: 'Stay here' }));
     expect(screen.getByText(plainToken)).toBeVisible();
@@ -294,9 +296,9 @@ describe('Provisioning (SCIM)', () => {
       ),
     );
     mountAt('/settings?section=members');
-    const label = await screen.findByText(/· provisioned$/);
+    const label = await screen.findByText(/^Provisioned · /);
     expect(label.closest('tr')).toHaveTextContent('Grace Hopper');
-    expect(screen.getAllByText(/· provisioned$/)).toHaveLength(1);
+    expect(screen.getAllByText(/^Provisioned · /)).toHaveLength(1);
   });
 });
 

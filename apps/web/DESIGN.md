@@ -515,7 +515,8 @@ and `aria-current="page"` on the current tab. For local state, use a `Tab` butto
 
 **Section heading** (`SectionHeading`). Use `section` (16/22) for a page
 section and `card` (13/16) inside a card. At most one muted sentence and
-one action. In settings that action is an outline "Add noun" button.
+one action. In settings that action is an outline "Add noun" button. The action
+goes under the title when it would leave the title less than 160px.
 
 **Select and text area** (`Select`, `Textarea`). Both use the input rule and
 the accent on focus. A native select is 32px tall with a muted chevron. `fit`
@@ -552,7 +553,10 @@ refuses, the toast says to select the text. A value to take somewhere else is a
 
 **Secret** (`SecretOnce`). A key or signing secret that Datum shows one time: what
 it is, one or two sentences on where it goes, the whole value, "Copy secret" and
-"I’ve saved it". The value wraps, so nobody saves half of it.
+"I’ve saved it". The value wraps, so nobody saves half of it. Send a request that
+carries or returns a secret with `useSecretRequest` (`api/secret-request.ts`), never
+`useMutation`, whose shared cache keeps both. `SettingsLeaveGuard` asks before
+someone leaves without it, and nothing issues a second one while the first shows.
 
 **Tile** (`Tile`). An icon or a first letter on `bg-wash`: 32px in a row, 40px at the
 top of a sheet, 56px in a hero.

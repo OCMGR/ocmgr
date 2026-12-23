@@ -33,13 +33,14 @@ export function SectionHeading({
   return (
     <div
       className={cx(
-        'flex justify-between gap-4',
+        // The action goes under the title when it would leave it less than 160px.
+        'flex flex-wrap justify-between gap-x-4 gap-y-2',
         // One line of text sits level with its button; a sentence keeps the button at the top.
         description === undefined ? 'items-center' : 'items-start',
         className,
       )}
     >
-      <div className={cx('flex min-w-0 flex-col', big ? 'gap-1' : 'gap-0.5')}>
+      <div className={cx('flex min-w-0 flex-1 basis-40 flex-col', big ? 'gap-1' : 'gap-0.5')}>
         <div className="flex items-baseline gap-1.5">
           <As id={id} className={cx('font-semibold text-ink', big ? 'text-section' : 'text-base')}>
             {title}
@@ -52,7 +53,7 @@ export function SectionHeading({
           <p className={cx('text-muted', big ? 'text-base' : 'text-fine')}>{description}</p>
         )}
       </div>
-      {action !== undefined && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+      {action !== undefined && <div className="flex max-w-full items-center gap-2">{action}</div>}
     </div>
   );
 }

@@ -101,27 +101,24 @@ export function Members({
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (invite.isPending) return;
+          if (invite.isPending || unsent !== null) return;
           const address = email.trim();
           if (address === '') return;
-          invite.mutate(
-            { email: address, role },
-            {
-              onSuccess: (created) => {
-                setEmail('');
-                // The answer can hold the invitation link: keep it here only.
-                invite.reset();
-                if (created.inviteUrl !== undefined) {
-                  setUnsent({
-                    email: address,
-                    url: created.inviteUrl,
-                    expiresAt: created.expiresAt,
-                  });
-                  return;
-                }
-                setUnsent(null);
-                toast({ message: `Invited ${address}. They'll get an email with a link.` });
-              },
+          invite.mutateAsync({ email: address, role }).then(
+            (created) => {
+              setEmail('');
+              if (created.inviteUrl !== undefined) {
+                setUnsent({
+                  email: address,
+                  url: created.inviteUrl,
+                  expiresAt: created.expiresAt,
+                });
+                return;
+              }
+              toast({ message: `Invited ${address}. They'll get an email with a link.` });
+            },
+            () => {
+              /* The error is shown below. */
             },
           );
         }}
@@ -155,7 +152,12 @@ export function Members({
             <option value="owner">Owner</option>
           </Select>
         </Field>
-        <Control variant="accent" type="submit" disabled={invite.isPending || email.trim() === ''}>
+        <Control
+          variant="accent"
+          type="submit"
+          disabled={invite.isPending || unsent !== null || email.trim() === ''}
+          title={unsent === null ? undefined : 'Copy the link below and press Done first.'}
+        >
           {invite.isPending ? 'Inviting…' : 'Send invitation'}
         </Control>
       </form>
@@ -247,7 +249,7 @@ export function Members({
                             lead={<Avatar name={name} />}
                             secondary={
                               signIn?.provisioned && !narrow ? (
-                                <>{m.user.email} · provisioned</>
+                                <>Provisioned · {m.user.email}</>
                               ) : (
                                 m.user.email
                               )

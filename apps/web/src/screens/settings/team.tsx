@@ -88,6 +88,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
           <span className="flex items-center gap-2.5">
             <TextInput
               aria-label="Flag unanswered questions after"
+              aria-describedby={failure === null ? undefined : 'team-error'}
               value={slaText}
               onChange={(e) => setHours(e.target.value)}
               inputMode="numeric"
@@ -111,7 +112,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
       {!isOwner && (
         <p className="text-base text-muted">Only a workspace owner can change these settings.</p>
       )}
-      <ErrorLine>{failure}</ErrorLine>
+      <ErrorLine id="team-error">{failure}</ErrorLine>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-fine text-muted">Changes apply to everyone in this workspace.</p>
         <div className="flex items-center gap-2">

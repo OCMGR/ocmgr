@@ -427,11 +427,13 @@ function MemberPresence({
                       className="inline-flex max-w-full items-center gap-2.5 text-row font-medium text-ink hover:underline"
                     >
                       <Avatar name={v.name ?? undefined} size={24} />
-                      <span className="truncate">{v.name ?? 'Member'}</span>
+                      <span className="truncate" title={v.name ?? undefined}>
+                        {v.name ?? 'Member'}
+                      </span>
                     </Link>
                   </Td>
                 )}
-                <Td>{communityName(v.connectionId)}</Td>
+                <Td wrap>{communityName(v.connectionId)}</Td>
                 <Td wrap>
                   <span className="flex items-center gap-2.5">
                     <span className="h-1.5 w-37.5 shrink-0 overflow-hidden rounded-[3px] bg-wash">
@@ -466,6 +468,7 @@ function MemberPresence({
                 <Td
                   align="right"
                   kind={v.contributions === 0 ? 'meta' : 'value'}
+                  wrap
                   className="tabular-nums"
                 >
                   {grouped(v.contributions)}
@@ -1010,7 +1013,7 @@ function WorkspacePresence({
                             {grouped(person.contributions)}
                           </Td>
                         )}
-                        <Td align="right" kind="meta">
+                        <Td align="right" kind="meta" wrap>
                           {sinceDay(person.lastDay, today)}
                         </Td>
                       </TableRow>

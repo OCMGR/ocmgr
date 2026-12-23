@@ -18,7 +18,7 @@ import { LoadError } from '../../ui/LoadError.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { RadioCard } from '../../ui/RadioCard.js';
-import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { KeepCredential, SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { ResultDot } from '../../ui/StatusDot.js';
 import { Switch } from '../../ui/Switch.js';
 import { AddressCheck } from './address-check.js';
@@ -79,6 +79,8 @@ export function GatewayClientSheet({
     (!edits || Object.keys(edits).length > 0);
 
   function close() {
+    // The answer holds the secret, once: wait for it.
+    if (issuingRef.current) return;
     setIssued(null);
     onClose();
   }
@@ -121,23 +123,28 @@ export function GatewayClientSheet({
   if (issued) return <GatewayClientCredentials issued={issued} rotated={rotate} onClose={close} />;
   if (rotate && initial)
     return (
-      <Confirm
-        title={`Rotate secret for ${initial.name}?`}
-        action="Rotate secret"
-        busy={busy}
-        onClose={close}
-        onConfirm={() => void issue()}
-      >
-        The old secret stops working now. Tokens already issued last until they expire, at most an
-        hour.
-        <ErrorLine as="span" className="mt-2 block">
-          {error != null && message(error)}
-        </ErrorLine>
-      </Confirm>
+      <>
+        <SettingsLeaveGuard dirty={false} pending={issuing} />
+        <Confirm
+          title={`Rotate secret for ${initial.name}?`}
+          action="Rotate secret"
+          busy={busy}
+          hold={issuing}
+          onClose={close}
+          onConfirm={() => void issue()}
+        >
+          The old secret stops working now. Tokens already issued last until they expire, at most an
+          hour.
+          <ErrorLine as="span" className="mt-2 block">
+            {error != null && message(error)}
+          </ErrorLine>
+        </Confirm>
+      </>
     );
 
   return (
     <Overlay side title={initial ? `Edit ${initial.name}` : 'Add a gateway client'} onClose={close}>
+      <SettingsLeaveGuard dirty={false} pending={issuing} />
       <form
         className="flex grow flex-col gap-7"
         onSubmit={(event) => {
@@ -241,7 +248,9 @@ export function GatewayClientSheet({
         />
         <ErrorLine>{(error ?? update.error) != null && message(error ?? update.error)}</ErrorLine>
         <SheetFooter>
-          <Control onClick={close}>Cancel</Control>
+          <Control disabled={issuing} onClick={close}>
+            Cancel
+          </Control>
           <Control type="submit" variant="accent" disabled={!valid || busy}>
             {busy ? 'Saving…' : initial ? 'Save changes' : 'Add client'}
           </Control>
@@ -262,13 +271,15 @@ function GatewayClientCredentials({
 }) {
   const metadata = useTokenEndpoint();
   const { client, clientSecret } = issued;
+  const [asking, setAsking] = useState(false);
   return (
     <Overlay
       side
       title={`${client.name} ${rotated ? 'has a new secret' : 'is added'}`}
-      onClose={onClose}
+      onClose={clientSecret ? () => setAsking(true) : onClose}
     >
       <SettingsLeaveGuard dirty={false} secret={Boolean(clientSecret)} onLeave={onClose} />
+      {asking && <KeepCredential onStay={() => setAsking(false)} onLeave={onClose} />}
       <div className="flex grow flex-col gap-7">
         <div>
           <p className="text-base">Put these in {client.name}’s token exchange settings.</p>

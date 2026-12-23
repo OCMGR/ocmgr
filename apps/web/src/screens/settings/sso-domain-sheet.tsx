@@ -57,12 +57,14 @@ export function SsoDomainSheet({
           <Field label="Domain">
             <TextInput
               required
+              aria-describedby={add.isError ? 'sso-domain-error' : undefined}
+              aria-invalid={add.isError || undefined}
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
               placeholder="acme.com"
             />
           </Field>
-          <ErrorLine>{add.isError && message(add.error)}</ErrorLine>
+          <ErrorLine id="sso-domain-error">{add.isError && message(add.error)}</ErrorLine>
           <Control
             type="submit"
             variant="accent"

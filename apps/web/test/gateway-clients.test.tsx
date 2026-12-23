@@ -524,7 +524,12 @@ describe('gateway clients', () => {
     await user.click(done.getByRole('button', { name: 'Try again' }));
     expect(await done.findByLabelText('Token endpoint')).toHaveValue(tokenEndpoint);
     expect(posts).toHaveLength(1);
+    // Escape, the backdrop and the close button all ask before the secret goes.
     await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
+    expect(done.getByLabelText('Client secret')).toHaveValue(secret);
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
     expect(screen.queryByDisplayValue(secret)).toBeNull();
     expectNoCachedSecret(queryClient);
   });
@@ -557,11 +562,12 @@ describe('gateway clients', () => {
     await user.click(sheet.getByRole('button', { name: 'Add client' }));
     const done = within(await screen.findByRole('dialog', { name: `${kong.name} is added` }));
     await user.click(done.getByRole('button', { name: 'Close dialog' }));
+    await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
     expect(screen.queryByDisplayValue(secret)).toBeNull();
     expectNoCachedSecret(queryClient);
   });
 
-  it('does not reopen or cache credentials when an issuance response arrives after close', async () => {
+  it('stays open until the client is issued, so its secret is never lost', async () => {
     fixture([]);
     const slow = deferredResponse();
     let started = false;
@@ -579,12 +585,15 @@ describe('gateway clients', () => {
     });
     await user.click(sheet.getByRole('button', { name: 'Add client' }));
     await waitFor(() => expect(started).toBe(true));
+    expect(sheet.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await user.click(sheet.getByRole('button', { name: 'Close dialog' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Add a gateway client' })).toBeVisible();
     slow.resolve();
-    // A new sheet must remain independent of the old request.
-    const reopened = await openAdd(user);
-    expect(reopened.getByRole('textbox', { name: 'Name' })).toHaveValue('');
-    expect(reopened.queryByLabelText('Client secret')).toBeNull();
+    const done = within(await screen.findByRole('dialog', { name: `${kong.name} is added` }));
+    expect(done.getByLabelText('Client secret')).toHaveValue(secret);
+    await user.click(done.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expectNoCachedSecret(queryClient);
   });
 

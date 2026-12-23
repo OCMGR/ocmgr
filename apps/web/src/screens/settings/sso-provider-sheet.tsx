@@ -371,8 +371,8 @@ export function SsoProviderSheet({
             }
           }}
         >
-          People will use an email link to sign in. Setting up a new provider creates a new redirect
-          URI.
+          {info.label} stops signing in people from {domain}. They will use an email link. Setting
+          up a new provider creates a new redirect URI.
         </Confirm>
       )}
     </Overlay>

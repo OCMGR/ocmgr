@@ -120,6 +120,7 @@ export function SamlProviderSheet({
         <SectionHeading level="card" title="Connect your identity provider" />
         <Segmented
           label="How to connect"
+          className="flex-wrap"
           value={mode}
           onChange={(value) => {
             setMode(value);
@@ -357,7 +358,8 @@ export function SamlProviderSheet({
             })
           }
         >
-          People will use an email link to sign in. A new provider gets a new ACS URL and entity ID.
+          {saved?.displayName || 'This SAML provider'} stops signing in people from {domain}. They
+          will use an email link. A new provider gets a new ACS URL and entity ID.
         </Confirm>
       )}
     </Overlay>

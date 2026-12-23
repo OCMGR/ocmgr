@@ -849,16 +849,16 @@ function Settings({
       onSubmit={(e) => {
         e.preventDefault();
         if (!dirty || update.isPending || name.trim() === '') return;
-        update.mutate(body, {
-          onSuccess: (saved) => {
+        update.mutateAsync(body).then(
+          (saved) => {
             setClientId('');
             setClientSecret('');
             toast({
               message: needsSignIn(saved) ? 'Saved. Connect again to finish.' : 'Saved.',
             });
           },
-          onError: (err) => toast({ message: message(err), tone: 'error' }),
-        });
+          (err: unknown) => toast({ message: message(err), tone: 'error' }),
+        );
       }}
     >
       {waiting && (
@@ -1113,13 +1113,13 @@ function AddGateway({
       onSubmit={(e) => {
         e.preventDefault();
         if (!ready || create.isPending) return;
-        create.mutate(body, {
-          onSuccess: (gateway) => {
+        create.mutateAsync(body).then(
+          (gateway) => {
             toast({ message: `${gateway.display_name} added. Choose the fields it may receive.` });
             setCreated(gateway);
           },
-          onError: (err) => toast({ message: message(err), tone: 'error' }),
-        });
+          (err: unknown) => toast({ message: message(err), tone: 'error' }),
+        );
       }}
     >
       <SettingsLeaveGuard

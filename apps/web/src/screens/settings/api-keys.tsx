@@ -111,6 +111,7 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
         dirty={creating && name !== ''}
         pending={issuing}
         secret={minted !== null}
+        onLeave={() => setMinted(null)}
       />
       {minted !== null && (
         <SecretOnce

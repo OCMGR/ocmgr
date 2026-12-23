@@ -487,7 +487,9 @@ function Delivery({
     </TableRow>
   ) : (
     <TableRow density={narrow ? 'row' : 'compact'}>
-      <Td kind="meta">{time}</Td>
+      <Td kind="meta" wrap>
+        {time}
+      </Td>
       <Td kind="anchor" title={event}>
         {narrow ? <CellAnchor secondary={hook}>{event}</CellAnchor> : event}
       </Td>
@@ -623,8 +625,8 @@ export function WebhookHistory() {
                     retry={
                       d.state === 'failed' && (
                         <Control
-                          // Rows kept while another page loads or fails can be out of date.
-                          disabled={action.isPending || query.data === undefined}
+                          // Rows kept while a page loads, or after a failed read, can be out of date.
+                          disabled={action.isPending || query.data === undefined || query.isError}
                           onClick={() =>
                             action.mutate(
                               { action: 'retry', id: d.id },

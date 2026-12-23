@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { memberPresets } from '../src/lib/member-presets.js';
 import { daysAgo } from '../src/lib/since.js';
-import { mountAt } from './render.js';
+import { mountAt, watchMutations } from './render.js';
 import { bodyOf, recorded, reset, setAuth, WORKSPACES } from './server.js';
 
 beforeEach(() => {
@@ -316,17 +316,15 @@ describe('settings', () => {
       ),
     );
     const { user, queryClient, router } = mountAt('/settings?section=members');
+    const seen = watchMutations(queryClient);
     await user.type(await screen.findByLabelText('Invite by email'), 'new@lattice.com');
     await user.click(screen.getByRole('button', { name: 'Send invitation' }));
     expect(await screen.findByText('No email was sent to new@lattice.com')).toBeVisible();
-    expect(
-      JSON.stringify(
-        queryClient
-          .getMutationCache()
-          .getAll()
-          .map((mutation) => mutation.state),
-      ),
-    ).not.toContain('inv-unsent');
+    expect(seen()).not.toContain('inv-unsent');
+    // A second invitation would replace this link before it is copied.
+    await user.type(screen.getByLabelText('Invite by email'), 'next@lattice.com');
+    expect(screen.getByRole('button', { name: 'Send invitation' })).toBeDisabled();
+    await user.clear(screen.getByLabelText('Invite by email'));
     void router.navigate({ to: '/settings', search: { section: 'security' } });
     await user.click(await screen.findByRole('button', { name: 'Stay here' }));
     expect(screen.getByText('https://ocmgr.test/invitations/inv-unsent')).toBeVisible();

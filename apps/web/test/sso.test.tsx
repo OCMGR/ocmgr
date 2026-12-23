@@ -5,7 +5,7 @@ import { ssoSignInUrl } from '../src/api/auth.js';
 import type { SsoDomain, SsoProvider, SsoProviderInput } from '../src/api/sso.js';
 import { settingsSections } from '../src/lib/settings.js';
 import { keyboardFocus } from './member-focus.js';
-import { deferredResponse, mountAt } from './render.js';
+import { deferredResponse, mountAt, watchMutations } from './render.js';
 import { recorded, server, setAuth } from './server.js';
 
 const domain = (name = 'acme.test', verified = true): SsoDomain => ({
@@ -231,7 +231,8 @@ describe('Security settings', () => {
     const { saves } = mockSecurity([domain(), domain('other.test')]);
     const popup = { opener: window, location: { href: '' }, close: vi.fn() };
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
-    const { user } = mountAt('/settings?section=security');
+    const { user, queryClient } = mountAt('/settings?section=security');
+    const seen = watchMutations(queryClient);
     await user.click(await screen.findByRole('button', { name: 'Set up SSO' }));
     const sheet = within(screen.getByRole('dialog', { name: 'Set up single sign-on' }));
     expect(sheet.getByRole('radio', { name: /SAML/ })).toBeEnabled();
@@ -252,6 +253,7 @@ describe('Security settings', () => {
       clientSecret: 'private-secret',
       enabled: false,
     });
+    expect(seen()).not.toContain('private-secret');
     await user.click(sheet.getByRole('button', { name: 'Test sign-in' }));
     expect(await sheet.findByRole('status')).toHaveTextContent('Discovery checked');
     expect(popup.location.href).toContain('/auth/sso/start?providerId=sso-1');

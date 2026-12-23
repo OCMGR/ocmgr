@@ -70,13 +70,10 @@ export function ScimSection({
   const busy = create.isPending || rotate.isPending || revoke.isPending || remove.isPending;
   const failure = create.error ?? rotate.error ?? revoke.error ?? remove.error;
   async function issue(kind: 'create' | 'rotate') {
-    const mutation = kind === 'create' ? create : rotate;
     try {
-      const issued = await mutation.mutateAsync();
-      setToken(issued);
-      mutation.reset();
+      setToken(await (kind === 'create' ? create : rotate).mutateAsync());
     } catch {
-      /* The mutation error is displayed below. */
+      /* The error is displayed below. */
     }
   }
   async function disconnectOrRevoke() {
@@ -94,6 +91,10 @@ export function ScimSection({
     }
   }
   const credentials = data?.credentials.filter((c) => c.status === 'active') ?? [];
+  const revoking =
+    confirm !== null && confirm !== 'disconnect'
+      ? credentials.find((credential) => credential.id === confirm.credentialId)
+      : undefined;
   return (
     <SettingsSection
       wide
@@ -163,11 +164,13 @@ export function ScimSection({
               </p>
               <div className="flex items-center gap-2 @min-[640px]:justify-end">
                 <Control
-                  disabled={busy || credentials.length >= 2}
+                  disabled={busy || token !== null || credentials.length >= 2}
                   title={
-                    credentials.length >= 2
-                      ? 'Revoke an existing token before rotating again.'
-                      : undefined
+                    token !== null
+                      ? 'Save the new token first.'
+                      : credentials.length >= 2
+                        ? 'Revoke an existing token before rotating again.'
+                        : undefined
                   }
                   onClick={() => void issue('rotate')}
                 >
@@ -301,7 +304,15 @@ export function ScimSection({
               Current members keep their access.
             </>
           ) : (
-            'Your identity provider cannot use this token again. People already added stay members.'
+            <>
+              {revoking && (
+                <>
+                  Token ending {revoking.id.slice(-4)}, expires {dayMonthYear(revoking.expiresAt)}.
+                  <br />
+                </>
+              )}
+              Your identity provider cannot use it again. People already added stay members.
+            </>
           )}
           <ErrorLine as="span" className="mt-2 block">
             {(revoke.error ?? remove.error) && message(revoke.error ?? remove.error)}

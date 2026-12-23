@@ -237,7 +237,7 @@ it('says a delivery is queued again, reads it again and says why a page failed',
       return HttpResponse.json({ state: 'queued' });
     }),
   );
-  const { user } = mountAt('/outbox/webhooks');
+  const { user, queryClient } = mountAt('/outbox/webhooks');
   await user.click(await screen.findByRole('button', { name: 'Next page' }));
   try {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
@@ -253,6 +253,13 @@ it('says a delivery is queued again, reads it again and says why a page failed',
   expect(await screen.findByText('Retry queued.')).toBeVisible();
   const table = within(screen.getByRole('table', { name: 'Webhook deliveries' }));
   expect(await table.findByText('Retry queued')).toBeVisible();
+  // Saved rows stay after a failed refresh, but nothing is retried from them.
+  state = 'failed';
+  await queryClient.invalidateQueries({ queryKey: ['signal-hooks'] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled());
+  server.use(http.get('/v1/signal-webhooks', () => HttpResponse.json({}, { status: 500 })));
+  await queryClient.invalidateQueries({ queryKey: ['signal-hooks'] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled());
 });
 
 it('separates operational subscriptions and requires a test receipt', async () => {
