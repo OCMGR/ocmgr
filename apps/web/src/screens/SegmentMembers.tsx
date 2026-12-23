@@ -240,7 +240,8 @@ export function SegmentMembers({
           {
             key: 'status',
             label: 'Status',
-            width: 'w-[9%]',
+            // Reserve the pill's 140px plus the cell's right padding.
+            width: 'w-[156px]',
             render: (m) => (
               <span className="inline-flex flex-col items-start gap-1">
                 <StatusCell

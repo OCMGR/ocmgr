@@ -693,7 +693,8 @@ function WorkspacePresence({
   // The strip of days takes 300px, so it goes before the names are cut.
   const phone = usePhone();
   const [box, width] = useWidth();
-  const strip = !phone && width >= 900;
+  const compact = phone || width < 600;
+  const strip = !compact && width >= 900;
   const sortLabels = {
     last_seen: 'Last seen',
     days: 'Most days',
@@ -877,10 +878,15 @@ function WorkspacePresence({
                     includeTeam={includeTeam}
                     cohort={summary.data?.cohorts[key]}
                     loading={summary.isPending}
+                    stale={summary.isPlaceholderData}
                   />
                 ))}
               </div>
-              <section ref={box} className="flex flex-col gap-2" aria-label="Everyone present">
+              <section
+                ref={box}
+                className="flex flex-col gap-2 contain-inline-size"
+                aria-label="Everyone present"
+              >
                 <div className="flex items-center gap-2">
                   <h2 className="text-section-m font-semibold md:text-section">Everyone present</h2>
                   <span className="font-mono text-fine text-muted">{count ?? '–'}</span>
@@ -912,12 +918,12 @@ function WorkspacePresence({
                 >
                   <TableHead>
                     <Th>Person</Th>
-                    {!phone && <Th width="w-20">Source</Th>}
+                    {!compact && <Th width="w-20">Source</Th>}
                     {strip && <Th width="w-[316px]">Last {stripDays.length} days</Th>}
                     <Th align="right" width={phone ? 'w-12' : 'w-16'}>
                       Days
                     </Th>
-                    {!phone && (
+                    {!compact && (
                       <Th align="right" width="w-32">
                         Contributions
                       </Th>
@@ -930,7 +936,7 @@ function WorkspacePresence({
                     {query.isPending &&
                       SKELETON_ROWS.map((key) => (
                         <TableRow key={key} density="compact">
-                          <Td colSpan={strip ? 6 : phone ? 3 : 5}>
+                          <Td colSpan={strip ? 6 : compact ? 3 : 5}>
                             <Skeleton className="h-3.5 w-64" />
                           </Td>
                         </TableRow>
@@ -938,7 +944,7 @@ function WorkspacePresence({
                     {people.map((person) => (
                       <TableRow
                         key={`${person.memberId}:${person.connectionId}`}
-                        density={phone ? 'row' : 'compact'}
+                        density={compact ? 'row' : 'compact'}
                       >
                         <Td kind="anchor">
                           <Link
@@ -947,10 +953,20 @@ function WorkspacePresence({
                             className="inline-flex max-w-full items-center gap-2.5 text-row font-medium hover:underline"
                           >
                             <Avatar name={person.name ?? undefined} size={24} />
-                            <span className="truncate">{person.name ?? 'Member'}</span>
+                            <span className="truncate" title={person.name ?? 'Member'}>
+                              {person.name ?? 'Member'}
+                            </span>
                           </Link>
+                          {compact && (
+                            <span
+                              className="block truncate text-fine font-normal text-muted"
+                              title={communityName(person.connectionId)}
+                            >
+                              {communityName(person.connectionId)}
+                            </span>
+                          )}
                         </Td>
-                        {!phone && (
+                        {!compact && (
                           <Td>
                             <span
                               role="img"
@@ -989,7 +1005,7 @@ function WorkspacePresence({
                         <Td align="right" className="tabular-nums">
                           {person.daysVisited}
                         </Td>
-                        {!phone && (
+                        {!compact && (
                           <Td align="right" kind="meta">
                             {grouped(person.contributions)}
                           </Td>
@@ -1115,11 +1131,14 @@ function PresenceCohort({
   includeTeam,
   cohort,
   loading,
+  stale,
 }: {
   kind: keyof typeof COHORTS;
   includeTeam: boolean;
   cohort: PresenceCohortData | undefined;
   loading: boolean;
+  /** These people answer the filters before the last change. */
+  stale: boolean;
 }) {
   const canWrite = useCanWrite();
   const { label, help } = COHORTS[kind];
@@ -1130,7 +1149,7 @@ function PresenceCohort({
   const collision = save.data?.status === 'A segment with this name exists';
   const forbidden = save.error instanceof ApiError && save.error.code === 'FORBIDDEN';
   const submit = () => {
-    if (cohort)
+    if (cohort && !stale)
       save.mutate(
         { name, filter: cohort.filter },
         {
@@ -1178,7 +1197,7 @@ function PresenceCohort({
           >
             <button
               type="button"
-              disabled={!cohort || save.isPending || forbidden}
+              disabled={!cohort || stale || save.isPending || forbidden}
               onClick={submit}
               className={cx(
                 'daily-cohort-save text-fine font-semibold text-accent-text disabled:text-muted',

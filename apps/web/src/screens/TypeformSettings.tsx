@@ -88,23 +88,20 @@ function SingleFormSettings({
           onEmail={(email) => setSelection((previous) => ({ ...previous, email }))}
         />
         <Disclosure title="Advanced identity settings">
-          <div className="flex flex-col gap-1.5">
-            <Field label="Hidden member ID field">
-              <TextInput
-                value={selection.identity}
-                disabled={save.isPending}
-                pattern="[A-Za-z0-9_]{1,64}"
-                maxLength={64}
-                onChange={(event) =>
-                  setSelection((previous) => ({ ...previous, identity: event.target.value }))
-                }
-              />
-            </Field>
-            <span className="text-fine text-muted">
-              Optional. A hidden field your site fills with its own member ID. Changing the form
-              clears its previous identity settings.
-            </span>
-          </div>
+          <Field
+            label="Hidden member ID field"
+            hint="Optional. A hidden field your site fills with its own member ID. Changing the form clears its previous identity settings."
+          >
+            <TextInput
+              value={selection.identity}
+              disabled={save.isPending}
+              pattern="[A-Za-z0-9_]{1,64}"
+              maxLength={64}
+              onChange={(event) =>
+                setSelection((previous) => ({ ...previous, identity: event.target.value }))
+              }
+            />
+          </Field>
         </Disclosure>
         <Control type="submit" disabled={!selection.form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}

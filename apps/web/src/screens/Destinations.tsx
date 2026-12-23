@@ -190,7 +190,7 @@ export function Destinations() {
           ) : null
         }
       />
-      <SettingsLeaveGuard dirty={false} secret={secret !== null} />
+      <SettingsLeaveGuard dirty={false} secret={secret !== null} onLeave={() => setSecret(null)} />
       {isOwner && !detail && !picking && (
         <Link className="mx-6 my-2 text-cell text-accent" to="/destinations/webhooks">
           Analytics and issue webhooks →

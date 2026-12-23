@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
 function keyboardFocus(node: HTMLElement) {
@@ -110,6 +110,30 @@ it('reads exact B16 counts, stickiness and trend, and complete person strips', a
   expect(strip.querySelectorAll('.bg-accent')).toHaveLength(1);
   expect(screen.queryByText('Daily history')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Visited without contributing' })).toBeNull();
+});
+it('does not save the people of the old filters while new ones load', async () => {
+  const everyone = deferredResponse();
+  server.use(
+    http.get('/v1/presence/summary', async ({ request }) => {
+      if (new URL(request.url).searchParams.get('includeTeam') === 'true') await everyone.promise;
+      return HttpResponse.json(summary);
+    }),
+  );
+  const { user } = mountAt('/activity?view=presence');
+  await screen.findByText('Regular Ada');
+  const save = () =>
+    within(screen.getByRole('region', { name: 'Regulars' })).getByRole('button', {
+      name: 'Save as segment',
+    });
+  expect(save()).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Community' }));
+  await user.click(await screen.findByRole('menuitemradio', { name: /everyone/i }));
+  try {
+    await waitFor(() => expect(save()).toBeDisabled());
+  } finally {
+    everyone.resolve();
+  }
+  await waitFor(() => expect(save()).toBeEnabled());
 });
 it('saves the returned cohort filter and links to its full list and saved segment', async () => {
   let body: unknown;
