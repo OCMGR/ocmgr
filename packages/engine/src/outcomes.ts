@@ -1,10 +1,12 @@
 import { schema, type TenantTx } from '@ocmgr/db';
+import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
+import { PIECE_POLL_DELAYS, PIECE_WALK_WARNING } from './piece-store.js';
 import { firstContributionSql } from './query.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import { deterministicId } from './sinks/shared.js';
@@ -403,6 +405,27 @@ export async function previewOutcome(
 const importedSql = (k: SQL) =>
   sql`(${k}.kind='csv' or ${k}.kind='slack' and coalesce(${k}.config->>'connector','slack-export')='slack-export')`;
 
+// These share the generic source kind with live activity feeds. Read the
+// reviewed catalogue only once, and only when we have cases to evaluate.
+let withoutActivity: readonly string[] | undefined;
+export function connectorsWithoutActivity() {
+  withoutActivity ??= [
+    'teams', // roster
+    'tightknit', // community actions
+    'slack-workflows', // workflow executions
+    'piece:hubspot', // contacts and companies
+    'bigquery',
+    'amplitude',
+    'segment',
+    'mixpanel',
+    'posthog-analytics',
+    ...allPieceMappings()
+      .filter(isSinkOnlyPiece)
+      .map((m) => `piece:${m.id}`),
+  ];
+  return withoutActivity;
+}
+
 // Evaluate once at the deadline. Recheck missing evidence after one and
 // seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
@@ -424,12 +447,21 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
 
-  // `last_read` is read once per batch, newest runs first, so its cost does not
-  // follow a source's history. A zero-page close read nothing.
+  // Look up reads once per batch. A zero-page close and an avatar hashing
+  // run read nothing. Keep the question's own connection for team replies.
   await tx.execute(sql`with sources as materialized (
  select k.id,k.kind,k.status,${importedSql(sql`k`)} imported,
- (select max(r.finished_at) from (select finished_at from ingest_runs where workspace_id=k.workspace_id and connection_id=k.id
- and status='succeeded' and ${NOT_ZERO_PAGE_CLOSE} order by started_at desc limit 20) r) last_read
+ coalesce(k.config->>'connector','') not in ${connectorsWithoutActivity()} reports_activity,
+ case when k.kind='slack' then nullif(trim(k.config->>'teamId'),'') end team_id,
+ exists(select from piece_states p
+   left join piece_store w on w.workspace_id=p.workspace_id and w.connection_id=p.connection_id and w.key=${PIECE_WALK_WARNING}
+   where p.workspace_id=k.workspace_id and p.connection_id=k.id
+     and p.last_error not in ${PIECE_POLL_DELAYS} and to_jsonb(p.last_error) is distinct from w.value) poll_failed,
+ (select max(r.finished_at) from (
+   select finished_at from ingest_runs where workspace_id=k.workspace_id and connection_id=k.id
+     and status='succeeded' and ${NOT_ZERO_PAGE_CLOSE} and not (counts ? 'avatarObservations')
+   order by started_at desc limit 20
+ ) r) last_read
  from connections k where k.workspace_id=${tx.workspaceId} and k.kind<>'enrichment' and ${carrierConnectionSql(sql`k`)} is not true
  ), due as materialized (
  select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
@@ -446,14 +478,19 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  -- one read since the deadline and none known to be broken. A goal on a source
  -- that only has imports needs a newer import.
  case when c.source is null then bool_or(k.status='active' and k.last_read>=c.deadline)
- and not bool_or(k.status in ('error','needs_reauth') and k.last_read is not null)
+ and not bool_or(k.status in ('error','needs_reauth') or k.poll_failed)
  else exists(select from sources f where f.imported and f.kind::text=c.source and f.status='active' and f.last_read>=c.deadline) end,false)
- from (select s.*,case
- -- A write-only destination can share a kind, but it is never read.
- when c.source is not null then s.kind::text=c.source and s.last_read is not null
- else exists(select from identities i join sources o on o.id=i.connection_id
- where i.member_id=c.member_id and (o.id=s.id or o.imported and o.kind=s.kind)) end expected
- from sources s where not s.imported) k) then 'missed'
+ from (
+   select s.*,case when c.source is not null then s.kind::text=c.source
+     else exists(
+       select from identities i join sources o on o.id=i.connection_id
+       where i.member_id=c.member_id and (
+         o.id=s.id or (o.imported and o.kind=s.kind
+           and (o.team_id is null or s.team_id is null or o.team_id=s.team_id))
+       )
+     ) end expected
+   from sources s where s.reports_activity and not s.imported
+ ) k) then 'missed'
  else 'incomplete' end decision,alert.posted_at
  from due c left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
  left join lateral (

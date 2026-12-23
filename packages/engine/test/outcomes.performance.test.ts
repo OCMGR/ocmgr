@@ -515,6 +515,49 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
       expect(performance.now() - before).toBeLessThan(5000);
     });
   });
+  it('checks 200 expired cases across long successful and failed run histories', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const plan = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          name: 'Return',
+          state: 'active',
+          request_key: randomUUID(),
+          definition: { start: 'first', goal: 'contribution', hours: 24 },
+        }),
+      );
+      const live = await seedConnection(tx);
+      const broken = await seedConnection(tx);
+      const n = process.env.DATABASE_PERFORMANCE_BENCHMARK ? 250 : 100;
+      await tx.execute(sql`insert into connections(kind,name)
+        select 'github','Source '||i from generate_series(1,48) i`);
+      await tx.execute(sql`update connections set status='error' where id=${broken}`);
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at)
+        select k.id,'poll',case when k.id=${broken} then 'failed' else 'succeeded' end::ingest_run_status,
+          now()-i*interval '1 hour',now()-i*interval '1 hour'
+        from connections k cross join lateral generate_series(0,case when k.id=${broken} then ${n * 25}::int else ${n}::int end) i`);
+      await tx.execute(sql`with people as (
+        insert into members(id) select gen_random_uuid() from generate_series(1,200) returning id
+      )
+      insert into identities(connection_id,source_kind,external_id,member_id)
+      select case when row_number() over () <= 100 then ${live}::uuid else ${broken}::uuid end,
+        'github',id::text,id from people`);
+      await tx.execute(sql`insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,next_check)
+        select p.id,p.revision,p.definition,i.member_id,i.id,now()-interval '25 hours',now()-interval '1 hour',now()
+        from outcome_plans p cross join identities i where p.id=${plan.id}`);
+      const before = performance.now();
+      expect(await evaluateOutcomes(tx)).toBe(200);
+      expect(performance.now() - before).toBeLessThan(5000);
+      const { rows } = await tx.execute(
+        sql`select state,count(*)::int n from outcome_cases group by state order by state`,
+      );
+      expect(rows).toEqual([
+        { state: 'incomplete', n: 100 },
+        { state: 'missed', n: 100 },
+      ]);
+    });
+  });
   it('bounds worker and page sizes across a large backlog', async () => {
     const ws = await seedWorkspace(t.system);
     const p = await t.db.tenant(ws, (tx) =>

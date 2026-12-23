@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { connectorsWithoutActivity } from '../../../engine/src/outcomes.js';
 import { EnrichmentConfig } from '../src/enrichment.js';
 import {
   CONNECTOR_KINDS,
@@ -15,6 +16,12 @@ const expected = JSON.parse(readFileSync(new URL('./catalogue.json', import.meta
 it('preserves catalogue metadata and listing order', () => {
   expect(CONNECTOR_KINDS).toEqual(expected.kinds);
   expect(listConnectors()).toEqual(expected.catalogue);
+});
+it('excludes every write-only connector from outcome coverage', () => {
+  const excluded = connectorsWithoutActivity();
+  for (const { kind, direction } of listConnectors().connectors) {
+    if (direction === 'sink') expect(excluded).toContain(kind);
+  }
 });
 /*
  * A connector whose scheduled walk re-reads the whole source every

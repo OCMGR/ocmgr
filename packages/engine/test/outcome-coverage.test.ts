@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { TenantTx } from '@ocmgr/db';
+import { PIECE_BUSY_MESSAGE } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { evaluateOutcomes, saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
+import { PIECE_RATE_LIMIT_MESSAGE } from '../src/piece-store.js';
 
 type Kind = Parameters<typeof seedConnection>[1];
 
@@ -42,7 +45,7 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
     return id;
   }
   /** The state of one member's case, who has an account on each connection and did not return. */
-  async function result(tx: TenantTx, accounts: string[], goalSource?: string) {
+  async function result(tx: TenantTx, accounts: string[], goalSource?: string, activity?: string) {
     const plan = await saveOutcome(
       tx,
       saveOutcomeInput.parse({
@@ -51,7 +54,7 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
         request_key: randomUUID(),
         definition: {
           start: 'first',
-          goal: 'contribution',
+          ...(activity ? { goal: 'activity', goalActivity: activity } : { goal: 'contribution' }),
           hours: 24,
           ...(goalSource ? { source: goalSource } : {}),
         },
@@ -115,12 +118,117 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       );
       expect(await result(tx, [exported])).toBe('missed');
     }));
-  it('does not wait for a write-only destination that shares the generic kind', () =>
+  it('waits for Slack only when the export could belong to that workspace', () =>
     inWorkspace(async (tx) => {
+      const exported = await source(tx, 'slack', 'before', {
+        connector: 'slack-export',
+        teamId: 'T1',
+      });
+      await source(tx, 'slack', 'after', { connector: 'slack', teamId: 'T1' });
+      await source(tx, 'slack', 'before', { connector: 'slack', teamId: 'T2' });
+      expect(await result(tx, [exported])).toBe('missed');
+      const unknown = await source(tx, 'slack', 'before', { connector: 'slack-export' });
+      expect(await result(tx, [unknown])).toBe('incomplete');
+      await source(tx, 'slack', 'before', { connector: 'slack' });
+      expect(await result(tx, [exported])).toBe('incomplete');
+    }));
+  it('ignores a successful sink poll even if the destination is later paused', () =>
+    inWorkspace(async (tx) => {
+      const file = await source(tx, 'csv', 'before');
+      const sink = await source(tx, 'generic', 'never', { connector: 'piece:snowflake' });
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,finished_at,counts)
+        values (${sink},'poll','succeeded',now(),'{"observations":0,"erasedDropped":0,"activityEvents":0}')`);
+      expect(await result(tx, [file])).toBe('incomplete');
+      await tx.execute(sql`update connections set status='paused' where id=${sink}`);
+      await source(tx, 'generic', 'never', { connector: 'piece:s3' });
       const forms = await source(tx, 'generic', 'after', { connector: 'piece:typeform' });
-      await source(tx, 'generic', 'never', { connector: 'piece:snowflake' });
       expect(await result(tx, [forms])).toBe('missed');
       expect(await result(tx, [forms], 'generic')).toBe('missed');
+    }));
+  it('needs every live connection of a named source, even before its first read', () =>
+    inWorkspace(async (tx) => {
+      const github = await source(tx, 'github', 'after');
+      await source(tx, 'github', 'never');
+      expect(await result(tx, [github], 'github')).toBe('incomplete');
+    }));
+  it('keeps a file-only case incomplete when the first sync failed', () =>
+    inWorkspace(async (tx) => {
+      const file = await source(tx, 'csv', 'before');
+      await source(tx, 'github', 'after');
+      await source(tx, 'discourse', 'never', {}, 'error');
+      expect(await result(tx, [file])).toBe('incomplete');
+    }));
+  it.each(['teams', 'slack-workflows', 'tightknit', 'piece:hubspot', 'bigquery'])(
+    '%s can neither confirm nor prevent an activity miss',
+    (connector) =>
+      inWorkspace(async (tx) => {
+        const file = await source(tx, 'csv', 'before');
+        const other = await source(tx, 'generic', 'after', { connector });
+        expect(await result(tx, [file])).toBe('incomplete');
+        await tx.execute(sql`update connections set status='error' where id=${other}`);
+        await source(tx, 'generic', 'after', { connector: 'piece:typeform' });
+        expect(await result(tx, [file], 'generic', 'form_submitted')).toBe('missed');
+        expect(await result(tx, [file])).toBe('missed');
+      }),
+  );
+  it('checks failed piece polls for file-only cases but allows delays and walk warnings', () =>
+    inWorkspace(async (tx) => {
+      const file = await source(tx, 'csv', 'before');
+      await source(tx, 'github', 'after');
+      const piece = await source(tx, 'generic', 'before', { connector: 'piece:typeform' });
+      await tx.execute(sql`insert into piece_store(connection_id,key,value)
+        values (${piece},'ocmgr:walkWarning','"optional walk skipped"')`);
+      await tx.execute(sql`insert into piece_states(connection_id,enabled,last_error)
+        values (${piece},true,'poll failed')`);
+      expect(await result(tx, [file])).toBe('incomplete');
+      for (const message of [
+        PIECE_BUSY_MESSAGE,
+        PIECE_RATE_LIMIT_MESSAGE,
+        'optional walk skipped',
+      ]) {
+        await tx.execute(
+          sql`update piece_states set last_error=${message} where connection_id=${piece}`,
+        );
+        expect(await result(tx, [file])).toBe('missed');
+      }
+    }));
+  it('does not count avatar hashing as a live read or a newer Slack import', () =>
+    inWorkspace(async (tx) => {
+      const github = await source(tx, 'github', 'before');
+      const exported = await source(tx, 'slack', 'before', { connector: 'slack-export' });
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,finished_at,counts)
+        select id,'backfill','succeeded',now(),'{"avatarObservations":1,"avatarHashes":1}'
+        from connections where id in (${github},${exported})`);
+      expect(await result(tx, [github])).toBe('incomplete');
+      expect(await result(tx, [exported], 'slack')).toBe('incomplete');
+    }));
+  it('judges a team reply only by reads of the question’s connection', () =>
+    inWorkspace(async (tx) => {
+      const read = await source(tx, 'github', 'after');
+      const stale = await source(tx, 'github', 'before');
+      for (const id of [read, stale]) await seedIdentity(tx, id);
+      await tx.execute(sql`insert into activity_events(connection_id,identity_id,type,external_id,thread_ref,occurred_at)
+        select connection_id,id,'issue',external_id,'github:repo#'||external_id,now()-interval '25 hours'
+        from identities`);
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,finished_at,counts)
+        values (${stale},'backfill','succeeded',now(),'{"avatarObservations":1}')`);
+      await tx.execute(sql`with plan as (
+        insert into outcome_plans(name,request_key,state,definition)
+        values ('Answer','answer','active','{"start":"question","goal":"team_reply","hours":24}')
+        returning id,revision,definition
+      )
+      insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,activity_id,connection_id,started_at,deadline,next_check)
+      select p.id,p.revision,p.definition,gen_random_uuid(),i.member_id,a.id,a.connection_id,
+        a.occurred_at,a.occurred_at+interval '24 hours',now()
+      from activity_events a join identities i on i.id=a.identity_id cross join plan p`);
+      expect(await evaluateOutcomes(tx)).toBe(2);
+      const { rows } = await tx.execute(sql`select connection_id,state from outcome_cases`);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { connection_id: read, state: 'missed' },
+          { connection_id: stale, state: 'incomplete' },
+        ]),
+      );
     }));
   it('judges a member known only from a file by the live sources they could appear on', () =>
     inWorkspace(async (tx) => {

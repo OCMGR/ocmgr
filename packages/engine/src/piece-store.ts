@@ -8,6 +8,9 @@ import { withoutErasedSlackActors } from './slack-actor-cache.js';
 
 export const PIECE_RATE_LIMIT_MESSAGE =
   'Provider rate limit reached. Polling will resume automatically.';
+// Neither a delayed poll nor the current optional walk warning means the source failed.
+export const PIECE_POLL_DELAYS = [PIECE_BUSY_MESSAGE, PIECE_RATE_LIMIT_MESSAGE];
+export const PIECE_WALK_WARNING = 'ocmgr:walkWarning';
 
 /** A successful repair can wake a failed poll. Respect a provider's cooldown. */
 export async function wakeFailedPiece(tx: TenantTx, connectionId: string) {
@@ -16,10 +19,7 @@ export async function wakeFailedPiece(tx: TenantTx, connectionId: string) {
     .update(states)
     .set({ nextPollAt: new Date() })
     .where(
-      and(
-        eq(states.connectionId, connectionId),
-        notInArray(states.lastError, [PIECE_BUSY_MESSAGE, PIECE_RATE_LIMIT_MESSAGE]),
-      ),
+      and(eq(states.connectionId, connectionId), notInArray(states.lastError, PIECE_POLL_DELAYS)),
     );
 }
 
