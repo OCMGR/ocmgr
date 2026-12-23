@@ -550,15 +550,6 @@ export function Builder({
       {plan ? 'Save and track' : 'Start tracking'}
     </Control>
   );
-  const statusButton =
-    plan?.state === 'active' || plan?.state === 'paused' ? (
-      <Control
-        disabled={save.isPending}
-        onClick={() => save.mutate(plan.state === 'active' ? 'paused' : 'archived')}
-      >
-        {plan.state === 'active' ? 'Pause' : 'Archive'}
-      </Control>
-    ) : null;
   const pair = 'grid gap-2 md:grid-cols-2';
   const form = [
     <div className={pair} key="start">
@@ -892,7 +883,6 @@ export function Builder({
               ))}
             </div>
             <Card label="Recent matches">{previewPanel}</Card>
-            {statusButton}
           </div>
         ) : (
           <div className={split}>
@@ -985,12 +975,7 @@ export function Builder({
                   ? 'No messages will be sent.'
                   : 'Tracking starts when you activate this outcome. This won’t send anything.'}
               </span>
-              {!phone && (
-                <>
-                  {statusButton}
-                  {draftButton}
-                </>
-              )}
+              {!phone && <>{draftButton}</>}
               {saveButton}
             </>
           )}

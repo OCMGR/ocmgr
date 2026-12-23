@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CopyButton, CopyField } from '../src/ui/Copy.js';
 import { Field, TextInput } from '../src/ui/Field.js';
 import { DoneLine, ErrorLine } from '../src/ui/FormMessage.js';
+import { Meter } from '../src/ui/Meter.js';
 import { SecretOnce } from '../src/ui/SecretOnce.js';
 import { DotPill, ResultDot } from '../src/ui/StatusDot.js';
 import { Switch } from '../src/ui/Switch.js';
@@ -114,4 +115,15 @@ it('names a text box from its field and hides dots and tiles from a screen reade
   );
   expect(screen.getByText('S')).toHaveAttribute('aria-hidden', 'true');
   expect(screen.getByText('Delivered')).toHaveClass('text-ink');
+});
+
+it('keeps a meter inside its track, with a range and an earlier value', () => {
+  const { container, rerender } = render(<Meter value={140} />);
+  const bar = () => container.firstElementChild as HTMLElement;
+  expect(bar()).toHaveAttribute('aria-hidden', 'true');
+  expect(bar().children).toHaveLength(1);
+  expect(bar().children[0]).toHaveStyle({ left: '0%', width: '100%' });
+  rerender(<Meter from={20} value={50} mark={35} />);
+  expect(bar().children[0]).toHaveStyle({ left: '20%', width: '30%' });
+  expect(bar().children[1]).toHaveStyle({ left: '35%' });
 });

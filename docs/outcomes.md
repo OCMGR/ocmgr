@@ -6,7 +6,7 @@ For a missed contribution or activity, each live activity source where the membe
 
 Imports and polls must finish. For webhook-only pieces, confirming the subscription counts. Avatar updates, disabled polls, replays and webhooks queued for over an hour don’t count. When Slack leaves message history to events, only a fresh event counts. A case waits for the relevant active sources to process verified deliveries received by the deadline and activity held at the usage limit.
 
-Pausing stops enrolment. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
+Pausing or archiving stops enrolment. Pending entries still finish, and all results are kept. Resuming tracks new starts from that moment, and does not enrol what happened in between. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
 
 ## Interfaces
 

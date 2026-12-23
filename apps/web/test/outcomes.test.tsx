@@ -1,13 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import {
-  type Counts,
-  type Definition,
-  type Options,
-  question,
-  sentence,
-} from '../src/screens/outcome-model.js';
+import { type Definition, type Options, question } from '../src/screens/outcome-model.js';
 import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
@@ -25,7 +19,16 @@ const definition = {
 };
 const counts = { met: 3, missed: 7, pending: 20, incomplete: 4, excluded: 2, acted: 0, before: 0 };
 const options = {
-  plans: [{ id, name: 'Become a regular', definition, revision: 1, state: 'active' }],
+  plans: [
+    {
+      id,
+      name: 'Become a regular',
+      definition,
+      revision: 1,
+      state: 'active',
+      since: '2026-12-02T12:00:00Z',
+    },
+  ],
   summary: [{ ...counts, plan: id, current: true }],
   tags: [],
   segments: [{ id, name: 'Regulars' }],
@@ -141,8 +144,9 @@ it('keeps the audience, counts and dates in the phone lists', async () => {
 it('shows the complete-window denominator and keeps open and incomplete cases visible', async () => {
   const { user } = mountAt('/outcomes');
   expect(await screen.findByText('3 of 10')).toBeVisible();
-  expect(screen.getByText(/20 pending.*4 incomplete/)).toBeVisible();
-  await user.click(screen.getByText('Explore results →'));
+  expect(screen.getByRole('cell', { name: '20' })).toBeVisible();
+  expect(screen.getByRole('cell', { name: '30%' })).toBeVisible();
+  await user.click(screen.getByRole('link', { name: 'Become a regular' }));
   expect(await screen.findByRole('button', { name: /incomplete 4/i })).toBeVisible();
   expect(screen.getByRole('button', { name: /pending 20/i })).toBeVisible();
 });
@@ -342,7 +346,7 @@ it('filters the underlying report by action timing across pages', async () => {
     }),
   );
   const { user } = mountAt('/outcomes');
-  await user.click(await screen.findByText('Explore results →'));
+  await user.click(await screen.findByRole('link', { name: 'Become a regular' }));
   await user.click(await screen.findByText(/Welcome breakdown/));
   await user.click(screen.getByText('Before · 1'));
   await screen.findByText('No entries in this selection.');
@@ -394,13 +398,10 @@ it('keeps awkward segment names as written and shows times for a short window', 
     ),
   );
   const { user } = mountAt('/outcomes');
-  expect(
-    await screen.findByText(
-      '3 of 3 members entered Came back within 1 hour of entering Quiet for 60 days.',
-    ),
-  ).toBeVisible();
-  expect(screen.getByText(/^In Quiet for 60 days · 20 pending/)).toBeVisible();
-  await user.click(screen.getByRole('link', { name: /Explore results/ }));
+  const listed = await screen.findByRole('row', { name: /Become a regular/ });
+  expect(listed).toHaveTextContent('Enter Came back within 1 hour');
+  expect(within(listed).getByRole('cell', { name: 'In Quiet for 60 days' })).toBeVisible();
+  await user.click(within(listed).getByRole('link', { name: 'Become a regular' }));
   expect(await screen.findByText('Enter Came back within 1 hour')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'View rules' }));
   expect(
@@ -430,18 +431,11 @@ it('words every start and goal around names it cannot predict', () => {
     workflows: [{ id: 'w', name: 'Say hi (v2)' }],
     sources: [{ id: 's', name: 'Discourse' }],
   } as unknown as Options;
-  const say = (d: object, c: object = counts) => {
-    const plan = { ...definition, hours: 48, ...d } as Definition;
-    return [question(plan, o), sentence(plan, o, c as Counts)];
-  };
-  expect(say({})).toEqual([
-    'Do members enter Came back within 2 days of their first contribution?',
-    '3 of 10 members entered Came back within 2 days of their first contribution.',
-  ]);
-  expect(say({ start: 'workflow', workflow: 'w', goal: 'contribution' })).toEqual([
+  const say = (d: object) => question({ ...definition, hours: 48, ...d } as Definition, o);
+  expect(say({})).toBe('Do members enter Came back within 2 days of their first contribution?');
+  expect(say({ start: 'workflow', workflow: 'w', goal: 'contribution' })).toBe(
     'Do members make a contribution within 2 days of the start of Say hi (v2)?',
-    '3 of 10 members met the goal within 2 days of the start of Say hi (v2).',
-  ]);
+  );
   expect(
     say({
       start: 'activity',
@@ -449,13 +443,135 @@ it('words every start and goal around names it cannot predict', () => {
       startSource: 's',
       goal: 'activity',
       goalActivity: 'issue_opened',
-    })[0],
+    }),
   ).toBe('Do members record “issue opened” within 2 days of “event attended” on Discourse?');
-  expect(say({ start: 'question', rule: id, goal: 'team_reply' })).toEqual([
+  expect(say({ start: 'question', rule: id, goal: 'team_reply' })).toBe(
     'Does the team reply in the same thread within 2 days of the alert?',
-    '3 of 10 questions received a team reply within 2 days of the alert.',
-  ]);
-  expect(say({}, { ...counts, met: 0, missed: 0 })[1]).toBe('Waiting for complete results.');
+  );
+});
+
+/** Four outcomes, in the order the server sends them: the last one created first. */
+const several = () => {
+  const plan = (n: number, name: string, state: string, since: string) => ({
+    ...options.plans[0],
+    id: `5a0b2f0e-6f0a-4f53-9a51-0f6f0f6b7c2${n}`,
+    name,
+    state,
+    since,
+  });
+  const plans = [
+    plan(1, 'Oldest start', 'active', '2026-10-01T12:00:00Z'),
+    plan(2, 'Newest start', 'active', '2026-12-10T12:00:00Z'),
+    plan(3, 'No results yet', 'active', '2026-11-05T12:00:00Z'),
+    plan(4, 'Set aside', 'archived', '2026-09-01T12:00:00Z'),
+  ];
+  return {
+    ...options,
+    plans,
+    summary: [
+      { ...counts, met: 8, missed: 2, plan: plans[0]?.id, current: true },
+      { ...counts, met: 6, missed: 4, plan: plans[0]?.id, current: false },
+      { ...counts, plan: plans[1]?.id, current: true },
+    ],
+  };
+};
+const names = () =>
+  screen
+    .getAllByRole('row')
+    .map((row) => within(row).queryByRole('link', { name: /start|yet|aside/i })?.textContent)
+    .filter(Boolean);
+
+it('lists every outcome newest first and sorts by success rate on request', async () => {
+  server.use(http.get('/v1/outcomes', () => HttpResponse.json(several())));
+  const { user } = mountAt('/outcomes');
+  await screen.findByText('Oldest start');
+  expect(names()).toEqual(['Newest start', 'No results yet', 'Oldest start']);
+  expect(screen.getByRole('columnheader', { name: /Started/ })).toHaveAttribute(
+    'aria-sort',
+    'descending',
+  );
+  expect(screen.getByText(/^3 outcomes · the mark on each bar/)).toBeVisible();
+  // The control is in the toolbar, so it is there when Started has no column.
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Success rate');
+  expect(names()).toEqual(['Oldest start', 'Newest start', 'No results yet']);
+  // The order survives a visit to an outcome.
+  await user.click(screen.getByRole('link', { name: 'Newest start' }));
+  await user.click(
+    within(await screen.findByRole('banner')).getByRole('link', { name: 'Outcomes' }),
+  );
+  await screen.findByText('Oldest start');
+  expect(names()[0]).toBe('Oldest start');
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Newest first');
+  expect(names()[0]).toBe('Newest start');
+});
+
+it('keeps Archived beside Paused when there are drafts, and starts a draft again', async () => {
+  const data = several();
+  data.plans = data.plans.map((p) => (p.name === 'No results yet' ? { ...p, state: 'draft' } : p));
+  server.use(http.get('/v1/outcomes', () => HttpResponse.json(data)));
+  const { user } = mountAt('/outcomes');
+  const states = await screen.findByRole('group', { name: 'Tracking state' });
+  expect(
+    within(states)
+      .getAllByRole('button')
+      .map((b) => b.textContent),
+  ).toEqual(['Tracking 2', 'Paused 0', 'Archived 1', 'Draft 1']);
+  await user.click(screen.getByRole('button', { name: 'Draft 1' }));
+  await user.click(screen.getByRole('button', { name: 'Actions for No results yet' }));
+  expect(screen.getByRole('menuitem', { name: 'Start tracking' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+});
+
+it('archives an outcome from its row, keeps it under Archived and starts it again', async () => {
+  const data = several();
+  const sent: { id: string; state: string; revision: number }[] = [];
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json(data)),
+    http.post('/v1/outcomes', async ({ request }) => {
+      const body = (await request.json()) as (typeof sent)[number];
+      sent.push(body);
+      data.plans = data.plans.map((p) => (p.id === body.id ? { ...p, state: body.state } : p));
+      return HttpResponse.json(data.plans.find((p) => p.id === body.id));
+    }),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: 'Actions for Newest start' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
+  expect(sent).toEqual([]);
+  const dialog = await screen.findByRole('dialog', { name: 'Archive “Newest start”?' });
+  await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
+  await waitFor(() => expect(names()).toEqual(['No results yet', 'Oldest start']));
+  expect(sent[0]).toMatchObject({ id: data.plans[1]?.id, revision: 1, state: 'archived' });
+
+  await user.click(screen.getByRole('button', { name: 'Archived 2' }));
+  expect(names()).toEqual(['Newest start', 'Set aside']);
+  await user.click(screen.getByRole('button', { name: 'Actions for Newest start' }));
+  expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull();
+  await user.click(screen.getByRole('menuitem', { name: 'Start tracking' }));
+  await waitFor(() => expect(names()).toEqual(['Set aside']));
+  expect(sent[1]).toMatchObject({ state: 'active' });
+});
+
+it('says why a change was refused and reads the outcomes again', async () => {
+  let reads = 0;
+  server.use(
+    http.get('/v1/outcomes', () => {
+      reads++;
+      return HttpResponse.json(several());
+    }),
+    http.post('/v1/outcomes', () =>
+      HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'Tracking changed. Refresh before saving.' } },
+        { status: 409 },
+      ),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: 'Actions for Newest start' }));
+  const before = reads;
+  await user.click(await screen.findByRole('menuitem', { name: 'Pause' }));
+  expect(await screen.findByText(/Tracking changed/)).toBeVisible();
+  await waitFor(() => expect(reads).toBeGreaterThan(before));
 });
 
 it('opens outcome results from a link with an uppercase plan ID', async () => {

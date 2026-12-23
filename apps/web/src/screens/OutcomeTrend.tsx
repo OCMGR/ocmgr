@@ -7,6 +7,7 @@ import { useReports, useSaveReport } from '../api/reports.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { Chart, useChartTheme } from '../ui/Chart.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { Meter } from '../ui/Meter.js';
 import { Control, textLink } from '../ui/primitives.js';
 import { useToast } from '../ui/Toast.js';
 import type { Plan } from './outcome-model.js';
@@ -178,16 +179,11 @@ function Forecast({
                 key={v.measured}
               >
                 <span className="w-14">{v.measured.toLocaleString()}</span>
-                <div className="relative h-1.5 grow rounded-full bg-wash" aria-hidden="true">
-                  <div
-                    className="absolute h-full min-w-px rounded-full bg-accent"
-                    style={{
-                      left: `${100 * v.lower}%`,
-                      width: `${100 * (v.upper - v.lower)}%`,
-                      opacity: v === last ? 1 : 0.45,
-                    }}
-                  />
-                </div>
+                <Meter
+                  from={100 * v.lower}
+                  value={100 * v.upper}
+                  tone={v === last ? 'accent' : 'faded'}
+                />
                 <span className="w-24 text-right">{range(v)}</span>
               </div>
             ))}

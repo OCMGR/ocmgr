@@ -51,7 +51,7 @@ const plans = [
   ][i],
   revision: 1,
   state: 'active',
-  since: stamp(150),
+  since: stamp([60, 150, 110, 30][i]),
 }));
 
 const [question] = plans.splice(1, 1);
@@ -276,7 +276,7 @@ async function snap(page: Page, name: string) {
 const phone = { width: 390, height: 844 };
 test('Outcomes overview and evidence', async ({ page }) => {
   await open(page, 'outcomes');
-  const link = page.getByText('Explore results →');
+  const link = page.getByRole('link', { name: 'Newcomers to Regulars' });
   await expect(link).toBeVisible();
   await snap(page, '01-overview');
   await link.click();
