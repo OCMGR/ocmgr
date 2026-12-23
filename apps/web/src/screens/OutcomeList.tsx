@@ -109,7 +109,8 @@ export function useOutcomeActions() {
     const items = [
       plan.state === 'active'
         ? to('Pause', 'paused')
-        : to(plan.state === 'draft' ? 'Start tracking' : 'Resume tracking', 'active'),
+        : // An archived outcome can be a draft that never ran, so nothing to resume.
+          to(plan.state === 'paused' ? 'Resume tracking' : 'Start tracking', 'active'),
     ];
     if (plan.state !== 'archived')
       items.push({
@@ -129,7 +130,7 @@ export function useOutcomeActions() {
     >
       {archiving.state === 'draft'
         ? 'It moves to Archived. You can start tracking it later.'
-        : 'It moves to Archived and takes no new entries. Pending entries still finish, and all results are kept. You can resume tracking later.'}
+        : 'It moves to Archived and takes no new entries. Pending entries still finish, and all results are kept. You can start tracking it again later.'}
     </Confirm>
   );
   return { menu, dialog };
@@ -144,7 +145,6 @@ export function OutcomeList({
   owner,
   search,
   sort,
-  onSort,
 }: {
   plans: readonly Plan[];
   options: Options;
@@ -153,7 +153,6 @@ export function OutcomeList({
   /** Kept on each row's link, so a chosen member survives opening an outcome. */
   search: { member?: string };
   sort: OutcomeSort;
-  onSort: (sort: OutcomeSort) => void;
 }) {
   const phone = usePhone();
   const rowLinks = useRowLinks();
@@ -192,14 +191,13 @@ export function OutcomeList({
         {phone ? (
           <PhoneTableHead first="Outcome" second="Success rate" secondWidth="w-[112px]" />
         ) : (
-          <TableHead>
+          <TableHead sticky>
             <Th>Outcome</Th>
             {wide && <Th width="w-[17%]">Audience</Th>}
             {roomy && (
               <Th
                 width="w-[104px]"
-                sorted={sort === 'started' ? 'descending' : undefined}
-                onSort={() => onSort('started')}
+                {...(sort === 'started' ? { sorted: 'descending' as const } : {})}
               >
                 Started
               </Th>
@@ -215,8 +213,7 @@ export function OutcomeList({
             <Th
               width={medium ? 'w-[200px]' : 'w-[120px]'}
               align="right"
-              sorted={sort === 'rate' ? 'descending' : undefined}
-              onSort={() => onSort('rate')}
+              {...(sort === 'rate' ? { sorted: 'descending' as const } : {})}
             >
               Success rate
             </Th>

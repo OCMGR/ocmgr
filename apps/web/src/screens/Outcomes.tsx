@@ -152,7 +152,7 @@ export function Outcomes() {
   );
   const member = search.member ? { member: search.member } : {};
   const results = !editing && selected;
-  const states = (['active', 'paused', 'draft', 'archived'] as const).filter(
+  const states = (['active', 'paused', 'archived', 'draft'] as const).filter(
     (state) =>
       state !== 'draft' || filter === state || o?.plans.some((plan) => plan.state === state),
   );
@@ -241,7 +241,23 @@ export function Outcomes() {
               {search.plan && (
                 <ErrorLine className="px-4 pt-4 md:px-6">This outcome is unavailable.</ErrorLine>
               )}
-              <Toolbar label="Outcome filters" end={pickPeriod}>
+              <Toolbar
+                label="Outcome filters"
+                end={
+                  <>
+                    <Select
+                      label="Sort"
+                      className="w-[136px]"
+                      value={sort}
+                      onChange={(e) => setSort(e.target.value as OutcomeSort)}
+                    >
+                      <option value="started">Newest first</option>
+                      <option value="rate">Success rate</option>
+                    </Select>
+                    {pickPeriod}
+                  </>
+                }
+              >
                 <Segmented
                   label="Tracking state"
                   value={filter}
@@ -312,7 +328,6 @@ export function Outcomes() {
                   owner={owner}
                   search={member}
                   sort={sort}
-                  onSort={setSort}
                 />
               )}
               {owner && !o.plans.length && (

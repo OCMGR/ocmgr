@@ -78,31 +78,20 @@ export function TableHead({
   );
 }
 
-/**
- * A header cell. The sorted column is ink with an arrow; `aria-sort` follows.
- * `onSort` makes the label a button, for a column that people can sort by.
- */
+/** A header cell. The sorted column is ink with an arrow; `aria-sort` follows. */
 export function Th({
   align = 'left',
   sorted,
-  onSort,
   width,
   className,
   children,
   ...rest
 }: Omit<ComponentPropsWithRef<'th'>, 'scope' | 'aria-sort'> & {
   align?: 'left' | 'right';
-  sorted?: 'ascending' | 'descending' | undefined;
-  onSort?: (() => void) | undefined;
+  sorted?: 'ascending' | 'descending';
   /** A fixed lane: `w-[180px]`. Leave one column without it to take the slack. */
   width?: string | undefined;
 }) {
-  const text = (
-    <>
-      {children}
-      {sorted && <span aria-hidden="true">{sorted === 'descending' ? ' ↓' : ' ↑'}</span>}
-    </>
-  );
   return (
     <th
       {...rest}
@@ -116,13 +105,8 @@ export function Th({
         className,
       )}
     >
-      {onSort ? (
-        <button type="button" onClick={onSort} className="hover:text-ink">
-          {text}
-        </button>
-      ) : (
-        text
-      )}
+      {children}
+      {sorted && <span aria-hidden="true">{sorted === 'descending' ? ' ↓' : ' ↑'}</span>}
     </th>
   );
 }

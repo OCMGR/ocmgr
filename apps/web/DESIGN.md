@@ -407,7 +407,7 @@ and provenance goes in the card's `bg-panel` footer.
 
 **Table.** Sticky `bg-ground` header row, `h-thead`, with 12px muted labels on one line
 (shorten the label rather than wrap it); the sorted column's header is ink
-with an arrow, and `Th onSort` makes a header a button. Rows are `h-row` with `border-rule` between them and
+with an arrow. Rows are `h-row` with `border-rule` between them and
 `hover:bg-wash`. The name cell is an avatar or icon, then the name over one
 muted line. The two anchors follow rule 5, every cell follows rule 9, and the
 footer follows rule 6. A table never scrolls sideways at 1280px: give one

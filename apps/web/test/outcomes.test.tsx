@@ -491,7 +491,8 @@ it('lists every outcome newest first and sorts by success rate on request', asyn
     'descending',
   );
   expect(screen.getByText(/^3 outcomes · the mark on each bar/)).toBeVisible();
-  await user.click(screen.getByRole('button', { name: /Success rate/ }));
+  // The control is in the toolbar, so it is there when Started has no column.
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Success rate');
   expect(names()).toEqual(['Oldest start', 'Newest start', 'No results yet']);
   // The order survives a visit to an outcome.
   await user.click(screen.getByRole('link', { name: 'Newest start' }));
@@ -500,9 +501,28 @@ it('lists every outcome newest first and sorts by success rate on request', asyn
   );
   await screen.findByText('Oldest start');
   expect(names()[0]).toBe('Oldest start');
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Newest first');
+  expect(names()[0]).toBe('Newest start');
 });
 
-it('archives an outcome from its row, keeps it under Archived and resumes it', async () => {
+it('keeps Archived beside Paused when there are drafts, and starts a draft again', async () => {
+  const data = several();
+  data.plans = data.plans.map((p) => (p.name === 'No results yet' ? { ...p, state: 'draft' } : p));
+  server.use(http.get('/v1/outcomes', () => HttpResponse.json(data)));
+  const { user } = mountAt('/outcomes');
+  const states = await screen.findByRole('group', { name: 'Tracking state' });
+  expect(
+    within(states)
+      .getAllByRole('button')
+      .map((b) => b.textContent),
+  ).toEqual(['Tracking 2', 'Paused 0', 'Archived 1', 'Draft 1']);
+  await user.click(screen.getByRole('button', { name: 'Draft 1' }));
+  await user.click(screen.getByRole('button', { name: 'Actions for No results yet' }));
+  expect(screen.getByRole('menuitem', { name: 'Start tracking' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+});
+
+it('archives an outcome from its row, keeps it under Archived and starts it again', async () => {
   const data = several();
   const sent: { id: string; state: string; revision: number }[] = [];
   server.use(
@@ -527,7 +547,7 @@ it('archives an outcome from its row, keeps it under Archived and resumes it', a
   expect(names()).toEqual(['Newest start', 'Set aside']);
   await user.click(screen.getByRole('button', { name: 'Actions for Newest start' }));
   expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull();
-  await user.click(screen.getByRole('menuitem', { name: 'Resume tracking' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Start tracking' }));
   await waitFor(() => expect(names()).toEqual(['Set aside']));
   expect(sent[1]).toMatchObject({ state: 'active' });
 });
