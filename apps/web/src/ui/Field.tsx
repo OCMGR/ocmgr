@@ -51,7 +51,12 @@ export function DateFilterInput({
   onChange,
   max = '9999-12-31',
   ...props
-}: AriaAttributes & { value: string; max?: string; onChange: (day: string) => void }) {
+}: AriaAttributes &
+  Pick<InputHTMLAttributes<HTMLInputElement>, 'onBlur' | 'onKeyDown'> & {
+    value: string;
+    max?: string;
+    onChange: (day: string) => void;
+  }) {
   return (
     <TextInput
       {...props}

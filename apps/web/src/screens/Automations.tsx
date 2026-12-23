@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
@@ -124,6 +124,46 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
         </>
       )}
     </TableRow>
+  );
+}
+/**
+ * One end of the run range. A typed date passes through other valid dates
+ * (2026 starts as year 0002), and each would reload the list and could clear
+ * the other end. Hold typed dates until Enter or leaving the box; a date
+ * picked from the calendar applies at once.
+ */
+function RangeDay({
+  label,
+  value,
+  max,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  max: string;
+  onCommit: (day: string) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const typing = useRef(false);
+  return (
+    <label className="flex items-center gap-2 text-fine text-muted">
+      {label}
+      <DateFilterInput
+        value={draft ?? value}
+        max={max}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          else if (/^(\d|Backspace|Delete|ArrowUp|ArrowDown)$/.test(e.key)) typing.current = true;
+        }}
+        onChange={(day) => (typing.current ? setDraft(day) : onCommit(day))}
+        onBlur={() => {
+          typing.current = false;
+          if (draft === undefined) return;
+          setDraft(undefined);
+          if (draft !== value) onCommit(draft);
+        }}
+      />
+    </label>
   );
 }
 export function Automations() {
@@ -322,14 +362,13 @@ export function Automations() {
                     onBlur={(e) => apply('executor', e.target.value.trim())}
                   />
                   {(['since', 'until'] as const).map((k) => (
-                    <label key={k} className="flex items-center gap-2 text-fine text-muted">
-                      {k === 'since' ? 'From' : 'To'}
-                      <DateFilterInput
-                        value={filters[k] ?? ''}
-                        max={k === 'until' ? '9999-12-30' : '9999-12-31'}
-                        onChange={(day) => apply(k, day)}
-                      />
-                    </label>
+                    <RangeDay
+                      key={k}
+                      label={k === 'since' ? 'From' : 'To'}
+                      value={filters[k] ?? ''}
+                      max={k === 'until' ? '9999-12-30' : '9999-12-31'}
+                      onCommit={(day) => apply(k, day)}
+                    />
                   ))}
                 </>
               )}
