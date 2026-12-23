@@ -203,7 +203,6 @@ it('returns focus to Add condition on Escape and keeps the sheet open', async ()
   const dialog = await screen.findByRole('dialog', { name: 'New rule' });
   const add = within(dialog).getByRole('button', { name: '+ Add condition' });
   await user.click(add);
-  await user.tab();
   expect(screen.getByRole('menuitem', { name: 'Activity tag' })).toHaveFocus();
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('menu')).toBeNull();
