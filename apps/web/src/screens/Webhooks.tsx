@@ -14,6 +14,7 @@ import { Segmented } from '../ui/LogTable.js';
 import { Control, controlClass } from '../ui/primitives.js';
 import { SecretOnce } from '../ui/SecretOnce.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
+import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { Page, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { type DotTone, ResultDot } from '../ui/StatusDot.js';
 import { Switch } from '../ui/Switch.js';
@@ -106,6 +107,8 @@ export function Webhooks() {
     [workflow, track] = useState(''),
     [activity, type] = useState('');
   const { query, owner, action } = useHooks();
+  const [box, width] = useWidth();
+  const compact = usePhone() || width < 660;
   const workspace = useSession().data?.activeWorkspaceId;
   const options = useQuery({
     queryKey: ['outcomes', workspace, 60],
@@ -113,9 +116,11 @@ export function Webhooks() {
     queryFn: async () => unwrap(await api.GET('/v1/outcomes', {})),
   });
   const [requestKey, resetKey] = useState(() => crypto.randomUUID());
+  const [secret, setSecret] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: async () =>
-      unwrap(
+    gcTime: 0,
+    mutationFn: async () => {
+      const { signingSecret } = unwrap(
         await api.POST('/v1/signal-webhooks', {
           body: {
             name,
@@ -131,7 +136,10 @@ export function Webhooks() {
                 },
           },
         }),
-      ),
+      );
+      // Only this screen holds the credential. Never return it to the mutation cache.
+      setSecret(signingSecret);
+    },
     onError: () => resetKey(crypto.randomUUID()),
     onSuccess: () => {
       resetKey(crypto.randomUUID());
@@ -164,6 +172,7 @@ export function Webhooks() {
   );
   return (
     <>
+      <SettingsLeaveGuard dirty={false} pending={create.isPending} secret={!!secret} />
       <PageHeader
         title="Webhooks"
         parent={{ label: 'Destinations', to: '/destinations' }}
@@ -171,22 +180,18 @@ export function Webhooks() {
       />
       <Page className="gap-7">
         <h1 className="text-title-m font-semibold text-ink md:hidden">Webhooks</h1>
-        {create.data &&
-          (create.data.signingSecret ? (
-            <SecretOnce
-              title="Save the signing secret now"
-              value={create.data.signingSecret}
-              onDone={() => create.reset()}
-            >
-              You’ll only see it once. Verify incoming requests, then send a test.
-            </SecretOnce>
-          ) : (
-            <Callout
-              title="Signing secret unavailable"
-              detail="Datum shows it only once, when the webhook is created."
-              action={<Control onClick={() => create.reset()}>Dismiss</Control>}
-            />
-          ))}
+        {secret && (
+          <SecretOnce
+            title="Save the signing secret now"
+            value={secret}
+            onDone={() => {
+              setSecret(null);
+              create.reset();
+            }}
+          >
+            You’ll only see it once. Verify incoming requests, then send a test.
+          </SecretOnce>
+        )}
         {query.isError && (
           <LoadError
             what={list ? 'the latest webhooks' : 'webhooks'}
@@ -195,20 +200,22 @@ export function Webhooks() {
           />
         )}
         {!!list?.hooks.length && (
-          <div className="flex flex-col gap-3">
-            <Table label="Webhooks" framed>
-              <TableHead className="max-md:sr-only">
-                <Th>Webhook</Th>
-                <Th width="w-[160px]" className="max-md:hidden">
-                  Status
-                </Th>
-                <Th width="w-[92px] md:w-[260px]">
-                  <span className="sr-only">Actions</span>
-                </Th>
-              </TableHead>
+          <div ref={box} className="flex flex-col gap-3 contain-inline-size">
+            <Table label="Webhooks" framed className={phoneGutter}>
+              {compact ? (
+                <PhoneTableHead first="Webhook" second="Actions" secondWidth="w-[108px]" />
+              ) : (
+                <TableHead>
+                  <Th>Webhook</Th>
+                  <Th width="w-[160px]">Status</Th>
+                  <Th width="w-[288px]">
+                    <span className="sr-only">Actions</span>
+                  </Th>
+                </TableHead>
+              )}
               <TableBody>
                 {list.hooks.map((h) => (
-                  <Hook key={h.id} hook={h} action={action} />
+                  <Hook key={h.id} hook={h} action={action} compact={compact} />
                 ))}
               </TableBody>
             </Table>
@@ -328,11 +335,18 @@ export function Webhooks() {
                   </p>
                 </>
               )}
+              {create.isSuccess && !secret && (
+                <Callout
+                  title="Signing secret unavailable"
+                  detail="Datum shows it only once, when the webhook is created."
+                  action={<Control onClick={() => create.reset()}>Dismiss</Control>}
+                />
+              )}
               <ErrorLine>{create.error?.message}</ErrorLine>
               <Control
                 variant="accent"
                 disabled={
-                  !name.trim() || !url || !topics.length || create.isPending || !!create.data
+                  !name.trim() || !url || !topics.length || create.isPending || create.isSuccess
                 }
                 onClick={() => create.mutate()}
               >
@@ -346,7 +360,15 @@ export function Webhooks() {
   );
 }
 
-function Hook({ hook: h, action }: { hook: Hook; action: ReturnType<typeof useHooks>['action'] }) {
+function Hook({
+  hook: h,
+  action,
+  compact,
+}: {
+  hook: Hook;
+  action: ReturnType<typeof useHooks>['action'];
+  compact: boolean;
+}) {
   const navigate = useNavigate();
   const test = () => action.mutate({ id: h.id, action: 'test' });
   const deliveries = () => void navigate({ to: '/outbox/webhooks', search: { hook: h.id } });
@@ -357,30 +379,31 @@ function Hook({ hook: h, action }: { hook: Hook; action: ReturnType<typeof useHo
     </ResultDot>
   );
   return (
-    <TableRow className="max-md:[&>:first-child]:pl-4 max-md:[&>:last-child]:pr-4">
-      <Td kind="anchor" className="max-md:py-2.5">
-        <CellAnchor
-          secondary={
-            <>
-              {events}
-              <span className="block md:hidden">{status}</span>
-            </>
-          }
-        >
-          <span className="max-md:whitespace-normal max-md:wrap-anywhere">{h.name}</span>
-        </CellAnchor>
+    <TableRow>
+      <Td kind="anchor" wrap={compact}>
+        {compact ? (
+          <span className="flex flex-col gap-0.5">
+            <span className="wrap-anywhere">{h.name}</span>
+            <span className="text-fine font-normal text-muted">{events}</span>
+            {status}
+          </span>
+        ) : (
+          <CellAnchor secondary={events}>{h.name}</CellAnchor>
+        )}
       </Td>
-      <Td className="max-md:hidden">{status}</Td>
+      {!compact && <Td>{status}</Td>}
       <Td>
         <span className="flex items-center justify-end gap-2">
-          <span className="flex items-center gap-2 max-md:hidden">
-            <Link className={controlClass('ghost')} to="/outbox/webhooks" search={{ hook: h.id }}>
-              View deliveries
-            </Link>
-            <Control disabled={action.isPending} onClick={test}>
-              Send test
-            </Control>
-          </span>
+          {!compact && (
+            <>
+              <Link className={controlClass('ghost')} to="/outbox/webhooks" search={{ hook: h.id }}>
+                View deliveries
+              </Link>
+              <Control disabled={action.isPending} onClick={test}>
+                Send test
+              </Control>
+            </>
+          )}
           <Tooltip
             content={
               h.enabled
@@ -398,7 +421,7 @@ function Hook({ hook: h, action }: { hook: Hook; action: ReturnType<typeof useHo
               onChange={() => action.mutate({ id: h.id, action: h.enabled ? 'disable' : 'enable' })}
             />
           </Tooltip>
-          <span className="md:hidden">
+          {compact && (
             <ActionMenu
               name={h.name}
               items={[
@@ -406,7 +429,7 @@ function Hook({ hook: h, action }: { hook: Hook; action: ReturnType<typeof useHo
                 { label: 'View deliveries', onSelect: deliveries },
               ]}
             />
-          </span>
+          )}
         </span>
       </Td>
     </TableRow>
@@ -418,41 +441,38 @@ const TONE: Record<string, DotTone> = {
   failed: 'attention',
   unknown: 'attention',
   queued: 'waiting',
+  retry: 'waiting',
   waiting: 'waiting',
   cancelled: 'quiet',
 };
-const STATES = ['queued', 'waiting', 'delivered', 'failed', 'unknown', 'cancelled'];
-const stateLabel = (s: string) => (s === 'waiting' ? 'Awaiting receipt' : sentence(s));
+const STATES = ['queued', 'retry', 'waiting', 'delivered', 'failed', 'unknown', 'cancelled'];
+const stateLabel = (s: string) =>
+  s === 'waiting' ? 'Awaiting receipt' : s === 'retry' ? 'Retry queued' : sentence(s);
 
 function Delivery({
   delivery: d,
   hook,
-  phone,
+  compact,
   narrow,
   retry,
 }: {
   delivery: List['deliveries'][number];
   hook: string | undefined;
-  phone: boolean;
+  compact: boolean;
   narrow: boolean;
   retry: ReactNode;
 }) {
   const event = `${d.test ? 'Test · ' : ''}${label(d.topic)}`;
   const time = <time dateTime={d.created}>{new Date(d.created).toLocaleString()}</time>;
   const result = <ResultDot tone={TONE[d.state] ?? 'waiting'}>{stateLabel(d.state)}</ResultDot>;
-  return phone ? (
+  return compact ? (
     <TableRow>
-      <Td kind="anchor" className="py-2.5">
-        <CellAnchor
-          secondary={
-            <>
-              <span className="block truncate">{hook}</span>
-              <span className="block truncate tabular-nums">{time}</span>
-            </>
-          }
-        >
-          {event}
-        </CellAnchor>
+      <Td kind="anchor" wrap>
+        <span className="flex flex-col gap-0.5 wrap-anywhere">
+          <span>{event}</span>
+          <span className="text-fine font-normal text-muted">{hook}</span>
+          <span className="text-fine font-normal text-muted tabular-nums">{time}</span>
+        </span>
       </Td>
       <Td align="right" wrap>
         <span className="flex flex-col items-end gap-1.5">
@@ -476,7 +496,6 @@ function Delivery({
 
 export function WebhookHistory() {
   const search = useSearch({ from: '/outbox/webhooks' });
-  const phone = usePhone();
   const workspace = useSession().data?.activeWorkspaceId;
   const [hook, choose] = useState(search.hook ?? ''),
     [state, filter] = useState('');
@@ -487,12 +506,13 @@ export function WebhookHistory() {
   // Kept while a new filter loads, or the picker would forget its own choice.
   const [hooks, keep] = useState<Hook[]>([]);
   if (query.data && query.data.hooks !== hooks) keep(query.data.hooks);
-  if (!owner) return <p className="p-6">Only workspace owners can review these deliveries.</p>;
   const data = page.data;
   const next = data?.next;
   // Narrow, the webhook goes under the event instead of cutting its name.
+  const compact = usePhone() || width < 680;
   const narrow = width < 860;
-  const columns = phone ? 2 : narrow ? 4 : 5;
+  if (!owner) return <p className="p-6">Only workspace owners can review these deliveries.</p>;
+  const columns = compact ? 2 : narrow ? 4 : 5;
   const summary = 'Analytics and shared issues · Last 14 days';
   return (
     <>
@@ -549,7 +569,7 @@ export function WebhookHistory() {
         <ErrorLine className="px-4 py-3 md:px-6">{action.error?.message}</ErrorLine>
         <div ref={box} className="contain-inline-size">
           <Table label="Webhook deliveries" className={phoneGutter}>
-            {phone ? (
+            {compact ? (
               <PhoneTableHead first="Event" second="Status" />
             ) : (
               <TableHead sticky>
@@ -592,7 +612,7 @@ export function WebhookHistory() {
                     key={d.id}
                     delivery={d}
                     hook={hooks.find((h) => h.id === d.hook)?.name}
-                    phone={phone}
+                    compact={compact}
                     narrow={narrow}
                     retry={
                       d.state === 'failed' && (

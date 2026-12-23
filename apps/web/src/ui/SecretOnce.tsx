@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { CopyButton } from './Copy.js';
 import { Control } from './primitives.js';
 
@@ -22,8 +22,15 @@ export function SecretOnce({
   children?: ReactNode;
   onDone: () => void;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  // Creation and rotation can start several screens below this panel.
+  useEffect(() => {
+    panel.current?.focus();
+  }, []);
   return (
     <div
+      ref={panel}
+      tabIndex={-1}
       role="status"
       className="flex flex-col gap-3 rounded-panel border border-accent bg-accent-wash p-4"
     >
@@ -34,7 +41,7 @@ export function SecretOnce({
       <code className="rounded-control border border-rule bg-ground px-3 py-2 font-mono text-fine break-all text-ink">
         {value}
       </code>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <CopyButton value={value}>{copy}</CopyButton>
         <Control variant="ghost" onClick={onDone}>
           I’ve saved it

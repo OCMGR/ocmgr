@@ -15,7 +15,32 @@ const delivery = {
   updatedAt: now,
   attempts: 1,
 };
+const hook = {
+  id: 'c477c54d-73f4-4601-8f67-28c737f23180',
+  name: 'communityCRM notifications',
+  enabled: false,
+  tested: false,
+  topics: ['member.split'],
+  filters: {},
+};
 const responses: Record<string, unknown> = {
+  '/v1/outcomes': { segments: [], workflows: [], activities: [] },
+  '/v1/signal-webhooks': {
+    topics: hook.topics,
+    hooks: [hook],
+    deliveries: [
+      {
+        id: 'delivery',
+        hook: hook.id,
+        topic: 'member.split',
+        created: now,
+        state: 'failed',
+        test: true,
+        attempts: 1,
+      },
+    ],
+    next: null,
+  },
   '/auth/context': {
     signedIn: true,
     methods: { magicLink: true },
@@ -136,6 +161,31 @@ try {
     await receipt.evaluate((el) => el.scrollWidth <= el.clientWidth),
     'The full destination name should wrap inside the mobile receipt',
   );
+
+  // Just above the phone breakpoint the sidebar leaves less room than on some phones.
+  for (const width of [768, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${server.resolvedUrls?.local[0]}destinations/webhooks`);
+    const hooks = page.getByRole('table', { name: 'Webhooks' });
+    await hooks.getByRole('button', { name: `Actions for ${hook.name}` }).click();
+    await page.getByRole('menuitem', { name: 'View deliveries' }).click();
+    const history = page.getByRole('table', { name: 'Webhook deliveries' });
+    await history.getByRole('button', { name: 'Retry' }).waitFor();
+    await history.getByText(hook.name, { exact: true }).waitFor();
+    assert(
+      await history
+        .getByRole('cell')
+        .first()
+        .evaluate(
+          (cell) =>
+            cell.clientWidth >= 160 &&
+            [cell, ...cell.querySelectorAll('span')].every(
+              (el) => el.scrollWidth <= el.clientWidth,
+            ),
+        ),
+      `Event, webhook and date must fit the first column at ${width}px`,
+    );
+  }
 } finally {
   await browser.close();
   server.httpServer.close();
