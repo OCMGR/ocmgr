@@ -234,18 +234,24 @@ it.each(['routing', 'destinations'])('names the API key behind an agent on %s', 
     id: `sub_${id.repeat(64)}`,
     principal: `api:${key}`,
     clientId: `api:${key}`,
+    purpose: `Task for ${key}`,
   });
   server.use(
     http.get('/v1/events/subscriptions', () =>
       HttpResponse.json({
-        subscriptions: [byKey('a', 'key-1'), byKey('b', 'key-gone')],
+        subscriptions: [byKey('a', 'key-1'), byKey('b', 'key-2'), byKey('c', 'key-gone')],
         failedDeliveries: [],
       }),
     ),
   );
   mountAt(section === 'routing' ? agentPath : '/settings?section=destinations');
-  expect((await screen.findAllByText('zapier push'))[0]).toBeVisible();
-  expect(screen.getAllByText('API key')[0]).toBeVisible();
+  const rule = async (key: string) => {
+    const titles = await screen.findAllByText(`Task for ${key}`);
+    return titles.map((node) => node.closest('summary')).find(Boolean) as HTMLElement;
+  };
+  await waitFor(async () => expect(await rule('key-1')).toHaveTextContent('zapier push'));
+  expect(await rule('key-2')).toHaveTextContent('first');
+  expect(await rule('key-gone')).toHaveTextContent('API key');
   expect(screen.queryByText(/api:key-/)).toBeNull();
 });
 

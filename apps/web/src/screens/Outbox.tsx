@@ -380,7 +380,7 @@ function Deliveries({
   }
   const destinations = useDestinations();
   const subscriptions = useEventSubscriptions();
-  const keyNameOf = useSubscriptionKeyName();
+  const keyNameOf = useSubscriptionKeyName(subscriptions.data?.subscriptions);
   const connectors = useConnectors();
   const sinks = useSinks(true);
   const catalogue = useEventTopics();
@@ -422,19 +422,22 @@ function Deliveries({
     );
   for (const s of subscriptions.data?.subscriptions ?? []) {
     const connector = subscriptionConnector(s, connectors.data?.connectors ?? []);
+    const keyName = keyNameOf(s);
     const name =
       !connector && /chatgpt|openai/i.test(s.clientId ?? '')
         ? 'ChatGPT'
         : !connector && /claude/i.test(s.clientId ?? '')
           ? 'Claude'
-          : subscriptionAgent(s, connector, keyNameOf(s));
+          : subscriptionAgent(s, connector, keyName);
+    // A key can be called anything, so its name never picks a logo.
+    const brand = keyName ? '' : name;
     targets.set(s.id, {
       name,
       purpose: s.purpose || s.triggerLabel,
       runLabel: 'Open original run ↗',
-      icon: /chatgpt|openai/i.test(name) ? (
+      icon: /chatgpt|openai/i.test(brand) ? (
         logo(openaiLogo)
-      ) : /claude/i.test(name) ? (
+      ) : /claude/i.test(brand) ? (
         logo(claudeLogo)
       ) : (
         <DestinationsIcon />
@@ -749,6 +752,8 @@ function Deliveries({
           label="Refresh deliveries"
           icon={<RefreshIcon />}
           onClick={() => {
+            // An agent that subscribed since the page opened has no name yet.
+            void subscriptions.refetch();
             if (active) {
               void receipt.refetch();
               return;

@@ -365,6 +365,14 @@ describe('settings', () => {
   });
 
   it('revokes a key without removing the record of it, and only after a confirmation', async () => {
+    const { server, http, HttpResponse } = await import('./failing.js');
+    let reads = 0;
+    server.use(
+      http.get('/v1/events/subscriptions', () => {
+        reads++;
+        return HttpResponse.json({ subscriptions: [], failedDeliveries: [] });
+      }),
+    );
     const { user } = mountAt('/settings?section=access');
     const row = (await screen.findByText(/zapier push/)).closest('tr') as HTMLElement;
     const revoked = () =>
@@ -384,8 +392,11 @@ describe('settings', () => {
     const confirm = await screen.findByRole('dialog', { name: 'Revoke zapier push?' });
     expect(confirm).toHaveTextContent('cannot be un-revoked');
     expect(revoked()).toBe(false);
+    const before = reads;
     await user.click(within(confirm).getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(revoked()).toBe(true));
+    // The key's subscriptions ended with it, so they are read again.
+    await waitFor(() => expect(reads).toBe(before + 1));
   });
 
   it('asks before removing somebody else from the workspace', async () => {

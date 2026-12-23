@@ -107,7 +107,6 @@ export function EventSubscriptions({
   const hash = useLocation({ select: (location) => location.hash });
   const subscriptions = useEventSubscriptions();
   const connectors = useConnectors();
-  const keyNameOf = useSubscriptionKeyName();
   const [cancelling, setCancelling] = useState<string | null>(null);
   const labels = useEventFilterLabels(
     subscriptions.data?.subscriptions.map((row) => row.arguments) ?? [],
@@ -134,6 +133,7 @@ export function EventSubscriptions({
       (!search.subscription || row.id === search.subscription)
     );
   });
+  const keyNameOf = useSubscriptionKeyName(rows);
   type Row = NonNullable<typeof rows>[number];
   const describe = (subscription: Row) => {
     const connector = subscriptionConnector(subscription, connectors.data?.connectors ?? []);

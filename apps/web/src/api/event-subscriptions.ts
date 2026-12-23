@@ -45,15 +45,23 @@ const subscriptionKey = (subscription: AgentSubscription) =>
   [subscription.principal, subscription.clientId].find((id) => id?.startsWith('api:'))?.slice(4);
 
 /**
- * What an owner called the key behind a subscription. Only owners can list keys,
- * so it is "API key" for anyone else and until the names arrive.
+ * What an owner called the key behind each of these subscriptions. Key names can
+ * repeat, so two keys with one name also show the ID that Settings lists them by.
+ * Only owners can list keys: it is "API key" for anyone else, and until the names
+ * arrive.
  */
-export function useSubscriptionKeyName() {
+export function useSubscriptionKeyName(subscriptions: AgentSubscription[] | undefined) {
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
-  const subscriptions = useEventSubscriptions().data?.subscriptions;
-  const keys = useApiKeys(owner && !!subscriptions?.some(subscriptionKey)).data?.keys;
+  const used = new Set(subscriptions?.map(subscriptionKey).filter(Boolean));
+  const data = useApiKeys(owner && used.size > 0).data;
+  const keys = owner ? (data?.keys.filter((key) => used.has(key.id)) ?? []) : [];
   return (subscription: AgentSubscription) => {
     const id = subscriptionKey(subscription);
-    return id && (keys?.find((key) => key.id === id)?.name || 'API key');
+    if (!id) return undefined;
+    const key = keys.find((k) => k.id === id);
+    if (!key?.name) return 'API key';
+    return keys.some((k) => k.id !== id && k.name === key.name)
+      ? `${key.name} (${key.prefix.split('_').at(-1)})`
+      : key.name;
   };
 }

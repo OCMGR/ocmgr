@@ -209,7 +209,12 @@ export function useRevokeApiKey() {
   return useMutation({
     mutationFn: async (id: string) =>
       unwrap(await api.DELETE('/v1/api-keys/{id}', { params: { path: { id } } })),
-    onSuccess: () => client.invalidateQueries({ queryKey: API_KEYS_KEY }),
+    // Revoking a key also ends the subscriptions made with it.
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: API_KEYS_KEY }),
+        client.invalidateQueries({ queryKey: ['event-subscriptions'] }),
+      ]),
   });
 }
 

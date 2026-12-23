@@ -87,12 +87,13 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
 function UnreportedSubscriptions() {
   const [expanded, setExpanded] = useState(false);
   const subscriptions = useEventSubscriptions();
-  const keyNameOf = useSubscriptionKeyName();
+  const rows =
+    subscriptions.data?.subscriptions.filter((s) => s.active && s.reporting === false) ?? [];
+  const keyNameOf = useSubscriptionKeyName(rows);
   const connectors = useConnectors();
   // A failed refresh can leave a canceled subscription in the query cache.
   if (!subscriptions.isSuccess || subscriptions.fetchStatus !== 'idle' || connectors.isPending)
     return null;
-  const rows = subscriptions.data.subscriptions.filter((s) => s.active && s.reporting === false);
   if (!rows.length) return null;
   return (
     <div className="flex flex-col gap-3 text-base text-ink">
