@@ -96,6 +96,7 @@ export async function projectSources(
  join issue_occurrences o on o.item_id=i.id and i.episode=o.episode
  where i.source='source_connection' and split_part(i.source_key,':',1)=any(${sql.param(ids)}::text[])`);
   const prior = new Map(previous.rows.map((r) => [r.source_key, r]));
+  const recoveries: string[] = [];
   const newIssues: NewSourceIssue[] = [];
   for (const c of views) {
     const f = byId.get(c.id);
@@ -181,7 +182,7 @@ export async function projectSources(
         recovered &&
         (recovered === true || new Date(recovered) > new Date(old.opened))
       ) {
-        await recoverAttention(tx, sql`operation=${old.operation}`);
+        recoveries.push(old.operation);
       }
     }
     const rotation = reason === 'gateway_rotation_pending' || reason === 'gateway_rotation_overdue';
@@ -268,6 +269,8 @@ export async function projectSources(
       f.intake ?? undefined,
     );
   }
+  if (recoveries.length)
+    await recoverAttention(tx, sql`operation=any(${sql.param(recoveries)}::text[])`);
   await openSourceIssues(tx, newIssues);
   await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state,pending)
  select 'source_dirty',id::text,id::text,'checked','recovered',false from unnest(${keys}) x(id) on conflict(workspace_id,source,delivery) do nothing`);

@@ -3,7 +3,7 @@ import { ProviderOutcome } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { openAttention, recoverAttention } from './attention.js';
+import { openDeliveryIssues, recoverAttention } from './attention.js';
 import { erasedGuard } from './erasedGuard.js';
 
 function digest(...parts: string[]) {
@@ -97,11 +97,22 @@ export async function writeProviderOutcomes(
  and e.source='workflow_execution_result' and e.state in ('succeeded','failed')
  order by e.action_id,e.created_at desc,e.evidence_key desc)
  update community_actions a set state=f.state from final f where f.action_id=a.id and a.state<>f.state returning a.id,a.state`);
-  for (const r of changed.rows) {
-    if (r.state === 'succeeded')
-      await recoverAttention(tx, sql`operation=${`slack_workflow:${r.id}`}`);
-    if (r.state === 'failed')
-      await openAttention(
+  // A correction can close an episode just before a new failure opens one.
+  // Keep that order and only combine adjacent results with the same state.
+  for (let i = 0; i < changed.rows.length; ) {
+    const first = changed.rows[i++];
+    if (!first) break;
+    const state = first.state;
+    const operations = [`slack_workflow:${first.id}`];
+    while (i < changed.rows.length) {
+      const next = changed.rows[i];
+      if (!next || next.state !== state) break;
+      operations.push(`slack_workflow:${next.id}`);
+      i++;
+    }
+    if (state === 'succeeded') await recoverAttention(tx, inArray(sql`operation`, operations));
+    else
+      await openDeliveryIssues(
         tx,
         {
           source: 'slack_workflow',
@@ -111,7 +122,7 @@ export async function writeProviderOutcomes(
           principal: 'workspace',
           client: '',
         },
-        { operation: `slack_workflow:${r.id}` },
+        operations.map((operation) => ({ operation })),
       );
   }
 }

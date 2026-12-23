@@ -3,7 +3,7 @@ import { visibleWorkflowItem } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { openDeliveryIssues, recoverAttention } from './attention.js';
+import { type NewIssue, openIssues, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
 import { failureIdentity } from './errors.js';
 import { preferencesInput } from './notifications.js';
@@ -75,8 +75,38 @@ export async function projectAttention(tx: TenantTx) {
     for (const s of failures) if (uncertain.has(s.delivery)) s.reason = 'uncertain';
   }
 
-  // Only combine adjacent changes. An intervening recovery can close an
-  // episode, and a revised failure must retire its previous occurrence first.
+  // Read only the names and ownership fields needed by this page.
+  const remoteIds = issues
+    .filter((s) => s.state === 'open' && s.source === 'remote' && s.service.startsWith('sub_'))
+    .map((s) => s.service);
+  const subscriptions = schema.mcpSubscriptions;
+  const remote = remoteIds.length
+    ? await tx
+        .select({
+          id: subscriptions.id,
+          principal: subscriptions.principal,
+          client: subscriptions.clientId,
+        })
+        .from(subscriptions)
+        .where(inArray(subscriptions.id, remoteIds))
+    : [];
+  const owners = new Map(remote.map((row) => [row.id, row]));
+  const sinkIds = issues
+    .filter((s) => s.state === 'open' && s.source === 'sink')
+    .map((s) => s.service);
+  const sinks = sinkIds.length
+    ? await tx
+        .select({
+          id: schema.sinks.id,
+          name: schema.sinks.name,
+        })
+        .from(schema.sinks)
+        .where(inArray(schema.sinks.id, sinkIds))
+    : [];
+  const names = new Map(sinks.map((row) => [row.id, row.name]));
+
+  // A recovery can close an episode, and a revised failure must retire its
+  // previous occurrence first. Only group uninterrupted runs of new failures.
   for (let i = 0; i < issues.length; ) {
     const s = issues[i++];
     if (!s) break;
@@ -84,15 +114,7 @@ export async function projectAttention(tx: TenantTx) {
     while (i < issues.length) {
       const next = issues[i];
       if (!next || next.source !== s.source || next.state !== s.state) break;
-      if (
-        s.state === 'open' &&
-        (s.revision > 1 ||
-          next.revision > 1 ||
-          s.reason === 'uncertain' ||
-          next.reason !== s.reason ||
-          next.service !== s.service)
-      )
-        break;
+      if (s.state === 'open' && (s.revision > 1 || next.revision > 1)) break;
       batch.push(next);
       i++;
     }
@@ -104,42 +126,34 @@ export async function projectAttention(tx: TenantTx) {
           batch.map((b) => b.delivery),
         )} and split_part(operation,':',1)=${s.source}`,
       );
-    if (s.state === 'open') {
-      let principal = 'workspace',
-        client = '',
-        service = s.service;
-      if (s.source === 'remote' && s.service.startsWith('sub_')) {
-        const [sub] = await tx
-          .select()
-          .from(schema.mcpSubscriptions)
-          .where(eq(schema.mcpSubscriptions.id, s.service));
-        principal = sub?.principal ?? 'restricted';
-        client = sub?.clientId ?? '';
-        service = 'Agent subscription';
+    if (s.state !== 'open') continue;
+    const groups = new Map<string, NewIssue>();
+    for (const b of batch) {
+      const key = `${b.service}:${b.reason}${b.reason === 'uncertain' ? `:${b.delivery}` : ''}`;
+      let group = groups.get(key);
+      if (!group) {
+        const subscription = b.source === 'remote' && b.service.startsWith('sub_');
+        const owner = subscription ? owners.get(b.service) : undefined;
+        group = {
+          key,
+          principal: subscription ? (owner?.principal ?? 'restricted') : 'workspace',
+          client: owner?.client ?? '',
+          service: subscription
+            ? 'Agent subscription'
+            : b.source === 'sink'
+              ? (names.get(b.service) ?? 'Sink')
+              : b.service,
+          reason: b.reason,
+          occurrences: [],
+        };
+        groups.set(key, group);
       }
-      if (s.source === 'sink') {
-        const [sink] = await tx
-          .select({ name: schema.sinks.name })
-          .from(schema.sinks)
-          .where(eq(schema.sinks.id, s.service));
-        service = sink?.name ?? 'Sink';
-      }
-      await openDeliveryIssues(
-        tx,
-        {
-          source: s.source,
-          key: `${s.service}:${s.reason}${s.reason === 'uncertain' ? `:${s.delivery}` : ''}`,
-          principal,
-          client,
-          service,
-          reason: s.reason,
-        },
-        batch.map((b) => ({
-          operation: `${b.source}:${b.delivery}:${b.revision}`,
-          deliveryId: b.delivery,
-        })),
-      );
+      group.occurrences.push({
+        operation: `${b.source}:${b.delivery}:${b.revision}`,
+        deliveryId: b.delivery,
+      });
     }
+    await openIssues(tx, s.source, groups);
   }
   if (changes.length)
     await tx

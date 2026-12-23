@@ -122,6 +122,22 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         ).rows,
       ).toHaveLength(50);
     });
+    const restored = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update connections set status='active',last_verify_ok=true,
+        last_verify_at=clock_timestamp()+interval '1 second',last_success_at=clock_timestamp()+interval '2 seconds'`);
+      return claimSources(tx);
+    });
+    meter.statements.length = 0;
+    await createDb(meter.pool).tenant(ws, (tx) => projectSources(tx, {}, restored));
+    expect(meter.statements.filter((q) => /update issue_occurrences/i.test(q.text))).toHaveLength(
+      1,
+    );
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='resolved'`)).rows,
+      ).toHaveLength(50);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+    });
   });
   it('keeps source work independent of workflow reporting and verifies recovery before closing', async () => {
     const ws = await seedWorkspace(t.system);
@@ -395,6 +411,125 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       [ws],
     );
     await expect(t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).rejects.toThrow();
+  });
+  it('batches Slack execution results and preserves impact and version through corrections', async () => {
+    const ws = await seedWorkspace(t.system);
+    const c = await t.db.tenant(ws, async (tx) => {
+      const id = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"slack-workflows"}' where id=${id}`,
+      );
+      return id;
+    });
+    const meter = measurePool(t.pool);
+    const db = createDb(meter.pool);
+    const page = async (state: 'succeeded' | 'failed', second: number) => {
+      const facts = Array.from({ length: 100 }, (_, i) => ({
+        provider: 'slack-workflows' as const,
+        key: `Tr12345${i}`,
+        at: `2026-12-15T00:00:0${second}.000Z`,
+        micros: 1797292800000000 + second * 1000000,
+        kind: 'workflow_execution_result' as const,
+        state,
+      }));
+      meter.statements.length = 0;
+      await db.tenant(ws, (tx) => writeProviderOutcomes(tx, c, 'slack-workflows', facts));
+      expect.soft(meter.statements.length).toBeLessThan(25);
+    };
+    await page('succeeded', 1);
+    await page('failed', 2);
+    await page('succeeded', 3);
+    await page('succeeded', 3);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (await tx.execute(sql`select impact,state,version from attention_items`)).rows,
+      ).toEqual([{ impact: 0, state: 'resolved', version: 200 }]);
+      expect(
+        (await tx.execute(sql`select action from attention_activity order by action`)).rows,
+      ).toEqual([{ action: 'opened' }, { action: 'resolved' }]);
+    });
+  });
+  it('opens and recovers independent issues in bulk and respects followers and mutes', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+        select 'remote',n::text,'hook'||n,'failed','open' from generate_series(1,50)n`);
+    });
+    const meter = measurePool(t.pool);
+    const db = createDb(meter.pool);
+    expect(await db.tenant(ws, projectAttention)).toBe(50);
+    expect.soft(meter.statements.length).toBeLessThan(25);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_preferences(recipient,settings)
+        values ('workspace','{"events":["resolved"]}'),('user:other','{"events":["resolved"]}')`);
+      await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.resolved'],'{}',true)`);
+      await tx.execute(sql`insert into attention_followers(item_id,recipient,following,muted_until)
+        select id,'workspace',false,now()+interval '1 hour' from attention_items where service='hook1'
+        union all select id,'user:other',true,null from attention_items where service='hook2'`);
+      await tx.execute(sql`update attention_signals set state='recovered',pending=true`);
+    });
+    meter.statements.length = 0;
+    expect(await db.tenant(ws, projectAttention)).toBe(50);
+    expect.soft(meter.statements.length).toBeLessThan(25);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select 1 from attention_items where state='resolved' and impact=0 and version=2`,
+          )
+        ).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='resolved'`)).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from signal_deliveries where topic='attention.resolved'`))
+          .rows,
+      ).toHaveLength(49);
+      expect(
+        (
+          await tx.execute(
+            sql`select recipient,count(*)::int n from attention_notifications group by recipient order by recipient`,
+          )
+        ).rows,
+      ).toEqual([
+        { recipient: 'user:other', n: 1 },
+        { recipient: 'workspace', n: 49 },
+      ]);
+    });
+  });
+  it('keeps missing and private subscriptions out of workspace alerts in a mixed batch', async () => {
+    const { ws, actor, sub } = await testSubscription();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_preferences(recipient,settings)
+        values ('workspace','{"events":["opened","resolved"]}')`);
+      await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.opened','attention.resolved'],'{}',true)`);
+      await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+        values ('remote','1','hook','failed','open'),('remote','2',${sub},'failed','open'),
+               ('remote','3','sub_missing','failed','open'),('remote','4','hook','failed','open')`);
+      expect(await projectAttention(tx)).toBe(4);
+      expect((await listAttention(tx, other, { limit: 10 })).items).toMatchObject([
+        { service: 'hook', impact: 2, version: 2 },
+      ]);
+      expect((await listAttention(tx, actor, { limit: 10 })).items).toHaveLength(2);
+      await tx.execute(sql`update attention_signals set state='recovered',pending=true`);
+      expect(await projectAttention(tx)).toBe(4);
+      expect(
+        (await tx.execute(sql`select kind from attention_notifications order by kind`)).rows,
+      ).toEqual([{ kind: 'opened' }, { kind: 'resolved' }]);
+      expect(
+        (
+          await tx.execute(
+            sql`select topic,data->>'affected_count' impact,data->>'revision' revision from signal_deliveries order by topic`,
+          )
+        ).rows,
+      ).toEqual([
+        { topic: 'attention.opened', impact: '1', revision: '1' },
+        { topic: 'attention.resolved', impact: '0', revision: '4' },
+      ]);
+    });
   });
   it('bounds statements for a page of failures and recoveries of one destination', async () => {
     const ws = await seedWorkspace(t.system);
