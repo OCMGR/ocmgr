@@ -19,6 +19,7 @@ import { LoadError } from '../../ui/LoadError.js';
 import { Control } from '../../ui/primitives.js';
 import { SecretOnce } from '../../ui/SecretOnce.js';
 import { SectionHeading } from '../../ui/SectionHeading.js';
+import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { SettingsSection } from '../../ui/SettingsSection.js';
 import { ResultDot, StatusDot } from '../../ui/StatusDot.js';
 import { Tile } from '../../ui/Tile.js';
@@ -103,6 +104,12 @@ export function ScimSection({
           : undefined
       }
     >
+      <SettingsLeaveGuard
+        dirty={false}
+        pending={create.isPending || rotate.isPending}
+        secret={token !== null}
+        onLeave={() => setToken(null)}
+      />
       <ErrorLine>{failure && message(failure)}</ErrorLine>
       {!verified ? (
         <p className="text-base text-muted">Set up single sign-on first.</p>

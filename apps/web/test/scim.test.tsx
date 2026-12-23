@@ -205,6 +205,19 @@ describe('Provisioning (SCIM)', () => {
     expect(screen.queryByText(plainToken)).toBeNull();
     expect(calls).toEqual(['create']);
   });
+  it('asks before the owner leaves a new token behind', async () => {
+    mockScim();
+    const { user, router } = mountAt('/settings?section=security');
+    await user.click(await screen.findByRole('button', { name: 'Rotate token' }));
+    expect(await screen.findByText(plainToken)).toBeVisible();
+    void router.navigate({ to: '/settings', search: { section: 'members' } });
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
+    expect(screen.getByText(plainToken)).toBeVisible();
+    void router.navigate({ to: '/settings', search: { section: 'members' } });
+    await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
+    expect(await screen.findByLabelText('Invite by email')).toBeVisible();
+    expect(screen.queryByText(plainToken)).toBeNull();
+  });
   it('rotates once and leaves the overlapping token visible and revocable', async () => {
     const calls = mockScim();
     const { user } = mountAt('/settings?section=security');

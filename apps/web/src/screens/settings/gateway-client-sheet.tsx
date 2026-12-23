@@ -18,6 +18,7 @@ import { LoadError } from '../../ui/LoadError.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { RadioCard } from '../../ui/RadioCard.js';
+import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { ResultDot } from '../../ui/StatusDot.js';
 import { Switch } from '../../ui/Switch.js';
 import { AddressCheck } from './address-check.js';
@@ -267,6 +268,7 @@ function GatewayClientCredentials({
       title={`${client.name} ${rotated ? 'has a new secret' : 'is added'}`}
       onClose={onClose}
     >
+      <SettingsLeaveGuard dirty={false} secret={Boolean(clientSecret)} onLeave={onClose} />
       <div className="flex grow flex-col gap-7">
         <div>
           <p className="text-base">Put these in {client.name}’s token exchange settings.</p>

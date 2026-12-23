@@ -89,7 +89,12 @@ export function Members({
 
   return (
     <section className="flex flex-col gap-7">
-      <SettingsLeaveGuard dirty={email !== ''} pending={invite.isPending} />
+      <SettingsLeaveGuard
+        dirty={email !== ''}
+        pending={invite.isPending}
+        secret={unsent !== null}
+        onLeave={() => setUnsent(null)}
+      />
       <SettingsHeading title="Members" description="Manage who can access this workspace." />
 
       <form
@@ -104,6 +109,8 @@ export function Members({
             {
               onSuccess: (created) => {
                 setEmail('');
+                // The answer can hold the invitation link: keep it here only.
+                invite.reset();
                 if (created.inviteUrl !== undefined) {
                   setUnsent({
                     email: address,

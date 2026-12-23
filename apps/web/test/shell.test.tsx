@@ -315,10 +315,20 @@ describe('settings', () => {
         }),
       ),
     );
-    const { user } = mountAt('/settings?section=members');
+    const { user, queryClient, router } = mountAt('/settings?section=members');
     await user.type(await screen.findByLabelText('Invite by email'), 'new@lattice.com');
     await user.click(screen.getByRole('button', { name: 'Send invitation' }));
     expect(await screen.findByText('No email was sent to new@lattice.com')).toBeVisible();
+    expect(
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((mutation) => mutation.state),
+      ),
+    ).not.toContain('inv-unsent');
+    void router.navigate({ to: '/settings', search: { section: 'security' } });
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
     expect(screen.getByText('https://ocmgr.test/invitations/inv-unsent')).toBeVisible();
     expect(screen.getByText(/It expires 9 Nov 2026/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Copy invitation link' }));

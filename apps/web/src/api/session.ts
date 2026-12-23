@@ -140,6 +140,8 @@ export function useInvite(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: (input: { email: string; role: Workspace['role'] }) =>
       inviteMember({ organizationId: workspaceId as string, ...input }),
+    // The response can hold a one-time invitation link.
+    gcTime: 0,
     onSuccess: () => client.invalidateQueries({ queryKey: ['auth', 'invitations'] }),
   });
 }

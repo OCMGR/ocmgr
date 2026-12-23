@@ -377,7 +377,7 @@ describe('gateway clients', () => {
 
   it('rotates only after confirmation, shows the new secret once and drops it on close', async () => {
     const { rotations } = fixture();
-    const { user, queryClient } = mountAt('/settings?section=security');
+    const { user, queryClient, router } = mountAt('/settings?section=security');
     let dialog = await menu(user, 'Rotate secret');
     expect(dialog.getByText(/old secret stops working now/)).toHaveTextContent(
       'Tokens already issued last until they expire, at most an hour.',
@@ -394,6 +394,9 @@ describe('gateway clients', () => {
     expect(await done.findByLabelText('Token endpoint')).toHaveValue(tokenEndpoint);
     expect(rotations).toEqual([kong.id]);
     expectNoCachedSecret(queryClient);
+    void router.navigate({ to: '/settings', search: { section: 'members' } });
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
+    expect(done.getByLabelText('Client secret')).toHaveValue(rotatedSecret);
     await user.click(done.getByRole('button', { name: 'Done' }));
     expect(screen.queryByDisplayValue(rotatedSecret)).toBeNull();
     expect(await screen.findByText(`${kong.clientId} · secret, rotated 2 Dec`)).toBeVisible();
