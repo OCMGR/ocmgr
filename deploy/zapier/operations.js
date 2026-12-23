@@ -86,7 +86,8 @@ async function request(
     notFoundHint &&
     response.status === 404 &&
     response.data?.error?.code === 'NOT_FOUND' &&
-    /^(Item unavailable\.$|no member )/.test(message)
+    typeof message === 'string' &&
+    /^(Item unavailable\.|no member \S+ in this workspace)$/.test(message)
       ? ` ${notFoundHint}`
       : '';
   if (response.status >= 400)

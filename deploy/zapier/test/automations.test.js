@@ -187,6 +187,13 @@ test('a refused run or member names the fields to check, and other refusals keep
     ['<html>Not found</html>', generic],
     [{ error: 'not found' }, generic],
     [{ message: 'Item unavailable.' }, 'Item unavailable.'],
+    [datum('NOT_FOUND', ['Item unavailable.']), 'Item unavailable.'],
+    [datum('OTHER', 'Item unavailable.'), 'Item unavailable.'],
+    [
+      datum('NOT_FOUND', 'Report not found in this workspace'),
+      'Report not found in this workspace',
+    ],
+    [datum('NOT_FOUND', 'no member area at this address'), 'no member area at this address'],
   ])
     await assert.rejects(refuse(404, data), { message });
 });
