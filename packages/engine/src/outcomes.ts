@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
+import { buildTrend, outcomeTrend } from './outcome-trend.js';
 import { firstContributionSql } from './query.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
@@ -491,6 +492,7 @@ export const outcomeReportOutput = z.object({
   definition: outcomeDefinition,
   counts: reportCounts,
   previous: reportCounts,
+  trend: outcomeTrend,
   entries: z.array(
     z.object({
       id: z.string(),
@@ -508,11 +510,10 @@ export const outcomeReportOutput = z.object({
   ),
   next: z.string().nullable(),
 });
-export async function outcomeReport(
+export async function outcomeSummary(
   tx: TenantTx,
-  q: z.infer<typeof outcomeReportInput>,
+  q: Pick<z.infer<typeof outcomeReportInput>, 'id' | 'days' | 'revision'>,
   admin: boolean,
-  showNames = false,
 ) {
   const [p] = await tx.select().from(plans).where(eq(plans.id, q.id));
   if (!p) return unavailable();
@@ -531,18 +532,63 @@ export async function outcomeReport(
         d.start === 'workflow'))
   )
     return unavailable();
-  const stats = async (window: SQL) =>
-    reportCounts.parse(
-      (
-        await tx.execute(sql`select ${totals},
+  const days = q.days ?? 60;
+  // At most 120 buckets per cohort. Anchor on now so today's cutoff never
+  // moves future baseline results into the comparison, even within one day.
+  const step = Math.ceil((days * 24) / 120) * 3600;
+  const recent = sql`started_at>=now()-make_interval(days=>${days}::int)`;
+  type Bucket = z.infer<typeof reportCounts> & { current: boolean; bucket: number; asof: number };
+  const { rows } = await tx.execute<Bucket>(sql`with cohort as (
+ select *, ${recent} as current_period from outcome_cases
+ where ${scope} and started_at>=now()-make_interval(days=>${days * 2}::int)
+ )
+ select current_period as current,
+ ceil(extract(epoch from (deadline-now()+case when current_period then interval '0' else make_interval(days=>${days}::int) end))/${step})::int bucket,
+ (extract(epoch from now())*1000)::double precision asof,
+ ${totals},
  count(*) filter(where state='met' and observed_at>action_at)::int "afterReport",
  count(*) filter(where state='met' and observed_at<action_at)::int "beforeReport",
  count(*) filter(where state='met' and observed_at=action_at)::int "sameTime",
  count(*) filter(where state='met' and action_at is null)::int "withoutReport"
- from outcome_cases where ${scope} and ${window}`)
-      ).rows[0],
-    );
-  const recent = sql`started_at>=now()-make_interval(days=>${q.days ?? 60}::int)`;
+ from cohort group by 1,2 order by 2,1`);
+  const fields = reportCounts.keyof().options;
+  const sum = (current: boolean) => {
+    const result = {
+      met: 0,
+      missed: 0,
+      pending: 0,
+      excluded: 0,
+      incomplete: 0,
+      acted: 0,
+      before: 0,
+      afterReport: 0,
+      beforeReport: 0,
+      sameTime: 0,
+      withoutReport: 0,
+    };
+    for (const row of rows)
+      if (row.current === current) for (const key of fields) result[key] += row[key];
+    return result;
+  };
+  const trend = buildTrend(
+    rows.map((row) => ({ ...row, offset: row.bucket })),
+    rows[0]?.asof ?? 0,
+    step * 1000,
+    d.once === true && d.start !== 'question',
+  );
+  return { d, revision, scope, recent, p, counts: sum(true), previous: sum(false), trend };
+}
+export async function outcomeReport(
+  tx: TenantTx,
+  q: z.infer<typeof outcomeReportInput>,
+  admin: boolean,
+  showNames = false,
+) {
+  const { d, revision, scope, recent, p, counts, previous, trend } = await outcomeSummary(
+    tx,
+    q,
+    admin,
+  );
   const entries = await tx
     .select({ row: cases, timing: sql<string>`${timing}` })
     .from(cases)
@@ -583,10 +629,9 @@ export async function outcomeReport(
         )
       ).rows.map((r) => r.revision),
     ],
-    counts: await stats(recent),
-    previous: await stats(
-      sql`started_at>=now()-make_interval(days=>${(q.days ?? 60) * 2}::int) and not (${recent})`,
-    ),
+    counts,
+    previous,
+    trend,
     entries: entries.slice(0, q.limit).map(({ row: e, timing }) => ({
       timing,
       id: e.id,

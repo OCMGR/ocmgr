@@ -291,3 +291,4 @@ export function hatchTeamSvg(svg: string): string {
     .replace(new RegExp(`fill="${TEAM_FILL}"`, 'gi'), 'fill="url(#ocmgr-team-hatch)"')
     .replace(/(<svg[^>]*>)/, `$1${TEAM_HATCH}`);
 }
+export { outcomeChart } from './outcome.js';

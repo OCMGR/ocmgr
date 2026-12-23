@@ -11019,6 +11019,43 @@ export interface operations {
               sameTime: number;
               withoutReport: number;
             };
+            trend: {
+              /** @description For create_report use this exact built-in source as sql, the supplied chart, and params 1 = plan UUID, 2 = revision, 3 = rolling days. */
+              source: string;
+              chart: {
+                [key: string]: unknown;
+              };
+              rows: {
+                met: number;
+                measured: number;
+                deadline: string;
+                /** @enum {string} */
+                series: 'Candidate' | 'Baseline' | 'Forecast';
+                rate: number;
+                lower: number | null;
+                upper: number | null;
+                current: boolean;
+              }[];
+              candidate: {
+                met: number;
+                measured: number;
+              };
+              baseline: {
+                met: number;
+                measured: number;
+              };
+              difference: {
+                lower: number;
+                upper: number;
+                estimate: number;
+              } | null;
+              forecast: {
+                lower: number;
+                upper: number;
+                measured: number;
+              }[];
+              end: string | null;
+            };
             entries: {
               id: string;
               member: string;
@@ -15281,6 +15318,28 @@ export interface operations {
             truncated: boolean;
             duration_ms: number;
             sql: string;
+            /** @description Matched counts, 95% difference interval and projected final rates for a saved outcome trend. Rates and bounds are fractions. */
+            outcome?: {
+              candidate: {
+                met: number;
+                measured: number;
+              };
+              baseline: {
+                met: number;
+                measured: number;
+              };
+              difference: {
+                lower: number;
+                upper: number;
+                estimate: number;
+              } | null;
+              forecast: {
+                lower: number;
+                upper: number;
+                measured: number;
+              }[];
+              end: string | null;
+            };
             report: {
               /** Format: uuid */
               id: string;

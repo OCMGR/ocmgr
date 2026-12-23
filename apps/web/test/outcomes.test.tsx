@@ -392,12 +392,12 @@ it('keeps awkward segment names as written and shows times for a short window', 
   ).toBeVisible();
   expect(screen.getByText(/^In Quiet for 60 days · 20 pending/)).toBeVisible();
   await user.click(screen.getByRole('link', { name: /Explore results/ }));
-  expect(await screen.findByText('Enter Quiet for 60 days → Enter Came back')).toBeVisible();
+  expect(await screen.findByText('Enter Came back within 1 hour')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'View rules' }));
   expect(
-    screen.getByText(
-      'Enter Came back within 1 hour of entering Quiet for 60 days. In Quiet for 60 days at the start.',
-    ),
+    await screen.findByText('Enter Quiet for 60 days → Enter Came back within 1 hour'),
   ).toBeVisible();
+  expect(screen.getByText(/^In Quiet for 60 days at the start/)).toBeVisible();
   const row = within(screen.getByRole('row', { name: /Ada Chen/ }));
   const moment = (iso: string) =>
     new Date(iso).toLocaleString(undefined, {
@@ -447,4 +447,54 @@ it('words every start and goal around names it cannot predict', () => {
     '3 of 10 questions received a team reply within 2 days of the alert.',
   ]);
   expect(say({}, { ...counts, met: 0, missed: 0 })[1]).toBe('Waiting for complete results.');
+});
+
+it('keeps forecasts empty before measurement and saves a rolling definition only on request', async () => {
+  const source = 'SELECT * FROM outcome_trend($1, $2, $3)';
+  const none = { measured: 0, met: 0 };
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        revisions: [1],
+        definition,
+        counts: { ...counts, met: 0, missed: 0 },
+        previous: counts,
+        entries: [],
+        next: null,
+        trend: {
+          source,
+          rows: [],
+          forecast: [],
+          candidate: none,
+          baseline: none,
+          difference: null,
+          end: null,
+        },
+      }),
+    ),
+    http.get('/v1/reports', () => HttpResponse.json({ reports: saved ? [saved] : [] })),
+    http.post('/v1/reports', async ({ request }) => {
+      saved = { ...((await request.json()) as Record<string, unknown>), id };
+      return HttpResponse.json(saved, { status: 201 });
+    }),
+  );
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  expect(await screen.findByText('Waiting for the first completed window.')).toBeVisible();
+  expect(saved).toBeUndefined();
+  expect(screen.queryByRole('button', { name: /Sync/ })).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Pin to Home' }));
+  expect(await screen.findByRole('button', { name: 'Unpin from Home' })).toBeVisible();
+  expect(saved).toMatchObject({
+    sql: source,
+    params: { 1: id, 2: 1, 3: 60 },
+    pinned: true,
+    chart: { data: { name: 'rows' }, layer: expect.any(Array) },
+  });
+  expect(saved).not.toHaveProperty('rows');
+  expect(screen.getByRole('link', { name: /Open in Reports/ })).toHaveAttribute(
+    'href',
+    `/reports?open=${id}`,
+  );
 });

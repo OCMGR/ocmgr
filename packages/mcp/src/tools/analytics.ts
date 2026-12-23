@@ -116,7 +116,7 @@ export const run_report = defineTool({
   route: 'POST /v1/reports/{id}/run',
   handler: (ctx, input) => {
     if (!ctx.reportRun) throw new ToolAccessError('FORBIDDEN', 'Report binding is unavailable');
-    return ctx.reportRun(input);
+    return ctx.reportRun(input, { adminEnabled: ctx.adminEnabled });
   },
 });
 
