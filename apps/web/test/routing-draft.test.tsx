@@ -266,3 +266,13 @@ it('reports first-contribution, excluded-tag and end-date filters the rule form 
     'activity-tag-exclusions',
   ]);
 });
+
+it('distinguishes a custom __segment activity from the segment trigger', async () => {
+  const { user } = mountAt('/activity?source=generic&type=__segment');
+  await user.click(await screen.findByRole('button', { name: 'Send these to Slack…' }));
+  const select = await screen.findByLabelText('Event type');
+  const trigger = screen.getByRole('option', { name: 'joins or leaves a segment' });
+  expect(select).not.toHaveValue(trigger.getAttribute('value'));
+  await user.selectOptions(select, trigger);
+  expect(await screen.findByLabelText('Segment')).toBeVisible();
+});

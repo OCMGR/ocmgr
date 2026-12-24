@@ -967,3 +967,41 @@ it.each(['another calendar', 'view access', 'before since'])(
     expect(urls.some((url) => url.pathname.endsWith('/guests/list'))).toBe(false);
   },
 );
+
+it('keeps both listing boundaries precise even when the provider rounds its filters', async () => {
+  const context = ctx();
+  context.config.since = '2026-09-21T19:00:00.06405700000+01:00';
+  const entries = (
+    [
+      ['early', '2026-09-21T18:00:00.064056Z'],
+      ['first', '2026-09-21T18:00:00.064057Z'],
+      ['last', '2026-12-29T12:00:00Z'],
+      ['late', '2026-12-29T12:00:00.000001Z'],
+    ] as const
+  ).map(([id, start]) => ({ ...eventRow(id), start_at: start, end_at: null }));
+  const connector = createLumaConnector({
+    sleep,
+    fetch: async () => Response.json({ entries, has_more: false }),
+  });
+  const page = await connector.backfill(context, null);
+  expect(page.events?.map((event) => event.externalId)).toEqual(['first', 'last']);
+  expect(page.nextCursor?.cycleFrom).toBe('2026-09-21T18:00:00.064057Z');
+});
+
+it('does not count a guest pass just before settlement as the final one', async () => {
+  const context = {
+    ...ctx(),
+    now: () => '2026-10-05T20:30:00Z',
+    pieceStore: {
+      'luma:uses-pass-start': true,
+      'luma:watermarks': { 'meeting:complete': '2026-10-05T20:00:00.000Z' },
+    },
+  };
+  const event = { ...eventRow('meeting'), end_at: '2026-09-21T20:00:00.000001Z' };
+  const connector = createLumaConnector({
+    sleep,
+    fetch: async () => Response.json({ entries: [event], has_more: false }),
+  });
+  const page = await connector.backfill(context, null);
+  expect(page.nextCursor?.stream).toBe('registered_at');
+});

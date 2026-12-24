@@ -1585,6 +1585,9 @@ function RuleSheet({
       options.unshift({ value: heldValue, label: orList(held.map(presentVerb)) });
     return options;
   })();
+  // A custom event may itself be called __segment. Keep the action distinct.
+  const segmentAction =
+    draft.eventTypes[0] === SEGMENT_TRIGGER ? '__switch_to_segment' : SEGMENT_TRIGGER;
   const freeTextType = draft.source !== '' && sourceTypes.length === 0;
 
   const destinationFields = () =>
@@ -1825,7 +1828,7 @@ function RuleSheet({
                     value={draft.eventTypes.join(',')}
                     disabled={pending}
                     onChange={(v) => {
-                      if (v === SEGMENT_TRIGGER) {
+                      if (v === segmentAction) {
                         set({ trigger: 'segment', source: '', eventTypes: [] });
                         return;
                       }
@@ -1839,7 +1842,7 @@ function RuleSheet({
                       </option>
                     ))}
                     {editing === undefined && (
-                      <option value={SEGMENT_TRIGGER}>joins or leaves a segment</option>
+                      <option value={segmentAction}>joins or leaves a segment</option>
                     )}
                   </Token>
                 )}
