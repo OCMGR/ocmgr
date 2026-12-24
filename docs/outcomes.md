@@ -63,7 +63,7 @@ A group can use any enabled Claude routine, ChatGPT workspace agent, n8n or Zapi
 
 The result leaves out people already in the target segment, people whose accounts were merged across groups or into another profile, and people whose sources could not be checked. Once somebody joins, the definition is fixed. Pause the outcome to stop the test. To end it and use one workflow for everyone, save a single group without `change` and `people`. Datum does not start the same workflow twice for one person.
 
-Datum queues each start with the entry, and `routine.sweep` delivers it within a minute with the usual retries. A Claude routine accepts 30 runs an hour. The run has the trigger `outcome.started` and the ID `outcome_` followed by the entry ID. Erasure removes a queued start and its history.
+Datum queues each start with the entry, and `routine.sweep` delivers it within a minute with the usual retries. A Claude routine accepts 30 runs an hour. The run has the trigger `outcome.started` and the ID `outcome_` followed by the entry ID. After a member is erased, Datum does not send a queued start and deletes the workflow history. The delivery record keeps only the member ID until it expires after 30 days.
 
 ## Reading and reusing a trend
 
