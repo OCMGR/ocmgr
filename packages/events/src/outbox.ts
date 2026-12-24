@@ -4,6 +4,7 @@ import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleWorkflowItem } from './attention-visibility.js';
 import { eventCutoff } from './event-cutoff.js';
+import { OUTCOME_STARTED_TRIGGER, ROUTINE_OUTCOME_EVENT_PREFIX } from './routine-store.js';
 
 const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
@@ -129,7 +130,7 @@ const empty = sql.raw('null::text');
 const none = sql.raw('null::timestamptz');
 const uuid = z.uuid();
 const baseEvent = sql`case when split_part(d.event_id,'.',1) ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then split_part(d.event_id,'.',1)::uuid end`;
-const routineTopic = sql`(select e.topic from outbound_events e where e.id=${baseEvent})`;
+const routineTopic = sql`case when starts_with(d.event_id,${ROUTINE_OUTCOME_EVENT_PREFIX}) then ${OUTCOME_STARTED_TRIGGER} else (select e.topic from outbound_events e where e.id=${baseEvent}) end`;
 // Verification, reconnects and manual holds all park pending deliveries at
 // the same deadline. A hold has no scheduled retry to show on the receipt.
 const sinkHeld = sql`d.next_attempt_at >= ${HELD_UNTIL_ACTIVE_ISO}::timestamptz`;
@@ -229,6 +230,8 @@ export function outboxStatement(query: Query, scope: Scope) {
     )
       continue;
     const checks: SQL[] = [sql`d.workspace_id=${scope.workspace}::uuid`, sql`${b.at}>=${since}`];
+    if (source === 'routine' && !scope.webhookReports)
+      checks.push(sql`not starts_with(d.event_id,${ROUTINE_OUTCOME_EVENT_PREFIX})`);
     const enabled = process.env.OCMGR_WORKFLOWS !== 'off';
     const tracked = (remote || (source === 'routine' && scope.webhookReports === true)) && enabled;
     if (

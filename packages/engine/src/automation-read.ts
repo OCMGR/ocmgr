@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { RequestRefusedError } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
-import { fillDeliveryMemberNames } from '@ocmgr/events';
+import {
+  fillDeliveryMemberNames,
+  OUTCOME_STARTED_TRIGGER,
+  ROUTINE_OUTCOME_EVENT_PREFIX,
+} from '@ocmgr/events';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { attentionVisibility } from './attention.js';
@@ -158,7 +162,7 @@ export async function listAutomations(
  (select case when p.event_key not like '%.commonroom' then e.topic else case e.topic when 'member.created' then 'commonroom.contact' when 'organisation.created' then 'commonroom.organization' when 'activity.created' then 'commonroom.activity' end end
  from outbound_events e where e.redacted_at is null and e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}([.]commonroom)?$' then split_part(p.event_key,'.',1)::uuid end),
  case when ms.id is null then null when ms.member_id is null then 'organisation.sent' else 'member.sent' end,
- case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' end) as trigger,
+ case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' when starts_with(p.event_key,${ROUTINE_OUTCOME_EVENT_PREFIX}) then ${OUTCOME_STARTED_TRIGGER} end) as trigger,
  ${
    showNames
      ? sql`coalesce(p.direct,

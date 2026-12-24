@@ -1093,7 +1093,7 @@
   {
     "name": "list_outcomes",
     "title": "List outcome plans and available tracking options",
-    "description": "List outcome plans and available tracking options",
+    "description": "List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.",
     "group": "agent-operations",
     "write": false,
     "scope": "read",
@@ -1135,7 +1135,7 @@
   {
     "name": "preview_outcome",
     "title": "Estimate matches without enrolling members or sending messages",
-    "description": "Estimate matches without enrolling members or sending messages",
+    "description": "Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.",
     "group": "agent-operations",
     "write": false,
     "scope": "admin",
@@ -1295,6 +1295,36 @@
             "once": {
               "default": true,
               "type": "boolean"
+            },
+            "groups": {
+              "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone.",
+              "minItems": 1,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "workflow": {
+                    "description": "A destination ID from `starts` in list_outcomes. Leave out for no action.",
+                    "type": "string",
+                    "maxLength": 160,
+                    "pattern": "^cr_"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "change": {
+              "description": "Groups only: the smallest change worth finding, in percentage points.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            },
+            "people": {
+              "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`.",
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 1000000
             }
           },
           "required": [
@@ -1314,7 +1344,7 @@
   {
     "name": "save_outcome",
     "title": "Save an outcome plan for future matches",
-    "description": "Save an outcome plan for future matches",
+    "description": "Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.",
     "group": "agent-operations",
     "write": true,
     "scope": "admin",
@@ -1502,6 +1532,36 @@
             "once": {
               "default": true,
               "type": "boolean"
+            },
+            "groups": {
+              "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone.",
+              "minItems": 1,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "workflow": {
+                    "description": "A destination ID from `starts` in list_outcomes. Leave out for no action.",
+                    "type": "string",
+                    "maxLength": 160,
+                    "pattern": "^cr_"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "change": {
+              "description": "Groups only: the smallest change worth finding, in percentage points.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            },
+            "people": {
+              "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`.",
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 1000000
             }
           },
           "required": [
@@ -1524,7 +1584,7 @@
   {
     "name": "get_outcome_report",
     "title": "Review outcome evidence, pending cases and prior results",
-    "description": "Review outcome evidence, pending cases and prior results",
+    "description": "Review outcome evidence, pending cases and prior results. `test` holds the result of comparing groups: wait for its status to leave collecting before you name a winner.",
     "group": "agent-operations",
     "write": false,
     "scope": "read",
@@ -1585,10 +1645,19 @@
           ]
         },
         "measured": {
+          "description": "yes: met or missed. waiting: no result yet. no: left out of the result.",
           "type": "string",
           "enum": [
-            "yes"
+            "yes",
+            "waiting",
+            "no"
           ]
+        },
+        "group": {
+          "description": "Position in `groups`, from 0.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
         },
         "state": {
           "type": "string",
@@ -18009,7 +18078,7 @@
               }
             }
           ],
-          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only."
+          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic."
         },
         "config": {
           "description": "Transport settings. custom_headers accepts a string-to-string JSON object or a JSON-encoded string. Sensitive values are write-only.",
@@ -18134,7 +18203,7 @@
               }
             }
           ],
-          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only."
+          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic."
         },
         "config": {
           "description": "Transport settings. custom_headers accepts a string-to-string JSON object or a JSON-encoded string. Sensitive values are write-only.",

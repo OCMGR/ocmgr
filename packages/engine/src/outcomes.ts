@@ -1,11 +1,23 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
-import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
+import {
+  forecastGroups,
+  isTest,
+  outcomeClashes,
+  outcomeForecast,
+  outcomeGroups,
+  outcomeStart,
+  outcomeStarts,
+  outcomeTest,
+  outcomeTests,
+  testEntries,
+} from './outcome-groups.js';
 import { buildTrend, outcomeTrend } from './outcome-trend.js';
 import { firstContributionSql } from './query.js';
 import { FULL_READ, piecePollFailedSql } from './runs.js';
@@ -46,8 +58,52 @@ export const outcomeDefinition = z
     follow: key.optional(),
     action: z.enum(['welcome', 'invitation', 'thanks', 'resource', 'contact']).default('welcome'),
     once: z.boolean().default(true),
+    groups: outcomeGroups
+      .optional()
+      .describe(
+        'Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone.',
+      ),
+    change: z
+      .int()
+      .min(1)
+      .max(90)
+      .optional()
+      .describe('Groups only: the smallest change worth finding, in percentage points.'),
+    people: z
+      .int()
+      .min(20)
+      .max(1000000)
+      .optional()
+      .describe(
+        'Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`.',
+      ),
   })
   .superRefine((q, c) => {
+    if (q.groups && (!['first', 'activity', 'segment'].includes(q.start) || q.follow || !q.once))
+      c.addIssue({
+        code: 'custom',
+        path: ['groups'],
+        message:
+          'Groups need a contribution, activity or segment start, count each person once and start their own workflows.',
+      });
+    if (q.groups && new Set(q.groups.map((g) => g.workflow)).size !== q.groups.length)
+      c.addIssue({
+        code: 'custom',
+        path: ['groups'],
+        message: 'Give each group a different workflow. Only one group can have no action.',
+      });
+    if (q.groups?.length === 1 && !q.groups[0]?.workflow)
+      c.addIssue({
+        code: 'custom',
+        path: ['groups'],
+        message: 'Choose a workflow, or leave out groups.',
+      });
+    if (!isTest(q) && (q.change !== undefined || q.people !== undefined))
+      c.addIssue({
+        code: 'custom',
+        path: ['change'],
+        message: 'Set a change and a number of people only when comparing groups.',
+      });
     if (
       (q.start === 'question' && !q.rule) ||
       (q.start === 'activity' && !q.startActivity) ||
@@ -85,6 +141,9 @@ export const outcomePlan = z.object({
   definition: outcomeDefinition,
   since: z.string(),
 });
+/** Plans that name a workflow stay with administrators, as workflows do. */
+const namesWorkflow = (d: Record<string, unknown>) =>
+  !!d.follow || d.start === 'workflow' || !!d.groups;
 function view(p: typeof plans.$inferSelect) {
   return outcomePlan.parse({ ...p, since: p.since.toISOString() });
 }
@@ -110,17 +169,31 @@ export const outcomeOptions = z.object({
   tags: z.array(option),
   rules: z.array(option),
   workflows: z.array(option),
+  starts: z.array(outcomeStart).describe('Workflows Datum can start for a group.'),
+  tests: z
+    .array(outcomeTest.extend({ plan: z.uuid() }))
+    .describe('Results of each outcome that compares groups, for its current version.'),
   activities: z.array(option),
   sources: z.array(option),
 });
+// A workflow that is now off or archived still names its group.
+async function startNames(tx: TenantTx, tests: unknown[]) {
+  return new Map(tests.length ? (await outcomeStarts(tx, false)).map((s) => [s.id, s.name]) : []);
+}
 export async function listOutcomePlans(tx: TenantTx, admin: boolean, days = 60, summary = true) {
   const all = await tx.select().from(plans).orderBy(desc(plans.createdAt)).limit(500);
   const options = async (stmt: SQL) => (await tx.execute<{ id: string; name: string }>(stmt)).rows;
-  const visible = all
-    .filter((p) => admin || (!p.definition.follow && p.definition.start !== 'workflow'))
-    .map(view);
+  const visible = all.filter((p) => admin || !namesWorkflow(p.definition)).map(view);
+  const starts = admin ? await outcomeStarts(tx) : [];
+  const running = summary ? visible.filter((p) => isTest(p.definition)) : [];
+  const tests = await outcomeTests(tx, running, await startNames(tx, running));
   return {
     plans: visible,
+    starts: starts.map(({ id, name, provider }) => ({ id, name, provider })),
+    tests: running.flatMap((p) => {
+      const t = tests.get(p.id);
+      return t ? [{ plan: p.id, ...t }] : [];
+    }),
     summary:
       summary && visible.length
         ? (
@@ -181,9 +254,14 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
       !has(opts.rules, d.rule) ||
       !has(opts.workflows, d.workflow) ||
       !has(opts.workflows, d.follow) ||
+      d.groups?.some((g) => !has(opts.starts, g.workflow)) ||
       d.audience.some((x) => !has(x.type === 'tag' ? opts.tags : opts.segments, x.id))
     )
       return unavailable();
+    if (isTest(d) && (!d.change || !d.people))
+      return conflict(
+        'Set the smallest change worth finding and the people it needs. A preview gives both.',
+      );
   }
   const values = { definition: { ...d }, name: q.name, state: q.state, key: q.request_key };
   if (!q.id) {
@@ -200,6 +278,29 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
   if (!old) return unavailable();
   if (old.revision !== q.revision) return conflict('Tracking changed. Refresh before saving.');
   const changed = JSON.stringify(view(old).definition) !== JSON.stringify(d);
+  // Changing a running test would mix people who saw different things. Ending it
+  // is still possible: keep one group, or none.
+  if (
+    changed &&
+    isTest(view(old).definition) &&
+    isTest(d) &&
+    (
+      await tx
+        .select({ id: cases.id })
+        .from(cases)
+        .where(
+          and(
+            eq(cases.planId, old.id),
+            eq(cases.revision, old.revision),
+            isNotNull(cases.groupIndex),
+          ),
+        )
+        .limit(1)
+    ).length
+  )
+    return conflict(
+      'People have already joined this test, so its settings are fixed. Archive it and create another to compare something else.',
+    );
   const [p] = await tx
     .update(plans)
     .set({
@@ -288,6 +389,7 @@ export const outcomePreview = z.object({
   candidates: z.number().nullable(),
   eligible: z.number().nullable(),
   note: z.string(),
+  forecast: outcomeForecast.optional().describe('Only when comparing groups.'),
 });
 export async function previewOutcome(
   tx: TenantTx,
@@ -301,19 +403,40 @@ export async function previewOutcome(
   const settings = await getWorkspaceSettings(tx);
   const start =
     d.start === 'workflow'
-      ? sql`select coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id) member_id,r.created_at at_time
+      ? sql`select coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id) member_id,r.created_at at_time,null::uuid activity_id
         from workflow_runs r join workflow_dispatches w on w.id=r.dispatch_id
         left join outbound_events e on e.id=${triggerId} and e.redacted_at is null
         left join routine_deliveries rd on w.tenant='routine' and rd.id=w.transport_id and not rd.test
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
         where w.destination_id=${d.workflow}`
       : d.start === 'segment'
-        ? sql`select member_id,entered_at at_time from segment_memberships where segment_id=${d.startSegment}`
+        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
         : d.start === 'question'
-          ? sql`select i.member_id,r.created_at at_time from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
-          : sql`select i.member_id,i.id identity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
+          ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
+          : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
+  const test = isTest(d);
+  // How often people reached the goal lately, for those whose time is up.
+  const [segment] =
+    test && d.goal === 'segment'
+      ? (
+          await tx.execute<{ version: number }>(
+            sql`select definition_version as version from segments where id=${d.goalSegment}`,
+          )
+        ).rows
+      : [];
+  const window = sql`make_interval(hours=>${d.hours}::int)`;
+  const decisions = test
+    ? sql`, due as materialized (
+      select n id,null::uuid anchor_id,member_id,at_time started_at,at_time+${window} deadline,activity_id,null::uuid connection_id,
+        ${tx.workspaceId}::uuid workspace_id,${d.goal}::text goal,${d.source ?? null}::text source,
+        ${JSON.stringify({ ...d, segmentVersion: segment?.version })}::jsonb definition
+      from classified where reason='included' and at_time+${window}<=now()
+    ), ${decisionsSql(tx, await evidenceSql(tx, settings))}`
+    : sql.empty();
   const [result] = (
     await tx.execute<{
+      measured: number;
+      met: number;
       candidates: number;
       eligible: number;
       uncertain: number;
@@ -349,7 +472,7 @@ export async function previewOutcome(
     ), periods_by_member as materialized (
       select holder,id,kind,range_agg(tstzrange(entered_at,left_at,'[)')) spans from intervals group by holder,id,kind
     ), tests as (
-      select m.n,m.member_id,m.holder,m.at_time,c.ord,c.exclude <> case
+      select m.n,m.member_id,m.holder,m.at_time,m.activity_id,c.ord,c.exclude <> case
         when c.type='everyone' or s.spans @> m.at_time then true
         when c.type='segment' or m.at_time>=outcome_history_since() or t.created_at>m.at_time then false
         else p.topic='member.tagged' end ok
@@ -360,13 +483,13 @@ export async function previewOutcome(
         and p.occurred_at<=m.at_time and (p.until_at is null or p.until_at>m.at_time)
       where (select count(*) from matches)<=5000
     ), checked as materialized (
-      select m.member_id,m.at_time,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
+      select m.member_id,m.at_time,m.activity_id,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
         case when bool_or(ok) then true when count(ok)=count(*) then false end
         else case when not bool_and(ok) then false when count(ok)=count(*) then true end end as audience_ok,
        ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.holder and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`} goal_ok
-      from tests m group by m.n,m.member_id,m.holder,m.at_time
+      from tests m group by m.n,m.member_id,m.holder,m.at_time,m.activity_id
     ), classified as (
-      select member_id,at_time,n,case
+      select member_id,at_time,activity_id,n,case
       -- With "any", an excluded match failed every condition, so naming the
       -- first one would misattribute it.
       when not audience_ok then case when ${d.match === 'any' && d.audience.length > 1} then 'unmatched' else 'condition:'||(failed-1)::text end
@@ -376,8 +499,12 @@ export async function previewOutcome(
       else 'included' end reason from checked
     ), ranked as materialized (
       select *,row_number() over(partition by reason order by at_time desc,member_id,n) pos from classified
-    )
- select (select count(*)::int from matches) candidates,count(*) filter(where reason='included')::int eligible,
+    )${decisions}
+ select ${
+   test
+     ? sql`(select count(*)::int from decisions where decision in ('met','missed')) measured,(select count(*)::int from decisions where decision='met') met,`
+     : sql.empty()
+} (select count(*)::int from matches) candidates,count(*) filter(where reason='included')::int eligible,
  count(*) filter(where reason='unknown')::int uncertain,
  (select coalesce(jsonb_agg(g order by reason),'[]') from (select reason,count(*)::int as count from ranked group by reason) g) breakdown,
  ${showNames ? sql`(select coalesce(jsonb_agg(e),'[]') from (select reason,coalesce(p.attrs->>'name',p.attrs->>'handle') as name from ranked r join member_profiles p on p.member_id=r.member_id where r.pos<=3 and coalesce(p.attrs->>'name',p.attrs->>'handle') is not null order by pos,(reason='included') desc,reason limit 3) e)` : sql`'[]'::jsonb`} examples
@@ -399,6 +526,14 @@ export async function previewOutcome(
         ? `Audience history was unavailable for ${result.uncertain} of ${result.candidates} matches. These are left out. `
         : '') +
       'Estimate using the last 60 days. Saving does not send messages or enrol past matches.',
+    ...(test && d.groups
+      ? {
+          forecast: {
+            ...forecastGroups({ ...result, days: 60 }, d.groups.length, d.hours),
+            clashes: outcomeClashes(d, await outcomeStarts(tx)),
+          },
+        }
+      : {}),
   };
 }
 
@@ -441,14 +576,11 @@ const slackEventsOnlySql = (k: SQL) =>
 const checkedSql = (k: SQL) =>
   sql`(${k}.status='active' and coalesce(${k}.last_read>=c.deadline,false) and not coalesce(${k}.held or ${k}.waiting_since<=c.deadline,false))`;
 
-// Evaluate once at the deadline. Recheck missing evidence after one and
-// seven days, so the cost does not scale with the observation window.
-export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
-  const { rows } = await tx.execute<{ id: string }>(
-    sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
-  );
-  if (!rows.length) return 0;
-  const settings = await getWorkspaceSettings(tx);
+/** The first thing that counts as reaching the goal, for a case aliased `c`. */
+async function evidenceSql(
+  tx: TenantTx,
+  settings: Awaited<ReturnType<typeof getWorkspaceSettings>>,
+) {
   const scope = await threadScope(tx);
   const reply = threadReplyContributionSql(
     sql`i.source_kind`,
@@ -461,13 +593,35 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
     sql`,`,
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
+  return sql`select * from (
+ select m.id ref,m.entered_at at_time from segment_memberships m join segments s on s.id=m.segment_id
+ where c.goal='segment' and m.member_id=c.member_id and m.segment_id=(c.definition->>'goalSegment')::uuid
+ and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
+ and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
+ and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
+ union all
+ select a.id,a.occurred_at from identities i join activity_events a on a.identity_id=i.id and a.workspace_id=c.workspace_id
+ where c.goal not in ('segment','team_reply') and i.member_id=c.member_id
+ and a.occurred_at>c.started_at and a.occurred_at<=least(c.deadline,now()) and a.id is distinct from c.activity_id
+ and (c.source is null or i.source_kind::text=c.source) and ${notErasedIdentitySql(sql`i.id`)}
+ and case c.goal when 'activity' then a.type=c.definition->>'goalActivity'
+ when 'reply' then ${reply} and exists(select 1 from lateral (
+ select root.type,author.member_id from activity_events root join identities author on author.id=root.identity_id
+ where root.thread_ref=a.thread_ref and ${sameThread} and root.occurred_at<a.occurred_at and ${initiatedByMemberSql(sql`root.type`)}
+ order by root.occurred_at,root.id limit 1) q where q.member_id<>c.member_id and q.type in (${questions}))
+ else ${initiatedByMemberSql()} end
+ union all
+ select a.id,a.occurred_at from activity_events root join activity_events a on a.thread_ref=root.thread_ref and ${sameThread}
+ join identities i on i.id=a.identity_id
+ where c.goal='team_reply' and root.id=c.activity_id and a.occurred_at>c.started_at and a.occurred_at<=least(c.deadline,now())
+ and i.member_id<>c.member_id and ${reply} and ${isTeamMemberSql(settings, sql`i.member_id`)} and ${notErasedIdentitySql(sql`i.id`)}
+ ) evidence order by at_time,ref limit 1`;
+}
 
+function decisionsSql(tx: TenantTx, evidence: SQL) {
   // Look up reads once per batch. The floor on `started_at` keeps a source that
   // has stopped reading from costing its whole history. Imports can take longer.
-  await tx.execute(sql`with due as materialized (
- select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
- where id in (select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid) and member_id is not null
- ), waiting as materialized (
+  return sql`waiting as materialized (
  select connection_id,min(received_at) since,bool_or(adapter='usage-deferred') held
  from inbound_events where workspace_id=${tx.workspaceId} and status='received' and verified
    and (received_at <= (select max(deadline) from due) or adapter='usage-deferred')
@@ -518,31 +672,25 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  else 'incomplete' end decision,alert.posted_at
  from due c left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
  left join lateral (
- select * from (
- select m.id ref,m.entered_at at_time from segment_memberships m join segments s on s.id=m.segment_id
- where c.goal='segment' and m.member_id=c.member_id and m.segment_id=(c.definition->>'goalSegment')::uuid
- and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
- and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
- and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
- union all
- select a.id,a.occurred_at from identities i join activity_events a on a.identity_id=i.id and a.workspace_id=c.workspace_id
- where c.goal not in ('segment','team_reply') and i.member_id=c.member_id
- and a.occurred_at>c.started_at and a.occurred_at<=least(c.deadline,now()) and a.id is distinct from c.activity_id
- and (c.source is null or i.source_kind::text=c.source) and ${notErasedIdentitySql(sql`i.id`)}
- and case c.goal when 'activity' then a.type=c.definition->>'goalActivity'
- when 'reply' then ${reply} and exists(select 1 from lateral (
- select root.type,author.member_id from activity_events root join identities author on author.id=root.identity_id
- where root.thread_ref=a.thread_ref and ${sameThread} and root.occurred_at<a.occurred_at and ${initiatedByMemberSql(sql`root.type`)}
- order by root.occurred_at,root.id limit 1) q where q.member_id<>c.member_id and q.type in (${questions}))
- else ${initiatedByMemberSql()} end
- union all
- select a.id,a.occurred_at from activity_events root join activity_events a on a.thread_ref=root.thread_ref and ${sameThread}
- join identities i on i.id=a.identity_id
- where c.goal='team_reply' and root.id=c.activity_id and a.occurred_at>c.started_at and a.occurred_at<=least(c.deadline,now())
- and i.member_id<>c.member_id and ${reply} and ${isTeamMemberSql(settings, sql`i.member_id`)} and ${notErasedIdentitySql(sql`i.id`)}
- ) evidence order by at_time,ref limit 1
+ ${evidence}
  ) x on true
- )
+ )`;
+}
+
+// Evaluate once at the deadline. Recheck missing evidence after one and
+// seven days, so the cost does not scale with the observation window.
+export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
+  const { rows } = await tx.execute<{ id: string }>(
+    sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
+  );
+  const ids = sql`select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid`;
+  if (rows.length) {
+    const settings = await getWorkspaceSettings(tx);
+    const evidence = await evidenceSql(tx, settings);
+    await tx.execute(sql`with due as materialized (
+ select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
+ where id in (${ids}) and member_id is not null
+ ), ${decisionsSql(tx, evidence)}
  update outcome_cases c set state=d.decision,observed_id=d.ref,observed_at=d.at_time,
  reason=case when d.decision='incomplete' then 'Coverage or segment history unavailable' end,
  action_at=coalesce(c.action_at,d.posted_at), action_state=case when d.posted_at is not null then 'sent' else c.action_state end,
@@ -551,6 +699,35 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  when c.deadline>now()-interval '1 day' then c.deadline+interval '1 day'
  when c.deadline>now()-interval '7 days' then c.deadline+interval '7 days' end
  from decisions d where c.id=d.id`);
+  }
+
+  // A merge, unmerge or erasure can finish a test without a case coming due.
+  const tests = await tx.execute<{
+    id: string;
+    revision: number;
+    definition: z.infer<typeof outcomeDefinition>;
+  }>(sql`
+    select distinct on (id,revision) * from (
+      select c.plan_id id,c.revision,c.definition
+      from outcome_cases c join outcome_plans p on p.id=c.plan_id
+      where c.workspace_id=${tx.workspaceId} and c.id in (${ids}) and c.member_id is not null
+        and jsonb_array_length(c.definition->'groups')>=2 and p.verdicts->c.revision::text is null
+      union all
+      select p.id,p.revision,p.definition from outcome_plans p
+      where p.workspace_id=${tx.workspaceId} and jsonb_array_length(p.definition->'groups')>=2
+        and p.verdicts->p.revision::text is null
+        and (select count(*) from outcome_cases c
+          where c.workspace_id=p.workspace_id and c.plan_id=p.id and c.revision=p.revision
+            and c.member_id is not null and c.state in ('met','missed')) >= (p.definition->>'people')::int
+    ) candidates`);
+  for (const plan of tests.rows) {
+    const test = (await outcomeTests(tx, [plan], new Map())).get(plan.id);
+    if (!test || test.status === 'collecting') continue;
+    const groups = test.groups.map(({ met, finished }) => ({ met, measured: finished }));
+    const verdict = JSON.stringify({ [plan.revision]: { groups, ended: test.ended } });
+    await tx.execute(sql`update outcome_plans set verdicts=coalesce(verdicts,'{}'::jsonb)||${verdict}::jsonb
+      where id=${plan.id} and verdicts->${String(plan.revision)}::text is null`);
+  }
   return rows.length;
 }
 
@@ -560,7 +737,11 @@ export const outcomeReportInput = z.strictObject({
   revision: z.int().positive().optional(),
   member: z.uuid().optional(),
   timing: z.enum(['after', 'before', 'same', 'unreported', 'reported']).optional(),
-  measured: z.enum(['yes']).optional(),
+  measured: z
+    .enum(['yes', 'waiting', 'no'])
+    .optional()
+    .describe('yes: met or missed. waiting: no result yet. no: left out of the result.'),
+  group: z.int().min(0).max(3).optional().describe('Position in `groups`, from 0.'),
   state: z.enum(['met', 'missed', 'incomplete', 'pending', 'excluded']).optional(),
   ...pageInput,
 });
@@ -593,8 +774,19 @@ export const outcomeReportOutput = z.object({
       action: z.string().nullable(),
       actionAt: z.string().nullable(),
       timing: z.string(),
+      group: z.number().nullable(),
+      workflow: z
+        .string()
+        .nullable()
+        .describe(
+          'Delivery of the workflow this outcome started: pending, sending, success, failed or skipped.',
+        ),
+      merged: z.boolean().describe('Left out of a test because accounts were merged.'),
     }),
   ),
+  test: outcomeTest
+    .nullable()
+    .describe('Results when the outcome compares groups, for its whole life.'),
   next: z.string().nullable(),
 });
 export async function outcomeSummary(
@@ -602,7 +794,10 @@ export async function outcomeSummary(
   q: Pick<z.infer<typeof outcomeReportInput>, 'id' | 'days' | 'revision'>,
   admin: boolean,
 ) {
-  const [p] = await tx.select().from(plans).where(eq(plans.id, q.id));
+  const [p] = await tx
+    .select({ id: plans.id, revision: plans.revision, definition: plans.definition })
+    .from(plans)
+    .where(eq(plans.id, q.id));
   if (!p) return unavailable();
   const revision = q.revision ?? p.revision;
   const scope = sql`plan_id=${p.id} and revision=${revision} and member_id is not null`;
@@ -610,15 +805,7 @@ export async function outcomeSummary(
     revision === p.revision
       ? p.definition
       : (await tx.select().from(cases).where(scope).limit(1))[0]?.definition;
-  if (
-    !d ||
-    (!admin &&
-      (p.definition.follow ||
-        p.definition.start === 'workflow' ||
-        d.follow ||
-        d.start === 'workflow'))
-  )
-    return unavailable();
+  if (!d || (!admin && (namesWorkflow(p.definition) || namesWorkflow(d)))) return unavailable();
   const days = q.days ?? 60;
   // At most 120 buckets per cohort. Anchor on now so today's cutoff never
   // moves future baseline results into the comparison, even within one day.
@@ -686,16 +873,37 @@ export async function outcomeReport(
     q,
     admin,
   );
+  const definition = outcomeDefinition.parse(
+    Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'segmentVersion')),
+  );
+  const plan = { id: p.id, revision, definition };
+  const test = isTest(definition)
+    ? (await outcomeTests(tx, [plan], await startNames(tx, [plan]))).get(p.id)
+    : undefined;
+  // The same three buckets as the counts of the test.
+  const bucket = { yes: 'finished', waiting: 'waiting', no: 'left_out' };
+  const inTest = (condition: SQL) =>
+    sql`id in (with recursive ${testEntries(sql`c.workspace_id=${tx.workspaceId} and c.plan_id=${p.id} and c.revision=${revision}`)} select id from counted where ${condition})`;
   const entries = await tx
     .select({ row: cases, timing: sql<string>`${timing}` })
     .from(cases)
     .where(
       and(
         scope,
-        recent,
+        // A test is read over its whole life.
+        test ? undefined : recent,
         q.member ? eq(cases.memberId, q.member) : undefined,
         q.timing ? sql`${timing}=${q.timing}` : undefined,
-        q.measured ? sql`state in ('met','missed')` : undefined,
+        !q.measured
+          ? undefined
+          : test
+            ? inTest(sql`bucket=${bucket[q.measured]}`)
+            : q.measured === 'yes'
+              ? sql`state in ('met','missed')`
+              : q.measured === 'waiting'
+                ? sql`state='pending'`
+                : sql`state in ('excluded','incomplete')`,
+        q.group === undefined ? undefined : eq(cases.groupIndex, q.group),
         q.state ? eq(cases.state, q.state) : undefined,
         q.cursor
           ? sql`(started_at,id)<(select started_at,id from outcome_cases where id=${q.cursor} and ${scope})`
@@ -713,16 +921,24 @@ export async function outcomeReport(
         ).rows.map((r) => [r.id, r.name] as const)
       : [],
   );
+  const shown = entries.map((e) => e.row.id);
+  const merged = test?.leftOut.merged
+    ? (
+        await tx
+          .select({ id: cases.id })
+          .from(cases)
+          .where(and(inArray(cases.id, shown), inTest(sql`merged`)))
+      ).map((r) => r.id)
+    : [];
   return {
-    definition: outcomeDefinition.parse(
-      Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'segmentVersion')),
-    ),
+    definition,
+    test: test ?? null,
     revision,
     revisions: [
       p.revision,
       ...(
         await tx.execute<{ revision: number }>(
-          sql`select distinct revision from outcome_cases where plan_id=${p.id} and member_id is not null and revision<${p.revision} and (${admin} or (not (definition ? 'follow') and definition->>'start'<>'workflow')) order by revision desc limit 100`,
+          sql`select distinct revision from outcome_cases where plan_id=${p.id} and member_id is not null and revision<${p.revision} and (${admin} or (not (definition ? 'follow' or definition ? 'groups') and definition->>'start'<>'workflow')) order by revision desc limit 100`,
         )
       ).rows.map((r) => r.revision),
     ],
@@ -741,6 +957,9 @@ export async function outcomeReport(
       observed: e.observedAt?.toISOString() ?? null,
       action: e.actionState,
       actionAt: e.actionAt?.toISOString() ?? null,
+      group: e.groupIndex,
+      workflow: e.workflowState,
+      merged: merged.includes(e.id),
     })),
     next: entries.length > q.limit ? (entries[q.limit - 1]?.row.id ?? null) : null,
   };

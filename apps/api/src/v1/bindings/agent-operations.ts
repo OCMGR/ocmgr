@@ -28,6 +28,7 @@ export const operationBindings = [
         days: int(c, 'days'),
         revision: int(c, 'revision'),
         measured: str(c, 'measured'),
+        group: int(c, 'group'),
         timing: str(c, 'timing'),
         state: str(c, 'state'),
         member: str(c, 'member'),

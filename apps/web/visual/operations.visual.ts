@@ -96,6 +96,10 @@ const options = {
   ],
   rules: [{ id: id(21), name: 'Questions waiting for a reply' }],
   workflows: [{ id: 'welcome', name: 'Welcome first-time contributors' }],
+  starts: [
+    { id: 'cr_welcome', name: 'Welcome first-time contributors', provider: 'claude_routine' },
+  ],
+  tests: [],
   activities: [{ id: 'message', name: 'message' }],
   sources: [
     { id: 'discourse', name: 'Discourse' },

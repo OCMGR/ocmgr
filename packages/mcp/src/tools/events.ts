@@ -635,7 +635,7 @@ export const list_delivery_attempts = defineTool({
   route: 'GET /v1/events/attempts',
   handler: async (ctx, input) => {
     const local = (query: z.infer<typeof AttemptQuery>) =>
-      ctx.run((tx) => routineAttempts(tx, query));
+      ctx.run((tx) => routineAttempts(tx, query, ctx.adminEnabled));
     const held = (query: z.infer<typeof AttemptQuery>) => ctx.run((tx) => heldAttempts(tx, query));
     if (input.destinationId && isRoutine(input.destinationId))
       return withAttemptPageTopics(ctx, await local(input));
@@ -710,7 +710,9 @@ export const get_delivery_attempt = defineTool({
     if (input.id.startsWith('held_'))
       return ctx.run((tx) => heldAttempt(tx, input.id, input.destinationId));
     if (isRoutineAttempt(input.id)) {
-      const attempt = await ctx.run((tx) => routineAttempt(tx, input.id, input.destinationId));
+      const attempt = await ctx.run((tx) =>
+        routineAttempt(tx, input.id, input.destinationId, ctx.adminEnabled),
+      );
       return withAttemptTopic(ctx, attempt);
     }
     const client = ctx.eventsClient?.() ?? null;

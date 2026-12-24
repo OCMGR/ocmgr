@@ -34,6 +34,10 @@ const deliveries = schema.routineDeliveries;
 export const ROUTINE_MEMBER_EVENT_PREFIX = 'member_';
 /** …and for an organisation sent by hand. */
 export const ROUTINE_ORGANISATION_EVENT_PREFIX = 'organisation_';
+/** …and for a workflow an outcome started, followed by the entry's id. */
+export const ROUTINE_OUTCOME_EVENT_PREFIX = 'outcome_';
+/** What Outbox and Automations call the trigger of such a delivery. */
+export const OUTCOME_STARTED_TRIGGER = 'outcome.started';
 /** A delivery somebody sent by hand, whose note was never kept. */
 export const isHandSentRoutineEvent = (eventId: string) =>
   eventId.startsWith(ROUTINE_MEMBER_EVENT_PREFIX) ||
@@ -215,7 +219,8 @@ async function saveAutomation(
     topics: input.topics ?? (row?.topics.includes('*') ? '*' : row?.topics),
     filters: input.filters ?? row?.filters,
   });
-  if (!selection.success || !selection.data.topics.length)
+  // An existing workflow may drop its last event and be started by an outcome alone.
+  if (!selection.success || (!row && !selection.data.topics.length))
     throw new DestinationConfigError(
       'Invalid automation events.',
       'Select at least one native topic.',
@@ -502,12 +507,16 @@ function attemptView(row: typeof deliveries.$inferSelect, provider?: string): At
     nextAttemptAt: row.status === 'pending' ? row.nextAttemptAt.toISOString() : null,
   };
 }
-export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
+const visibleAttempt = (admin: boolean) =>
+  admin ? undefined : sql`not starts_with(${deliveries.eventId},${ROUTINE_OUTCOME_EVENT_PREFIX})`;
+
+export async function routineAttempts(tx: TenantTx, query: AttemptQuery, admin = false) {
   const rows = await tx
     .select()
     .from(deliveries)
     .where(
       and(
+        visibleAttempt(admin),
         query.destinationId ? eq(deliveries.destinationId, query.destinationId) : undefined,
         query.eventId ? eq(deliveries.eventId, query.eventId) : undefined,
         query.status ? eq(deliveries.status, query.status) : undefined,
@@ -530,12 +539,18 @@ export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
     ...(rows.length > 20 && rows[19] ? { nextCursor: rows[19].id } : {}),
   };
 }
-export async function routineAttempt(tx: TenantTx, id: string, destinationId?: string) {
+export async function routineAttempt(
+  tx: TenantTx,
+  id: string,
+  destinationId?: string,
+  admin = false,
+) {
   const [row] = await tx
     .select()
     .from(deliveries)
     .where(
       and(
+        visibleAttempt(admin),
         eq(deliveries.id, id),
         destinationId ? eq(deliveries.destinationId, destinationId) : undefined,
       ),

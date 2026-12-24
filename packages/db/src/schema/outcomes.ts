@@ -35,6 +35,7 @@ export const outcomePlans = pgTable(
     state: text('state').notNull(),
     since: writeStamp('since'),
     key: text('request_key').notNull(),
+    verdicts: jsonb('verdicts'),
   },
   (t) => [
     tenantPolicy(),
@@ -64,6 +65,11 @@ export const outcomeCases = pgTable(
     actionId: uuid('action_id'),
     actionAt: timestamptz('action_at'),
     actionState: text('action_state'),
+    // Position in the definition's `groups`. Null when the plan has none.
+    groupIndex: integer('group_index'),
+    // Delivery status of the workflow Datum started for this person. Kept here
+    // because routine deliveries expire after 30 days.
+    workflowState: text('workflow_state'),
     updatedAt: writeStamp('updated_at'),
   },
   (t) => [

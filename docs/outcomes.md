@@ -33,6 +33,38 @@ For a preview send only the definition wrapper. Edits require the plan ID, curre
 | webhooks create | create_signal_webhook | POST /v1/signal-webhooks |
 | webhooks manage | manage_signal_webhook | POST /v1/signal-webhooks/manage |
 
+## Comparing groups
+
+By default an outcome tracks everyone who qualifies and compares periods. To test an action, give the outcome two to four groups. Each group gets one workflow or no action. Datum puts each person who qualifies in one group at random, with an even split, and starts that group’s workflow for them. A person stays in the same group for the life of the outcome.
+
+A group can use any enabled Claude routine, ChatGPT workspace agent, n8n or Zapier workflow in Destinations. `starts` in `ocmgr outcomes list` gives their IDs. Groups need a first contribution, activity or segment start, and count each person once. Only administrators can see an outcome with groups.
+
+1. Preview the definition with its `groups`. `forecast.sizes` gives the people and days needed for each size of change. The size uses 80% power and 95% confidence, shared between every pair of groups. With fewer than ten finished matches it assumes that half succeed.
+2. Look at `forecast.clashes`. It names each workflow that its own events would also start, for every group. Remove that event from the workflow in Destinations.
+3. Save the definition with `change` and the matching `people`.
+
+```json
+{
+  "request_key": "welcome-test-v1",
+  "name": "Welcome for first-time contributors",
+  "state": "active",
+  "definition": {
+    "start": "first",
+    "goal": "contribution",
+    "hours": 720,
+    "groups": [{}, {"workflow": "cr_your_workflow"}],
+    "change": 20,
+    "people": 186
+  }
+}
+```
+
+`test` in the report holds the result. Its status stays `collecting` until the planned number of people finish. Datum uses those first results for the verdict and keeps it once reached. A group wins when its result is clearly above every other group. Rates count everyone in a group, even when its workflow did not reach them. Results from the last day can wait while sources confirm the misses.
+
+The result leaves out people already in the target segment, people whose accounts were merged across groups or into another profile, and people whose sources could not be checked. Once somebody joins, the definition is fixed. Pause the outcome to stop the test. To end it and use one workflow for everyone, save a single group without `change` and `people`. Datum does not start the same workflow twice for one person.
+
+Datum queues each start with the entry, and `routine.sweep` delivers it within a minute with the usual retries. A Claude routine accepts 30 runs an hour. The run has the trigger `outcome.started` and the ID `outcome_` followed by the entry ID. After a member is erased, Datum does not send a queued start and deletes the workflow history. The delivery record keeps only the member ID until it expires after 30 days.
+
 ## Reading and reusing a trend
 
 Open an outcome and select a period and version. The candidate includes entries started in that rolling period. The baseline uses the preceding period of equal length, shifted forward on the deadline axis. The two headline rates compare completed windows at the same elapsed time. The baseline line can continue past today because those later results are already known for the earlier group. A success counts at its deadline, but a miss can wait up to a day for a source run to confirm it. Both rates leave out that recent stretch, and the page shows how many results it holds. The original `previous` total still covers the whole earlier period. People filters and pagination affect only the entry list.
@@ -49,7 +81,7 @@ Build the web app and install Playwright Chromium to check the end-to-end flow. 
 
 ## Delivery and operations
 
-Tracking works without Outpost. For webhooks, configure Outpost with the TOPICS in deploy/docker-compose.yml. Update existing installations before enabling a subscription. No new environment credentials are required. Each hook gets a dedicated Outpost tenant. Native wildcard subscriptions and the workspace portal cannot subscribe to the additional private topics.
+Tracking works without Outpost, and so do the workflows that groups start. For webhooks, configure Outpost with the TOPICS in deploy/docker-compose.yml. Update existing installations before enabling a subscription. No new environment credentials are required. Each hook gets a dedicated Outpost tenant. Native wildcard subscriptions and the workspace portal cannot subscribe to the additional private topics.
 
 An administrator creates an HTTPS endpoint with a name, explicit topics and optional filters. Keep workspace issue topics separate from analytics. Supply a unique request_key to prevent duplicate setup on replay. Save the signing secret once, verify signatures at your endpoint, send a test and wait for a receipt before enabling delivery. Ignore test payloads for business decisions. Deduplicate by event_id. Correlate issues by workspace_id and item_id, check episode and revision, and ignore stale updates. Member references are scoped to a single destination. Subscribe to subject.erased to remove local state.
 

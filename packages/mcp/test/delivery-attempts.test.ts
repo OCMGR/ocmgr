@@ -266,6 +266,51 @@ describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
       ).toEqual(calendar);
     }
   });
+  it('keeps outcome starts out of non-admin Outbox and attempts before paging', async () => {
+    const ws = await seedWorkspace(t.system);
+    const destinationId = 'cr_outcome';
+    const memberId = randomUUID();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into members(id) values(${memberId})`);
+      await tx.execute(sql`insert into routine_destinations(id,url,topics,token_enc)
+        values(${destinationId},'https://example.com','{}','')`);
+      const events = [
+        randomUUID(),
+        `member_${randomUUID()}`,
+        ...Array.from({ length: 21 }, () => `outcome_${randomUUID()}`),
+      ];
+      await tx.insert(schema.routineDeliveries).values(
+        events.map((eventId, i) => ({
+          id: `rd_group_${i}`,
+          eventId,
+          memberId,
+          destinationId,
+          createdAt: new Date(Date.now() - (30 - i) * 1000),
+        })),
+      );
+    });
+    const admin = context(undefined, true, ws);
+    const reader = context(undefined, false, ws);
+    const id = 'rd_group_22';
+    expect((await list_outbox_deliveries.handler(admin, { limit: 1 })).deliveries).toMatchObject([
+      { id, topic: 'outcome.started' },
+    ]);
+    expect(
+      (await list_delivery_attempts.handler(admin, { destinationId })).attempts[0],
+    ).toMatchObject({ id, memberId });
+    expect(await get_delivery_attempt.handler(admin, { id })).toMatchObject({ memberId });
+    const visible = [{ id: 'rd_group_1' }, { id: 'rd_group_0' }];
+    expect((await list_outbox_deliveries.handler(reader, { limit: 2 })).deliveries).toMatchObject(
+      visible,
+    );
+    expect(
+      (await list_delivery_attempts.handler(reader, { destinationId })).attempts,
+    ).toMatchObject(visible);
+    await expect(get_delivery_attempt.handler(reader, { id })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+  });
+
   it('scopes Outbox issues by OAuth client even for admins and hides them from unidentified readers', async () => {
     const ws = await seedWorkspaceWithOrganisation(t.system, 'Outbox');
     const user = randomUUID(),

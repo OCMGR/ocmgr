@@ -572,7 +572,8 @@ export const set_attention_preferences = defineTool({
 export const list_outcomes = defineTool({
   name: 'list_outcomes',
   title: 'List outcome plans and available tracking options',
-  description: 'List outcome plans and available tracking options',
+  description:
+    'List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.',
   input: tracking.outcomeListInput,
   output: tracking.outcomeOptions,
   annotations: READ('List outcome plans and available tracking options'),
@@ -587,7 +588,8 @@ export const list_outcomes = defineTool({
 export const preview_outcome = defineTool({
   name: 'preview_outcome',
   title: 'Estimate matches without enrolling members or sending messages',
-  description: 'Estimate matches without enrolling members or sending messages',
+  description:
+    'Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.',
   input: tracking.previewOutcomeInput,
   output: tracking.outcomePreview,
   annotations: READ('Estimate matches without enrolling members or sending messages'),
@@ -606,7 +608,8 @@ export const preview_outcome = defineTool({
 export const save_outcome = defineTool({
   name: 'save_outcome',
   title: 'Save an outcome plan for future matches',
-  description: 'Save an outcome plan for future matches',
+  description:
+    'Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.',
   input: tracking.saveOutcomeInput,
   output: tracking.outcomePlan,
   annotations: WRITE('Save an outcome plan for future matches', false),
@@ -623,7 +626,8 @@ export const save_outcome = defineTool({
 export const get_outcome_report = defineTool({
   name: 'get_outcome_report',
   title: 'Review outcome evidence, pending cases and prior results',
-  description: 'Review outcome evidence, pending cases and prior results',
+  description:
+    'Review outcome evidence, pending cases and prior results. `test` holds the result of comparing groups: wait for its status to leave collecting before you name a winner.',
   input: tracking.outcomeReportInput,
   output: tracking.outcomeReportOutput,
   annotations: READ('Review outcome evidence, pending cases and prior results'),
