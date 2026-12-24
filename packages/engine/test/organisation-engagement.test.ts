@@ -350,6 +350,14 @@ describe.skipIf(databaseUrl() === null)('organisation contribution metrics', () 
       });
       expect(next.organisations.map((o) => o.id)).toEqual([second.id]);
       expect(next.nextCursor).toBeUndefined();
+      // The last remaining organisation moves ahead of the cursor.
+      await tx
+        .update(schema.organisations)
+        .set({ name: 'AA' })
+        .where(eq(schema.organisations.id, second.id));
+      expect(
+        await listOrganisations(tx, { sort: 'warming', cursor: must(page.nextCursor) }),
+      ).toMatchObject({ total: 3, warmingCount: 0, organisations: [] });
     });
   });
 

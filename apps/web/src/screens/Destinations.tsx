@@ -1,3 +1,9 @@
+import {
+  ADD_SINK_PREFIX,
+  recordOptions,
+  SINK_PREFIX,
+  sinkSourceKind,
+} from '../lib/sink-mappings.js';
 /**
  * Destinations: one list of everywhere this community is sent.
  *
@@ -49,16 +55,12 @@ import { DestinationCatalogue, destinationOptions } from './DestinationCatalogue
 import { DestinationForm, RoutineHelp } from './DestinationForm.js';
 import { Reporting } from './ProtectedActions.js';
 import {
-  ADD_SINK_PREFIX,
   DeliveryCard,
   DestinationStatus,
   type RowStatus,
-  recordOptions,
-  SINK_PREFIX,
   SinkForm,
   SinkPage,
   SinkRow,
-  sinkSourceKind,
   toneText,
   WebhookIcon,
 } from './Sinks.js';

@@ -8,7 +8,7 @@ import {
   withPlanRecovery,
 } from '@ocmgr/db';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { storedConnectorSettings } from './connector-config.js';
@@ -598,12 +598,7 @@ async function underestimatedPresenceRelation(tx: TenantTx): Promise<boolean> {
   );
 }
 
-export async function presenceRead(
-  tx: TenantTx,
-  raw: z.input<typeof ListPresenceInput>,
-  /** Everyone but classified bots, to tell how many of those left out are staff. */
-  withoutNonPersons = false,
-) {
+export async function presenceContext(tx: TenantTx, raw: z.input<typeof ListPresenceInput>) {
   const input = ListPresenceInput.parse(raw),
     now = new Date(),
     to = input.to ?? now.toISOString().slice(0, 10),
@@ -621,22 +616,67 @@ export async function presenceRead(
     .where(
       input.connectionId ? eq(schema.presenceSources.connectionId, input.connectionId) : undefined,
     );
-  const pieceHealth = await tx
-    .select({
-      connectionId: schema.pieceStates.connectionId,
-      lastError: schema.pieceStates.lastError,
-    })
-    .from(schema.pieceStates);
-  const errors = new Map(pieceHealth.map((s) => [s.connectionId, s.lastError]));
-  for (const source of sources)
-    if (source.mode === 'posthog' && errors.get(source.connectionId))
-      source.lastError = 'PostHog collection failed; verify the connection and installed piece.';
+  const posthog = sources.filter((source) => source.mode === 'posthog');
+  if (posthog.length) {
+    const pieceHealth = await tx
+      .select({
+        connectionId: schema.pieceStates.connectionId,
+        lastError: schema.pieceStates.lastError,
+      })
+      .from(schema.pieceStates)
+      .where(
+        sql`${schema.pieceStates.connectionId} = any(${sql.param(posthog.map((source) => source.connectionId))}::uuid[])`,
+      );
+    const errors = new Map(pieceHealth.map((s) => [s.connectionId, s.lastError]));
+    for (const source of posthog)
+      if (errors.get(source.connectionId))
+        source.lastError = 'PostHog collection failed; verify the connection and installed piece.';
+  }
   const recovery =
     (await needsBoundedMemberLookup(tx)) || (await underestimatedPresenceRelation(tx));
   const activityGuard = await notErasedActivitySql(tx, {
     memberId: sql`ai.member_id`,
     identityId: sql`a.identity_id`,
   });
+  const presenceWindow = (
+    start = from,
+  ) => sql`d.redacted_at is null and d.day between ${start}::date and ${to}::date
+    ${input.connectionId ? sql`and d.connection_id=${input.connectionId}::uuid` : sql``}`;
+  const contributionWindow = sql`a.type not in ${NON_CONTRIBUTION_SQL}
+    ${input.connectionId ? sql`and a.connection_id=${input.connectionId}::uuid` : sql``}
+    and a.occurred_at>=(${from}::date::timestamp at time zone 'UTC')
+    and a.occurred_at<((${to}::date+1)::timestamp at time zone 'UTC')`;
+  return {
+    input,
+    from,
+    to,
+    memberId,
+    sources: sources.map(sourceView),
+    settings,
+    recovery,
+    activityGuard,
+    presenceWindow,
+    contributionWindow,
+  };
+}
+
+export async function presenceRead(
+  tx: TenantTx,
+  raw: z.input<typeof ListPresenceInput>,
+  withoutNonPersons = false,
+) {
+  const {
+    input,
+    from,
+    to,
+    memberId,
+    sources,
+    settings,
+    recovery,
+    activityGuard,
+    presenceWindow,
+    contributionWindow,
+  } = await presenceContext(tx, raw);
   // A fixed member id can become a constant-filtered cross join before the
   // presence/identity join. Under a proven tiny estimate, correlate both keys
   // so each probe stays bounded. Broad and healthy reads retain their set join.
@@ -647,11 +687,6 @@ export async function presenceRead(
           where m.workspace_id = i.workspace_id and m.id = i.member_id offset 0
         ) m on true`
       : sql`join members m on m.id = i.member_id`;
-  const presenceWindow = sql`d.redacted_at is null and d.day between ${from}::date and ${to}::date
-    ${input.connectionId ? sql`and d.connection_id=${input.connectionId}::uuid` : sql``}`;
-  const contributionWindow = sql`a.type not in ${NON_CONTRIBUTION_SQL}
-    and a.occurred_at>=(${from}::date::timestamp at time zone 'UTC')
-    and a.occurred_at<((${to}::date+1)::timestamp at time zone 'UTC')`;
   // A member selection must reach both histories before recovery materializes
   // the contribution set. The broad hash plan otherwise reads the workspace's
   // entire window even though only this member's accounts can contribute.
@@ -660,7 +695,7 @@ export async function presenceRead(
     ? sql`identities i cross join lateral (
         select d.* from presence_days d
         where d.workspace_id=i.workspace_id and d.identity_id=i.id
-          and ${presenceWindow} offset 0
+          and ${presenceWindow()} offset 0
       ) d`
     : sql`presence_days d join identities i on i.id=d.identity_id`;
   const contributionFrom = selectedRecovery
@@ -670,20 +705,14 @@ export async function presenceRead(
           and ${contributionWindow} offset 0
       ) a`
     : sql`activity_events a join identities ai on ai.id=a.identity_id`;
-  /**
-   * The rows this read is about, as a CTE, because two questions are asked of
-   * them: which 25 to show, and how many people were present on each day of
-   * the window. The second cannot be counted from the first — the page holds
-   * at most `limit` rows out of up to 366 days — so it is its own statement
-   * over the same definition rather than a second definition that would drift.
-   */
+  // The first page and chart share the same summarized rows and snapshot.
   const matching = sql`
     with daily as (
       select d.day,d.connection_id,i.member_id,min(d.first_at) first_at,max(d.last_at) last_at,
         array_agg(distinct d.basis) bases
       from ${presenceFrom}
       ${memberJoin}
-      where ${presenceWindow}
+      where ${presenceWindow()}
       and m.status='active'
       ${memberId ? sql`and i.member_id=${memberId}::uuid` : sql``}
       ${input.includeTeam ? sql`` : sql`and not (${(memberId ? isOutsideCommunitySql : isOutsideCommunitySetSql)(settings)})`}
@@ -710,8 +739,7 @@ export async function presenceRead(
         : sql`contributions as (
       select ai.member_id,a.connection_id,count(*)::int n
       from activity_events a join identities ai on ai.id=a.identity_id
-      where a.type not in ${NON_CONTRIBUTION_SQL}
-      and a.occurred_at>=(${from}::date::timestamp at time zone 'UTC') and a.occurred_at<((${to}::date+1)::timestamp at time zone 'UTC')
+      where ${contributionWindow}
       ${activityGuard ? sql`and ${activityGuard}` : sql``}
       and exists(select 1 from daily d where d.member_id=ai.member_id and d.connection_id=a.connection_id)
       group by ai.member_id,a.connection_id
@@ -723,7 +751,26 @@ export async function presenceRead(
       from daily left join contributions c on c.member_id=daily.member_id and c.connection_id=daily.connection_id
     )`;
   const filters = sql`where days_visited>=${input.minDays} ${input.quiet ? sql`and contributions=0` : sql``}`;
-  return { input, from, to, sources: sources.map(sourceView), matching, filters, recovery };
+  return { input, from, to, sources, matching, filters, recovery };
+}
+
+// Send the chart once, even for 100-row pages. With no matches there
+// is no carrier row and the first page's chart is empty.
+function presenceChart(filters: SQL, firstPage: boolean) {
+  return firstPage
+    ? sql`, case when row_number() over () = 1 then (
+    select jsonb_agg(t order by t.day) from (
+      select day, count(distinct member_id)::int members
+      from summarized ${filters} group by day
+    ) t
+  ) end as per_day`
+    : sql``;
+}
+
+type ChartRow = { per_day?: { day: string; members: number }[] | null };
+
+function presenceDays(rows: ChartRow[]) {
+  return rows.find((row) => row.per_day)?.per_day ?? [];
 }
 
 export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenceInput>) {
@@ -733,8 +780,8 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
   const cursor = decodePresenceCursor(input.cursor);
   // A disproven near-empty tenant estimate can repeatedly scan profiles,
   // accounts and activity here. Preserve ordinary plans for healthy tenants.
-  const { result, perDay } = await withPlanRecovery(tx, recovery && 'joins', async () => {
-    const result = await tx.execute(sql`
+  const result = await withPlanRecovery(tx, recovery && 'joins', () =>
+    tx.execute(sql`
       ${matching}
       , picked as materialized (
         select s.*, ${tx.workspaceId}::uuid as workspace_id from summarized s
@@ -744,32 +791,15 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
       )
       -- Names are display-only. Hydrate at most the validated 100-row page plus
       -- lookahead, retaining rows without a profile and the page's exact order.
-      select s.*,p.attrs->>'name' name from picked s
+      select s.*,p.attrs->>'name' name ${presenceChart(filters, !cursor)} from picked s
       left join lateral (
         select p.attrs from member_profiles p
         where p.workspace_id=s.workspace_id and p.member_id=s.member_id offset 0
       ) p on true
       order by s.day desc,s.connection_id desc,s.member_id desc
-    `);
-    /*
-     * People, not rows: somebody seen in three communities on one day is one
-     * person that day. The window is capped at 366 days by the input, so this is
-     * bounded and needs no paging of its own — and it is computed on the first
-     * page only, because every later page would recompute the same window's
-     * answer for a caller that already has it.
-     */
-    const perDay =
-      cursor === undefined
-        ? await tx.execute(sql`
-      ${matching}
-      select s.day, count(distinct s.member_id)::int members from summarized s
-      ${filters}
-      group by s.day order by s.day
-    `)
-        : undefined;
-    return { result, perDay };
-  });
-  const rows = result.rows as unknown as {
+    `),
+  );
+  const rows = result.rows as unknown as (ChartRow & {
     day: string;
     connection_id: string;
     member_id: string;
@@ -779,7 +809,7 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
     days_visited: number;
     contributions: number;
     name: string | null;
-  }[];
+  })[];
   const days = rows.slice(0, input.limit).map((r) => ({
     day: String(r.day).slice(0, 10),
     connectionId: r.connection_id,
@@ -797,14 +827,7 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
     to,
     sources,
     days,
-    ...(perDay === undefined
-      ? {}
-      : {
-          perDay: (perDay.rows as unknown as { day: string; members: number }[]).map((r) => ({
-            day: String(r.day).slice(0, 10),
-            members: r.members,
-          })),
-        }),
+    ...(!cursor ? { perDay: presenceDays(rows) } : {}),
     ...(rows.length > input.limit && last
       ? {
           nextCursor: Buffer.from(
@@ -867,15 +890,17 @@ async function listPresencePeople(tx: TenantTx, read: Awaited<ReturnType<typeof 
         : 'last_day',
   );
   return withPlanRecovery(tx, recovery && 'joins', async () => {
-    const result = await tx.execute<{
-      member_id: string;
-      connection_id: string;
-      name: string | null;
-      days_visited: number;
-      contributions: number;
-      last_day: string;
-      days: string[];
-    }>(sql`${matching}, people as (
+    const result = await tx.execute<
+      ChartRow & {
+        member_id: string;
+        connection_id: string;
+        name: string | null;
+        days_visited: number;
+        contributions: number;
+        last_day: string;
+        days: string[];
+      }
+    >(sql`${matching}, people as (
       select member_id,connection_id,max(day) last_day,max(days_visited)::int days_visited,
         max(contributions)::int contributions,array_agg(day::text order by day) days
       from summarized ${filters} group by member_id,connection_id
@@ -883,7 +908,7 @@ async function listPresencePeople(tx: TenantTx, read: Awaited<ReturnType<typeof 
       select * from people
       ${cursor ? sql`where (${sort},connection_id,member_id)<(${cursor.value},${cursor.connectionId}::uuid,${cursor.memberId}::uuid)` : sql``}
       order by ${sort} desc,connection_id desc,member_id desc limit ${input.limit + 1}
-    ) select s.*,p.attrs->>'name' name from picked s
+    ) select s.*,p.attrs->>'name' name ${presenceChart(filters, !cursor)} from picked s
       left join lateral (select attrs from member_profiles p
         where p.workspace_id=${tx.workspaceId}::uuid and p.member_id=s.member_id offset 0) p on true
       order by ${sort} desc,connection_id desc,member_id desc`);
@@ -896,12 +921,6 @@ async function listPresencePeople(tx: TenantTx, read: Awaited<ReturnType<typeof 
       lastDay: String(r.last_day).slice(0, 10),
       days: r.days,
     }));
-    const perDay = !cursor
-      ? (
-          await tx.execute<{ day: string; members: number }>(sql`${matching}
-      select day,count(distinct member_id)::int members from summarized ${filters} group by day order by day`)
-        ).rows
-      : undefined;
     const last = people.at(-1);
     return ListPresenceOutput.parse({
       from,
@@ -909,7 +928,7 @@ async function listPresencePeople(tx: TenantTx, read: Awaited<ReturnType<typeof 
       sources,
       days: [],
       people,
-      ...(perDay ? { perDay } : {}),
+      ...(!cursor ? { perDay: presenceDays(result.rows) } : {}),
       ...(result.rows.length > input.limit && last
         ? {
             nextCursor: Buffer.from(

@@ -231,6 +231,8 @@ describe.skipIf(databaseUrl() === null)('activity and presence filter composite 
     await t.db.tenant(f.ws, async (tx) => {
       const emptyFilters = [
         { field: 'activity.count', op: 'eq', value: 0, where: { source: 'github' } },
+        { field: 'activity.count', op: 'lte', value: 0, where: { source: 'github' } },
+        { field: 'activity.count', op: 'lt', value: 1, where: { source: 'github' } },
         { field: 'activity.first_at', op: 'is_empty' },
         { field: 'activity.last_at', op: 'is_empty' },
         { field: 'activity.title', op: 'not_contains', value: 'Question_100%' },

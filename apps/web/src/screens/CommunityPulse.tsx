@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { lazy, Suspense, useState } from 'react';
 import type { Stats } from '../api/client.js';
 import { useConnections, usePulse } from '../api/queries.js';
+import { eventVerb } from '../lib/activity-types.js';
 import { externalIdFromLabel, sourceName } from '../lib/language.js';
 import { connectionActivitySource, windowLabel } from '../lib/pulse.js';
 import { ago } from '../lib/since.js';
@@ -15,7 +16,6 @@ import { Avatar, Control, cx, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, Page } from '../ui/Shell.js';
 import { StatusDot } from '../ui/StatusDot.js';
-import { eventVerb } from './Activity.js';
 
 const ActivityMap = lazy(async () => ({
   default: (await import('../ui/ActivityMap.js')).ActivityMap,

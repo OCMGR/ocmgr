@@ -99,7 +99,7 @@ describe.skipIf(databaseUrl() === null)('member detail read plans', () => {
         await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
     select connection_id,id,id::text,'comment',now()-interval '1 day' from identities`);
         await tx.execute(sql`insert into observations(identity_id,ingest_run_id,field,value,value_norm,observed_at,redacted_at)
-    select i.id,${run}::uuid,v.field::observation_field,v.value,v.value,case when v.value is null then '2020-01-01' else '2026-09-01' end::timestamptz,case when v.value is null then now() else null end
+    select i.id,${run}::uuid,v.field::observation_field,v.value,v.value,case when v.value is null then '2020-01-01' else '2026-09-01T00:00:00Z' end::timestamptz,case when v.value is null then now() else null end
     from identities i cross join lateral(values('name','Person'),('title','Maintainer'),('company','Example'),('name',null))v(field,value) where source_kind='enrichment'`);
         const member = (
           await tx.execute<{ id: string }>(sql`select id from members order by id desc limit 1`)

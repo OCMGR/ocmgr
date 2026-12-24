@@ -132,6 +132,21 @@ describe('bounded member totals', () => {
     expect(settingsQueries).toHaveLength(2);
     expect(settingsQueries[1]?.params).toEqual(['on', 'on']);
   });
+  it.each([
+    [1000, 950, false],
+    [1000, 700, true],
+    [550000, 10001, true],
+  ])(
+    'uses one filter pass only for near-workspace activity (%i estimated, %i observed)',
+    async (estimate, observed, scoped) => {
+      vi.mocked(estimates.workspaceMemberEstimate).mockResolvedValue(estimate);
+      const { tx, queries } = harness(observed);
+      await listMembers(tx, { sort: 'most_active', source: 'github' }, settings);
+      const page = queries.find((q) => q.sql.includes('activity_candidates as'))?.sql;
+      expect(page).toContain('join activity_candidates ac on ac.id = m.id');
+      expect(page?.includes('select id from activity_candidates')).toBe(scoped);
+    },
+  );
   it('keeps capped scoped activity on the grouped, nonmaterialized path', async () => {
     const { tx, queries } = harness(6);
     await listMembers(tx, { totalCapForTest: 5, sort: 'most_active', source: 'github' }, settings);

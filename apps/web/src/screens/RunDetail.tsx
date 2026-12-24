@@ -6,6 +6,7 @@ import claude from '../assets/agents/claude.svg';
 import openai from '../assets/agents/openai.svg';
 import { agentSessionHref, originalRunHref, webHref, zapHistory } from '../lib/href.js';
 import { clock } from '../lib/since.js';
+import { wording } from '../lib/workflow-labels.js';
 import { Callout } from '../ui/Callout.js';
 import { Card, PropertyRow } from '../ui/Card.js';
 import { DetailHero } from '../ui/DetailHero.js';
@@ -16,9 +17,9 @@ import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.j
 import { SourceIcon } from '../ui/SourceIcon.js';
 import type { DotTone } from '../ui/StatusDot.js';
 import { ResultDot } from '../ui/StatusDot.js';
-import { useWorkflowRun, wording } from './Attention.js';
 import type { Run } from './Automations.js';
 import { RunLinkView, useLinkDecision } from './run-link.js';
+import { useWorkflowRun } from './Workflow.js';
 
 export function ExecutorIcon({ name, size = 16 }: { name: string; size?: number }) {
   const app = name.toLowerCase();

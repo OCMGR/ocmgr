@@ -29,8 +29,12 @@ import { type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { notErasedIdentitySql } from './erasedGuard.js';
-import { RequestRefusedError } from './errors.js';
-import { attributionPlanRecovery, cursorInstant } from './link-sql.js';
+import {
+  attributionPlanRecovery,
+  cursorInstant,
+  decodeLinkCursor,
+  encodeLinkCursor,
+} from './link-sql.js';
 import { linkBase, requireLinks } from './links.js';
 import { resolveMemberId } from './member-resolution.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
@@ -82,27 +86,6 @@ export async function activityLinkVia(
   return new Map(rows.rows.map((r) => [r.activity_id, viaOf(settings, r)]));
 }
 
-function encodeCursor(at: string, id: string): string {
-  return Buffer.from(JSON.stringify([at, id])).toString('base64url');
-}
-function decodeCursor(cursor: string): [string, string] {
-  try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    if (
-      Array.isArray(value) &&
-      value.length === 2 &&
-      typeof value[0] === 'string' &&
-      !Number.isNaN(Date.parse(value[0])) &&
-      typeof value[1] === 'string' &&
-      /^[0-9a-f-]{36}$/i.test(value[1])
-    )
-      return [value[0], value[1]];
-  } catch {
-    // fall through
-  }
-  throw new RequestRefusedError('USAGE', 'cursor is not one this list returned.');
-}
-
 /**
  * The member's own clicks across every current account, newest first:
  * personal (through a recipient token) and by a person's browser only. Merges
@@ -117,7 +100,7 @@ export async function listMemberLinkClicks(
   const input = ListMemberLinkClicksInput.parse(raw);
   const memberId = await resolveMemberId(tx, input.id);
   const limit = input.limit ?? 50;
-  const cursor = input.cursor === undefined ? null : decodeCursor(input.cursor);
+  const cursor = input.cursor === undefined ? null : decodeLinkCursor(input.cursor);
   const rows = await tx.execute<{
     id: string;
     clicked_at: string | Date;
@@ -159,7 +142,7 @@ export async function listMemberLinkClicks(
       content: r.content,
     })),
     nextCursor:
-      rows.rows.length > limit && last ? encodeCursor(last.clicked_cursor, last.id) : null,
+      rows.rows.length > limit && last ? encodeLinkCursor(last.clicked_cursor, last.id) : null,
   };
 }
 

@@ -6,7 +6,7 @@ import { isMessagingConnection, messagingLabel, provider } from '../lib/messagin
 
 import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
@@ -39,6 +39,7 @@ import {
   useSegmentStatus,
 } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { importRouteChunk } from '../lib/chunk-reload.js';
 import { docsUrl } from '../lib/docs.js';
 import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../lib/error-copy.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
@@ -62,7 +63,7 @@ import {
   toBuilderRoot,
   toFilter,
 } from '../lib/segment-filter.js';
-import { shortAgo } from '../lib/since.js';
+import { localFormatter, localHourMinute, shortAgo } from '../lib/since.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -99,7 +100,6 @@ import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { ViewChips } from '../ui/ViewChips.js';
 import { WriteAccess } from '../ui/WriteAccess.js';
-import { SegmentActivity } from './Activity.js';
 import { SegmentsEmpty } from './empty-states.js';
 import {
   FilterBuilder,
@@ -143,6 +143,10 @@ function requiresTeam(filter: SegmentFilter | null | undefined): boolean {
 function teamParam(team: 'only' | true | undefined) {
   return team === undefined ? {} : { team };
 }
+
+const SegmentActivity = lazy(async () => ({
+  default: (await importRouteChunk(() => import('./Activity.js'))).SegmentActivity,
+}));
 
 export function Segments() {
   const canWrite = useCanWrite();
@@ -1485,7 +1489,15 @@ function Detail({
           </nav>
           {!status.isError &&
             (tab === 'activity' ? (
-              <SegmentActivity id={id} />
+              <Suspense
+                fallback={
+                  <div role="status" className="p-6 text-muted">
+                    Loading…
+                  </div>
+                }
+              >
+                <SegmentActivity id={id} />
+              </Suspense>
             ) : tab === 'history' ? (
               <History
                 id={id}
@@ -2498,6 +2510,9 @@ function HistoryPage({
     </>
   );
 }
+const movementDate = localFormatter('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const movementWeekday = localFormatter('en-GB', { weekday: 'short' });
+
 function Transition({ transition: t }: { transition: SegmentTransition }) {
   const phone = usePhone();
   // History suppresses erased profiles but does not distinguish them from unnamed
@@ -2506,6 +2521,7 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
   const erased =
     t.name === 'Erased member' ||
     (person.error instanceof ApiError && person.error.code === 'NOT_FOUND');
+  const at = new Date(t.at);
   const change = t.change;
   const detail = [
     change?.field && ('from' in change || 'to' in change)
@@ -2519,16 +2535,8 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
   return (
     <tr className="h-16 md:h-row border-b border-rule">
       <td className="hidden md:table-cell pl-6 text-cell text-ink">
-        <div>
-          {new Date(t.at).toLocaleDateString('en-GB', {
-            weekday: 'short',
-            day: 'numeric',
-            month: 'short',
-          })}
-        </div>
-        <div className="font-mono text-cap text-muted">
-          {new Date(t.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-        </div>
+        <div>{movementDate(at)}</div>
+        <div className="font-mono text-cap text-muted">{localHourMinute(at)}</div>
       </td>
       <td className="max-md:w-full max-md:max-w-0 max-md:py-3 max-md:pl-4">
         <div className="flex items-center gap-2.5">
@@ -2580,11 +2588,7 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
         {detail && <div className="font-mono text-cap text-muted">{detail}</div>}
       </td>
       <td className="w-14 whitespace-nowrap max-md:pr-4 md:w-auto md:whitespace-normal md:pr-6 text-right md:font-mono text-fine text-muted">
-        {phone
-          ? new Date(t.at).toLocaleDateString('en-GB', { weekday: 'short' })
-          : t.sizeAfter === undefined
-            ? '—'
-            : grouped(t.sizeAfter)}
+        {phone ? movementWeekday(at) : t.sizeAfter === undefined ? '—' : grouped(t.sizeAfter)}
       </td>
     </tr>
   );

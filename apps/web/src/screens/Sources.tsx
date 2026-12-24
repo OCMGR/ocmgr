@@ -8,6 +8,7 @@ import { useConnectors, useVerifyConnection } from '../api/sources.js';
 import { docsUrl } from '../lib/docs.js';
 import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
+import { reconnectHref, sourceOptions } from '../lib/source-catalogue.js';
 import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Select } from '../ui/Field.js';
@@ -21,8 +22,6 @@ import { StatusDot } from '../ui/StatusDot.js';
 import { Table, TableBody } from '../ui/Table.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
-import { reconnectHref } from './Source.js';
-import { sourceOptions } from './SourceConnect.js';
 
 const reasons = {
   email_scope_missing: 'Email scope missing',

@@ -40,7 +40,7 @@ it.skipIf(databaseUrl() === null)(
   'bounds cohort sample work for healthy and newly ingested tenants with stale statistics',
   async () => {
     const t = await freshDatabase();
-    const measurements: { state: string; cohort: number; work: number; plan: Plan }[] = [];
+    const measurements: { state: string; query: string; work: number; plan: Plan }[] = [];
     try {
       await t.superuser.query(
         tables.map((table) => `alter table ${table} set(autovacuum_enabled=false)`).join(';'),
@@ -54,6 +54,10 @@ it.skipIf(databaseUrl() === null)(
             select gen_random_uuid() from generate_series(1,${size})`);
           await tx.execute(sql`insert into identities(connection_id,source_kind,external_id,member_id)
             select ${connectionId}::uuid,'generic',id::text,id from members`);
+          // A sparse contributor set must not be scanned per visitor.
+          await tx.execute(sql`insert into activity_events(connection_id,external_id,identity_id,type,occurred_at)
+            select connection_id, id::text||':'||n, id, 'post', now()-interval '1 day'
+            from (select * from identities order by id limit 100) i cross join generate_series(1,20)n`);
           await tx.execute(sql`insert into member_profiles(member_id,attrs)
             select id,jsonb_build_object('name','Visitor') from members`);
         });
@@ -79,8 +83,10 @@ it.skipIf(databaseUrl() === null)(
           const queries = capture.mock.calls.map(([query]) => query);
           capture.mockRestore();
           expect(summary.people).toBe(size);
+          expect(summary.visitedWithoutContributing).toBe(size - 100);
+          expect(summary.cohorts.regulars.count).toBe(size);
+          expect(summary.cohorts.lurkers.count).toBe(size - 100);
           for (const cohort of [summary.cohorts.regulars, summary.cohorts.lurkers]) {
-            expect(cohort.count).toBe(size);
             expect(cohort.sample).toHaveLength(5);
             expect(cohort.sample.every((person) => person.visitedDays30d === 11)).toBe(true);
             expect(cohort.sample.map((person) => person.memberId)).toEqual(
@@ -91,22 +97,32 @@ it.skipIf(databaseUrl() === null)(
             );
           }
           expect(summary.cohorts.notObservedLately.count).toBe(0);
-          const cohorts = queries.filter((query) =>
-            text(query).includes('with selected as materialized'),
-          );
-          expect(cohorts).toHaveLength(3);
+          const summaries = queries.filter((query) => text(query).includes('presence_days d'));
+          expect(summaries).toHaveLength(2);
+          for (const query of summaries)
+            expect(text(query).match(/\bpresence_days\b/g)).toHaveLength(1);
           if (benchmark) {
-            for (const [cohort, query] of cohorts.entries()) {
+            if (queries.some((q) => text(q).includes("set_config('enable_nestloop','off'"))) {
+              await tx.execute(
+                sql`select set_config('enable_nestloop','off',true),set_config('jit','off',true)`,
+              );
+            }
+            for (const query of summaries) {
               if (typeof query === 'string') throw Error('Expected bound cohort query');
               const explained = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
                 sql`explain(analyze,buffers,format json) ${query.getSQL()}`,
               );
               const plan = explained.rows[0]?.['QUERY PLAN'][0]?.Plan;
               if (!plan) throw Error('Missing actual plan');
-              measurements.push({ state, cohort, work: work(plan), plan });
+              measurements.push({
+                state,
+                query: text(query).includes('classified') ? 'cohorts' : 'windows',
+                work: work(plan),
+                plan,
+              });
               // Linear allowance for shared segment predicates, samples and profiles.
               // A per-cohort rescan would repeat 13,200 presence rows 1,200 times.
-              expect(work(plan), `${state} cohort actual row work`).toBeLessThan(size * 500);
+              expect(work(plan), `${state} summary actual row work`).toBeLessThan(size * 500);
             }
           }
         });

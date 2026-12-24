@@ -1,6 +1,6 @@
 import { schema } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -23,6 +23,7 @@ import {
   tagMember,
   unaliasOrganisation,
 } from '../src/index.js';
+import { resolveOrganisationKeys } from '../src/organisation-alias-resolution.js';
 import { renderOrganisationSubjects } from '../src/sinks-render.js';
 import { observeGithubMembership } from './github-membership-fixture.js';
 
@@ -71,6 +72,24 @@ describe.skipIf(databaseUrl() === null)('reversible organisation aliases', () =>
       const aliasId = original.organisations.find((o) => o.key === 'github:acme')?.id as string;
       await aliasOrganisation(tx, { canonical: 'domain:acme.io', alias: 'domain:acme.com' });
       await aliasOrganisation(tx, { canonical: 'domain:acme.io', alias: 'github:acme' });
+      const refs = [aliasId, 'Domain:Acme.com', ' github:Acme ', 'domain:missing.io', aliasId];
+      const capture = vi.spyOn(tx, 'execute');
+      const keys = await resolveOrganisationKeys(tx, refs);
+      expect(capture).toHaveBeenCalledTimes(1);
+      capture.mockRestore();
+      expect(keys).toEqual([
+        'domain:acme.io',
+        'domain:acme.io',
+        'domain:acme.io',
+        'domain:missing.io',
+        'domain:acme.io',
+      ]);
+      expect(
+        (
+          await listOrganisations(tx, { organisationIds: refs, team: false, sort: 'impact' })
+        ).organisations.map((o) => o.id),
+      ).toEqual([canonicalId]);
+      expect((await listOrganisations(tx, { organisationIds: [] })).total).toBe(0);
       const companies = await listOrganisations(tx, { team: false });
       expect(companies.organisations).toHaveLength(1);
       expect(companies.organisations[0]).toMatchObject({

@@ -27,13 +27,9 @@ import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
 import { settingsSection } from './lib/settings.js';
 import { localDate } from './lib/since.js';
 import { SOURCE_TABS } from './lib/source-tabs.js';
-import { Activity } from './screens/Activity.js';
-import { Attention } from './screens/Attention.js';
 import { AuthErrorPage, authErrorCode } from './screens/AuthErrorPage.js';
 import { BillingBanner } from './screens/Billing.js';
 import { Home } from './screens/Home.js';
-import { Links } from './screens/Links.js';
-import { Reports } from './screens/Reports.js';
 import { AcceptInvitation, NoWorkspace, SignIn } from './screens/SignIn.js';
 import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
 import { WorkspacePicker } from './screens/WorkspacePicker.js';
@@ -258,7 +254,7 @@ function isChoice(value: unknown, choices: readonly string[]): value is string {
 const attentionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/attention',
-  component: Attention,
+  component: screen(() => import('./screens/Attention.js').then((m) => m.Attention)),
   validateSearch: discarding(
     ['area', 'kind', 'state', 'assignee', 'service', 'preferences'],
     (search: Record<string, unknown>) => ({
@@ -377,7 +373,7 @@ const hookHistoryRoute = createRoute({
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reports',
-  component: Reports,
+  component: screen(() => import('./screens/Reports.js').then((m) => m.Reports)),
   validateSearch: discarding(['open'], (search: Record<string, unknown>): { open?: string } => {
     const open = text(search.open);
     return open !== undefined ? { open: uuidReference(open) } : {};
@@ -618,7 +614,7 @@ const tagsRoute = createRoute({
 const linksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/links',
-  component: Links,
+  component: screen(() => import('./screens/Links.js').then((m) => m.Links)),
   validateSearch: discarding(['archived', 'new'], (search: Record<string, unknown>) => ({
     ...(search.archived === true || search.archived === 'true' ? { archived: true as const } : {}),
     ...(search.new === true || search.new === 'true' ? { new: true as const } : {}),
@@ -800,7 +796,7 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/activity',
-  component: Activity,
+  component: screen(() => import('./screens/Activity.js').then((m) => m.Activity)),
   validateSearch: activitySearch,
   beforeLoad: ({ search, location }) => {
     if (new URLSearchParams(location.searchStr).get('view') === 'actions')

@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
-import { byDay, clock, localMidnight, zone } from '../lib/since.js';
+import { byDay, clock, localFormatter, localMidnight, zone } from '../lib/since.js';
+import { wording } from '../lib/workflow-labels.js';
 import { DateFilterInput, Select } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
 import { MemberCondition } from '../ui/MemberCondition.js';
@@ -32,7 +33,7 @@ import {
 import { Toolbar } from '../ui/Toolbar.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
-import { Workflow, wording } from './Attention.js';
+import { Workflow } from './Workflow.js';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
 function resultLabel(kind: string, state: string) {
@@ -45,14 +46,14 @@ const tones: Record<string, DotTone> = {
   declined: 'attention',
   proposed: 'waiting',
 };
-const at = (v: string) =>
-  new Date(v).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const formatStamp = localFormatter('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const at = (v: string) => formatStamp(new Date(v));
 export function Actions({
   member,
   outcomes = false,

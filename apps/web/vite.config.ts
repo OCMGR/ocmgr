@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -20,16 +20,24 @@ export default defineConfig({
       apply: 'build',
       enforce: 'post',
       // Vite rewrites preload lists late in generateBundle. Compress the
-      // final output so both representations always execute the same code.
+      // final output so all representations always execute the same code.
       async writeBundle({ dir }, bundle) {
         if (!dir) return;
         // Only content-addressed static files. Keep the originals for hosts
-        // without negotiation and clients that don't advertise gzip.
+        // without negotiation and clients that don't advertise compression.
         for (const file of Object.values(bundle)) {
           if (!/-[\w-]{8,}\.(js|css|json)$/.test(file.fileName)) continue;
           const body = file.type === 'chunk' ? file.code : file.source;
           if (body.length < 1024) continue;
-          await writeFile(resolve(dir, `${file.fileName}.gz`), gzipSync(body));
+          // Precompute both encodings once. Quality 10 keeps most of the
+          // Brotli savings without the extra build time of maximum quality.
+          const brotli = brotliCompressSync(body, {
+            params: { [constants.BROTLI_PARAM_QUALITY]: 10 },
+          });
+          await Promise.all([
+            writeFile(resolve(dir, `${file.fileName}.gz`), gzipSync(body)),
+            writeFile(resolve(dir, `${file.fileName}.br`), brotli),
+          ]);
         }
       },
     },
