@@ -1095,6 +1095,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       );
       let now = Date.now();
       f.runtime.now = () => new Date(now);
+      const rejected: string[][] = [];
       for (const expected of [100, 200]) {
         expect(await deliverSink(t.db, f.ws, id, { ...f.runtime })).toMatchObject({
           status: 'retry_after',
@@ -1106,6 +1107,33 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         expect(stored?.status).toBe('pending');
         expect(stored?.attempts).toBe(0);
         expect(stored?.deletion?.userIds).toHaveLength(expected);
+        expect(stored?.deletion?.confirmation?.confirmedAt).toBeDefined();
+        if (expected === 100) {
+          now += 2000;
+          expect(
+            await deliverSink(t.db, f.ws, id, {
+              ...f.runtime,
+              amplitudeFetch: async (_url, init) => {
+                rejected.push(JSON.parse(String(init?.body)).user_ids);
+                return Response.json({ error: 'private@example.org' }, { status: 400 });
+              },
+            }),
+          ).toMatchObject({ status: 'retry_after', seconds: 86400, sweepWakes: true });
+          const [held] = await t.db.tenant(f.ws, (tx) =>
+            tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
+          );
+          expect(held).toMatchObject({
+            status: 'pending',
+            attempts: 0,
+            deletion: stored?.deletion,
+          });
+          expect(held?.lastError).not.toContain('private@example.org');
+          expect(rejected[0]).toHaveLength(100);
+          expect(rejected[0]?.some((value) => stored?.deletion?.userIds.includes(value))).toBe(
+            false,
+          );
+          now += 86400000 - 2000;
+        }
         const count = f.calls.length;
         expect(await deliverSink(t.db, f.ws, id, { ...f.runtime })).toMatchObject({
           status: 'retry_after',
@@ -1116,12 +1144,14 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       expect(await deliverSink(t.db, f.ws, id, { ...f.runtime })).toMatchObject({ status: 'sent' });
       const calls = f.calls.filter((c) => c.path.includes('/deletions/'));
       expect(calls.map((c) => (c.body.user_ids as string[]).length)).toEqual([100, 100, 1]);
+      expect(rejected).toEqual([calls[1]?.body.user_ids]);
       expect(new Set(calls.flatMap((c) => c.body.user_ids as string[])).size).toBe(201);
       const [stored] = await t.db.tenant(f.ws, (tx) =>
         tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
       );
       expect(stored?.deletion?.userIds).toHaveLength(201);
       expect(stored?.deletion?.state).toBe('requested');
+      expect(stored?.deletion?.confirmation?.confirmedAt).toBeDefined();
     },
   );
 

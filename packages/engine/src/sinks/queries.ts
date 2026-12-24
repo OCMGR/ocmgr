@@ -18,15 +18,15 @@ import {
   connections,
   type DeliveryRow,
   deliveryView,
-  isHourlyErasureHold,
+  erasureRepairHoldSql,
   iso,
+  isTimedErasureHold,
   MAX_SINK_ATTEMPTS,
   organisations,
   SINK_ERASURE_AWAITING_ADMIN,
   SINK_ERASURE_CLOSED_ERROR,
   SINK_PERMISSION_VENDOR_CODES,
   SINK_RECONNECT_ERROR,
-  SINK_REFUSED_ERASURE_PREFIX,
   SINK_SHARED_TABLE_ERROR,
   SINK_UNVERIFIED_ERROR,
   type SinkDeliveryStatus,
@@ -46,7 +46,7 @@ export interface ListSinkDeliveriesOptions {
   /** Everything sent about one derived organisation. */
   organisationId?: string;
   status?: SinkDeliveryStatus;
-  /** Only erasures held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect. */
+  /** Only erasures held for admin confirmation, a missing Segment Public API token, a vendor refusal, local repair or a reconnect. */
   heldErasures?: boolean;
   /** Sent analytics erasures with a vendor request receipt. */
   requestedErasures?: boolean;
@@ -59,7 +59,7 @@ export interface ListSinkDeliveriesOptions {
 const heldDeliverySql = sql`(${sinkDeliveries.lastError} = ${SINK_RECONNECT_ERROR}
   or ${sinkDeliveries.lastError} = ${SINK_ERASURE_AWAITING_ADMIN}
   or ${sinkDeliveries.lastError} = ${SEGMENT_NO_DELETION_TOKEN}
-  or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX}))`;
+  or ${erasureRepairHoldSql})`;
 
 export async function listSinkDeliveries(
   tx: TenantTx,
@@ -158,6 +158,7 @@ const DESTINATION_NAMES: Record<string, string> = {
   salesforce: 'Salesforce',
   snowflake: 'Snowflake',
   postgres: 'Postgres',
+  bigquery: 'BigQuery',
   s3: 'S3',
   google: 'Google Sheets',
 };
@@ -244,12 +245,12 @@ export async function closeHeldSinkErasure(
     (row.action !== 'redact' && row.action !== 'dissolve') ||
     (row.lastError !== SINK_ERASURE_AWAITING_ADMIN &&
       row.lastError !== SINK_RECONNECT_ERROR &&
-      !isHourlyErasureHold(row.lastError))
+      !isTimedErasureHold(row.lastError))
   )
     throw new RequestRefusedError(
       'CONFLICT',
-      `delivery ${deliveryId} is not an erasure held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect, so it cannot be closed`,
-      'Only a pending redact or dissolve held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect can be closed. `ocmgr sink deliveries --held-erasures` lists them; a failed delivery goes back with `ocmgr sink retry`.',
+      `delivery ${deliveryId} is not an erasure held for admin confirmation, a missing Segment Public API token, a vendor refusal, local repair or a reconnect, so it cannot be closed`,
+      'Only a pending redact or dissolve held for admin confirmation, a missing Segment Public API token, a vendor refusal, local repair or a reconnect can be closed. `ocmgr sink deliveries --held-erasures` lists them; a failed delivery goes back with `ocmgr sink retry`.',
     );
   if (row.leasedUntil !== null && row.leasedUntil > now)
     throw new RequestRefusedError(
@@ -482,39 +483,44 @@ export async function recoverSinkDeliveries(
   // resumes. Recover the page and any erasures first. Older live rows can
   // otherwise fill every retry page while waiting for that same walk.
   const at = sql`${now.toISOString()}::timestamptz`;
-  const rows = await tx
-    .select({
-      id: sinkDeliveries.id,
-      sinkId: sinkDeliveries.sinkId,
-      // Whichever of the two the row names. The CHECK guarantees exactly one
-      // is set, so a coalesce is the subject and not a guess at it.
-      subjectId: sql<
-        string | null
-      >`coalesce(${sinkDeliveries.memberId}, ${sinkDeliveries.organisationId})`,
-      memberId: sinkDeliveries.memberId,
-    })
-    .from(sinkDeliveries)
-    .innerJoin(sinks, eq(sinks.id, sinkDeliveries.sinkId))
-    .where(
-      and(
-        eq(sinkDeliveries.status, 'pending'),
-        capped
-          ? inArray(sinkDeliveries.action, ['redact', 'dissolve'])
-          : sql`(${sinkDeliveries.usageBackfill} is true
+  // Separate limits keep a backlog of due refusals out of the ordinary
+  // page and still let cleanup progress under sustained write traffic.
+  const timedHold = sql`(${sinkDeliveries.action} in ('redact', 'dissolve') and ${heldDeliverySql})`;
+  const page = (held: boolean, size: number) =>
+    tx
+      .select({
+        id: sinkDeliveries.id,
+        sinkId: sinkDeliveries.sinkId,
+        // Whichever of the two the row names. The CHECK guarantees exactly one
+        // is set, so a coalesce is the subject and not a guess at it.
+        subjectId: sql<
+          string | null
+        >`coalesce(${sinkDeliveries.memberId}, ${sinkDeliveries.organisationId})`,
+        memberId: sinkDeliveries.memberId,
+      })
+      .from(sinkDeliveries)
+      .innerJoin(sinks, eq(sinks.id, sinkDeliveries.sinkId))
+      .where(
+        and(
+          eq(sinkDeliveries.status, 'pending'),
+          held ? timedHold : sql`${timedHold} is not true`,
+          capped
+            ? inArray(sinkDeliveries.action, ['redact', 'dissolve'])
+            : sql`(${sinkDeliveries.usageBackfill} is true
               or ${sinkDeliveries.action} in ('redact', 'dissolve')
               or not (${sinks.subject} = 'activity' and ${sinks.enabled}
                 and ${sinks.deletedAt} is null and ${sinks.verifiedAt} is not null
                 and ${sinks.backfillStartedAt} is not null and ${sinks.backfillCompletedAt} is null))`,
-        sql`(${sinkDeliveries.nextAttemptAt} is null or ${sinkDeliveries.nextAttemptAt} <= ${at})`,
-        sql`${sinkDeliveries.attempts} < ${MAX_SINK_ATTEMPTS}`,
-        sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${at})`,
-        sql`${sinkDeliveries.createdAt} <= ${new Date(now.getTime() - 30_000).toISOString()}::timestamptz`,
-        // Recover heads only. Due followers used to fill the 200-row page,
-        // repeatedly enqueueing jobs already present while hiding other heads.
-        // Preserve claim's cleanup, analytics backfill and activity exceptions.
-        // Plain subject equalities keep the member/organisation indexes usable;
-        // comparing coalesce(member_id, organisation_id) cannot use either.
-        sql`not exists (
+          sql`(${sinkDeliveries.nextAttemptAt} is null or ${sinkDeliveries.nextAttemptAt} <= ${at})`,
+          sql`${sinkDeliveries.attempts} < ${MAX_SINK_ATTEMPTS}`,
+          sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${at})`,
+          sql`${sinkDeliveries.createdAt} <= ${new Date(now.getTime() - 30_000).toISOString()}::timestamptz`,
+          // Recover heads only. Due followers used to fill the 200-row page,
+          // repeatedly enqueueing jobs already present while hiding other heads.
+          // Preserve claim's cleanup, analytics backfill and activity exceptions.
+          // Plain subject equalities keep the member/organisation indexes usable;
+          // comparing coalesce(member_id, organisation_id) cannot use either.
+          sql`not exists (
           select 1 from sink_deliveries p
           where p.workspace_id = ${sinkDeliveries.workspaceId}
             and p.sink_id = ${sinkDeliveries.sinkId} and p.status = 'pending'
@@ -531,13 +537,15 @@ export async function recoverSinkDeliveries(
               or coalesce(p.activity_id::text, p.far_id) =
                 coalesce(${sinkDeliveries.activityId}::text, ${sinkDeliveries.farId}))
         )`,
-      ),
-    )
-    // created_at dates the transaction's start. Overlapping writers can insert
-    // in the opposite order, and delivery claims wait for the lower sequence.
-    .orderBy(sinkDeliveries.sequence)
-    .limit(limit);
-  return rows;
+        ),
+      )
+      // created_at dates the transaction's start. Overlapping writers can insert
+      // in the opposite order, and delivery claims wait for the lower sequence.
+      .orderBy(sinkDeliveries.sequence)
+      .limit(size);
+  const held = await page(true, Math.min(20, Math.floor(limit / 2)));
+  const ordinary = await page(false, limit - held.length);
+  return [...ordinary, ...held];
 }
 
 /** What `/v1/ops` shows about sinks: is anything stuck, and for how long. */

@@ -24,6 +24,7 @@ import {
   type SinkSubjectKind,
   snowflakeFailureReason,
   supportsWarehouseMergeMarker,
+  UnknownSinkMappingError,
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
@@ -76,8 +77,10 @@ import {
 import { scrubS3History } from './s3-erasure.js';
 import {
   type DeliveryRow,
-  isHourlyErasureHold,
+  erasureRefusal,
   iso,
+  isTimedErasureHold,
+  localErasureHold,
   MAX_SINK_ATTEMPTS,
   MAX_SINK_WAIT_SECONDS,
   members,
@@ -86,10 +89,7 @@ import {
   SINK_DELIVERY_LOCK_CLASS,
   SINK_ERASURE_AWAITING_ADMIN,
   SINK_LEASE_SECONDS,
-  SINK_PERMISSION_VENDOR_CODES,
   SINK_RECONNECT_ERROR,
-  SINK_REFUSED_ERASURE_CREDENTIALS_ERROR,
-  SINK_REFUSED_ERASURE_PREFIX,
   SINK_REFUSED_ERASURE_WAIT_SECONDS,
   SINK_SHARED_TABLE_ERROR,
   SINK_UNVERIFIED_ERROR,
@@ -195,7 +195,7 @@ export function previewSinkDelivery(
     return {
       wait: Math.max(1, Math.ceil((row.nextAttemptAt.getTime() - now.getTime()) / 1000)),
       reason: 'not_due',
-      ...(isHourlyErasureHold(row.lastError) ? { sweepWakes: true as const } : {}),
+      ...(isTimedErasureHold(row.lastError) ? { sweepWakes: true as const } : {}),
     };
   return undefined;
 }
@@ -211,10 +211,8 @@ export type SinkDeliveryOutcome =
       /** Wake a due predecessor after releasing the subject lock. */
       recoverHead?: SinkRecoveryHead;
       /**
-       * An erasure held after a vendor refusal: the row's `next_attempt_at` is the
-       * wait, and a repair clears it. `sync.retry` wakes the row either way, so no
-       * job may wait for it. One would share the delivery's singleton key and
-       * swallow the re-queue after a release.
+       * The sweep wakes timed holds and their followers. A delayed job would
+       * share the delivery's singleton key and swallow an earlier release.
        */
       sweepWakes?: true;
     }
@@ -459,11 +457,45 @@ export async function deliverSink(
       }
     }
     const subject = deliverySubject(row);
-    const loaded = await loadSink(tx, row.sinkId, runtime);
+    const cleanup = row.action === 'redact' || row.action === 'dissolve';
+    // The claim transaction already owns the subject fence. An absent action
+    // or unrenderable tombstone says nothing about an earlier remote copy.
+    const holdLocal = async (detail: string) => {
+      const hold = localErasureHold(detail);
+      const at = now();
+      await tx
+        .update(sinkDeliveries)
+        .set({
+          attempts: row.attempts,
+          leasedUntil: null,
+          lastError: hold.reason,
+          nextAttemptAt: new Date(at.getTime() + hold.seconds * 1000),
+          updatedAt: at,
+        })
+        .where(and(eq(sinkDeliveries.id, row.id), eq(sinkDeliveries.status, 'pending')));
+      return { wait: hold.seconds, sweepWakes: true as const };
+    };
+    if (cleanup && !subject.id)
+      return holdLocal('No subject key is available. Review the destination manually.');
+    let loaded: Awaited<ReturnType<typeof loadSink>>;
+    try {
+      loaded = await loadSink(tx, row.sinkId, runtime);
+    } catch (error) {
+      if (cleanup && error instanceof UnknownSinkMappingError)
+        return holdLocal('Restore the sink mapping.');
+      throw error;
+    }
     const warehouseActivity =
       loaded.sink.kind === 'warehouse' && loaded.sink.subject === 'activity'
         ? (row.activityId ?? row.farId)
         : null;
+    if (
+      row.action === 'redact' &&
+      loaded.sink.kind === 'warehouse' &&
+      loaded.sink.subject === 'activity' &&
+      !warehouseActivity
+    )
+      return holdLocal('No activity key is available. Review the destination manually.');
     if (warehouseActivity && row.action === 'redact') {
       if (!(await warehouseActivityErasureOwed(tx, row, warehouseActivity))) {
         await skipSinkDelivery(tx, deliveryId, UNRELATED_WAREHOUSE_ACTIVITY, now());
@@ -593,6 +625,11 @@ export async function deliverSink(
         return { done: 'held behind an earlier delivery for the same subject' as const };
       }
       const at = now();
+      // Do not let followers bypass the sweep budget, or let a delayed
+      // singleton swallow the wakeup after closure. A re-derived company
+      // must wait too: a late dissolve would otherwise clear its new fields.
+      if (isTimedErasureHold(ahead.lastError))
+        return { wait: 60, reason: 'ahead_waiting' as const, sweepWakes: true as const };
       const expiredLease = ahead.leasedUntil !== null && ahead.leasedUntil <= at;
       const aheadSubject = deliverySubject(ahead).id;
       const due =
@@ -850,6 +887,7 @@ export async function deliverSink(
     }
     const action = actionFor(loaded.mapping, row.action as SinkActionName);
     if (action === undefined) {
+      if (cleanup) return holdLocal('Restore the cleanup action in the sink mapping.');
       await skipSinkDelivery(
         tx,
         deliveryId,
@@ -957,7 +995,10 @@ export async function deliverSink(
           .update(sinkDeliveries)
           .set({ nextAttemptAt: new Date(now().getTime() + wait * 1000), updatedAt: now() })
           .where(eq(sinkDeliveries.id, row.id));
-        return { wait };
+        return {
+          wait,
+          ...(isTimedErasureHold(row.lastError) ? { sweepWakes: true as const } : {}),
+        };
       }
       await tx
         .insert(schema.pieceStore)
@@ -974,15 +1015,17 @@ export async function deliverSink(
     // A skipped claim with attempts > 0 is evidence of a possible remote copy.
     // Resolve conditional refreshes under the subject lock before spending an
     // attempt, then send exactly the projection we compared.
-    const refreshPrevious = row.activityRefresh
-      ? await lastSentProperties(tx, row.sinkId, subject)
-      : undefined;
-    const refresh = row.activityRefresh
-      ? await sinkProperties(tx, loaded, subject.id, 'upsert', {
-          version: row.eventId,
-          ...(refreshPrevious ? { previous: refreshPrevious } : {}),
-        })
-      : undefined;
+    const refreshPrevious =
+      !cleanup && row.activityRefresh
+        ? await lastSentProperties(tx, row.sinkId, subject)
+        : undefined;
+    const refresh =
+      !cleanup && row.activityRefresh
+        ? await sinkProperties(tx, loaded, subject.id, 'upsert', {
+            version: row.eventId,
+            ...(refreshPrevious ? { previous: refreshPrevious } : {}),
+          })
+        : undefined;
     if (refresh) {
       const targets = memberActivityMapping(loaded.sink).map((f) => f.target);
       const changed = targets.filter(
@@ -1095,9 +1138,11 @@ export async function deliverSink(
     // became an alias, or stopped being derived, since the checks above, or a
     // one-person organisation the personal-data setting holds back). An
     // upsert with an empty bag would create a blank record keyed on our id, so
-    // it is a recorded skip and never a vendor call. Redact, merge and dissolve
-    // always carry the key and are not affected.
+    // it is a recorded skip and never a vendor call. Only an explicit absence
+    // of analytics identities establishes that an empty cleanup is satisfied.
     if (Object.keys(properties).length === 0) {
+      if (cleanup && analyticsErasure?.reason !== 'no analytics identity was sent')
+        return holdLocal('Cannot render the cleanup. Check the mapping and destination key.');
       const reason = safeFailureReason(
         withheld === 'personal_organisation'
           ? new LocalDeliveryError(
@@ -1475,6 +1520,7 @@ export async function deliverSink(
   if (
     snowflake &&
     outcome.status !== 'ok' &&
+    !(outcome.status === 'skipped' && (row.action === 'redact' || row.action === 'dissolve')) &&
     (snowflakeMayStillRun(outcome.snowflake) ||
       (outcome.status === 'retry' && outcome.mayHaveWritten))
   ) {
@@ -1687,18 +1733,15 @@ export async function deliverSink(
     });
     return { status: 'sent', ...(outcome.farId !== undefined ? { farId: outcome.farId } : {}) };
   }
-  /*
-   * Erasure is owed downstream (ADR 0016) and `retrySinkDelivery` will not put a
-   * skipped row back, so a refusal a credential or permission change could fix
-   * must not end the person's erasure. Pending, no attempt spent: six hourly
-   * refusals would otherwise end `failed`. A vendor's "no such record" stays
-   * final, as the erasure is already satisfied, unless the host found the key
-   * field itself gone or hidden (`repairable`). So do refusals of the request itself,
-   * except on Snowflake, whose 422 is a table or grant to repair.
-   * Upserts stay skipped: `sink backfill` recovers them after the repair, and a
-   * dead token parking every upsert would fill `sync.retry`'s bounded batches.
-   */
-  if (outcome.status === 'skipped' && (row.action === 'redact' || row.action === 'dissolve')) {
+  // Erasure is owed downstream (ADR 0016). Only the adapter that made the
+  // request can prove absence. A rejected privacy credential need not be the
+  // write credential, so never invalidate the whole sink for this refusal.
+  if (
+    (row.action === 'redact' || row.action === 'dissolve') &&
+    (outcome.status === 'skipped'
+      ? !outcome.nothingToErase
+      : outcome.credentialRefused || outcome.deletionIncomplete)
+  ) {
     if (outcome.reason === SEGMENT_NO_DELETION_TOKEN) {
       return db
         .tenant(workspaceId, async (tx): Promise<SinkDeliveryOutcome> => {
@@ -1726,28 +1769,20 @@ export async function deliverSink(
         })
         .then(logOutcome);
     }
-    const permission =
-      outcome.code === 401 ||
-      outcome.code === 403 ||
-      SINK_PERMISSION_VENDOR_CODES.some((code) => outcome.reason.includes(code));
-    if (
-      permission ||
-      outcome.repairable ||
-      loaded.mapping.sink.piece === '@activepieces/piece-snowflake'
-    )
-      return releasePacedSinkDelivery(
-        db,
-        workspaceId,
-        row,
-        {
-          reason: permission
-            ? SINK_REFUSED_ERASURE_CREDENTIALS_ERROR
-            : `${SINK_REFUSED_ERASURE_PREFIX}; retried hourly. ${outcome.reason}`,
-          seconds: SINK_REFUSED_ERASURE_WAIT_SECONDS,
-          sweepWakes: true,
-        },
-        now(),
-      ).then(logOutcome);
+    return releasePacedSinkDelivery(
+      db,
+      workspaceId,
+      row,
+      {
+        ...erasureRefusal(outcome, snowflake),
+        ...(outcome.status === 'retry' && outcome.deletionReceipt
+          ? { deletionReceipt: outcome.deletionReceipt }
+          : {}),
+      },
+      now(),
+      false,
+      snowflake && snowflakeMayStillRun(outcome.snowflake),
+    ).then(logOutcome);
   }
   if (outcome.status === 'skipped') {
     // A backfill cannot recreate the losing member's merge. Use ordinary
@@ -1894,7 +1929,7 @@ async function releasePacedSinkDelivery(
   retainLease = false,
 ): Promise<SinkDeliveryOutcome> {
   const seconds = Math.max(
-    sinkPacedWaitSeconds(outcome.seconds, analytics),
+    sinkPacedWaitSeconds(outcome.seconds, analytics || outcome.sweepWakes),
     retainLease ? remainingSinkLease(row, now) : 0,
   );
   const changed = await db.tenant(workspaceId, async (tx) => {

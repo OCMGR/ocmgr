@@ -477,6 +477,7 @@ async function runFencedQuery(
       status: 'skipped',
       code: 422,
       repairable: true,
+      issue: 'job_failed',
       reason: `BigQuery refused the operation. ${IAM}`,
       rolledBack: true,
     };
@@ -681,7 +682,12 @@ export async function invokeBigQuery(
       timeoutMs: 1000,
     });
     if (Buffer.byteLength(body) > 9_500_000 || Buffer.byteLength(query.query) > 1_000_000)
-      return { status: 'skipped', code: 413, reason: 'BigQuery batch exceeds the request limit' };
+      return {
+        status: 'skipped',
+        code: 413,
+        localIssue: 'size',
+        reason: 'BigQuery batch exceeds the request limit',
+      };
     if (ctx.fence)
       return singleWrite(
         await runFencedQuery(ctx, ctx.fence, config, mapping, query, fingerprint, headers, root),

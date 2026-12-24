@@ -179,7 +179,7 @@ export const SinkView = z.object({
     .datetime()
     .nullable()
     .describe('When the key property was last proved to exist. Null means it never has been.'),
-  lastError: z.string().optional().describe('The most recent failure, in the vendor’s own words.'),
+  lastError: z.string().optional().describe('The most recent failure, with a safe reason.'),
   backfill: z
     .object({
       cursor: z
@@ -234,7 +234,7 @@ export const SinkDeliveryView = z.object({
   status: z
     .enum(['pending', 'sent', 'skipped', 'failed'])
     .describe(
-      '`skipped` is the one to read first: the far side refused in a way another attempt cannot fix — a property that does not exist, a payload the vendor will not take — and `lastError` carries its reason. `failed` spent every attempt.',
+      'Rejected erasures stay `pending` without spending attempts. `skipped` includes superseded writes, confirmed absence and owner closure. Check `lastError` for the reason. `failed` spent every attempt.',
     ),
   farId: z
     .string()
@@ -447,7 +447,7 @@ export const ListSinkDeliveriesInput = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect.',
+      'Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor rejection (including 400 or 422), local repair or a reconnect.',
     ),
   limit: z.int().min(1).max(200).optional().describe('How many to return, 1–200. Defaults to 25.'),
 });
@@ -564,7 +564,7 @@ export const SendSinkTestOutput = z.object({
       '`noop` means the mapping had nothing to send for this person — the personal-data gate is off and every mapped field is personal, say.',
     ),
   farId: z.string().optional().describe('The record’s id over there, when it landed.'),
-  reason: z.string().optional().describe('Why it did not, in the vendor’s own words.'),
+  reason: z.string().optional().describe('A safe reason for an unsuccessful delivery.'),
   properties: z
     .record(z.string(), z.unknown())
     .describe(
@@ -580,7 +580,7 @@ export const SinkOpsView = z.object({
   skipped: z
     .int()
     .describe(
-      'Deliveries the far side refused in a way another attempt cannot fix. A wall of these is a configuration mistake, not an outage.',
+      'Skipped deliveries include rejected ordinary writes, superseded writes and erasures closed by an owner.',
     ),
   failed: z.int().describe('Deliveries that spent every attempt.'),
   oldestPendingSeconds: z
@@ -594,7 +594,7 @@ export const SinkOpsView = z.object({
       total: z
         .int()
         .describe(
-          'Deliveries held for a reconnect, a vendor refusal, a missing Segment Public API token or analytics erasure confirmation.',
+          'Deliveries held for a reconnect, a vendor rejection, local repair, a missing Segment Public API token or analytics erasure confirmation.',
         ),
       erasures: z
         .int()
@@ -607,7 +607,7 @@ export const SinkOpsView = z.object({
         .describe('How long the oldest held delivery has waited, or null when none is held.'),
     })
     .describe(
-      'Deliveries held for reconnect, vendor repair, a missing Segment Public API token or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion.',
+      'Deliveries held for reconnect, vendor rejection, local repair, a missing Segment Public API token or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion.',
     ),
 });
 

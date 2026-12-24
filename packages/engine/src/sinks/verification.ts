@@ -19,7 +19,7 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { updateConnection } from '../connections.js';
 import { readCredentials, readCredentialsForUpdate } from '../credentials.js';
 import {
@@ -45,8 +45,8 @@ import {
 import {
   connections,
   deterministicId,
+  erasureRepairHoldSql,
   SINK_APP_CREDENTIALS_ERROR,
-  SINK_REFUSED_ERASURE_CREDENTIALS_ERROR,
   SINK_SHARED_TABLE_ERROR,
   SINK_TEST_COOLDOWN_SECONDS,
   SINK_UNVERIFIED_ERROR,
@@ -198,7 +198,7 @@ export async function verifySink(
       }
       // Writes parked while the sink was unverified go at the next sweep,
       // rather than whenever their doubled wait would have run out.
-      if (patch.verifiedAt !== null)
+      if (patch.verifiedAt !== null) {
         await tx
           .update(sinkDeliveries)
           .set({ nextAttemptAt: null, lastError: null, updatedAt: now() })
@@ -209,16 +209,32 @@ export async function verifySink(
               inArray(sinkDeliveries.lastError, [
                 SINK_UNVERIFIED_ERROR,
                 AMPLITUDE_CREDENTIAL_ERROR,
-                ...(loaded.mapping.id === 'segment' && ctx?.credentials.publicApiToken?.trim()
-                  ? [SEGMENT_NO_DELETION_TOKEN]
-                  : []),
                 SINK_APP_CREDENTIALS_ERROR,
                 // This verify passed the shared-table check for this sink.
                 SINK_SHARED_TABLE_ERROR,
-                SINK_REFUSED_ERASURE_CREDENTIALS_ERROR,
               ]),
             ),
           );
+        // Verification makes cleanup due. Keep the reason until delivery so
+        // it stays visible, closable and subject to the sweep's held limit.
+        await tx
+          .update(sinkDeliveries)
+          .set({ nextAttemptAt: null })
+          .where(
+            and(
+              eq(sinkDeliveries.sinkId, sinkId),
+              eq(sinkDeliveries.status, 'pending'),
+              inArray(sinkDeliveries.action, ['redact', 'dissolve']),
+              isNotNull(sinkDeliveries.nextAttemptAt),
+              or(
+                erasureRepairHoldSql,
+                loaded.mapping.id === 'segment' && ctx?.credentials.publicApiToken?.trim()
+                  ? eq(sinkDeliveries.lastError, SEGMENT_NO_DELETION_TOKEN)
+                  : undefined,
+              ),
+            ),
+          );
+      }
     });
 
   let created = false;

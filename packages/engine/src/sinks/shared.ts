@@ -12,9 +12,8 @@
  *   call the piece, record. The exactly-once window is between the second and
  *   the third, and a crash there re-upserts — harmless precisely because the far
  *   side is keyed on the member id and nothing else.
- * - **A 4xx is a skip, not a failure.** The reason goes on the row and on the
- *   sink in Settings. Six retries proving the same bytes are still the wrong
- *   shape is how a real outage gets buried under a configuration mistake.
+ * - **Cleanup stays owed.** A refusal that would skip an ordinary write
+ *   holds a redact or dissolve until repaired, satisfied or closed.
  *
  * What is *not* like routing: the credential is a piece connection's, the call
  * runs in the sandbox (ADR 0028), and ordering matters. Two changes to one
@@ -32,6 +31,7 @@ import { schema } from '@ocmgr/db';
 import {
   ANALYTICS_TOPICS,
   SEGMENT_NO_DELETION_TOKEN,
+  type SinkOutcome,
   type SinkSubjectKind,
 } from '@ocmgr/pieces-host';
 import { getTableColumns, sql } from 'drizzle-orm';
@@ -206,7 +206,7 @@ export const SINK_APP_CREDENTIALS_ERROR =
 export const SINK_REFUSED_ERASURE_CREDENTIALS_ERROR =
   'The vendor refused this erasure: credentials rejected or access denied. Replace the credential or fix its permissions on the connection, then run sink verify; it is retried hourly until then.';
 
-/** How long an erasure the vendor refused waits before it goes again. */
+/** Credential, token and known repair waits. */
 export const SINK_REFUSED_ERASURE_WAIT_SECONDS = 3600;
 
 /**
@@ -215,8 +215,86 @@ export const SINK_REFUSED_ERASURE_WAIT_SECONDS = 3600;
  */
 export const SINK_REFUSED_ERASURE_PREFIX = 'The vendor refused this erasure';
 
-export function isHourlyErasureHold(error: string | null): boolean {
-  return error === SEGMENT_NO_DELETION_TOKEN || !!error?.startsWith(SINK_REFUSED_ERASURE_PREFIX);
+// Same paced hold, distinct wording when no vendor request was possible.
+export const SINK_LOCAL_ERASURE_PREFIX = 'Erasure needs local repair';
+export const SINK_REJECTED_ERASURE_WAIT_SECONDS = 86400;
+
+// Verification can wake both kinds of repair. Segment's missing token
+// requires a separate check that verification actually used one.
+export const erasureRepairHoldSql = sql`(starts_with(${sinkDeliveries.lastError}, ${SINK_LOCAL_ERASURE_PREFIX})
+  or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX}))`;
+
+export function isTimedErasureHold(error: string | null): boolean {
+  return (
+    error === SEGMENT_NO_DELETION_TOKEN ||
+    !!error?.startsWith(SINK_REFUSED_ERASURE_PREFIX) ||
+    !!error?.startsWith(SINK_LOCAL_ERASURE_PREFIX)
+  );
+}
+
+export function localErasureHold(detail: string) {
+  return {
+    reason: `${SINK_LOCAL_ERASURE_PREFIX}. ${detail} Retried daily.`,
+    seconds: SINK_REJECTED_ERASURE_WAIT_SECONDS,
+    sweepWakes: true as const,
+  };
+}
+
+const erasureIssues = {
+  batch: 'Batch response (207) did not confirm the write.',
+  unconfirmed_record: 'The batch response did not confirm the record.',
+  key_field: 'Salesforce could not verify the key field (404). Restore it and verify the sink.',
+  record_id: 'Salesforce returned no usable record ID.',
+  sheet_header: 'The Google Sheets header changed. Restore the mapped columns and verify the sink.',
+  sheet_ids: 'Restore literal text IDs in column A and verify the sink.',
+  sheet_limit: 'Remove unused rows from the oversized Google Sheets tab.',
+  sheet_metadata: 'Google Sheets returned unusable tab metadata.',
+  sheet_tab: 'The mapped Google Sheets tab is missing.',
+  job_failed: 'BigQuery reported a failed job. Check the table and permissions.',
+};
+
+/** Never persist an adapter's free-form reason here. Some include connection
+ * identifiers, and even a nominal status can come from an untrusted envelope. */
+export function erasureRefusal(
+  outcome: Exclude<SinkOutcome, { status: 'ok' }>,
+  snowflake: boolean,
+) {
+  if (outcome.status === 'skipped' && outcome.localIssue === 's3_history')
+    return localErasureHold(
+      'Review historical S3 objects manually. Membership windows are unavailable.',
+    );
+  if (outcome.status === 'skipped' && outcome.localIssue)
+    return localErasureHold(
+      outcome.localIssue === 'size'
+        ? 'The cleanup exceeds the request size limit.'
+        : 'The cleanup failed local validation.',
+    );
+  const permission =
+    outcome.status === 'retry'
+      ? outcome.credentialRefused
+      : outcome.code === 401 ||
+        outcome.code === 403 ||
+        SINK_PERMISSION_VENDOR_CODES.some((code) => outcome.reason.includes(code));
+  if (permission)
+    return {
+      reason: SINK_REFUSED_ERASURE_CREDENTIALS_ERROR,
+      seconds: SINK_REFUSED_ERASURE_WAIT_SECONDS,
+      sweepWakes: true as const,
+    };
+  const hourly = snowflake || (outcome.status === 'skipped' && outcome.repairable);
+  const code = outcome.status === 'skipped' ? outcome.code : undefined;
+  const status =
+    code && Number.isInteger(code) && code >= 100 && code <= 599 ? ` (status ${code})` : '';
+  let detail = `Destination rejected the operation${status}.`;
+  if (outcome.status === 'retry' && outcome.deletionIncomplete)
+    detail = 'PostHog did not confirm the whole deletion chunk.';
+  else if (outcome.snowflake) detail = `Snowflake transport failed${status}.`;
+  else if (outcome.status === 'skipped' && outcome.issue) detail = erasureIssues[outcome.issue];
+  return {
+    reason: `${SINK_REFUSED_ERASURE_PREFIX}; retried ${hourly ? 'hourly' : 'daily'}. ${detail}`,
+    seconds: hourly ? SINK_REFUSED_ERASURE_WAIT_SECONDS : SINK_REJECTED_ERASURE_WAIT_SECONDS,
+    sweepWakes: true as const,
+  };
 }
 
 export const SINK_ERASURE_AWAITING_ADMIN = 'awaiting_admin_confirmation';
@@ -387,8 +465,7 @@ export function backfillEventId(sinkId: string, memberId: string, run: string): 
 /** Events one sweep reads per sink. Receipts advance even past filtered events. */
 export const SINK_SWEEP_BATCH = 500;
 
-/** Ordinary sinks retain the one-hour pacing ceiling. Analytics daily quotas
- * may require a longer persisted wait without spending an attempt. */
-export function sinkPacedWaitSeconds(seconds: number, analytics = false): number {
-  return Math.max(1, Math.ceil(analytics ? seconds : Math.min(3600, seconds)));
+/** Only analytics quotas and sweep-managed holds can exceed the ordinary hour. */
+export function sinkPacedWaitSeconds(seconds: number, allowLongWait = false): number {
+  return Math.max(1, Math.ceil(allowLongWait ? seconds : Math.min(3600, seconds)));
 }

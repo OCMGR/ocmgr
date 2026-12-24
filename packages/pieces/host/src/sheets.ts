@@ -81,7 +81,7 @@ export const SHEET_MERGED_COLUMN = 'merged_into';
 
 type Outcome =
   | { status: 'ok'; providerReceipt?: 'google-sheets'; farId?: string; response: unknown }
-  | { status: 'skipped'; reason: string; code: number; repairable?: true }
+  | Extract<import('./sinks.js').SinkOutcome, { status: 'skipped' }>
   | { status: 'retry'; reason: string; seconds: number; paced?: true; mayHaveWritten?: true };
 
 /**
@@ -267,6 +267,7 @@ function readLayout(
       outcome: {
         status: 'skipped',
         code: 409,
+        issue: 'sheet_header',
         repairable: true,
         reason:
           '409: the Google Sheets header changed. Restore the mapped columns in order and verify the sink again.',
@@ -282,6 +283,7 @@ function readLayout(
         outcome: {
           status: 'skipped',
           code: 409,
+          issue: 'sheet_ids',
           repairable: true,
           reason:
             '409: column A must contain literal text IDs. Restore the IDs and verify the sink again.',
@@ -410,6 +412,7 @@ export async function invokeSheetAction(
       return {
         status: 'skipped',
         code: 400,
+        issue: 'sheet_tab',
         repairable: true,
         reason: '400: the target tab was not found',
       };
@@ -418,6 +421,7 @@ export async function invokeSheetAction(
       return {
         status: 'skipped',
         code: 502,
+        issue: 'sheet_metadata',
         repairable: true,
         reason: '502: Google returned no usable tab row limit',
       };
@@ -425,6 +429,7 @@ export async function invokeSheetAction(
       return {
         status: 'skipped',
         code: 413,
+        issue: 'sheet_limit',
         repairable: true,
         reason: `413: the tab has more than ${SHEETS_MAX_ROWS} allocated rows including its header; remove unused rows or use a smaller tab before retrying`,
       };
@@ -433,6 +438,7 @@ export async function invokeSheetAction(
       return {
         status: 'skipped',
         code: 502,
+        issue: 'sheet_metadata',
         repairable: true,
         reason: '502: Google returned no usable tab id',
       };

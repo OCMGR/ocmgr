@@ -487,10 +487,16 @@ async function requestDeletion(
   const accepted = new Set(previous?.userIds ?? []);
   const remaining = [...new Set(ids)].filter((id) => !accepted.has(id));
   if (!remaining.length)
-    return previous ? { status: 'ok', response: previous } : invalid(adapter.id);
-  // The token is optional. Without it nothing can be sent, but the erasure stays
-  // owed: `repairable` holds this one delivery and leaves the sink running,
-  // where a refused credential would stop every write on it.
+    return previous
+      ? { status: 'ok', response: previous }
+      : {
+          status: 'skipped',
+          code: 400,
+          nothingToErase: true,
+          reason: 'No analytics IDs to erase',
+        };
+  // The optional token can be added later. Its dedicated reason lets a
+  // connection update release this hold immediately.
   if (adapter.id === 'segment' && !present(ctx.credentials.publicApiToken))
     return { status: 'skipped', code: 400, repairable: true, reason: SEGMENT_NO_DELETION_TOKEN };
   const chunk = remaining.slice(0, adapter.deletionBudget.ids);
@@ -568,6 +574,7 @@ async function requestDeletion(
         status: 'retry',
         paced: true,
         seconds: 3600,
+        deletionIncomplete: true,
         reason:
           'PostHog deletion not fully queued; erasure remains owed. Per-ID successes are unavailable, so this chunk will be retried.',
         deletionReceipt: {

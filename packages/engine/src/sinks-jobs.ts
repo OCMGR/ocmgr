@@ -307,7 +307,7 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
       recordMetric('datum.sink.delivery.waits', 1, { reason });
       ctx.log('sink: waiting before the next attempt', {
         delivery_id: payload.deliveryId,
-        seconds,
+        seconds: outcome.sweepWakes ? outcome.seconds : seconds,
         reason,
       });
       if (outcome.recoverHead)
