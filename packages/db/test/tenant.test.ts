@@ -31,6 +31,8 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
     const pool = new pg.Pool({ connectionString: t.url, max: 1, application_name: 'ocmgr-worker' });
     const stopMetrics = installRegistry({ record() {}, observe: () => () => {} });
     const client = await pool.connect();
+    // A self-hosted server can default to any zone; every scope must use UTC.
+    await client.query(`set timezone = 'Australia/Sydney'`);
     const query = vi.spyOn(client, 'query');
     client.release();
     const db = createDb(pool);
@@ -85,8 +87,8 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
             defaultReadonly: 'on',
             workMem: '16MB',
             searchPath: 'analytics',
-            timezone: 'UTC',
           });
+        expect(row?.timezone).toBe('UTC');
         expect(row?.workspace ?? '').toBe(
           scope === 'sweeper' || scope === 'keyResolution' ? '' : workspaceId,
         );
@@ -96,14 +98,33 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
         const reset =
           await pool.query(`select current_setting('application_name') as application, current_user as role,
           current_setting('transaction_read_only') as readonly,
+          current_setting('TimeZone') as timezone,
           current_setting('app.workspace_id', true) as workspace`);
         expect(reset.rows[0]).toEqual({
           application: 'ocmgr-worker',
           role: 'ocmgr_migrator',
           readonly: 'off',
+          timezone: 'Australia/Sydney',
           workspace: '',
         });
       }
+      // A rolled-back savepoint keeps UTC; a rolled-back transaction leaves the
+      // pooled session as it was.
+      const zone = sql`select current_setting('TimeZone') as zone`;
+      await expect(
+        db.tenant(workspaceId, async (tx) => {
+          await expect(
+            tx.transaction(async (savepoint) => {
+              await savepoint.execute(sql`select 1 / 0`);
+            }),
+          ).rejects.toThrow();
+          expect((await tx.execute(zone)).rows).toEqual([{ zone: 'UTC' }]);
+          throw new Error('roll back');
+        }),
+      ).rejects.toThrow('roll back');
+      expect((await pool.query(`select current_setting('TimeZone') as zone`)).rows).toEqual([
+        { zone: 'Australia/Sydney' },
+      ]);
     } finally {
       stopMetrics();
       query.mockRestore();
