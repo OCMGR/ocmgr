@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
-import { notErasedIdentitySql } from './erasedGuard.js';
+import { memberNotErasedSql, notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import {
   forecastGroups,
@@ -398,17 +398,18 @@ export async function previewOutcome(
 ): Promise<z.infer<typeof outcomePreview>> {
   // Match the dispatch subject lookup in capture_outcome_workflow. Using
   // the UUID key keeps both event and member-send lookups indexable.
+  const workflowSubject = sql`coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id)`;
   const triggerId = sql`case when w.event_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then w.event_key::uuid end`;
   const tags = d.audience.filter((a) => a.type === 'tag').map((a) => a.id);
   const settings = await getWorkspaceSettings(tx);
   const start =
     d.start === 'workflow'
-      ? sql`select coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id) member_id,r.created_at at_time,null::uuid activity_id
+      ? sql`select ${workflowSubject} member_id,r.created_at at_time,null::uuid activity_id
         from workflow_runs r join workflow_dispatches w on w.id=r.dispatch_id
         left join outbound_events e on e.id=${triggerId} and e.redacted_at is null
         left join routine_deliveries rd on w.tenant='routine' and rd.id=w.transport_id and not rd.test
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
-        where w.destination_id=${d.workflow}`
+        where w.destination_id=${d.workflow} and ${memberNotErasedSql(workflowSubject)}`
       : d.start === 'segment'
         ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
         : d.start === 'question'

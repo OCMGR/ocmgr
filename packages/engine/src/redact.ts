@@ -628,17 +628,7 @@ export async function redactMember(
         ),
       );
     await tx.execute(
-      sql`update outcome_cases set member_id=null,anchor_id=gen_random_uuid(),activity_id=null,observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,state='erased' where ${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}`,
-    );
-    await tx.execute(
       sql`update outcome_tag_periods set member_id=null where ${scopeOverlapsWhere(scope, sql`outcome_tag_periods.member_id`, sql`outcome_tag_periods.entered_at`, sql`coalesce(outcome_tag_periods.left_at,clock_timestamp())`)}`,
-    );
-    await tx.execute(
-      sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
-        where ${scopeWhere(scope, sql`signal_deliveries.member_id`, sql`signal_deliveries.created_at`)}
-        or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
-          and exists(select from unnest(related_members) r(id)
-          where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
     );
     const subjects = schema.communityActionSubjects;
     await tx
@@ -1105,6 +1095,26 @@ export async function redactMember(
           ).map((m) => m.id);
 
     await redactOutboundEvents(tx, scope, identityIds, now);
+
+    // Wait for event and dispatch writers before cases, then take a fresh
+    // snapshot for signals queued by a writer holding a case.
+    const cases = await tx.execute<{ id: string }>(sql`
+      update outcome_cases set member_id=null,anchor_id=gen_random_uuid(),activity_id=null,
+        observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,state='erased'
+      where member_id = any(${sql.param(scope.memberIds)}::uuid[])
+        and ${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}
+      returning id`);
+    await tx.execute(
+      sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
+        where (member_id = any(${sql.param(scope.memberIds)}::uuid[]) and (
+          ${scopeWhere(scope, sql`signal_deliveries.member_id`, sql`signal_deliveries.created_at`)}
+          -- A correction or run can name the old entry after a split.
+          or ((topic like 'outcome.%' or topic like 'workflow.%')
+            and data->>'case_id' = any(${sql.param(cases.rows.map((c) => c.id))}::text[]))))
+        or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
+          and exists(select from unnest(related_members) r(id)
+          where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
+    );
 
     const decidedAt = new Date();
     // The audit row records the erasure; it carries counts, never values.

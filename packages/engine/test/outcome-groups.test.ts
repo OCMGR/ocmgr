@@ -19,8 +19,10 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { automationCallback } from '../src/automation-callback.js';
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
 import { mergeMembers } from '../src/merge-members.js';
+import type { OperationsAccess } from '../src/operations-access.js';
 import { outcomeStarts } from '../src/outcome-groups.js';
 import {
   enrolActivities,
@@ -36,6 +38,7 @@ import { redactMember } from '../src/redact.js';
 import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
 import { changeSignalWebhook, drainSignals } from '../src/signal-webhooks.js';
 import { unmergeLink } from '../src/unmerge.js';
+import { reportProgress, startRun } from '../src/workflow.js';
 
 const token = 'outcome-token-marker';
 
@@ -1006,6 +1009,131 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         subject_ref: expect.stringMatching(/^[0-9a-f]{64}$/),
         variation_workflow_id: expect.stringMatching(/^cr_[0-9a-f-]{36}$/),
       },
+    });
+  });
+
+  const listen = (tx: TenantTx, ...topics: string[]) =>
+    tx.execute(sql`insert into signal_webhooks(name,destination,filters,topics,enabled)
+      values('Amplitude','des_1','{}',${sql.param(topics)}::text[],true)`);
+
+  it('does not tie a run to somebody already erased', async () => {
+    const ws = await workspace();
+    const { member, plan } = await t.db.tenant(ws, async (tx) => {
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx));
+      await listen(tx, 'workflow.dispatched', 'workflow.started', 'workflow.subject_linked');
+      const workflow = await routine(tx, 'CLEANUP', ['member.redacted']);
+      await tx.execute(sql`insert into workflow_definitions(subscription_id,principal,plan,revision,enabled)
+        values(${workflow},'user','{"name":"Clean up"}',1,true)`);
+      const plan = await save(tx, { start: 'workflow', workflow, goal: 'contribution', hours: 24 });
+      return { member: memberId, plan };
+    });
+    await redactMember(t.db, ws, { memberId: member, reason: 'erasure request' });
+    await t.db.tenant(ws, async (tx) => {
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`select id from outbound_events where topic='member.redacted' and payload->>'member_id'=${member}`,
+      );
+      expect(rows).toHaveLength(1);
+      await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+        select id,'routine',subscription_id,${rows[0]?.id},'transport' from workflow_definitions`);
+      await tx.execute(sql`insert into workflow_runs(dispatch_id,execution_key,principal)
+        select id,'first','user' from workflow_dispatches`);
+      // The run is still reported. Only the person is left out.
+      const events = await tx.execute(
+        sql`select topic,member_id,data ? 'role' as role from signal_deliveries order by topic`,
+      );
+      expect(events.rows).toEqual([
+        { topic: 'workflow.dispatched', member_id: null, role: false },
+        { topic: 'workflow.started', member_id: null, role: false },
+      ]);
+      expect((await tx.execute(sql`select id from outcome_cases`)).rows).toEqual([]);
+      expect(await previewOutcome(tx, plan)).toMatchObject({ candidates: 0, eligible: 0 });
+    });
+  });
+
+  it('keeps an erasure out while a run is being reported', async () => {
+    const ws = await workspace();
+    const reporter = { principal: 'user', client: '', owner: true } as OperationsAccess;
+    const run = { subscription: 'cr_none', delivery: 'none', execution_key: 'first' };
+    const progress = { run_id: randomUUID(), update_id: 'first', sequence: 1, state: 'running' };
+    const callback = { subscription: 'cr_none', delivery: 'none', action: 'finish' };
+    for (const report of [
+      (tx: TenantTx) => startRun(tx, reporter, run as Parameters<typeof startRun>[2]),
+      (tx: TenantTx) =>
+        reportProgress(tx, reporter, { steps: [], ...progress } as unknown as Parameters<
+          typeof reportProgress
+        >[2]),
+      (tx: TenantTx) =>
+        automationCallback(tx, reporter, callback as Parameters<typeof automationCallback>[2]),
+    ])
+      await t.db.tenant(ws, async (tx) => {
+        await expect(report(tx)).rejects.toThrow();
+        // The vault fence, which an erasure takes exclusive before it reads anything.
+        const { rows } = await t.db.redactor(ws, (other) =>
+          other.execute(
+            sql`select pg_try_advisory_xact_lock(20260910, hashtext((${ws}::uuid)::text)) as free`,
+          ),
+        );
+        expect(rows).toEqual([{ free: false }]);
+      });
+  });
+
+  it('clears a correction and workflow result sent after a split when the account that left is erased', async () => {
+    const ws = await workspace();
+    const split = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection, { activity: 2 });
+      const b = await seedIdentity(tx, connection);
+      const merged = await linkPair(tx, a.id, b.id);
+      const plan = await save(tx, definition([{ workflow: await routine(tx) }]));
+      await listen(tx, 'outcome.revised', 'workflow.finished');
+      await enter(tx, plan.id, [a.memberId]);
+      return { a, b, plan: plan.id, link: merged.linkId };
+    });
+    await t.db.tenant(ws, async (tx) => {
+      await unmergeLink(tx, split.link, { by: { type: 'user' }, reason: 'different people' });
+    });
+    const corrected = await t.db.tenant(ws, async (tx) => {
+      const { rows } = await tx.execute<{ member_id: string }>(
+        sql`update outcome_cases set state='missed' where plan_id=${split.plan} returning member_id`,
+      );
+      await tx.execute(sql`update outcome_cases set state='met' where plan_id=${split.plan}`);
+      await tx.execute(sql`with d as (insert into workflow_definitions(subscription_id,principal,plan,revision,enabled)
+          select destination_id,'user','{"name":"Say hello"}',1,true from routine_deliveries returning id)
+        insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+        select d.id,'routine',r.destination_id,r.event_id,r.id from d,routine_deliveries r`);
+      await tx.execute(sql`insert into workflow_runs(dispatch_id,execution_key,principal,state)
+        select id,'first','user','completed' from workflow_dispatches`);
+      const [entry] = await entries(tx, split.plan);
+      expect(await sent(tx, 'workflow.finished')).toMatchObject([{ case_id: entry?.id }]);
+      await tx.execute(
+        sql`select queue_signal('workflow.finished',${split.a.memberId},'{"workflow_id":"other"}')`,
+      );
+      // Put both results and the unrelated signal beyond the split's clock margin.
+      await tx.execute(sql`update signal_deliveries set created_at=now()+interval '1 hour'`);
+      return rows[0]?.member_id;
+    });
+    // The entry stays on the profile the account left.
+    expect(corrected).toBe(split.a.memberId);
+    const { rows: left } = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ member_id: string }>(
+        sql`select member_id from identities where id=${split.b.id}`,
+      ),
+    );
+    expect(left[0]?.member_id).not.toBe(split.a.memberId);
+    await redactMember(t.db, ws, {
+      memberId: left[0]?.member_id ?? '',
+      reason: 'erasure request',
+    });
+    await t.db.tenant(ws, async (tx) => {
+      const { rows } = await tx.execute(sql`select c.state as entry,d.state,d.member_id,d.data
+        from outcome_cases c cross join signal_deliveries d where d.topic='outcome.revised'`);
+      expect(rows).toEqual([{ entry: 'erased', state: 'erased', member_id: null, data: {} }]);
+      const finished = await tx.execute(sql`select state,member_id,data from signal_deliveries
+        where topic='workflow.finished' order by state`);
+      expect(finished.rows).toEqual([
+        { state: 'erased', member_id: null, data: {} },
+        { state: 'queued', member_id: split.a.memberId, data: { workflow_id: 'other' } },
+      ]);
     });
   });
 

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
+import { lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction } from './action-access.js';
@@ -640,6 +641,10 @@ export async function startRun(
   q: z.infer<typeof runInput>,
 ): Promise<z.infer<typeof runOutput>> {
   checkOperations();
+  // Vault fence shared, before any row: only excludes erasure and rotation (ADR
+  // 0053). An erasure then either sees this run and its webhook event, or has
+  // already removed the delivery it reports on.
+  await lockWorkspace(tx, 'shared');
   const [d] = await tx
     .select()
     .from(dispatches)
@@ -749,6 +754,8 @@ export async function reportProgress(
   a: OperationsAccess,
   q: z.infer<typeof progressInput>,
 ) {
+  // As in startRun.
+  await lockWorkspace(tx, 'shared');
   if (q.handoff_id) return delegatedProgress(tx, a, q);
   const { r, d, definition } = await workflowAccess(tx, a, q.run_id, true);
   if (q.request_handoff && (!definition.executor || !['running', 'waiting'].includes(q.state)))

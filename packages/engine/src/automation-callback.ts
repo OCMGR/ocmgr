@@ -59,7 +59,8 @@ export async function automationCallback(
 ) {
   checkOperations();
   const hook = ['subscribe', 'unsubscribe'].includes(q.action);
-  if (hook || q.action === 'claim') await lockWorkspace(tx, 'shared');
+  // Vault fence shared, before the route row: every action can report on a member's run.
+  await lockWorkspace(tx, 'shared');
   const route = await routineRow(
     tx,
     q.subscription,
