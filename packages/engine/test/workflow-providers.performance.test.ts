@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import {
   checkProvider,
   createRoutine,
-  DISCOURSE_RUNS_PER_SWEEP,
+  DISCOURSE_RUNS_PER_MINUTE,
   deliverRoutine,
   enableRoutine,
   fireRoutine,
   listOutbox,
   providerSettings,
   recordEvent,
+  routineAttempts,
   routineRow,
   sendProvider,
   sweepRoutines,
@@ -151,6 +153,62 @@ it('accepts only a published Discourse webhook address', () => {
     'https://forum.example.org/workflows/webhooks/welcome?token=a',
   ])
     expect(() => save(bad)).toThrow(/Invalid automation settings/);
+});
+it('sends requests the callback accepts from every Datum step in the Discourse template', async () => {
+  const template = JSON.parse(
+    await readFile(
+      new URL('../../../deploy/discourse/datum-workflow.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { nodes: { name: string; parameters: Record<string, unknown> }[] };
+  const node = (name: string) => template.nodes.find((n) => n.name === name)?.parameters ?? {};
+  // Discourse evaluates these in its own sandbox. The live test covers that part.
+  const evaluate = (source: unknown, outputs: Record<string, unknown>, json: unknown = {}) =>
+    new Function('$', '$execution', '$json', `return (${String(source).slice(4, -3)})`)(
+      (name: string) => ({ item: { json: outputs[name] } }),
+      { id: 12, workflow_id: 71 },
+      json,
+    );
+  const body = { subscription: 'cr_one', id: 'rd_one', test: false };
+  const request = (name: string, outputs: Record<string, unknown>, json?: unknown) =>
+    callbackInput.parse(JSON.parse(evaluate(node(name).body_json, outputs, json)));
+  const claim = 'Check or claim delivery';
+  expect(request(claim, { 'Datum webhook': { body: { ...body, test: true } } })).toEqual({
+    action: 'verify',
+    subscription: 'cr_one',
+    workflow_id: '71',
+  });
+  expect(request(claim, { 'Datum webhook': { body } })).toMatchObject({
+    action: 'claim',
+    delivery: 'rd_one',
+    workflow_id: '71',
+    execution_id: '12',
+  });
+  for (const steps of [['step_1'], []]) {
+    const report = request('Report completed step', {
+      'Datum webhook': { body },
+      [claim]: { steps },
+    });
+    expect(report).toMatchObject({ state: 'completed', final: true });
+    expect(report.step).toBe(steps[0]);
+  }
+  const failed = (lastNodeExecuted: string, test = false) => ({
+    trigger: { body: { ...body, test } },
+    workflow: { id: '71' },
+    execution: { id: '12', lastNodeExecuted },
+  });
+  expect(request('Report failure', {}, failed('Replace with your community action'))).toMatchObject(
+    {
+      state: 'failed',
+      execution_id: '12',
+      final: true,
+    },
+  );
+  const [condition] = node('Failed after it was received').conditions as { leftValue: string }[];
+  const reports = (json: unknown) => evaluate(condition?.leftValue, {}, json);
+  expect(reports(failed(claim))).toBe(true);
+  expect(reports(failed('Datum webhook'))).toBe(false);
+  expect(reports(failed(claim, true))).toBe(false);
 });
 it('rejects conflicting Claude IDs without repeating a fire', async () => {
   const result = await fireRoutine(
@@ -402,13 +460,101 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     expect(second.proceed).toBe(true);
     expect(second.run_id).not.toEqual(first.run_id);
   });
-  it('releases a burst to Discourse below the limit where it drops runs', async () => {
-    const { run } = await setup('discourse_workflows', DISCOURSE_RUNS_PER_SWEEP + 2);
-    const due = await run((tx) => sweepRoutines(tx));
-    expect(due).toHaveLength(DISCOURSE_RUNS_PER_SWEEP);
-    for (const row of due)
-      await deliverRoutine(run, row.id, { fetch: async () => Response.json({ accepted: true }) });
-    expect(await run((tx) => sweepRoutines(tx))).toHaveLength(2);
+  it('keeps every Discourse attempt within its limit, whatever the sweeps returned', async () => {
+    const { run } = await setup('discourse_workflows', DISCOURSE_RUNS_PER_MINUTE * 2 + 1);
+    const now = new Date(Date.now() + 1000);
+    const at = (seconds: number) => new Date(now.getTime() + seconds * 1000);
+    expect(await run((tx) => sweepRoutines(tx, now))).toHaveLength(DISCOURSE_RUNS_PER_MINUTE);
+    const queued = (
+      await run((tx) => tx.execute<{ id: string }>(sql`select id from routine_deliveries`))
+    ).rows;
+    const accept = vi.fn<typeof fetch>(async () => Response.json({ accepted: true }));
+    const drop = vi.fn<typeof fetch>(async () => Response.json({ success: true }));
+    // Overlapping or late jobs are checked when they claim. Dropped runs count too.
+    await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now, fetch: drop })));
+    expect(drop).toHaveBeenCalledTimes(DISCOURSE_RUNS_PER_MINUTE);
+    expect(await run((tx) => sweepRoutines(tx, at(30)))).toHaveLength(0);
+    await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now: at(30), fetch: accept })));
+    expect(accept).not.toHaveBeenCalled();
+    expect(await run((tx) => sweepRoutines(tx, at(58)))).toHaveLength(DISCOURSE_RUNS_PER_MINUTE);
+    await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now: at(58), fetch: accept })));
+    expect(accept).toHaveBeenCalledTimes(DISCOURSE_RUNS_PER_MINUTE);
+    const attempts = await run((tx) => routineAttempts(tx, {}));
+    expect(attempts.attempts.find((a) => a.code === 'not_started')?.reason).toMatch(
+      /did not confirm that it started/,
+    );
+  });
+  it('checks the workflow ID in a Discourse test and still reports a run whose claim reply was lost', async () => {
+    const { run, id, call } = await setup('discourse_workflows');
+    expect(await call({ action: 'verify', workflow_id: '71' })).toMatchObject({ ok: true });
+    await expect(call({ action: 'verify', workflow_id: '72' })).rejects.toThrow(/another workflow/);
+    const ref = { workflow_id: '71', execution_id: '9', delivery: id };
+    const failure = {
+      ...ref,
+      action: 'checkpoint',
+      checkpoint_id: 'execution_failed',
+      state: 'failed',
+      final: true,
+    };
+    await deliverRoutine(run, id, {
+      fetch: async () => {
+        // Nothing to report before the claim is saved.
+        await expect(call(failure)).rejects.toThrow();
+        await call({ ...ref, action: 'claim' });
+        return Response.json({ success: true });
+      },
+    });
+    await call(failure);
+    expect((await run((tx) => listAutomations(tx, owner, { limit: 10 }))).runs[0]).toMatchObject({
+      state: 'failed',
+      receipt: id,
+    });
+  });
+  it('keeps all topics on a partial edit and leaves out a run link that is too long to save', async () => {
+    const { run, call, subscription } = await setup('discourse_workflows');
+    await run((tx) => updateRoutine(tx, subscription, { topics: '*' }, actor));
+    const folder = 'a'.repeat(330);
+    await run((tx) =>
+      updateRoutine(
+        tx,
+        subscription,
+        {
+          credentials: {
+            token,
+            endpoint: `https://forum.example.org/${folder}/workflows/webhooks/one`,
+          },
+        },
+        actor,
+      ),
+    );
+    expect((await run((tx) => routineRow(tx, subscription))).topics).toEqual(['*']);
+    await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'] },
+      }),
+    );
+    const now = new Date(Date.now() + 1000);
+    await run((tx) => sweepRoutines(tx, now));
+    const [row] = (
+      await run((tx) =>
+        tx.execute<{ id: string }>(
+          sql`select id from routine_deliveries where status='pending' order by created_at desc limit 1`,
+        ),
+      )
+    ).rows;
+    await deliverRoutine(run, row?.id ?? '', {
+      now,
+      fetch: async () => Response.json({ accepted: true }),
+    });
+    const claim = await call({
+      action: 'claim',
+      delivery: row?.id,
+      workflow_id: '71',
+      execution_id: '3',
+    });
+    expect(claim.proceed).toBe(true);
+    expect((await run((tx) => showRun(tx, owner, claim.run_id ?? ''))).link).toBeNull();
   });
   it('neither creates nor sends n8n deliveries while workflows are off', async () => {
     const { run, id, ws } = await setup('n8n');

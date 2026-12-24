@@ -29,7 +29,7 @@
         "url": "https://datum.example.org/v1/automations/callback",
         "authentication": "bearer_token",
         "content_type": "json",
-        "body_json": "={{ JSON.stringify($('Datum webhook').item.json.body.test ? {action:'verify',subscription:$('Datum webhook').item.json.body.subscription} : {action:'claim',subscription:$('Datum webhook').item.json.body.subscription,delivery:$('Datum webhook').item.json.body.id,workflow_id:String($execution.workflow_id),execution_id:String($execution.id)}) }}"
+        "body_json": "={{ JSON.stringify($('Datum webhook').item.json.body.test ? {action:'verify',subscription:$('Datum webhook').item.json.body.subscription,workflow_id:String($execution.workflow_id)} : {action:'claim',subscription:$('Datum webhook').item.json.body.subscription,delivery:$('Datum webhook').item.json.body.id,workflow_id:String($execution.workflow_id),execution_id:String($execution.id)}) }}"
       },
       "credentials": {},
       "webhookId": null,
@@ -125,7 +125,7 @@
         "url": "https://datum.example.org/v1/automations/callback",
         "authentication": "bearer_token",
         "content_type": "json",
-        "body_json": "={{ JSON.stringify({action:'checkpoint',subscription:$('Datum webhook').item.json.body.subscription,delivery:$('Datum webhook').item.json.body.id,workflow_id:String($execution.workflow_id),execution_id:String($execution.id),checkpoint_id:'step_1_done',step:'step_1',state:'completed',final:true}) }}"
+        "body_json": "={{ JSON.stringify({action:'checkpoint',subscription:$('Datum webhook').item.json.body.subscription,delivery:$('Datum webhook').item.json.body.id,workflow_id:String($execution.workflow_id),execution_id:String($execution.id),checkpoint_id:'step_1_done',step:$('Check or claim delivery').item.json.steps.length ? 'step_1' : undefined,state:'completed',final:true}) }}"
       },
       "credentials": {},
       "webhookId": null,
@@ -151,13 +151,13 @@
       "id": "datum-9",
       "type": "condition:if",
       "typeVersion": "1.0",
-      "name": "Failed after the claim",
+      "name": "Failed after it was received",
       "parameters": {
         "combinator": "and",
         "conditions": [
           {
             "id": "claimed",
-            "leftValue": "={{ !!$json.execution.id && $json.trigger?.body?.test === false && !['Datum webhook','Check or claim delivery'].includes($json.execution.lastNodeExecuted) }}",
+            "leftValue": "={{ !!$json.execution.id && $json.trigger?.body?.test === false && $json.execution.lastNodeExecuted !== 'Datum webhook' }}",
             "rightValue": "",
             "operator": {
               "type": "boolean",
@@ -199,7 +199,7 @@
       "typeVersion": "1.0",
       "name": "Setup",
       "parameters": {
-        "content": "Before you publish:\n1. Datum webhook: change the path, then choose a Header Auth credential named X-Datum-Secret.\n2. The three Datum requests: choose one Bearer Token credential that holds your Workflow reports only key.\n3. Replace the red code step with your action.\nFor more steps, copy Report completed step, use step_1, step_2 and so on, and set final only on the last.",
+        "content": "Before you publish:\n1. Datum webhook: change the path, then choose a Header Auth credential named X-Datum-Secret.\n2. The three Datum requests: check that the URL is your Datum address, then choose one Bearer Token credential that holds your Workflow reports only key.\n3. Replace the red code step with your action.\nFor more steps, copy Report completed step, change both step_1 values to step_2 and so on, and set final only on the last.",
         "width": 440,
         "height": 260,
         "color": "green"
@@ -284,14 +284,14 @@
       "main": [
         [
           {
-            "node": "Failed after the claim",
+            "node": "Failed after it was received",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Failed after the claim": {
+    "Failed after it was received": {
       "main": [
         [
           {

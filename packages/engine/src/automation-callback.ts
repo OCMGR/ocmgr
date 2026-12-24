@@ -106,7 +106,12 @@ export async function automationCallback(
     human: false,
   };
   const steps = (route.providerConfig.steps?.split(',') ?? []).map((_, i) => `step_${i + 1}`);
-  if (q.action === 'verify') return { ok: true, steps };
+  if (q.action === 'verify') {
+    // A test that names its workflow also proves the ID real deliveries will be checked against.
+    if (q.workflow_id && q.workflow_id !== route.providerConfig.workflow_id)
+      return conflict('The workflow ID on this destination belongs to another workflow.');
+    return { ok: true, steps };
+  }
   const zap = route.provider === 'zapier';
   if (hook) {
     if (!zap) return unavailable();

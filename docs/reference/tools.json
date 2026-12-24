@@ -17643,7 +17643,7 @@
   {
     "name": "send_destination_test",
     "title": "Send a destination test",
-    "description": "Queue one clearly labelled test run at a Claude routine destination. It consumes Claude plan usage. Admin scope required. Inspect delivery attempts for the session link.",
+    "description": "Queue one clearly labelled test at an automation destination. An n8n or Discourse workflow checks its connection. A Claude routine or ChatGPT agent starts a run and consumes plan usage. Admin scope required. Inspect delivery attempts for the result.",
     "group": "events",
     "write": true,
     "scope": "admin",

@@ -46,11 +46,20 @@ export const ROUTINE_SCAN_PAGE = 500;
 export const ROUTINE_FIRES_PER_HOUR = 30;
 /**
  * Discourse starts at most 10 runs of a workflow a minute by default, and 20
- * across the forum, then drops the rest. The sweep runs every minute, so a
- * burst is released at half that limit. That leaves room for the error run a
- * failure starts in the same workflow.
+ * across the forum, then drops the rest. Half that leaves room for the error
+ * run a failure starts in the same workflow.
  */
-export const DISCOURSE_RUNS_PER_SWEEP = 5;
+export const DISCOURSE_RUNS_PER_MINUTE = 5;
+/**
+ * Attempts allowed per destination in a rolling window, retries and tests
+ * included. The Discourse window is a little under a minute, so attempts made
+ * a few seconds into one minutely sweep do not hold back the next one.
+ */
+const PACE = {
+  claude_routine: { limit: ROUTINE_FIRES_PER_HOUR, seconds: 3600 },
+  discourse_workflows: { limit: DISCOURSE_RUNS_PER_MINUTE, seconds: 50 },
+};
+const paced = (provider: string): provider is keyof typeof PACE => Object.hasOwn(PACE, provider);
 /**
  * A queued notice that has not been sent a day after it was queued is
  * skipped as `backlog_expired`, like routing's `held_too_long`: a run about a
@@ -63,10 +72,10 @@ export const ROUTINE_BACKLOG_HOURS = 24;
 
 // Old rows have no per-attempt times: conservatively keep all their attempts
 // in the window of the last attempt until that hour passes.
-function recentAttempts(now: Date) {
+function recentAttempts(now: Date, seconds = 3600) {
   return sql`array(select attempted_at from unnest(
     coalesce(${d.attemptTimes}, case when ${d.status} = 'skipped' then array[]::timestamptz[] else array_fill(${d.lastAttemptAt}, array[${d.attempts}]) end)
-  ) as attempted_at where attempted_at > ${now}::timestamptz - interval '1 hour')`;
+  ) as attempted_at where attempted_at > ${now}::timestamptz - make_interval(secs => ${seconds}))`;
 }
 function backlogExpired(now: Date) {
   return and(
@@ -180,7 +189,7 @@ export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
   return { more };
 }
 
-/** One scan page, then the deliveries due now, at most the hourly allowance per destination. */
+/** One scan page, then the deliveries due now, within each destination's allowance. */
 export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: BillingMode = 'off') {
   await scanRoutineEvents(tx, now);
   // Do not automatically repeat an HTTP call whose process died before recording its result.
@@ -203,31 +212,33 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
     .update(d)
     .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
     .where(and(eq(d.status, 'pending'), backlogExpired(now)));
-  const due = await tx.execute<{ id: string }>(sql`
-    with recent as (
-      select ${d.destinationId} as destination_id, sum(cardinality(${recentAttempts(now)}))::int as fired
+  const recent = Object.entries(PACE).map(
+    ([provider, { limit, seconds }]) => sql`
+      select ${d.destinationId} as destination_id, ${limit}::int - sum(cardinality(${recentAttempts(now, seconds)}))::int as remaining
       from ${d}
-      where ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'
-      and ${d.destinationId} in (select id from routine_destinations where provider='claude_routine')
-      group by ${d.destinationId}
-    ), ranked as (
+      where ${d.lastAttemptAt} > ${now}::timestamptz - make_interval(secs => ${seconds})
+      and ${d.destinationId} in (select id from routine_destinations where provider=${provider})
+      group by ${d.destinationId}`,
+  );
+  const limits = Object.entries(PACE).map(
+    ([provider, { limit }]) => sql`when ${provider} then ${limit}::int`,
+  );
+  const due = await tx.execute<{ id: string }>(sql`
+    with recent as (${sql.join(recent, sql` union all `)}), ranked as (
       select ${d.id} as id, ${d.nextAttemptAt} as next_attempt_at,
         row_number() over (
           partition by ${d.destinationId}
           order by ${d.test} desc, ${d.nextAttemptAt}, ${d.id}
         ) as position,
-        coalesce(recent.fired, 0) as fired,
-        (select provider from routine_destinations r where r.id=${d.destinationId}) provider
+        coalesce(recent.remaining, (select case provider ${sql.join(limits, sql` `)} end
+          from routine_destinations r where r.id=${d.destinationId})) as allowed
       from ${d}
       left join recent on recent.destination_id = ${d.destinationId}
       where ${d.status} = 'pending' and ${d.nextAttemptAt} <= ${now}::timestamptz
         ${capped ? sql`and ${capped}` : sql``}
     )
     select id from ranked
-    where case provider
-      when 'claude_routine' then position <= ${ROUTINE_FIRES_PER_HOUR} - fired
-      when 'discourse_workflows' then position <= ${DISCOURSE_RUNS_PER_SWEEP}
-      else true end
+    where allowed is null or position <= allowed
     order by next_attempt_at, id
     limit 500`);
   return due.rows.map((row) => ({ id: row.id }));
@@ -264,12 +275,13 @@ export async function deliverRoutine(
       .update(d)
       .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
       .where(and(eq(d.id, id), eq(d.status, 'pending'), backlogExpired(now)));
-    if (destination.provider === 'claude_routine') {
+    if (paced(destination.provider)) {
+      const { limit, seconds } = PACE[destination.provider];
       const usage = await tx.execute<{ fired: number }>(sql`
-      select coalesce(sum(cardinality(${recentAttempts(now)})), 0)::int as fired
+      select coalesce(sum(cardinality(${recentAttempts(now, seconds)})), 0)::int as fired
       from ${d} where ${d.destinationId} = ${destination.id}
-        and ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'`);
-      if ((usage.rows[0]?.fired ?? 0) >= ROUTINE_FIRES_PER_HOUR) return null;
+        and ${d.lastAttemptAt} > ${now}::timestamptz - make_interval(secs => ${seconds})`);
+      if ((usage.rows[0]?.fired ?? 0) >= limit) return null;
     }
     const [row] = await tx
       .update(d)

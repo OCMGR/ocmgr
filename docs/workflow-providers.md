@@ -26,18 +26,18 @@ For individual steps, enable tracking, pair the key and configure the agent with
 
 Discourse Workflows is in beta and off by default. A Discourse admin turns it on in Admin → Upcoming changes. Datum starts the workflow and follows it. It cannot list the other workflows in the forum.
 
-1. Download [the template](../deploy/discourse/datum-workflow.json) from Settings, so that it already includes your Datum address. In Discourse, open Admin → Plugins → Workflows, create a workflow and import the file.
+1. In Datum, download the template from the Discourse Workflows setup screen. That copy includes your Datum address. If you use [the file in this repository](../deploy/discourse/datum-workflow.json) instead, replace `https://datum.example.org` in the three nodes that call Datum before you add a credential. In Discourse, open Admin → Plugins → Workflows, create a workflow and import the file.
 2. Open the Datum webhook node and change the path to a unique one. Create a Header Auth credential with the name X-Datum-Secret and a long random value. Select it in the node.
 3. Create a Bearer Token credential with the report-only key. Select it in the three nodes that call Datum.
 4. In Datum, enter the workflow name, the number from the workflow's page address, one step such as “Welcome member”, the production webhook URL and the same secret.
-5. Replace the red code step with your action. It stops the run on purpose until you do. Read the event from the webhook node, for example `={{ $('Datum webhook').item.json.body.member_ref }}`. For more steps, copy Report completed step, use step_1, step_2 and so on in label order, and set final only on the last.
-6. Publish the workflow. Then use Send test in Datum. The test checks both credentials and stops before your action.
+5. Replace the red code step with your action. It stops the run on purpose until you do. Read the event from the webhook node, for example `={{ $('Datum webhook').item.json.body.member_ref }}`. For more steps, copy Report completed step and change both step_1 values, in checkpoint_id and in step, to step_2 and so on in label order. Set final only on the last.
+6. Publish the workflow. Then use Send test in Datum. The test checks both credentials and the workflow ID, and stops before your action.
 
 The same workflow reports failures through its Failed run trigger, so no second workflow is needed. If you choose a separate error workflow in the settings, Discourse uses that one instead and Datum does not hear about failures.
 
 Keep the reply node and the one-second wait. Discourse runs everything before the wait inside the web request, and the wait moves your action to the background.
 
-Discourse starts at most 10 runs a minute for one workflow and 20 a minute for the whole forum. Above that it drops the run but still answers 200. Datum sends at most five deliveries a minute to each Discourse destination. It counts a delivery as sent only when the reply is `{"accepted":true}`, and tries again otherwise. A large batch therefore takes longer. Discourse deletes run history after 30 days by default, and the link from Datum stops working then.
+Discourse starts at most 10 runs a minute for one workflow and 20 a minute for the whole forum. Above that it drops the run but still answers 200. Datum sends at most five deliveries a minute to each Discourse destination, retries included. It counts a delivery as sent only when the reply is `{"accepted":true}`, and tries again otherwise. That is up to 7,200 deliveries a day. A delivery that has not been tried within 24 hours expires, so narrow the topics and filters before a large import. Discourse deletes run history after 30 days by default, and the link from Datum stops working then.
 
 ### Zapier
 
