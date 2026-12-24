@@ -151,6 +151,9 @@ describe.skipIf(databaseUrl() === null)('team flags on a page of members', () =>
         expect(text).toMatch(/select \* from organisations where id = \$\d+::uuid/);
         expect(text).toContain('group by om.organisation_id, i.member_id');
       }
+      // Three accounts per person contribute, and one of the 250 people is staff.
+      if (caller === 'organisation people')
+        expect(result).toMatchObject({ activeMembers90d: 249, activeMembersPrev90d: 0 });
       for (const text of [...trends, ...activityCounts]) {
         expect(text.includes('where ti.member_id ='), caller).toBe(false);
         expect(text.includes('ti.id = any(array('), caller).toBe(true);
