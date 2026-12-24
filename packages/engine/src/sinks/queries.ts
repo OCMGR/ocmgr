@@ -1,7 +1,8 @@
 import { type Actor, preciseIsoTimestamp } from '@ocmgr/core';
 import { inSet, readUsageLimit, type TenantTx, type Tx } from '@ocmgr/db';
 
-import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { SEGMENT_NO_DELETION_TOKEN } from '@ocmgr/pieces-host';
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import { HELD_UNTIL_ACTIVE } from '../connection-status.js';
 import { RequestRefusedError, SinkDeliveryNotFoundError } from '../errors.js';
@@ -17,6 +18,7 @@ import {
   connections,
   type DeliveryRow,
   deliveryView,
+  isHourlyErasureHold,
   iso,
   MAX_SINK_ATTEMPTS,
   organisations,
@@ -44,7 +46,7 @@ export interface ListSinkDeliveriesOptions {
   /** Everything sent about one derived organisation. */
   organisationId?: string;
   status?: SinkDeliveryStatus;
-  /** Only erasures held for admin confirmation, a vendor refusal or a reconnect. */
+  /** Only erasures held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect. */
   heldErasures?: boolean;
   /** Sent analytics erasures with a vendor request receipt. */
   requestedErasures?: boolean;
@@ -53,6 +55,11 @@ export interface ListSinkDeliveriesOptions {
   offset?: number;
   limit?: number;
 }
+
+const heldDeliverySql = sql`(${sinkDeliveries.lastError} = ${SINK_RECONNECT_ERROR}
+  or ${sinkDeliveries.lastError} = ${SINK_ERASURE_AWAITING_ADMIN}
+  or ${sinkDeliveries.lastError} = ${SEGMENT_NO_DELETION_TOKEN}
+  or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX}))`;
 
 export async function listSinkDeliveries(
   tx: TenantTx,
@@ -79,9 +86,7 @@ export async function listSinkDeliveries(
     conditions.push(
       eq(sinkDeliveries.status, 'pending'),
       inArray(sinkDeliveries.action, ['redact', 'dissolve']),
-      sql`(${sinkDeliveries.lastError} = ${SINK_RECONNECT_ERROR}
-        or ${sinkDeliveries.lastError} = ${SINK_ERASURE_AWAITING_ADMIN}
-        or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX}))`,
+      heldDeliverySql,
     );
   // Filter before counting and paging. Newer successful writes must never displace a receipt.
   if (options.requestedErasures === true)
@@ -239,12 +244,12 @@ export async function closeHeldSinkErasure(
     (row.action !== 'redact' && row.action !== 'dissolve') ||
     (row.lastError !== SINK_ERASURE_AWAITING_ADMIN &&
       row.lastError !== SINK_RECONNECT_ERROR &&
-      !row.lastError?.startsWith(SINK_REFUSED_ERASURE_PREFIX))
+      !isHourlyErasureHold(row.lastError))
   )
     throw new RequestRefusedError(
       'CONFLICT',
-      `delivery ${deliveryId} is not an erasure held for admin confirmation, a vendor refusal or a reconnect, so it cannot be closed`,
-      'Only a pending redact or dissolve held for admin confirmation, a vendor refusal or a reconnect can be closed. `ocmgr sink deliveries --held-erasures` lists them; a failed delivery goes back with `ocmgr sink retry`.',
+      `delivery ${deliveryId} is not an erasure held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect, so it cannot be closed`,
+      'Only a pending redact or dissolve held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect can be closed. `ocmgr sink deliveries --held-erasures` lists them; a failed delivery goes back with `ocmgr sink retry`.',
     );
   if (row.leasedUntil !== null && row.leasedUntil > now)
     throw new RequestRefusedError(
@@ -569,18 +574,7 @@ export async function sinkCounts(tx: TenantTx): Promise<{
       oldest: sql<number | null>`extract(epoch from (now() - min(created_at)))::int`,
     })
     .from(sinkDeliveries)
-    .where(
-      and(
-        eq(sinkDeliveries.status, 'pending'),
-        // An erasure the vendor refused waits on the same repair and has no
-        // attempt limit to end it, so it must not read as ordinary retry.
-        or(
-          eq(sinkDeliveries.lastError, SINK_RECONNECT_ERROR),
-          eq(sinkDeliveries.lastError, SINK_ERASURE_AWAITING_ADMIN),
-          sql`starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX})`,
-        ),
-      ),
-    );
+    .where(and(eq(sinkDeliveries.status, 'pending'), heldDeliverySql));
   return {
     sinks: live?.total ?? 0,
     enabled: live?.enabled ?? 0,

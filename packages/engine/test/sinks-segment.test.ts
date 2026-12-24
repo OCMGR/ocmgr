@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { countUsageDay, schema } from '@ocmgr/db';
 import { setEventsIncludePersonalData } from '@ocmgr/events';
+import { analyticsAdapter, SEGMENT_NO_DELETION_TOKEN } from '@ocmgr/pieces-host';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mixpanelConnector, segmentConnector } from '../../connectors/registry/src/analytics.js';
@@ -29,7 +30,9 @@ import {
   enqueueSinkDeliveries,
   listSinkDeliveries,
   previewSinkBackfill,
+  recoverSinkDeliveries,
   type SinkRuntime,
+  sinkCounts,
   updateSink,
   verifySink,
 } from '../src/sinks.js';
@@ -213,47 +216,218 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     expect(f.calls).toEqual([{ path: '/regulations', body: {} }]);
   });
 
-  it('holds an erasure without a Public API token, keeps sending, and erases once one is added', async () => {
-    const f = await fixture(undefined, { writeKey: 'test-write-key' });
-    const verified = await verifySink(t.db, f.ws, f.sink.id, f.runtime);
-    expect(verified).toMatchObject({
-      ok: true,
-      message: expect.stringContaining('Without a Public API token'),
-    });
-    expect(f.calls).toEqual([]);
-    await identify(f);
+  const owner = {
+    actor: { type: 'user' as const, id: 'owner' },
+    confirm: true,
+    reason: 'TICKET-2',
+  };
+  const emails = ['ada@example.com', 'previous@example.com'] as const;
+
+  async function pendingErasure(email = false, withToken = false) {
+    const f = await fixture(undefined, withToken ? undefined : { writeKey: 'test-write-key' });
+    let tick = Date.now();
+    const now = () => new Date(tick);
+    f.runtime.now = now;
+    if (email) {
+      await t.db.tenant(f.ws, async (tx) => {
+        await setEventsIncludePersonalData(tx, true);
+        await updateSink(tx, f.sink.id, { config: { user_key: 'verified_email' } });
+        for (const farId of emails)
+          await tx.insert(schema.sinkDeliveries).values({
+            sinkId: f.sink.id,
+            memberId: f.memberId,
+            eventId: randomUUID(),
+            action: 'upsert',
+            status: 'sent',
+            attempts: 1,
+            farId,
+          });
+      });
+    } else await identify(f);
     await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'test erasure' });
     const [erasure] = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
-    const deliveryId = erasure?.deliveryId as string;
-    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({
-      status: 'retry_after',
-      seconds: 3600,
-    });
+    const id = erasure?.deliveryId as string;
+    return {
+      ...f,
+      id,
+      now,
+      advance(ms: number) {
+        tick += ms;
+      },
+      deliver: () => deliverSink(t.db, f.ws, id, f.runtime),
+      read: async () =>
+        (
+          await t.db.tenant(f.ws, (tx) =>
+            tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
+          )
+        )[0],
+      patch: (publicApiToken: string | null) =>
+        t.db.tenant(f.ws, (tx) =>
+          updateConnection(tx, {
+            connectionId: f.connection.id,
+            config: {},
+            credentials: { publicApiToken },
+            connectorFor,
+            now,
+          }),
+        ),
+      confirm: () =>
+        t.db.tenant(f.ws, (tx) =>
+          closeHeldSinkErasure(tx, id, { ...owner, action: 'confirm_vendor_deletion', now: now() }),
+        ),
+    };
+  }
+
+  const tokenHold = { status: 'retry_after', seconds: 3600, sweepWakes: true };
+
+  it('holds hourly without spending attempts and wakes on a token patch', async () => {
+    const f = await pendingErasure();
+    expect(SEGMENT_NO_DELETION_TOKEN).toMatch(/Nothing was sent.*publicApiToken.*retried hourly/);
+    for (let i = 0; i < 7; i++) {
+      if (i) f.advance(3600_000);
+      expect(await f.deliver()).toEqual(tokenHold);
+      expect(await f.read()).toMatchObject({
+        attempts: 0,
+        leasedUntil: null,
+        nextAttemptAt: new Date(f.now().getTime() + 3600_000),
+      });
+    }
     const held = await t.db.tenant(f.ws, (tx) =>
       listSinkDeliveries(tx, { sinkId: f.sink.id, heldErasures: true }),
     );
     expect(held.deliveries).toMatchObject([
-      { id: deliveryId, status: 'pending', lastError: expect.stringContaining('publicApiToken') },
+      { id: f.id, status: 'pending', lastError: SEGMENT_NO_DELETION_TOKEN },
     ]);
-
-    // One person's waiting erasure must not stop everybody else's updates.
-    const other = await member(f.ws, f.connection.id);
-    await identify({ ...f, ...other });
-
-    await t.db.tenant(f.ws, async (tx) => {
-      await updateConnection(tx, {
-        connectionId: f.connection.id,
-        config: {},
-        credentials: { publicApiToken: 'test-public-token' },
-        connectorFor,
-      });
-      await tx
-        .update(schema.sinkDeliveries)
-        .set({ nextAttemptAt: null })
-        .where(eq(schema.sinkDeliveries.id, deliveryId));
+    expect(await t.db.tenant(f.ws, sinkCounts)).toMatchObject({
+      heldForReconnect: { total: 1, erasures: 1 },
     });
-    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({ status: 'sent' });
-    expect(f.calls.at(-1)?.path).toBe('/regulations');
+    expect(await verifySink(t.db, f.ws, f.sink.id, f.runtime)).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('Without a Public API token'),
+    });
+    expect(await f.deliver()).toEqual({ ...tokenHold, reason: 'not_due' });
+    await identify({ ...f, ...(await member(f.ws, f.connection.id)) });
+    expect(f.calls.map((c) => c.path)).toEqual(['/v1/batch', '/v1/batch']);
+
+    // Past the 100 ms privacy budget, well before the next hourly retry.
+    f.advance(1000);
+    await f.patch('test-public-token');
+    expect(await f.read()).toMatchObject({
+      status: 'pending',
+      lastError: null,
+      nextAttemptAt: null,
+    });
+    const due = await t.db.tenant(f.ws, (tx) => recoverSinkDeliveries(tx, 200, f.now()));
+    expect(due.map((row) => row.id)).toEqual([f.id]);
+    expect(await f.deliver()).toMatchObject({ status: 'sent' });
+    expect(f.calls.at(-1)).toMatchObject({
+      path: '/regulations',
+      body: { subjectIds: [f.memberId] },
+    });
+  });
+
+  it('keeps the confirmed email IDs while waiting for a token without asking twice', async () => {
+    const f = await pendingErasure(true);
+    expect(await f.deliver()).toMatchObject({ reason: 'awaiting admin confirmation' });
+    const confirmed = await f.confirm();
+    const confirmation = confirmed.delivery.deletion?.confirmation;
+    expect(confirmation?.confirmedAt).toBeDefined();
+    expect(confirmation?.userIds.slice().sort()).toEqual(emails);
+    expect(await f.deliver()).toEqual(tokenHold);
+    expect(await f.read()).toMatchObject({
+      lastError: SEGMENT_NO_DELETION_TOKEN,
+      deletion: { state: 'confirmed', confirmation },
+    });
+    expect((await f.confirm()).status).toBe('already_confirmed');
+    expect(f.calls).toEqual([]);
+    f.advance(1000);
+    await f.patch('test-public-token');
+    expect(await f.deliver()).toMatchObject({ status: 'sent' });
+    expect(f.calls).toMatchObject([
+      { path: '/regulations', body: { subjectIds: confirmation?.userIds } },
+    ]);
+  });
+
+  it('never releases an unconfirmed email deletion on token addition or verification', async () => {
+    const f = await pendingErasure(true);
+    expect(await f.deliver()).toMatchObject({ reason: 'awaiting admin confirmation' });
+    const held = await f.read();
+    await f.patch('test-public-token');
+    expect(await f.read()).toEqual(held);
+    expect((await verifySink(t.db, f.ws, f.sink.id, f.runtime)).ok).toBe(true);
+    expect(await f.read()).toEqual(held);
+    expect(f.calls).toEqual([{ path: '/regulations', body: {} }]);
+  });
+
+  it('does not revive a missing-token hold the owner closed', async () => {
+    const f = await pendingErasure();
+    expect(await f.deliver()).toEqual(tokenHold);
+    expect(await t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, owner))).toMatchObject({
+      status: 'closed',
+    });
+    await f.patch('test-public-token');
+    expect(await f.read()).toMatchObject({ status: 'skipped' });
+    expect(await f.deliver()).toMatchObject({ status: 'noop' });
+    expect(f.calls.map((c) => c.path)).toEqual(['/v1/batch']);
+  });
+
+  it('keeps accepted IDs through token removal and sends only the rest on return', async () => {
+    const f = await pendingErasure(true, true);
+    expect(await f.deliver()).toMatchObject({ reason: 'awaiting admin confirmation' });
+    const confirmed = await f.confirm();
+    if (!confirmed.delivery.deletion) throw new Error('expected confirmed deletion');
+    const partial = {
+      ...confirmed.delivery.deletion,
+      state: 'requested' as const,
+      userIds: [emails[0]],
+      references: ['reg-first'],
+    };
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ deletion: partial })
+        .where(eq(schema.sinkDeliveries.id, f.id)),
+    );
+    await f.patch(null);
+    expect(await f.deliver()).toEqual(tokenHold);
+    expect((await f.read())?.deletion).toEqual(partial);
+    expect(f.calls).toEqual([]);
+    f.advance(1000);
+    await f.patch('test-public-token');
+    expect(await f.deliver()).toMatchObject({ status: 'sent' });
+    expect(f.calls).toMatchObject([{ path: '/regulations', body: { subjectIds: [emails[1]] } }]);
+    expect((await f.read())?.deletion).toMatchObject({
+      userIds: emails,
+      references: ['reg-first', 'reg-123'],
+      confirmation: partial.confirmation,
+    });
+  });
+
+  it('does not park an in-flight tokenless attempt after the token arrives', async () => {
+    const f = await pendingErasure();
+    expect(await f.deliver()).toEqual(tokenHold);
+    f.advance(3600_000);
+    const adapter = analyticsAdapter('segment');
+    const request = adapter.requestDeletion.bind(adapter);
+    const spy = vi.spyOn(adapter, 'requestDeletion').mockImplementationOnce(async (...args) => {
+      const result = await request(...args);
+      await f.patch('test-public-token');
+      return result;
+    });
+    try {
+      await f.deliver();
+      expect(spy).toHaveBeenCalledOnce();
+      expect(await f.read()).toMatchObject({
+        attempts: 0,
+        leasedUntil: null,
+        lastError: null,
+        nextAttemptAt: null,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    f.advance(1000);
+    expect(await f.deliver()).toMatchObject({ status: 'sent' });
   });
 
   it('isolates persisted cooldowns by adapter, connection and privacy scope', async () => {

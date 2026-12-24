@@ -8,6 +8,7 @@ import {
   invokeSinkAction,
   missingSinkScopes,
   runSinkLiveCheck,
+  SEGMENT_NO_DELETION_TOKEN,
   type SinkAction,
   SinkLiveCheckOptions,
   type SinkMapping,
@@ -208,6 +209,9 @@ export async function verifySink(
               inArray(sinkDeliveries.lastError, [
                 SINK_UNVERIFIED_ERROR,
                 AMPLITUDE_CREDENTIAL_ERROR,
+                ...(loaded.mapping.id === 'segment' && ctx?.credentials.publicApiToken?.trim()
+                  ? [SEGMENT_NO_DELETION_TOKEN]
+                  : []),
                 SINK_APP_CREDENTIALS_ERROR,
                 // This verify passed the shared-table check for this sink.
                 SINK_SHARED_TABLE_ERROR,

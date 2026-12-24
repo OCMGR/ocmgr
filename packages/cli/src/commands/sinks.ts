@@ -511,7 +511,7 @@ export function registerSinks(program: Command): void {
     .option('--requested-erasures', 'Only sent analytics erasures with a vendor request receipt')
     .option(
       '--held-erasures',
-      'Only erasures awaiting admin confirmation, a vendor repair or a reconnect',
+      'Only erasures awaiting admin confirmation, a Segment Public API token, a vendor repair or a reconnect',
     )
     .option(
       '--since <iso>',

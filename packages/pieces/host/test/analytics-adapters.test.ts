@@ -611,25 +611,41 @@ describe('reviewed analytics adapters', () => {
 });
 
 describe('analytics deletion and read-only verification', () => {
-  it('runs Segment without a Public API token and says what that leaves undone', async () => {
+  it.each([
+    { writeKey: '', publicApiToken: '', status: 'retry', requests: 0 },
+    { writeKey: ' ', publicApiToken: 'public', status: 'retry', requests: 0 },
+    { writeKey: 'write', publicApiToken: ' ', status: 'ok', requests: 0 },
+    { writeKey: 'write', publicApiToken: 'public', status: 'ok', requests: 1 },
+  ])(
+    'verifies Segment with writeKey="$writeKey" and publicApiToken="$publicApiToken"',
+    async ({ writeKey, publicApiToken, status, requests }) => {
+      const fetch = capture('segment');
+      const result = await analyticsAdapter('segment').verify({
+        ...context(fetch),
+        config: { region: 'us' },
+        credentials: { writeKey, publicApiToken },
+      });
+      expect(result.status).toBe(status);
+      if (status === 'retry') expect(result).toMatchObject({ credentialRefused: true });
+      else if (!requests)
+        expect(analyticsNotice(result)).toContain('cannot delete a person from Segment');
+      expect(fetch).toHaveBeenCalledTimes(requests);
+    },
+  );
+
+  it('holds Segment deletion without a Public API token', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
-    const adapter = analyticsAdapter('segment');
     const writeOnly = {
       ...context(fetch),
       config: { region: 'us' },
       credentials: { writeKey: 'secret-write' },
     };
-    const verified = await adapter.verify(writeOnly);
-    expect(verified.status).toBe('ok');
-    expect(analyticsNotice(verified)).toContain('cannot delete a person from Segment');
-    expect(await adapter.requestDeletion(writeOnly, ['user-123'])).toMatchObject({
+    expect(
+      await analyticsAdapter('segment').requestDeletion(writeOnly, ['user-123']),
+    ).toMatchObject({
       status: 'skipped',
       repairable: true,
       reason: expect.stringContaining('publicApiToken'),
-    });
-    expect(await adapter.verify({ ...writeOnly, credentials: {} })).toMatchObject({
-      status: 'retry',
-      credentialRefused: true,
     });
     expect(fetch).not.toHaveBeenCalled();
   });

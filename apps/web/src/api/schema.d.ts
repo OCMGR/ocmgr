@@ -5737,7 +5737,7 @@ export interface paths {
     put?: never;
     /**
      * Resolve a held sink erasure
-     * @description Admin decision on a held erasure. action: close (default) sends no vendor deletion and stops retries, with the reason audited. action: confirm_vendor_deletion releases an analytics erasure awaiting_admin_confirmation for email/custom-field keys (every non-member_id key); member_id erasures run automatically. First preview with confirm:false; only after explicit owner approval send confirm:true with a non-personal reason. Confirming asks the selected vendor (Amplitude, Segment, Mixpanel or PostHog) to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending. Review delivery.deletion.confirmation.userIds. Both actions are admin-only, audited and idempotent. list_sink_deliveries with held_erasures:true lists these holds, vendor refusals and reconnect holds. Confirmation queues the existing deletion path; requested receipts do not claim completed erasure.
+     * @description Admin decision on a held erasure. action: close (default) sends no vendor deletion and stops retries, with the reason audited. action: confirm_vendor_deletion releases an analytics erasure awaiting_admin_confirmation for email/custom-field keys (every non-member_id key); member_id erasures run automatically. First preview with confirm:false; only after explicit owner approval send confirm:true with a non-personal reason. Confirming asks the selected vendor (Amplitude, Segment, Mixpanel or PostHog) to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending. Review delivery.deletion.confirmation.userIds. Both actions are admin-only, audited and idempotent. list_sink_deliveries with held_erasures:true lists these holds, missing Segment Public API tokens, vendor refusals and reconnect holds. Confirmation queues the existing deletion path; requested receipts do not claim completed erasure.
      *
      *     Needs the `admin` scope. The same capability is `close_sink_erasure` over MCP and `ocmgr sink close-erasure` at a terminal.
      */
@@ -26537,9 +26537,9 @@ export interface operations {
               failed: number;
               /** @description How old the oldest undelivered change is. This is what distinguishes a worker chewing through a backfill from nothing having reached the CRM since Tuesday. */
               oldestPendingSeconds: number | null;
-              /** @description Deliveries held for reconnect, vendor repair or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion. */
+              /** @description Deliveries held for reconnect, vendor repair, a missing Segment Public API token or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion. */
               heldForReconnect: {
-                /** @description Deliveries held because the sink’s connection needs reconnecting, because the vendor refused an erasure, or because analytics erasure awaits admin confirmation. */
+                /** @description Deliveries held for a reconnect, a vendor refusal, a missing Segment Public API token or analytics erasure confirmation. */
                 total: number;
                 /** @description Of those, redact, merge and dissolve deliveries: erasure and correction owed to somebody else’s system, waiting on repair or admin confirmation. */
                 erasures: number;
@@ -33553,7 +33553,7 @@ export interface operations {
         status?: 'pending' | 'sent' | 'skipped' | 'failed';
         /** @description Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion. */
         requested_erasures?: boolean;
-        /** @description Only erasures awaiting admin confirmation, refused by the vendor, or needing a reconnect, the ones `close_sink_erasure` can close. */
+        /** @description Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect. */
         held_erasures?: boolean;
         /** @description How many to return, 1–200. Defaults to 25. */
         limit?: number | null;

@@ -29,7 +29,11 @@ import { createHash } from 'node:crypto';
 
 import { schema } from '@ocmgr/db';
 
-import { ANALYTICS_TOPICS, type SinkSubjectKind } from '@ocmgr/pieces-host';
+import {
+  ANALYTICS_TOPICS,
+  SEGMENT_NO_DELETION_TOKEN,
+  type SinkSubjectKind,
+} from '@ocmgr/pieces-host';
 import { getTableColumns, sql } from 'drizzle-orm';
 
 import { z } from 'zod';
@@ -210,6 +214,10 @@ export const SINK_REFUSED_ERASURE_WAIT_SECONDS = 3600;
  * the ops read tells it from an ordinary retry.
  */
 export const SINK_REFUSED_ERASURE_PREFIX = 'The vendor refused this erasure';
+
+export function isHourlyErasureHold(error: string | null): boolean {
+  return error === SEGMENT_NO_DELETION_TOKEN || !!error?.startsWith(SINK_REFUSED_ERASURE_PREFIX);
+}
 
 export const SINK_ERASURE_AWAITING_ADMIN = 'awaiting_admin_confirmation';
 export function analyticsErasureWarning(vendor = 'Amplitude'): string {

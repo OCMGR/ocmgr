@@ -4,6 +4,7 @@ export * from './analytics.js';
 export {
   MixpanelConnectionConfig,
   PostHogConnectionConfig,
+  SEGMENT_NO_DELETION_TOKEN,
   SegmentConnectionConfig,
 } from './analytics-vendors.js';
 export * from './bigquery.js';

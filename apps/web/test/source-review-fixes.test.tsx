@@ -450,3 +450,47 @@ it('edits a Calendly personal token without offering the OAuth redirect', async 
   ).toEqual({ credentials: { apiKey: 'fixture-only' } });
   expect(input).toHaveValue('');
 });
+
+it('adds only the Public API token to a Segment destination and verifies the connection', async () => {
+  connection = {
+    ...connection,
+    kind: 'generic',
+    connector: 'segment',
+    direction: 'sink',
+    authKind: 'secret',
+  };
+  server.use(
+    http.get('/v1/connectors/segment', () =>
+      HttpResponse.json({
+        kind: 'segment',
+        inputs: [
+          { name: 'writeKey', label: 'Source write key', kind: 'secret', required: true },
+          {
+            name: 'publicApiToken',
+            label: 'Public API token (needed to delete people)',
+            kind: 'secret',
+            required: false,
+          },
+        ],
+        auth: { kind: 'secret' },
+      }),
+    ),
+  );
+  const { user } = mountAt('/destinations/connections/c1?tab=settings');
+  const section = within(await screen.findByRole('region', { name: 'Credential' }));
+  const input = section.getByLabelText(/Public API token/);
+  expect(input).toHaveAttribute('type', 'password');
+  expect(section.getByText(/verify the sink again/)).toBeVisible();
+  await user.type(input, 'fixture-only');
+  await user.click(section.getByRole('button', { name: 'Save and verify' }));
+  await section.findByText('Token verified');
+  expect(
+    recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/connections/c1')?.body,
+  ).toEqual({
+    credentials: { publicApiToken: 'fixture-only' },
+  });
+  expect(recorded).toContainEqual(
+    expect.objectContaining({ method: 'POST', path: '/v1/connections/c1/verify' }),
+  );
+  expect(input).toHaveValue('');
+});

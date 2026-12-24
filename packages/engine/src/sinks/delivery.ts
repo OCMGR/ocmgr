@@ -15,6 +15,7 @@ import {
   type PieceConfig,
   pieceFailureClass,
   pieceFailureDetails,
+  SEGMENT_NO_DELETION_TOKEN,
   SharedWarehouseTableError,
   SINK_CANCEL_GRACE_MS,
   SINK_TIMEOUT_MS,
@@ -28,7 +29,7 @@ import {
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
 import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
-import { readCredentials } from '../credentials.js';
+import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
 import { erasedGuard } from '../erasedGuard.js';
 import {
   ConnectionConfigChangedError,
@@ -75,6 +76,7 @@ import {
 import { scrubS3History } from './s3-erasure.js';
 import {
   type DeliveryRow,
+  isHourlyErasureHold,
   iso,
   MAX_SINK_ATTEMPTS,
   MAX_SINK_WAIT_SECONDS,
@@ -193,9 +195,7 @@ export function previewSinkDelivery(
     return {
       wait: Math.max(1, Math.ceil((row.nextAttemptAt.getTime() - now.getTime()) / 1000)),
       reason: 'not_due',
-      ...(row.lastError?.startsWith(SINK_REFUSED_ERASURE_PREFIX)
-        ? { sweepWakes: true as const }
-        : {}),
+      ...(isHourlyErasureHold(row.lastError) ? { sweepWakes: true as const } : {}),
     };
   return undefined;
 }
@@ -1699,6 +1699,33 @@ export async function deliverSink(
    * dead token parking every upsert would fill `sync.retry`'s bounded batches.
    */
   if (outcome.status === 'skipped' && (row.action === 'redact' || row.action === 'dissolve')) {
+    if (outcome.reason === SEGMENT_NO_DELETION_TOKEN) {
+      return db
+        .tenant(workspaceId, async (tx): Promise<SinkDeliveryOutcome> => {
+          // Lock connection before delivery: a token added during this attempt
+          // either wins here or releases our hold after we commit.
+          const { credentials } = await readCredentialsForReceipt(tx, loaded.connection.id);
+          const repaired = !!credentials.publicApiToken?.trim();
+          const at = now();
+          const seconds = SINK_REFUSED_ERASURE_WAIT_SECONDS;
+          const changed = await tx
+            .update(sinkDeliveries)
+            .set({
+              attempts: row.attempts,
+              leasedUntil: null,
+              lastError: repaired ? null : SEGMENT_NO_DELETION_TOKEN,
+              nextAttemptAt: repaired ? null : new Date(at.getTime() + seconds * 1000),
+              updatedAt: at,
+            })
+            .where(ownsSinkAttempt(row))
+            .returning({ id: sinkDeliveries.id });
+          if (!changed.length) return superseded();
+          return repaired
+            ? { status: 'noop', reason: 'token added since; delivered next sweep' }
+            : { status: 'retry_after', seconds, sweepWakes: true };
+        })
+        .then(logOutcome);
+    }
     const permission =
       outcome.code === 401 ||
       outcome.code === 403 ||

@@ -473,8 +473,9 @@ const mixpanelDeletionPath = (ctx: AnalyticsContext, id = '') =>
   `${mixpanelHost(ctx, true)}/data-deletions/v3.0/${id ? encodeURIComponent(id) : ''}?token=${encodeURIComponent(ctx.credentials.projectToken ?? '')}`;
 const posthogPersons = (ctx: AnalyticsContext) =>
   `${posthogHost(ctx, true)}/api/projects/${PostHogConnectionConfig.parse(ctx.config).projectId}/persons/`;
-const SEGMENT_NO_DELETION_TOKEN =
-  'Segment needs a Public API token to delete this person. Add publicApiToken to the connection.';
+// Persisted verbatim so adding the token can release just these erasures.
+export const SEGMENT_NO_DELETION_TOKEN =
+  'Nothing was sent to Segment on this attempt. Add publicApiToken to the connection. This erasure is retried hourly.';
 const SEGMENT_WRITE_ONLY_NOTICE =
   'Segment write key saved but not checked: it cannot be verified without sending data. Without a Public API token, Datum cannot delete a person from Segment; those erasures wait until you add one.';
 async function requestDeletion(
@@ -671,12 +672,12 @@ async function verify(
       : vendor === 'mixpanel'
         ? 'gdprToken'
         : 'personalApiKey';
-  if (
-    vendor === 'segment' &&
-    present(ctx.credentials.writeKey) &&
-    !present(ctx.credentials.publicApiToken)
-  )
-    return { status: 'ok', response: { notice: SEGMENT_WRITE_ONLY_NOTICE } };
+  if (vendor === 'segment') {
+    if (!present(ctx.credentials.writeKey))
+      return analyticsFailure(vendor, { status: 401, data: {}, wait: 0 }, ctx);
+    if (!present(ctx.credentials.publicApiToken))
+      return { status: 'ok', response: { notice: SEGMENT_WRITE_ONLY_NOTICE } };
+  }
   const url =
     vendor === 'segment'
       ? `${segmentHost(ctx, true)}/regulations?pagination.count=1`
