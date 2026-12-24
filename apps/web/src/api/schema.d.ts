@@ -32714,6 +32714,11 @@ export interface operations {
                 event_format?: 'descriptive' | 'classic';
                 /** @default false */
                 segment_events?: boolean;
+                /**
+                 * @description Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.
+                 * @default false
+                 */
+                outcome_tests?: boolean;
               };
           /** @description Defaults to false and should usually stay there: `verify_sink` is what proves the key property exists, and only a verified sink may be switched on. */
           enabled?: boolean;
@@ -33053,6 +33058,11 @@ export interface operations {
                 event_format?: 'descriptive' | 'classic';
                 /** @default false */
                 segment_events?: boolean;
+                /**
+                 * @description Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.
+                 * @default false
+                 */
+                outcome_tests?: boolean;
               };
           /** @description Switching one on is refused until it has verified. That is the only place the two are coupled, and it is the one that matters: without the key property every delivery creates a new record. */
           enabled?: boolean;

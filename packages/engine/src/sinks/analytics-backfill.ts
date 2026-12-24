@@ -6,8 +6,9 @@ import { notErasedActivitySql } from '../erasedGuard.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 import { renderSinkSubjects } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
-import { rearmActivityDeliveries, rearmableActivityDelivery } from './activity-backfill.js';
+import { rearmableActivityDelivery, rearmDeliveries } from './activity-backfill.js';
 import { analyticsUserKey } from './analytics-render.js';
+import { backfillTestEntries, testEntries, testEvents } from './analytics-tests.js';
 import type { BackfillSinkPageResult } from './backfill.js';
 import {
   organisationSinkPredicate,
@@ -76,6 +77,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
   await validateAnalyticsConfig(tx, sinkMappingById(sink.mapping), sink.config);
   let cursor: string | undefined;
   const groups = new Set<string>();
+  const sending = new Set<string>();
   for (;;) {
     const page = (
       await tx.execute<{
@@ -163,6 +165,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
         groups.add(org.id);
     }
     result.users += selected.length;
+    if (config.outcome_tests) for (const id of selected) sending.add(id);
     if (selected.length) {
       const ids = sql.join(
         selected.map((id) => sql`${id}::uuid`),
@@ -180,11 +183,24 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
     cursor = page.at(-1)?.id;
     if (page.length < 500) break;
   }
+  let after: string | undefined;
+  while (sending.size) {
+    const page = await testEntries(tx, after, 500);
+    const { rows, rearm } = await testEvents(
+      tx,
+      sink,
+      page.filter((entry) => sending.has(entry.member_id)),
+      true,
+    );
+    result.events += rows.length + rearm.length;
+    after = page.at(-1)?.id;
+    if (page.length < 500) break;
+  }
   result.groups = groups.size;
   return result;
 }
 
-type Position = { phase: 'users' | 'groups' | 'events'; id?: string; time?: string };
+type Position = { phase: 'users' | 'groups' | 'events' | 'tests'; id?: string; time?: string };
 /** Each phase drains before the next. Activity keysets use (occurred_at,id),
  * bounded by created_at at run start, so silent historical imports are included. */
 export async function analyticsBackfillPage(
@@ -221,6 +237,7 @@ export async function analyticsBackfillPage(
   const rows: PendingSinkDelivery[] = [];
   let activities: { id: string; member_id: string; occurred_at: string }[] = [];
   let last: Position | undefined;
+  let tests: { id: string; memberId: string }[] = [];
   if (pos.phase === 'users') {
     for (const m of (
       await tx.execute<{
@@ -259,6 +276,10 @@ export async function analyticsBackfillPage(
         });
         last = { phase: 'groups', id: org.id };
       }
+  } else if (pos.phase === 'tests') {
+    const page = config.outcome_tests ? await testEntries(tx, pos.id, size, selected) : [];
+    tests = await backfillTestEntries(tx, sink, page, now);
+    if (page.length) last = { phase: 'tests', id: page.at(-1)?.id as string };
   } else {
     activities = (
       await tx.execute<{
@@ -296,11 +317,14 @@ export async function analyticsBackfillPage(
   const created = await insertSinkDeliveries(tx, rows);
   // As for warehouse activities: a skipped upsert would never go again under
   // the unique key, so the walk re-arms it.
-  const rearmed = await rearmActivityDeliveries(tx, sink.id, activities, now);
+  const rearmed = await rearmDeliveries(tx, sink.id, activities, now);
   const subjects = new Map(activities.map((a) => [a.id, a.member_id]));
   // The final nonempty page must drain too before streaming resumes.
-  const done = !rows.length && pos.phase === 'events';
-  const next = last ?? (pos.phase === 'users' ? { phase: 'groups' } : { phase: 'events' });
+  const phases = ['users', 'groups', 'events', ...(config.outcome_tests ? ['tests'] : [])];
+  const following = phases[phases.indexOf(pos.phase) + 1];
+  // Turning the option off mid-walk leaves a phase that is no longer listed.
+  const done = !last && (following === undefined || !phases.includes(pos.phase));
+  const next = last ?? { phase: following };
   const cursor = done ? null : JSON.stringify(next);
   await tx
     .update(schema.sinks)
@@ -308,8 +332,8 @@ export async function analyticsBackfillPage(
     .where(eq(schema.sinks.id, sink.id));
   return {
     ...base,
-    subjects: rows.length,
-    enqueued: created.length + rearmed.length,
+    subjects: rows.length + tests.length,
+    enqueued: created.length + rearmed.length + tests.length,
     deliveries: [
       ...created.map((d) => ({
         id: d.deliveryId,
@@ -317,9 +341,10 @@ export async function analyticsBackfillPage(
         ...(d.memberId ? { memberId: d.memberId } : {}),
       })),
       ...rearmed.map((d) => {
-        const memberId = subjects.get(d.activity_id) as string;
+        const memberId = subjects.get(d.ref) as string;
         return { id: d.id, subjectId: memberId, memberId };
       }),
+      ...tests.map((d) => ({ ...d, subjectId: d.memberId })),
     ],
     cursor,
     done,

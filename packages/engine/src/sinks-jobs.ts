@@ -45,6 +45,7 @@ import { previewSinkDelivery } from './sinks/delivery.js';
 import {
   backfillSinkPage,
   deliverSink,
+  type EnqueuedSinkDelivery,
   incompleteSinkBackfills,
   MAX_SINK_WAIT_SECONDS,
   pruneSinkDeliveries,
@@ -56,6 +57,7 @@ import {
   type SinkRuntime,
   type SweepCursor,
   sweepSinkEventsPage,
+  sweepTestEntries,
 } from './sinks.js';
 
 export const SyncDeliverPayload = z.object({
@@ -663,13 +665,8 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
       let cursors: ReadonlyMap<string, SweepCursor> | undefined;
       let enqueued = 0;
       let pages = 0;
-      for (;;) {
-        if (ctx.signal?.aborted) return;
-        const pageStarted = performance.now();
-        const page = await sweepPage(ctx, workspaceId, sinkIds, deadline, cursors);
-        if (page === undefined) break;
-        const { created } = page;
-        pages += 1;
+      const send = async (created: readonly EnqueuedSinkDelivery[]) => {
+        enqueued += created.length;
         if (created.length > 0)
           await enqueueBatch(
             ctx,
@@ -682,13 +679,32 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
               ...(row.memberId === undefined ? {} : { memberId: row.memberId }),
             })),
           );
-        enqueued += created.length;
+      };
+      for (;;) {
+        if (ctx.signal?.aborted) return;
+        const pageStarted = performance.now();
+        const page = await sweepPage(ctx, workspaceId, sinkIds, deadline, cursors);
+        if (page === undefined) break;
+        pages += 1;
+        await send(page.created);
         const now = performance.now();
         if (!page.more || now + (now - pageStarted) >= deadline) break;
         sinkIds = page.fullSinkIds;
         cursors = page.cursors;
       }
       if (ctx.signal?.aborted) return;
+      try {
+        // Outcomes tests are not in the event log: entries carry their own mark.
+        // One page always runs, so a busy event log cannot hold them back.
+        let page: Awaited<ReturnType<typeof sweepTestEntries>>;
+        do {
+          page = await ctx.db.tenant(workspaceId, (tx) => sweepTestEntries(tx));
+          await send(page.created);
+        } while (page.more && performance.now() < deadline && !ctx.signal?.aborted);
+      } catch (error) {
+        // The marks stay for the next minute. Recovery and walks still run.
+        ctx.log('sink: test entries failed', { failure: failureSummary(error) });
+      }
       await retry.run({ workspaceId }, ctx);
       const walks = await ctx.db.tenant(workspaceId, incompleteSinkBackfills);
       for (const sinkId of walks) await ctx.enqueue(backfillPage, { workspaceId, sinkId });

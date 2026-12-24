@@ -18,7 +18,12 @@ import {
   type SinkSubject,
 } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
-import { descriptiveActivity, descriptiveEvent } from './analytics-taxonomy.js';
+import {
+  descriptiveActivity,
+  descriptiveEvent,
+  type Experiment,
+  testEvent,
+} from './analytics-taxonomy.js';
 import { sinkSelects, UUID } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
 import type { LoadedSink } from './runtime.js';
@@ -264,7 +269,10 @@ export async function analyticsProperties(
       },
     };
   }
-  if (row.analyticsEvent && !row.activityId && !config.segment_events)
+  const isTest = row.analyticsEvent?.type.startsWith('Community: Test ');
+  if (isTest && !config.outcome_tests)
+    return { properties: {}, reason: 'Analytics test events are off' };
+  if (row.analyticsEvent && !row.activityId && !isTest && !config.segment_events)
     return { properties: {}, reason: 'Analytics segment events are off' };
   const memberId = row.memberId;
   if (!memberId) return { properties: {}, reason: 'analytics requires a member' };
@@ -441,6 +449,28 @@ export async function analyticsProperties(
           personal,
           groups,
         }),
+        backfill: row.usageBackfill === true,
+      },
+    };
+  }
+  if (row.analyticsEvent && isTest) {
+    const [entry] = (
+      await tx.execute<{ experiment: Partial<Experiment> }>(sql`
+        select outcome_experiment(plan_id, revision, definition, group_index) as experiment
+        from outcome_cases where id = ${row.analyticsEvent.caseId ?? null}::uuid and member_id is not null`)
+    ).rows;
+    if (!entry?.experiment.experiment_id)
+      return { properties: {}, reason: 'the test entry no longer exists' };
+    const event = testEvent(adapter.id, entry.experiment as Experiment, row.analyticsEvent);
+    return {
+      properties: {
+        event: {
+          userId,
+          name: event.name,
+          time: row.analyticsEvent.time,
+          insertId: row.eventId,
+          properties: { ocmgr_member_id: memberId, ...event.properties },
+        },
         backfill: row.usageBackfill === true,
       },
     };

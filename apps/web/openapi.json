@@ -75023,6 +75023,11 @@
                           "segment_events": {
                             "type": "boolean",
                             "default": false
+                          },
+                          "outcome_tests": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong."
                           }
                         },
                         "additionalProperties": false
@@ -75672,6 +75677,11 @@
                           "segment_events": {
                             "type": "boolean",
                             "default": false
+                          },
+                          "outcome_tests": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong."
                           }
                         },
                         "additionalProperties": false

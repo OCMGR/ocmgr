@@ -476,7 +476,9 @@ Unrecognised types share `Community: Other Activity Recorded` in descriptive mod
 
 Titles require `include_titles: true` and the personal-data switch. Message
 text never travels. Groups (`groups: true`) need Amplitude's paid Accounts
-add-on and default off, as do optional segment track events (`segment_events`).
+add-on and default off, as do optional segment track events (`segment_events`)
+and Outcomes test groups and results (`outcome_tests`). Keep a sink that sends
+tests free of audience filters, or a test can skew its own results.
 Team and classified bots are excluded. Backfill sends users, optional groups,
 then activities oldest-first and is free. A merge only marks the losing user;
 already-sent events are immutable. A redact owes erasure even for an archived

@@ -73,7 +73,10 @@ export async function enqueueAnalyticsEvent(
       if (!(await sinkHasCopy(tx, sink.id, 'member', memberId, scope))) continue;
       await tx
         .update(schema.sinkDeliveries)
-        .set({ sentFields: {} })
+        .set({
+          sentFields: {},
+          analyticsEvent: sql`${schema.sinkDeliveries.analyticsEvent} - '{caseId,result}'::text[]`,
+        })
         .where(
           sql`${schema.sinkDeliveries.sinkId} = ${sink.id}::uuid and ${schema.sinkDeliveries.memberId} = ${memberId}::uuid`,
         );

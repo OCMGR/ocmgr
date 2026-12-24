@@ -33,6 +33,7 @@ describe('analytics sink catalogue', () => {
       include_titles: false,
       groups: false,
       segment_events: false,
+      outcome_tests: false,
     });
   });
   it.each(['crm', 'warehouse'])('does not allow an adapter on %s mappings', (kind) => {

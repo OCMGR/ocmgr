@@ -1100,7 +1100,8 @@ export async function redactMember(
     // snapshot for signals queued by a writer holding a case.
     const cases = await tx.execute<{ id: string }>(sql`
       update outcome_cases set member_id=null,anchor_id=gen_random_uuid(),activity_id=null,
-        observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,state='erased'
+        observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,
+        sink_due=false,state='erased'
       where member_id = any(${sql.param(scope.memberIds)}::uuid[])
         and ${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}
       returning id`);

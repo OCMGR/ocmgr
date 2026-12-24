@@ -204,7 +204,7 @@ export function registerSinks(program: Command): void {
     )
     .option(
       '--config <json>',
-      'Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, event_format [descriptive or classic])',
+      'Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, outcome_tests, event_format [descriptive or classic])',
     )
     .requiredOption(
       '--mapping <id>',

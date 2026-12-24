@@ -25,20 +25,23 @@ export function rearmableActivityDelivery(alias: 'd', memberId: ReturnType<typeo
 }
 
 /** The page has already passed the caller's audience and erasure guards. */
-export async function rearmActivityDeliveries(
+export async function rearmDeliveries(
   tx: TenantTx,
   sinkId: string,
   page: readonly { id: string; member_id: string }[],
   now: Date,
-): Promise<{ id: string; activity_id: string }[]> {
+  /** What the page's IDs name. */
+  by: 'activity_id' | 'event_id' = 'activity_id',
+): Promise<{ id: string; ref: string }[]> {
   if (!page.length) return [];
+  const ref = sql.identifier(by);
   const rearmed = (
-    await tx.execute<{ id: string; activity_id: string; attempts: number }>(sql`
+    await tx.execute<{ id: string; ref: string; attempts: number }>(sql`
     with candidates as (
       select d.id, d.attempts, page.member_id from sink_deliveries d
       join unnest(${sql.param(page.map((a) => a.id))}::uuid[],
-                  ${sql.param(page.map((a) => a.member_id))}::uuid[]) page(activity_id, member_id)
-        on d.activity_id = page.activity_id
+                  ${sql.param(page.map((a) => a.member_id))}::uuid[]) page(ref, member_id)
+        on d.${ref} = page.ref
       where d.sink_id = ${sinkId}::uuid
         and ${rearmableActivityDelivery('d', sql`page.member_id`)}
       order by d.id for update of d
@@ -48,7 +51,7 @@ export async function rearmActivityDeliveries(
       next_attempt_at = null, leased_until = null, usage_backfill = true,
       member_id = c.member_id, updated_at = ${now}
     from candidates c where d.id = c.id
-    returning d.id, d.activity_id, c.attempts
+    returning d.id, d.${ref} as ref, c.attempts
   `)
   ).rows;
   // Resetting attempts gives a fresh retry budget. Preserve evidence of
@@ -64,5 +67,5 @@ export async function rearmActivityDeliveries(
         createdAt: now,
       })),
     );
-  return rearmed.map(({ id, activity_id }) => ({ id, activity_id }));
+  return rearmed.map(({ id, ref }) => ({ id, ref }));
 }
