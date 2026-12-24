@@ -3,12 +3,15 @@ import { agentTextScrubber, memberRef } from '@ocmgr/core';
 import { readUsageLimit, schema, type TenantTx, type Tx } from '@ocmgr/db';
 import { egressFetch, readJsonBounded } from '@ocmgr/egress';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
-import { and, eq, inArray, isNull, lte, not, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, ne, not, sql } from 'drizzle-orm';
 import { agentGraph } from './agent-privacy.js';
 import {
+  CLAIM_DAYS,
+  claimProviders,
   isAutomation,
   type ProviderResult,
   type ProviderSend,
+  requiresClaim,
   sendProvider,
 } from './automation-providers.js';
 import {
@@ -31,6 +34,10 @@ import { agentPersonalData, agentPseudonymous } from './settings.js';
 import { reportingReference, routineReportContext } from './workflow-dispatch.js';
 
 const d = schema.routineDeliveries;
+const MAX_ATTEMPTS = 8;
+const claimDestination = sql`select from routine_destinations r
+  where r.id=${d.destinationId} and r.provider in ${claimProviders}`;
+const claimCutoff = (now: Date) => sql`${now}::timestamptz - make_interval(days => ${CLAIM_DAYS})`;
 type BillingMode = 'off' | 'polar';
 
 /** Connection tests and erasure notices can still run while new event publications wait. */
@@ -94,6 +101,23 @@ function backlogExpired(now: Date) {
     sql`${d.eventId} not in (select id::text from outbound_events where topic = 'member.redacted')`,
   );
 }
+// A billing hold pauses backlog expiry, but cannot extend the callback window.
+async function expireClaims(tx: TenantTx, now: Date, id?: string) {
+  await tx
+    .update(d)
+    .set({ status: 'failed', errorCode: 'claim_expired', finishedAt: now })
+    .where(
+      and(
+        id ? eq(d.id, id) : undefined,
+        eq(d.status, 'pending'),
+        eq(d.test, false),
+        isNull(d.consumedAt),
+        lte(d.createdAt, claimCutoff(now)),
+        sql`exists (${claimDestination})`,
+      ),
+    );
+}
+
 /** Pause the backlog clock while billing holds a notice; resume it only once. */
 async function updateUsageHolds(
   tx: TenantTx,
@@ -199,7 +223,24 @@ export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
 /** One scan page, then the deliveries due now, or in `startAfter` seconds, within each allowance. */
 export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: BillingMode = 'off') {
   await scanRoutineEvents(tx, now);
-  // Do not automatically repeat an HTTP call whose process died before recording its result.
+  const stalled = and(
+    eq(d.status, 'sending'),
+    sql`${d.lastAttemptAt} < ${now}::timestamptz - interval '5 minutes'`,
+  );
+  // Only a claim protects against repeating a call whose response was lost.
+  await tx
+    .update(d)
+    .set({ status: 'pending', nextAttemptAt: now, errorCode: null, finishedAt: null })
+    .where(
+      and(
+        stalled,
+        isNull(d.consumedAt),
+        sql`${d.attempts} < ${MAX_ATTEMPTS}`,
+        sql`${d.createdAt} > ${claimCutoff(now)}`,
+        sql`exists (${claimDestination} and r.disabled_at is null and r.route_version=${d.routeVersion})`,
+      ),
+    );
+
   await tx
     .update(d)
     .set({
@@ -207,13 +248,9 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
       errorCode: sql`case when consumed_at is null then 'outcome_unknown' end`,
       finishedAt: now,
     })
-    .where(
-      and(
-        eq(d.status, 'sending'),
-        sql`${d.lastAttemptAt} < ${now}::timestamptz - interval '5 minutes'`,
-      ),
-    );
+    .where(stalled);
   const capped = await allowedByUsageCap(tx, billing, now);
+  await expireClaims(tx, now);
   await updateUsageHolds(tx, now, capped);
   await tx
     .update(d)
@@ -284,7 +321,22 @@ export async function deliverRoutine(
     // Read after the lock, so an attempt is never timed earlier than it can be sent.
     const now = options.now ?? new Date();
     const capped = await allowedByUsageCap(tx, options.billing ?? 'off', now);
+    const claim = requiresClaim(destination.provider);
+    if (claim) await expireClaims(tx, now, id);
     await updateUsageHolds(tx, now, capped, id);
+    // The first send follows edits. An automatic retry stays on the route it attempted.
+    await tx
+      .update(d)
+      .set({ status: 'failed', errorCode: 'route_changed', finishedAt: now })
+      .where(
+        and(
+          eq(d.id, id),
+          eq(d.status, 'pending'),
+          isNull(d.consumedAt),
+          sql`${d.attempts} > 0`,
+          ne(d.routeVersion, destination.routeVersion),
+        ),
+      );
     await tx
       .update(d)
       .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
@@ -323,8 +375,6 @@ export async function deliverRoutine(
       return null;
     }
     if (destination.disabledAt) return skip('disabled');
-    if (row.routeVersion !== null && row.routeVersion !== destination.routeVersion)
-      return skip('route_changed');
     if (destination.provider === 'claude_routine' && !RoutineUrl.safeParse(destination.url).success)
       return skip('invalid_url');
     let topic = 'test',
@@ -391,11 +441,7 @@ export async function deliverRoutine(
     if (!isAutomation(provider) && provider !== 'claude_routine') return skip('invalid_url');
     // n8n, Zapier and Discourse must claim each delivery through the callback, which is refused
     // while workflows are off. Sending anyway would only start runs that fail and retry.
-    if (
-      ['n8n', 'zapier', 'discourse_workflows'].includes(provider) &&
-      process.env.OCMGR_WORKFLOWS === 'off'
-    )
-      return skip('workflows_off');
+    if (claim && process.env.OCMGR_WORKFLOWS === 'off') return skip('workflows_off');
     if (!row.test && provider === 'claude_routine')
       text += await routineReportContext(tx, destination.id, row.eventId, id);
     // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
@@ -408,7 +454,9 @@ export async function deliverRoutine(
     if (isAutomation(provider)) {
       const ref = row.test
         ? undefined
-        : await reportingReference(tx, 'routine', destination.id, row.eventId, id);
+        : await reportingReference(tx, 'routine', destination.id, row.eventId, id, {
+            reissueClaim: claim && row.attempts > 1 && row.routeVersion === null,
+          });
       const config = destination.providerConfig;
       if (
         config.reporter_key &&
@@ -427,7 +475,7 @@ export async function deliverRoutine(
         config,
         ...(destination.hookId ? { hookId: destination.hookId } : {}),
         secrets: JSON.parse(token),
-        id,
+        id: ref?.delivery ?? id,
         destination: destination.id,
         text,
         topic,
@@ -452,7 +500,7 @@ export async function deliverRoutine(
   let status: typeof d.$inferSelect.status = fired.outcome === 'retry' ? 'pending' : fired.outcome;
   const { code, sessionUrl, retryAfter } = fired;
   const completedAt = options.now ?? new Date();
-  if (status === 'pending' && prepared.attempts >= 8) status = 'failed';
+  if (status === 'pending' && prepared.attempts >= MAX_ATTEMPTS) status = 'failed';
   await run(async (tx) => {
     await tx
       .update(d)
@@ -468,7 +516,7 @@ export async function deliverRoutine(
             ? sql`case when consumed_at is not null then now() end`
             : completedAt,
       })
-      .where(and(eq(d.id, id), eq(d.status, 'sending')));
+      .where(and(eq(d.id, id), eq(d.status, 'sending'), eq(d.attempts, prepared.attempts)));
   });
 }
 /**

@@ -526,6 +526,7 @@ function Deliveries({
       target={target(active)}
       canRetry={
         owner &&
+        !active.retryExpired &&
         (active.status === 'failed' ||
           (active.channel === 'routine' && active.status === 'uncertain')) &&
         (active.channel === 'sink'
@@ -1248,7 +1249,9 @@ function Receipt({
           ) : null}
           {target.runLabel && run.data && <RunLink run={run.data} label={target.runLabel} />}
         </div>
-        <p className="text-muted">{note}</p>
+        <p className="text-muted">
+          {row.retryExpired ? 'The retry window has closed. Check the workflow for a run.' : note}
+        </p>
       </div>
       <FactList className="border-y border-rule py-4">
         <FactRow label="Event">{eventName(row.topic)}</FactRow>

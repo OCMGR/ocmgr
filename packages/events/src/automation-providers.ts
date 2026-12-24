@@ -4,12 +4,14 @@ import { z } from 'zod';
 import { RoutineToken } from './claude-routine.js';
 import { DestinationConfigError, type DestinationTypeView } from './destinations.js';
 
-export const automationProviders = [
-  'chatgpt_workspace_agent',
-  'n8n',
-  'zapier',
-  'discourse_workflows',
-] as const;
+export const claimProviders = ['n8n', 'zapier', 'discourse_workflows'] as const;
+export const automationProviders = ['chatgpt_workspace_agent', ...claimProviders] as const;
+export const requiresClaim = (provider: string) => claimProviders.some((p) => p === provider);
+
+// Match automationCallback and dispatch retention. Leave a day for automatic retries.
+export const CLAIM_DAYS = 14;
+export const MANUAL_RETRY_DAYS = CLAIM_DAYS - 1;
+
 export type AutomationProvider = (typeof automationProviders)[number];
 export function isAutomation(type: string): type is AutomationProvider {
   return automationProviders.some((p) => p === type);

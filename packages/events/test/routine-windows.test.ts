@@ -5,7 +5,12 @@ import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/har
 import { recordEvent } from '../src/log.js';
 import type { TenantRunner } from '../src/publish.js';
 import { deliverRoutine, scanRoutineEvents, sweepRoutines } from '../src/routine-delivery.js';
-import { createRoutine, routineDestination, updateRoutine } from '../src/routine-store.js';
+import {
+  createRoutine,
+  retryRoutine,
+  routineDestination,
+  updateRoutine,
+} from '../src/routine-store.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 const actor = { type: 'user' as const };
@@ -54,6 +59,128 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
     const rows = () => run((tx) => tx.select().from(d));
     return { workspace, run, destination, event, rows };
   }
+
+  it('recovers only unclaimed, current sends with time and attempts left', async () => {
+    const { run, destination, rows } = await setup();
+    const now = new Date();
+    const stalled = (id: string, destinationId: string) => ({
+      id,
+      destinationId,
+      eventId: randomUUID(),
+      status: 'sending' as const,
+      routeVersion: 1,
+      attempts: 7,
+      lastAttemptAt: new Date(+now - 301000),
+      createdAt: new Date(+now - hour),
+    });
+    await run(async (tx) => {
+      for (const provider of ['n8n', 'zapier', 'discourse_workflows', 'chatgpt_workspace_agent']) {
+        await tx.insert(schema.routineDestinations).values({
+          id: provider,
+          provider,
+          url: 'example.org',
+          topics: [],
+          tokenEnc: Buffer.from('unused'),
+        });
+        await tx.insert(d).values(stalled(provider, provider));
+      }
+      await tx.insert(schema.routineDestinations).values({
+        id: 'off',
+        provider: 'n8n',
+        url: 'example.org',
+        topics: [],
+        tokenEnc: Buffer.from('unused'),
+        disabledAt: now,
+      });
+      await tx
+        .insert(d)
+        .values([
+          stalled('claude', destination.id),
+          { ...stalled('changed', 'n8n'), routeVersion: 0 },
+          stalled('disabled', 'off'),
+          { ...stalled('exhausted', 'n8n'), attempts: 8 },
+          { ...stalled('expired', 'n8n'), createdAt: new Date(+now - 14 * 24 * hour) },
+          { ...stalled('claimed', 'n8n'), consumedAt: now },
+          { ...stalled('busy', 'n8n'), lastAttemptAt: new Date(+now - 299000) },
+        ]);
+    });
+    const due = await run((tx) => sweepRoutines(tx, now));
+    expect(due.map((r) => r.id).sort()).toEqual(['discourse_workflows', 'n8n', 'zapier']);
+    const all = new Map((await rows()).map((row) => [row.id, row]));
+    for (const { id } of due)
+      expect(all.get(id)).toMatchObject({
+        status: 'pending',
+        nextAttemptAt: now,
+        finishedAt: null,
+        errorCode: null,
+        attempts: 7,
+      });
+    for (const id of [
+      'claude',
+      'chatgpt_workspace_agent',
+      'changed',
+      'disabled',
+      'exhausted',
+      'expired',
+    ])
+      expect(all.get(id)).toMatchObject({
+        status: 'failed',
+        errorCode: 'outcome_unknown',
+        finishedAt: now,
+      });
+    expect(all.get('claimed')).toMatchObject({
+      status: 'success',
+      errorCode: null,
+      finishedAt: now,
+    });
+    expect(all.get('busy')?.status).toBe('sending');
+  });
+
+  it('expires held claims even while billing is capped and leaves old Claude retries alone', async () => {
+    const { run, workspace, destination, rows } = await setup();
+    const now = new Date();
+    await db.superuser.query(
+      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
+      [workspace],
+    );
+    await run(async (tx) => {
+      await tx.insert(schema.routineDestinations).values({
+        id: 'zap',
+        provider: 'zapier',
+        url: 'Zapier',
+        topics: [],
+        tokenEnc: Buffer.from('unused'),
+      });
+      const createdAt = new Date(+now - 15 * 24 * hour);
+      await tx.insert(d).values([
+        {
+          id: 'held',
+          destinationId: 'zap',
+          eventId: randomUUID(),
+          createdAt,
+          usageHeldAt: createdAt,
+        },
+        { id: 'test', destinationId: 'zap', eventId: 'test_old', test: true, createdAt },
+        {
+          id: 'failed',
+          destinationId: destination.id,
+          eventId: 'old',
+          createdAt,
+          status: 'failed',
+          attempts: 1,
+        },
+      ]);
+      await retryRoutine(tx, destination.id, 'old', actor);
+      await sweepRoutines(tx, now, 'polar');
+    });
+    expect((await rows()).find((r) => r.id === 'held')).toMatchObject({
+      status: 'failed',
+      errorCode: 'claim_expired',
+      attempts: 0,
+    });
+    expect((await rows()).find((r) => r.id === 'test')?.status).toBe('pending');
+    expect((await rows()).find((r) => r.id === 'failed')?.status).toBe('pending');
+  });
 
   it.each([false, true])(
     'finds late commits behind a swept event (topic edit: %s)',

@@ -2,6 +2,18 @@
 
 Outbox retains the HTTP receipt. Automations shows what happened afterwards. A completed run alone cannot prove that someone received a message. Check the provider before repeating an invitation. Needs attention shows explicit requests and failures.
 
+## Edits and retries
+
+Before the first send, a queued delivery follows the destination’s current settings. Datum checks the topics and filters again. If you replace a Zap before the first send, the new Zap gets the event. While no Zap is paired, delivery is disabled.
+
+If the destination changes while an automatic retry is waiting, the retry fails with `route_changed`. Check the previous workflow for a run before choosing **Retry**. Datum sends to the current destination and allows automatic retries there. Another edit stops them again.
+
+n8n, Zapier and Discourse must claim each delivery. If the worker stops during a send, Datum can retry after five minutes. The same destination must still be in place. The usual pace limits and eight attempts apply. A second claim returns `proceed: false`. Claude routines and ChatGPT workspace agents can start a second run, so check the provider after an interrupted send.
+
+For workflows that claim deliveries, choose **Retry** within 13 days of queuing. This leaves a day for automatic retries. Outbox returns `retryExpired: true` when that option closes. After 14 days the workflow cannot claim the delivery. Pending sends fail with `claim_expired`, even after a billing hold.
+
+Use the delivery ID from the current webhook for claims and reports. When you retry after an edit, Datum issues a fresh callback ID. The Outbox receipt stays the same. If you subscribe to workflow signals, `workflow.dispatched` keeps the original definition ID. A later `workflow.started` can carry the updated definition ID for the same dispatch.
+
 ## Connect a tool
 
 Open Settings → Destinations → Add destination. Select the topics and filters carefully. Automated sends can use credits and contact real people. Keep existing ChatGPT MCP subscriptions separate and disable overlapping triggers before switching.
@@ -91,6 +103,8 @@ Use --input with JSON and --json on automation commands. The new destination typ
 The callback takes an action and subscription. Verify checks the pairing. Subscribe and unsubscribe manage one Zap hook. Claim takes the delivery and, for n8n and Discourse, workflow_id and execution_id. Only proceed=true permits effects. Checkpoint takes a stable checkpoint_id, state, optional step and reason, and final. The n8n error handler looks up its original execution. An owner may request refresh for a scheduled provider check. Never send member details, raw errors or messages in reports.
 
 ## Interpret a run
+
+The timeline shows when a workflow claimed the delivery or, without a claim, when the send succeeded. A dash means there is no receipt time yet.
 
 | What you see | What to check |
 | --- | --- |

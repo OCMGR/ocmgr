@@ -197,7 +197,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     expect(await t.db.tenant(ws, (tx) => entries(tx, plan.id))).toEqual([]);
   });
 
-  it('skips a queued start when the workflow is retargeted', async () => {
+  it('sends a queued start to the updated workflow', async () => {
     const ws = await workspace();
     const actor = { type: 'user' } as const;
     await t.db.tenant(ws, async (tx) => {
@@ -221,12 +221,10 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     expect(due).toHaveLength(1);
     const fetch = vi.fn(async () => new Response('{}'));
     for (const { id } of due) await deliverRoutine((fn) => t.db.tenant(ws, fn), id, { fetch });
-    expect(fetch).not.toHaveBeenCalled();
-    await t.db.tenant(ws, async (tx) => {
-      expect(
-        (await tx.execute(sql`select status,error_code from routine_deliveries`)).rows,
-      ).toEqual([{ status: 'skipped', error_code: 'route_changed' }]);
-    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://api.chatgpt.com/v1/workspace_agents/agtch_second/trigger',
+      expect.anything(),
+    );
   });
 
   it.each([false, true])(
