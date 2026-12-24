@@ -169,8 +169,8 @@ function runLink(provider: AutomationProvider, host: string, endpoint = '', work
   if (provider === 'n8n') return { link: `https://${host}/workflow/${workflow}/executions/{id}` };
   const folder = url.pathname.slice(0, url.pathname.indexOf('/workflows/webhooks/'));
   const link = `https://${host}${folder}/admin/plugins/discourse-workflows/workflows/${workflow}/executions/{id}`;
-  // What a saved plan accepts as a link. A run without a link still reports.
-  return link.length <= 400 && /^(?:\/[a-zA-Z0-9_-]+)*$/.test(folder) ? { link } : {};
+  // A saved plan holds at most 400 characters. A run without a link still reports.
+  return link.length > 400 ? {} : { link };
 }
 async function saveAutomation(
   tx: TenantTx,

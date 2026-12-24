@@ -510,57 +510,52 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       receipt: id,
     });
   });
-  it.each([
-    ['too long', 'a'.repeat(330)],
-    ['not in the accepted characters', 'forum.v2'],
-  ])(
-    'keeps all topics on a partial edit and leaves out a run link that is %s',
-    async (_, folder) => {
-      const { run, call, subscription } = await setup('discourse_workflows');
-      await run((tx) => updateRoutine(tx, subscription, { topics: '*' }, actor));
-      await run((tx) =>
-        updateRoutine(
-          tx,
-          subscription,
-          {
-            credentials: {
-              token,
-              endpoint: `https://forum.example.org/${folder}/workflows/webhooks/one`,
-            },
+  it('keeps all topics on a partial edit and leaves out a run link that is too long to save', async () => {
+    const { run, call, subscription } = await setup('discourse_workflows');
+    await run((tx) => updateRoutine(tx, subscription, { topics: '*' }, actor));
+    const folder = 'a'.repeat(330);
+    await run((tx) =>
+      updateRoutine(
+        tx,
+        subscription,
+        {
+          credentials: {
+            token,
+            endpoint: `https://forum.example.org/${folder}/workflows/webhooks/one`,
           },
-          actor,
-        ),
-      );
-      expect((await run((tx) => routineRow(tx, subscription))).topics).toEqual(['*']);
+        },
+        actor,
+      ),
+    );
+    expect((await run((tx) => routineRow(tx, subscription))).topics).toEqual(['*']);
+    await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'] },
+      }),
+    );
+    const now = new Date(Date.now() + 1000);
+    await run((tx) => sweepRoutines(tx, now));
+    const [row] = (
       await run((tx) =>
-        recordEvent(tx, {
-          topic: 'member.created',
-          data: { member_id: randomUUID(), sources: ['github'] },
-        }),
-      );
-      const now = new Date(Date.now() + 1000);
-      await run((tx) => sweepRoutines(tx, now));
-      const [row] = (
-        await run((tx) =>
-          tx.execute<{ id: string }>(
-            sql`select id from routine_deliveries where status='pending' order by created_at desc limit 1`,
-          ),
-        )
-      ).rows;
-      await deliverRoutine(run, row?.id ?? '', {
-        now,
-        fetch: async () => Response.json({ accepted: true }),
-      });
-      const claim = await call({
-        action: 'claim',
-        delivery: row?.id,
-        workflow_id: '71',
-        execution_id: '3',
-      });
-      expect(claim.proceed).toBe(true);
-      expect((await run((tx) => showRun(tx, owner, claim.run_id ?? ''))).link).toBeNull();
-    },
-  );
+        tx.execute<{ id: string }>(
+          sql`select id from routine_deliveries where status='pending' order by created_at desc limit 1`,
+        ),
+      )
+    ).rows;
+    await deliverRoutine(run, row?.id ?? '', {
+      now,
+      fetch: async () => Response.json({ accepted: true }),
+    });
+    const claim = await call({
+      action: 'claim',
+      delivery: row?.id,
+      workflow_id: '71',
+      execution_id: '3',
+    });
+    expect(claim.proceed).toBe(true);
+    expect((await run((tx) => showRun(tx, owner, claim.run_id ?? ''))).link).toBeNull();
+  });
   it('neither creates nor sends n8n deliveries while workflows are off', async () => {
     const { run, id, ws } = await setup('n8n');
     vi.stubEnv('OCMGR_WORKFLOWS', 'off');
