@@ -8,12 +8,12 @@ Datum is an open-source community ops platform. Run it on your own infrastructur
 
 ## What you can do with Datum
 
-Track member and organization activity, create segments, workflows and reports.
+Datum brings together activity from across community platforms, so you can see which people and organizations are involved, coordinate the work your team and agents do for them, and measure its impact.
 
 - **Get to know a member across platforms.** Connect Slack, GitHub, Discourse, event tools, CSV or more than 20 other sources. See a person’s activity and organization together. Match identities, or review uncertain ones.
 - **Find the people to reach out to.** Save a segment for newcomers, regular contributors or members who have gone quiet. The same membership list feeds your reports, exports and CRM as people join or leave the group.
 - **Follow up where your team works.** Route member profiles or activity to a colleague or an agent. Send unanswered forum questions to Slack or Microsoft Teams, notify a teammate when someone joins a segment, or send the event to your own webhook.
-- **Show what changed.** Report on active members, first-time contributors and questions answered, with your own staff excluded from community counts. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s MCP tools.
+- **Show what changed.** Report on activity and workflows, and run multi-variate tests. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s MCP tools.
 
 [Connector coverage](https://ocmgr.com/docs/sources/coverage#sources-and-what-they-can-match-on) · [Workflow examples](https://ocmgr.com/docs/agents/workflows#workflow-recipes) · [Reporting](https://ocmgr.com/docs/reports/queries)
 

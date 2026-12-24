@@ -35,6 +35,7 @@ import { inArray } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { erasedGuard } from './erasedGuard.js';
 import { addMemberDeltas } from './event-deltas.js';
+import { skipOutcomeOutsiders } from './outcome-outsiders.js';
 import { recordPendingMergeDepartures } from './segment-clearing-events.js';
 import { recordMembershipDetails } from './segment-transition-details.js';
 
@@ -105,6 +106,10 @@ export async function recordMergedSegmentChanges(
       .where(inArray(schema.segments.id, ids));
     for (const row of rows) names.set(row.id, row.name);
   }
+  await skipOutcomeOutsiders(
+    tx,
+    changes.filter((c) => c.direction === 'entered'),
+  );
   await recordEvents(
     tx,
     changes.map((change) => ({

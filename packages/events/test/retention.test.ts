@@ -490,13 +490,13 @@ describe.skipIf(databaseUrl() === null)('outbound ledger retention', () => {
     await t.db.sweeper(async (tx) => {
       // Use this transaction's database clock to exercise the exact boundary.
       await t.superuser.query(
-        `update outbound_publications set published_at = $2::timestamptz - interval '7 days' where id = $1`,
+        `update outbound_publications set published_at = $2::timestamptz - interval '168 hours' where id = $1`,
         [id, (await tx.execute<{ now: string }>(sql`select now()::text`)).rows[0]?.now],
       );
       expect((await pruneLedgerBatch(tx, ws)).outbound_events).toBe(0);
     });
     await t.superuser.query(
-      "update outbound_publications set published_at = now() - interval '7 days 1 second' where id = $1",
+      "update outbound_publications set published_at = now() - interval '168 hours 1 second' where id = $1",
       [id],
     );
     expect((await prune(ws)).outbound_events).toBe(1);
