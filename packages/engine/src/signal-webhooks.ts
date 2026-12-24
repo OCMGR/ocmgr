@@ -84,6 +84,7 @@ function outcomeSample(topic: string) {
   const end = new Date().toISOString();
   const met = topic !== 'outcome.enrolled';
   return {
+    subject_ref: signalSubject(randomUUID(), randomUUID()),
     case_id: randomUUID(),
     plan_id: plan,
     revision: 1,
@@ -98,7 +99,7 @@ function outcomeSample(topic: string) {
     experiment_name: 'Example outcome',
     variation_id: 'B',
     variation_name: 'Example workflow',
-    variation_workflow_id: 'cr_example',
+    variation_workflow_id: `cr_${randomUUID()}`,
   };
 }
 const tenant = (id: string) => 'signal_' + id.replaceAll('-', '');

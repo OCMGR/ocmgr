@@ -67,7 +67,9 @@ Datum queues each start with the entry, and `routine.sweep` delivers it within a
 
 ## Reporting a test in another tool
 
-An analytics webhook can send each result to a tool such as Amplitude. Choose the topics `outcome.enrolled`, `outcome.evaluated` and `outcome.revised`. Every event has `case_id`, `plan_id`, `revision`, `outcome_name`, `state` and `eligible_at`. When the person is in a group of a test, it also has these properties:
+Use an analytics webhook to send results to a tool such as Amplitude. Choose `outcome.enrolled`, `outcome.evaluated` and `outcome.revised`. A workflow filter does not apply to outcome topics.
+
+Each outcome event has `case_id`, `plan_id`, `revision`, `outcome_name`, `state`, `eligible_at` and `as_of`. When the person is in a test group, Datum also sends these properties.
 
 | Property | Value |
 | --- | --- |
@@ -79,7 +81,11 @@ An analytics webhook can send each result to a tool such as Amplitude. Choose th
 
 An event without `variation_id` is not part of a test. This includes people already in the target segment and everyone who joins after one workflow is used for all.
 
-A webhook body is not in the format of an analytics tool. Use a workflow or function between them to map it:
+When an outcome starts a workflow, `workflow.dispatched`, `workflow.started`, `workflow.subject_linked` and `workflow.finished` carry the same group properties. They also include `case_id`, `plan_id`, `revision` and `outcome_name`. They omit `eligible_at`.
+
+Datum sends the outcome and workflow names to the receiver. Keep personal details out of those names. A test delivery uses the webhook's first topic. Put an outcome topic first to get example values.
+
+Use a workflow or function to map the webhook data to your tool.
 
 | Tool | Event for `outcome.enrolled` | Experiment | Group |
 | --- | --- | --- | --- |
@@ -88,11 +94,14 @@ A webhook body is not in the format of an analytics tool. Use a workflow or func
 | PostHog | An event of your choice | The key in `$feature/<key>` | The value of `$feature/<key>`, from `variation_id` |
 | Segment | `Experiment Viewed` | `experiment_id`, `experiment_name` | `variation_id`, `variation_name` |
 
-1. Send an exposure only when `variation_id` is present. Use `eligible_at` as its time and `event_id` to remove duplicates.
-2. Use `subject_ref` as the user ID. It is stable for one webhook and does not match the user IDs that an analytics destination sends. The tool can compare the outcome between groups, but not your other events.
-3. Send `outcome.evaluated` and `outcome.revised` as your own result event. Keep the one with the latest `as_of` for each `case_id`. Count `met` as a success and `missed` as a miss. Leave out `incomplete` and `excluded`.
+1. Use `subject_ref` as the user ID to join events from the same webhook. It does not match another webhook's references or an analytics destination's user IDs.
+2. Send an exposure only when `variation_id` is present. Use `eligible_at` as its time. Use `event_id` only to remove repeated deliveries.
+3. For Amplitude, convert `eligible_at` to milliseconds since 1970. Put `event_id` in `insert_id`.
+4. In PostHog, match the experiment's flag key and variant keys to the values you send. Name the variants `A`, `B` and so on. Without a variant called `control`, PostHog compares against the first variant.
 
-Runs that an outcome starts carry the same properties and `case_id` on `workflow.dispatched`, `workflow.started` and `workflow.finished`. A test delivery for an outcome topic has example values, so you can map the properties before you enable the webhook.
+For results, process both `outcome.evaluated` and `outcome.revised`. First keep the event with the latest `as_of` for each `case_id`. Then count its state. Count `met` as a success and `missed` as a miss. A state of `pending`, `incomplete` or `excluded` removes any earlier result for that entry.
+
+A tool that only adds events cannot take back an earlier result. Correct it in the tool, or hold each result for a while before you send it.
 
 The figures in the tool can differ from the report. Datum leaves out people whose accounts were merged into another profile or across groups, and reads its verdict from the first `people` finished entries.
 

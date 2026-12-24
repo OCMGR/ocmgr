@@ -3,6 +3,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import {
   createRoutine,
   deliverRoutine,
+  type EventsClient,
   enableRoutine,
   sweepRoutines,
   updateRoutine,
@@ -20,6 +21,7 @@ import {
 } from '../../db/test/harness.js';
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
 import { mergeMembers } from '../src/merge-members.js';
+import { outcomeStarts } from '../src/outcome-groups.js';
 import {
   enrolActivities,
   evaluateOutcomes,
@@ -32,6 +34,7 @@ import {
 } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
 import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
+import { changeSignalWebhook, drainSignals } from '../src/signal-webhooks.js';
 import { unmergeLink } from '../src/unmerge.js';
 
 const token = 'outcome-token-marker';
@@ -829,21 +832,30 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     },
   );
 
+  async function joinBothGroups(tx: TenantTx, plan: string) {
+    for (let i = 0; i < 10; i++) {
+      await join(tx, plan, 12);
+      const people = await entries(tx, plan);
+      if (people.some((e) => e.group_index === 0) && people.some((e) => e.group_index === 1))
+        return people;
+    }
+    throw new Error('Expected people in both groups');
+  }
+  const sent = (tx: TenantTx, topic: string) =>
+    tx
+      .execute<{ data: Record<string, unknown> }>(
+        sql`select data from signal_deliveries where topic=${topic} order by created_at,id`,
+      )
+      .then((r) => r.rows.map((x) => x.data));
+
   it('names the group in webhooks, for analytics tools to compare', async () => {
     const ws = await workspace();
-    const sent = (tx: TenantTx, topic: string) =>
-      tx
-        .execute<{ data: Record<string, unknown> }>(
-          sql`select data from signal_deliveries where topic=${topic} order by created_at,id`,
-        )
-        .then((r) => r.rows.map((x) => x.data));
     await t.db.tenant(ws, async (tx) => {
       await tx.execute(sql`insert into signal_webhooks(name,destination,filters,topics,enabled)
         values('Amplitude','des_1','{}',array['outcome.enrolled','outcome.evaluated','outcome.revised','workflow.dispatched'],true)`);
       const welcome = await routine(tx);
       const plan = await save(tx, definition([{}, { workflow: welcome }]));
-      await join(tx, plan.id, 12);
-      const people = await entries(tx, plan.id);
+      const people = await joinBothGroups(tx, plan.id);
       const arm = (e: { group_index: number | null }) => ({
         outcome_name: 'Welcome',
         experiment_id: `${plan.id}-1`,
@@ -866,14 +878,21 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         if (!e.group_index) expect(data).not.toHaveProperty('variation_workflow_id');
       }
 
-      // The result carries the same group, and so does a correction.
+      // Late results and corrections keep their group after rollout.
+      const ended = await save(tx, definition([{ workflow: welcome }]), {
+        id: plan.id,
+        revision: plan.revision,
+      });
+      expect(ended.revision).toBe(2);
       await tx.execute(sql`update outcome_cases set state='missed' where plan_id=${plan.id}`);
       await tx.execute(
         sql`update outcome_cases set state='met',observed_id=gen_random_uuid() where plan_id=${plan.id}`,
       );
-      for (const topic of ['outcome.evaluated', 'outcome.revised'])
+      for (const topic of ['outcome.evaluated', 'outcome.revised']) {
+        const events = await sent(tx, topic);
         for (const e of people)
-          expect((await sent(tx, topic)).find((d) => d.case_id === e.id)).toMatchObject(arm(e));
+          expect(events.find((d) => d.case_id === e.id)).toMatchObject(arm(e));
+      }
 
       // A run that the outcome started can be joined to the same person's entry.
       const b = people.find((e) => e.group_index === 1);
@@ -887,6 +906,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
           case_id: b?.id,
           plan_id: plan.id,
           revision: 1,
+          outcome_name: 'Welcome',
           experiment_id: `${plan.id}-1`,
           variation_id: 'B',
           variation_name: 'Say hello',
@@ -894,14 +914,98 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       ]);
 
       // Once the winner goes to everyone it is no longer an experiment.
-      const ended = await save(tx, definition([{ workflow: welcome }]), {
-        id: plan.id,
-        revision: plan.revision,
-      });
       await join(tx, ended.id, 1);
       const rollout = (await sent(tx, 'outcome.enrolled')).find((d) => d.revision === 2);
       expect(rollout).toMatchObject({ outcome_name: 'Welcome', state: 'pending' });
       expect(Object.keys(rollout ?? {}).join()).not.toMatch(/experiment|variation/);
+    });
+  });
+
+  it('keeps the original experiment and routine names when a later version swaps groups', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into signal_webhooks(name,destination,filters,topics,enabled)
+        values('Amplitude','des_1','{}',array['outcome.evaluated'],true)`);
+      const groups = [{ workflow: await routine(tx) }, { workflow: await routine(tx, 'INVITE') }];
+      const plan = await save(tx, definition(groups));
+      const people = await joinBothGroups(tx, plan.id);
+      // saveOutcome disallows changing a test after people join.
+      await tx.execute(sql`update outcome_plans set revision=2,
+        definition=jsonb_set(definition,'{groups}',${JSON.stringify([...groups].reverse())}::jsonb) where id=${plan.id}`);
+      await tx.execute(sql`update routine_destinations set disabled_at=now(),archived_at=now()
+        where id=${groups[1]?.workflow}`);
+      const starts = await outcomeStarts(tx, false);
+      await tx.execute(sql`update outcome_cases set state='met' where plan_id=${plan.id}`);
+      const events = await sent(tx, 'outcome.evaluated');
+      for (const e of people) {
+        const workflow = groups[e.group_index ?? -1]?.workflow;
+        expect(events.find((d) => d.case_id === e.id)).toMatchObject({
+          experiment_id: `${plan.id}-1`,
+          variation_id: e.group_index === 0 ? 'A' : 'B',
+          variation_workflow_id: workflow,
+          variation_name: starts.find((s) => s.id === workflow)?.name,
+        });
+      }
+    });
+  });
+
+  it('omits the experiment for malformed groups and out-of-range slots', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const plan = await save(tx, definition([{}, { workflow: await routine(tx) }]));
+      const { rows } =
+        await tx.execute(sql`select outcome_experiment(${plan.id},1,spec,slot) as data
+        from (values ('{"groups":null}'::jsonb,0),('{"groups":{}}',0),('{"groups":"bad"}',0),('{}',0),
+          ('{"groups":[{},{}]}',-1),('{"groups":[{},{}]}',2),('{"groups":[{},{}]}',7),
+          ('{"groups":[{},{}]}',2147483647),('{"groups":[{},{},{},{},{}]}',4)) bad(spec,slot)`);
+      expect(rows).toEqual(Array(9).fill({ data: {} }));
+    });
+  });
+
+  it('enrols from a workflow and records the result without an enabled webhook', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const workflow = await routine(tx);
+      const plan = await save(tx, definition([{ workflow }]));
+      const [member] = await join(tx, plan.id, 1);
+      await tx.execute(sql`with d as (insert into workflow_definitions(subscription_id,principal,plan,revision,enabled)
+          values(${workflow},'user','{"name":"Say hello"}',1,true) returning id)
+        insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+        select d.id,'routine',r.destination_id,r.event_id,r.id from d,routine_deliveries r`);
+      const follow = await save(tx, {
+        start: 'workflow',
+        workflow,
+        goal: 'contribution',
+        hours: 24,
+      });
+      await tx.execute(sql`insert into workflow_runs(dispatch_id,execution_key,principal)
+        select id,'first','user' from workflow_dispatches`);
+      expect(await entries(tx, follow.id)).toMatchObject([{ member_id: member }]);
+      const { rows } = await tx.execute(
+        sql`update outcome_cases set state='met' where plan_id=${follow.id} returning state`,
+      );
+      expect(rows).toEqual([{ state: 'met' }]);
+      expect((await tx.execute(sql`select id from signal_deliveries`)).rows).toEqual([]);
+    });
+  });
+
+  it('publishes an example subject and workflow for an outcome test delivery', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const id = randomUUID();
+      await tx.execute(sql`insert into signal_webhooks(id,name,destination,filters,topics)
+        values(${id},'Amplitude','des_1','{}',array['outcome.enrolled','outcome.evaluated'])`);
+      await changeSignalWebhook(tx, { id, action: 'test' });
+    });
+    const publish = vi.fn<EventsClient['publish']>();
+    await drainSignals(t.db, ws, { publish } as unknown as EventsClient);
+    expect(publish.mock.calls[0]?.[0]).toMatchObject({
+      topic: 'outcome.enrolled',
+      data: {
+        test: true,
+        subject_ref: expect.stringMatching(/^[0-9a-f]{64}$/),
+        variation_workflow_id: expect.stringMatching(/^cr_[0-9a-f-]{36}$/),
+      },
     });
   });
 
