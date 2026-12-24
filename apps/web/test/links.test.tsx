@@ -571,6 +571,27 @@ describe('duplicating a link', () => {
     utm: { ...LINK.utm, term: 'agents' },
   };
 
+  it('lets the new destination determine the event when duplicating to another URL', async () => {
+    linksOn();
+    linkRoutes([SOURCE]);
+    const { user } = mountAt('/links');
+    await screen.findByTestId('link-card');
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for goto.community/october-issue' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Duplicate link' });
+    const target = within(dialog).getByRole('textbox', { name: 'Destination URL' });
+    await user.clear(target);
+    await user.type(target, 'https://lattice.dev/events/new');
+    await user.click(within(dialog).getByRole('button', { name: 'Create link' }));
+    const created = () =>
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/tracked-links');
+    await waitFor(() => expect(created()).toBeDefined());
+    expect(bodyOf(created())).toMatchObject({ target_url: 'https://lattice.dev/events/new' });
+    expect(bodyOf(created())).not.toHaveProperty('event_id');
+  });
+
   it('opens a new link with the same values and a fresh slug, and keeps what the dialog does not show', async () => {
     linksOn();
     linkRoutes([SOURCE]);

@@ -1,4 +1,4 @@
-import { countPendingEvents } from '../src/log.js';
+import { countPendingEvents, eventPageTiers } from '../src/log.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 /**
  * `outbound_events` and the publish path, against a real database.
@@ -85,6 +85,15 @@ const merged = (memberId: string, loser: string) => ({
 
 const M1 = '018f0000-0000-7000-8000-000000000010';
 const M2 = '018f0000-0000-7000-8000-000000000011';
+
+it('refuses impossible calendar dates and uses UTC for event log filters without a zone', () => {
+  expect(() => eventPageTiers({ since: '2026-02-30T00:00:00Z' })).toThrow(ZodError);
+  for (const since of ['2026-09-11T09:00:00.000123', '2026-09-11T10:00:00.000123+01:00']) {
+    for (const tier of eventPageTiers({ since })) {
+      expect(new PgDialect().sqlToQuery(tier(5)).params).toContain('2026-09-11T09:00:00.000123Z');
+    }
+  }
+});
 
 describe.skipIf(databaseUrl() === null)('outbound_events', () => {
   let t: TestDatabase;

@@ -44,11 +44,15 @@ export const BarmanCatalogUrl = z.string().refine((value) => catalogTarget(value
 
 export const BACKUP_INFO_MAX_BYTES = 64 * 1024;
 
+const catalogTimestamp = z.iso.datetime({ offset: true });
+
 /** Barman timestamps include microseconds and a timezone; never infer a local timezone. */
 function timestamp(value: string | undefined): number | undefined {
   if (!value || !/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(value))
     return;
-  const time = Date.parse(value.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1'));
+  const iso = value.replace(' ', 'T');
+  if (!catalogTimestamp.safeParse(iso).success) return;
+  const time = Date.parse(iso);
   return Number.isFinite(time) ? time : undefined;
 }
 

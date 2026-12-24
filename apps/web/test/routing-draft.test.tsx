@@ -64,6 +64,11 @@ it('calls an empty hand-off New routing rule', async () => {
   expect(await screen.findByRole('button', { name: 'Send these to Slack…' })).toBeVisible();
 });
 it('prefills the form and saves supported activity filters in the rule shape', async () => {
+  server.use(
+    http.get('/v1/activity/tone-summary', () =>
+      HttpResponse.json({ threads: 0, by_label: {}, unclear: 0, negative_threads: [] }),
+    ),
+  );
   const { user } = mountAt(
     `/activity?source=github&type=issue&tone=negative&tag=bug&actor_tag=champion&member=${member}&team=true&title=help&since=2026-09-01&organisation=acme&reply=true`,
   );
@@ -134,6 +139,7 @@ it('keeps conflicting segment draft fields visible until the author resolves the
   const { user } = mountAt('/activity?segment=seg-1&source=github&tone=negative');
   await user.click(await screen.findByRole('button', { name: 'Send these to Slack…' }));
   expect(await screen.findByLabelText('Segment')).toHaveValue('seg-1');
+  expect(screen.getByText(/Rules cannot filter activity by segment/)).toBeVisible();
   const help = screen.getByText('Incompatible conditions');
   const matches = help.matches.bind(help);
   vi.spyOn(help, 'matches').mockImplementation((s) => s === ':focus-visible' || matches(s));
@@ -259,4 +265,14 @@ it('reports first-contribution, excluded-tag and end-date filters the rule form 
     'first-contributions',
     'activity-tag-exclusions',
   ]);
+});
+
+it('distinguishes a custom __segment activity from the segment trigger', async () => {
+  const { user } = mountAt('/activity?source=generic&type=__segment');
+  await user.click(await screen.findByRole('button', { name: 'Send these to Slack…' }));
+  const select = await screen.findByLabelText('Event type');
+  const trigger = screen.getByRole('option', { name: 'joins or leaves a segment' });
+  expect(select).not.toHaveValue(trigger.getAttribute('value'));
+  await user.selectOptions(select, trigger);
+  expect(await screen.findByLabelText('Segment')).toBeVisible();
 });

@@ -5,6 +5,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
+import { wording } from '../lib/workflow-labels.js';
 import { DateFilterInput, Select, TextInput } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Control, controlClass, textLink } from '../ui/primitives.js';
@@ -28,7 +29,6 @@ import { Tab, TabBar } from '../ui/Tabs.js';
 import { Toolbar } from '../ui/Toolbar.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { ActionDrawer, Actions } from './Actions.js';
-import { wording } from './Attention.js';
 import { AutomationsEmpty } from './empty-states.js';
 import { Executor, ExecutorIcon, RunDetail, RunState } from './RunDetail.js';
 

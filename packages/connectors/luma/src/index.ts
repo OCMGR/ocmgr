@@ -5,7 +5,11 @@ import {
   type Connector,
   type ConnectorContext,
   type ConnectorSetup,
+  compareInstants,
   DiscoveryOptions,
+  instantMillis,
+  preciseIsoTimestamp,
+  subMillisecondDigits,
   verificationFailure,
 } from '@ocmgr/core';
 import { z } from 'zod';
@@ -95,11 +99,17 @@ const RosterGuest = Guest.pick({
 export const SETTLE_DAYS = 14;
 const completeKey = (eventId: string) => `${eventId}:complete`;
 const DAY = 86_400_000;
-const settlesAt = (event: CommunityEvent) =>
-  Date.parse(event.endsAt ?? event.startsAt) + SETTLE_DAYS * DAY;
+// Adding whole days leaves the fractional digits beyond Date's precision intact.
+function daysLater(value: string, days: number): string {
+  const shifted = new Date(instantMillis(value) + days * DAY).toISOString();
+  return `${shifted.slice(0, -1)}${subMillisecondDigits(value)}Z`;
+}
+const settlesAt = (event: CommunityEvent) => daysLater(event.endsAt ?? event.startsAt, SETTLE_DAYS);
 /** Whether `event` starts at or after `from` and had settled by `through`. */
 function inBand(event: CommunityEvent, from: string, through: string): boolean {
-  return Date.parse(event.startsAt) >= Date.parse(from) && settlesAt(event) <= Date.parse(through);
+  return (
+    compareInstants(event.startsAt, from) >= 0 && compareInstants(settlesAt(event), through) <= 0
+  );
 }
 /**
  * Whether a completed walk already gave this event its final guest pass: the
@@ -131,23 +141,23 @@ function needsGuestWalk(
   if (covered(event, coverage)) return false;
   const complete = marks[completeKey(event.externalId)];
   if (!complete) return true;
-  return Date.parse(complete) < settlesAt(event);
+  return compareInstants(complete, settlesAt(event)) < 0;
 }
 /** The default listing window: two years back from now. */
-function defaultWindowStart(now: string): number {
-  const since = new Date(now);
+function defaultWindowStart(now: string): string {
+  const since = new Date(instantMillis(now));
   since.setUTCFullYear(since.getUTCFullYear() - 2);
-  return since.getTime();
+  return since.toISOString();
 }
 /** The earliest start the event listing asks Luma for. */
-function windowStart(ctx: ConnectorContext<LumaConfig>): number {
-  return ctx.config.since
-    ? Date.parse(new Date(ctx.config.since).toISOString())
-    : defaultWindowStart(ctx.now());
+function windowStart(ctx: ConnectorContext<LumaConfig>): string {
+  return ctx.config.since ? preciseIsoTimestamp(ctx.config.since) : defaultWindowStart(ctx.now());
 }
 function inEventWindow(ctx: ConnectorContext<LumaConfig>, event: CommunityEvent): boolean {
-  const start = Date.parse(event.startsAt);
-  return start >= windowStart(ctx) && start <= Date.parse(ctx.now()) + 90 * DAY;
+  return (
+    compareInstants(event.startsAt, windowStart(ctx)) >= 0 &&
+    compareInstants(event.startsAt, daysLater(ctx.now(), 90)) <= 0
+  );
 }
 /**
  * Keep the piece store bounded; it is refused past 1 MB, which would halt the
@@ -178,7 +188,7 @@ function prune(
   settled: ReadonlySet<string>,
 ): void {
   const now = Date.parse(ctx.now());
-  const start = windowStart(ctx);
+  const start = instantMillis(windowStart(ctx));
   for (const event of listed) {
     if (covered(event, coverage)) {
       for (const suffix of ['complete', 'registered_at', 'checked_in_at'])
@@ -229,12 +239,7 @@ function storeFor(
 }
 /** Whether the coverage this walk records when it completes will include `event`. */
 function coveredWhenComplete(c: LumaCursor, event: CommunityEvent): boolean {
-  return (
-    c.cycleStart !== null &&
-    c.cycleFrom !== null &&
-    settlesAt(event) <= Date.parse(c.cycleStart) &&
-    Date.parse(event.startsAt) >= Date.parse(c.cycleFrom)
-  );
+  return c.cycleStart !== null && c.cycleFrom !== null && inBand(event, c.cycleFrom, c.cycleStart);
 }
 /**
  * The last page of a walk that began at the top of the listing: every event it
@@ -270,19 +275,20 @@ function completedCoverage(
   // Discard older or partial marks, including an event Luma removed between
   // polls. With a fixed historical `since` those could never age out of the
   // listing window. If the event returns, the next roster read starts fresh.
-  const started = Date.parse(c.cycleStart);
+  const started = c.cycleStart;
   for (const key of Object.keys(marks)) {
     const eventId = key.slice(0, key.lastIndexOf(':'));
     const complete = marks[completeKey(eventId)];
-    if (!complete || Date.parse(complete) < started) delete marks[key];
+    if (!complete || compareInstants(complete, started) < 0) delete marks[key];
   }
   if (c.verify !== null && c.verifyDigest !== c.verify.digest)
     return { settled: undefined, pending: undefined };
+  const start = windowStart(ctx);
   const settled =
     c.verify === null
       ? previous.settled
       : {
-          from: new Date(Math.max(Date.parse(c.verify.from), windowStart(ctx))).toISOString(),
+          from: compareInstants(c.verify.from, start) > 0 ? c.verify.from : start,
           through: c.verify.through,
         };
   return {
@@ -315,16 +321,13 @@ export function createLumaConnector(
     limit = ctx.config.pageSize,
     from: string | null = null,
   ) => {
-    const before = new Date(Date.parse(ctx.now()) + 90 * DAY);
+    const start = windowStart(ctx);
     return Envelope.parse(
       await client(ctx).get(
         '/v1/calendars/events/list',
         {
-          after:
-            from && (!ctx.config.since || Date.parse(from) >= windowStart(ctx))
-              ? from
-              : new Date(windowStart(ctx)).toISOString(),
-          before: before.toISOString(),
+          after: from && (!ctx.config.since || compareInstants(from, start) >= 0) ? from : start,
+          before: daysLater(ctx.now(), 90),
           sort_column: 'start_at',
           sort_direction: 'desc',
           pagination_cursor: after ?? undefined,
@@ -520,14 +523,13 @@ export function createLumaConnector(
       // A walk from the top of the listing records when it began, and checks
       // the pending coverage by listing everything that coverage counted.
       if (freshListing) {
-        const cycleFrom = new Date(windowStart(ctx)).toISOString();
+        const cycleFrom = windowStart(ctx);
         const verify = coverage.pending ?? null;
         c = {
           ...c,
-          cycleStart: new Date(ctx.now()).toISOString(),
+          cycleStart: preciseIsoTimestamp(ctx.now()),
           cycleFrom,
-          listFrom:
-            verify && Date.parse(verify.from) < Date.parse(cycleFrom) ? verify.from : cycleFrom,
+          listFrom: verify && compareInstants(verify.from, cycleFrom) < 0 ? verify.from : cycleFrom,
           ownDigest: EMPTY_DIGEST,
           verify,
           verifyDigest: verify ? EMPTY_DIGEST : null,
@@ -658,9 +660,9 @@ export function createLumaConnector(
       for (const raw of data.entries) {
         const guest = Guest.parse(raw);
         const at = c.stream === 'registered_at' ? guest.registered_at : checkedInAt(guest);
-        if (at && (!highWater || Date.parse(at) > Date.parse(highWater))) highWater = at;
+        if (at && (!highWater || compareInstants(at, highWater) > 0)) highWater = at;
         // Inclusive boundary replay avoids losing tied timestamps across page boundaries.
-        if (at && c.previous && Date.parse(at) < Date.parse(c.previous)) {
+        if (at && c.previous && instantMillis(at) < instantMillis(c.previous)) {
           // Luma exposes no joined_at sort. Online attendance must inspect the
           // null checked_in_at tail to recover join-link clicks after registration.
           if (c.stream === 'registered_at' || event.venue === 'in_person') {

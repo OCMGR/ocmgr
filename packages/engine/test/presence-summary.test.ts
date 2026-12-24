@@ -113,9 +113,13 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
     const { ws, a, b, alice } = await setup();
     await t.db.tenant(ws, async (tx) => {
       const old = await seedIdentity(tx, a, { externalId: 'old' });
+      await seedIdentity(tx, a, { externalId: 'older' });
       await pushPresence(tx, {
         connectionId: a,
-        records: [{ externalId: 'old', day: ago(20), basis: 'daily_active' }],
+        records: [
+          { externalId: 'old', day: ago(43), basis: 'daily_active' },
+          { externalId: 'older', day: ago(45), basis: 'daily_active' },
+        ],
       });
       const summary = await getPresenceSummary(tx, { connectionId: b, from: ago(0), to: ago(0) });
       expect(summary.cohorts.regulars).toMatchObject({
@@ -141,6 +145,26 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
       const joined = await getPresenceSummary(tx, { connectionId: b });
       expect(joined.visitedWithoutContributing).toBe(1);
       expect(joined.cohorts.lurkers.count).toBe(0);
+      await tx.insert(schema.activityEvents).values({
+        connectionId: a,
+        identityId: alice.id,
+        externalId: 'alice-post',
+        type: 'post',
+        occurredAt: new Date(),
+        payload: {},
+      });
+      // Alice contributed on A but was quiet on B. Across both sources
+      // she still counts once as a visitor with a quiet source.
+      expect((await getPresenceSummary(tx, { connectionId: a })).visitedWithoutContributing).toBe(
+        0,
+      );
+      expect((await getPresenceSummary(tx, {})).visitedWithoutContributing).toBe(1);
+      const previousOnly = await getPresenceSummary(tx, {
+        connectionId: b,
+        from: ago(-1),
+        to: ago(-1),
+      });
+      expect(previousOnly).toMatchObject({ people: 0, stickiness: null, stickinessPrevious: 1 });
     });
   });
   it('pages whole strips with all sorts, stable ties, and query-bound cursors', async () => {

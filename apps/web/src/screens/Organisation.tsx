@@ -22,12 +22,13 @@ import {
   useTagOrganisation,
 } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { eventVerb } from '../lib/activity-types.js';
 import { docsUrl } from '../lib/docs.js';
 import { errorCopy } from '../lib/error-copy.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { receiptProvider } from '../lib/messaging.js';
-import { shortAgo } from '../lib/since.js';
+import { monthYear, shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
@@ -58,12 +59,10 @@ import { CellAnchor, Table, TableBody, TableHead, TableRow, Td, Th } from '../ui
 import { useToast } from '../ui/Toast.js';
 import { ToneSummary } from '../ui/ToneSummary.js';
 import { Tooltip } from '../ui/Tooltip.js';
-import { eventVerb } from './Activity.js';
 import { CrmFacts } from './CrmFacts.js';
 import { agentSendToast, SendCard } from './member/send-card.js';
 import { Notes } from './Notes.js';
 import { OrganisationCustomFields } from './OrganisationCustomFields.js';
-import { monthYear } from './Organisations.js';
 
 export const ORGANISATION_TABS = ['people', 'activity', 'notes', 'about'] as const;
 const sectionLabel = 'text-section-m md:text-base font-semibold text-ink';

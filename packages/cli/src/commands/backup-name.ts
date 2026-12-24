@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { z } from 'zod';
 
 /** startedAt is the backup transaction's UTC ISO timestamp, with PostgreSQL precision. */
 export function backupName(startedAt: string, label: string, encrypted: boolean): string {
@@ -10,11 +11,13 @@ export function backupName(startedAt: string, label: string, encrypted: boolean)
 }
 
 /** Older archives have a whole-second UTC stamp and no run id. */
-export function backupNamePattern(label = ''): RegExp {
+export function backupNameMatcher(label = ''): (name: string) => boolean {
   const prefix = label ? `${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-` : '';
-  return new RegExp(
+  const pattern = new RegExp(
     `^ocmgr-${prefix}\\d{8}T\\d{6}(?:Z|\\.\\d{1,6}Z-[0-9a-f]{32})\\.dump(?:\\.age)?$`,
   );
+  // A malformed stamp must never displace a usable dump in retention or restore.
+  return (name) => pattern.test(name) && Number.isFinite(backupSnapshotTime(name));
 }
 
 /** Compare managed names by snapshot time, regardless of completion, copying or storage prefix. */
@@ -33,13 +36,15 @@ function recoveryKey(path: string): string {
     );
 }
 
+const snapshotStamp = z.iso.datetime();
+
 /** Managed full archives carry the database snapshot time even after a file is copied. */
 export function backupSnapshotTime(name: string): number {
   const iso = name.replace(
-    /^ocmgr-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\.\d+)?Z.*$/,
+    /^ocmgr-(?:.*-)?(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\.\d+)?Z.*$/,
     '$1-$2-$3T$4:$5:$6$7Z',
   );
-  return Date.parse(iso);
+  return snapshotStamp.safeParse(iso).success ? Date.parse(iso) : Number.NaN;
 }
 
 /** Only whole-second names predate publication of a manifest with each dump. */
@@ -65,10 +70,10 @@ export async function localDumpPublication(dir: string, name: string) {
 
 /** Prefer published pairs. An older installation may have only archives without a manifest. */
 export async function newestLocalDump(dir: string, entries: string[]): Promise<string | undefined> {
-  const full = backupNamePattern();
+  const isFull = backupNameMatcher();
   const names = new Set(entries);
   const archives = entries
-    .filter((name) => full.test(name) && !names.has(`${name}.partial`))
+    .filter((name) => isFull(name) && !names.has(`${name}.partial`))
     .sort((a, b) => compareBackupNames(b, a));
   let fallback: string | undefined;
   for (const name of archives) {

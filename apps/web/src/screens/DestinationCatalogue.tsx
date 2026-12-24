@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
+import { recordOptions } from '../lib/sink-mappings.js';
 import {
   CatalogueToolbar,
   type Integration,
@@ -10,7 +11,6 @@ import {
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { cx } from '../ui/primitives.js';
 import { automationNames } from './AutomationSetup.js';
-import { recordOptions } from './Sinks.js';
 
 // Labels and descriptions only. Supported transports always come from the instance.
 const copy: Record<string, [string, string, string]> = {

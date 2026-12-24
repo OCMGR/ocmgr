@@ -7,7 +7,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { eventVerb, SOURCE_TYPES, typeOptions, workspaceSources } from '../src/screens/Activity.js';
+import {
+  eventVerb,
+  SOURCE_TYPES,
+  typeOptions,
+  workspaceSources,
+} from '../src/lib/activity-types.js';
 import { historyVerb } from '../src/screens/member/contributions.js';
 
 /**
@@ -41,6 +46,10 @@ describe('the activity Type filter', () => {
     expect(eventVerb('__proto__')).toBe('  proto  ');
     expect(historyVerb('constructor')).toBe('Constructor');
     expect(historyVerb('issue')).toBe('Opened issue');
+  });
+
+  it('ignores unfamiliar sources even when they share a name with an object property', () => {
+    expect(typeOptions(['constructor', '__proto__'])).toEqual([]);
   });
 
   it('offers GitHub’s own word for a pull request', () => {

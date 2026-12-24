@@ -217,9 +217,18 @@ export async function prepareEventsDelivery(
 }
 
 /** Fail closed until availability has been recorded; rechecked under the event row lock. */
-export const automaticDeliveryEligible = sql`${outboundPublications.unpublishedAt} is null and
-  ${outboundPublications.createdAt} >= (select events_delivery_since from workspace_settings
-    where workspace_id = ${outboundPublications.workspaceId})`;
+export function automaticDeliveryEligible(tx?: TenantTx, mode: 'range' | 'drain' = 'range') {
+  // Within one tenant, bind the workspace so PostgreSQL reads the boundary
+  // once per statement, even when many pre-delivery rows precede a page.
+  // The cross-workspace sweep needs each publication's own boundary.
+  const workspace = tx ? sql`${tx.workspaceId}::uuid` : outboundPublications.workspaceId;
+  const boundary = sql`(select events_delivery_since from workspace_settings where workspace_id = ${workspace})`;
+  const eligible = sql`${outboundPublications.createdAt} >= ${boundary}`;
+  // For a drain this is a residual eligibility check. A direct time range
+  // favours the broader pending index and walks stopped and owned history.
+  return sql`${outboundPublications.unpublishedAt} is null and
+    ${mode === 'drain' ? sql`(${eligible}) is true` : eligible}`;
+}
 
 /**
  * `events retry` asks the delivery service to deliver again an event it

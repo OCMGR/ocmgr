@@ -2,6 +2,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useAttention } from '../api/attention.js';
 import { ApiError, api, unwrap } from '../api/client.js';
 import {
   type Digest,
@@ -27,6 +28,7 @@ import { provider } from '../lib/messaging.js';
 import { providerHref } from '../lib/redirect.js';
 import { ago } from '../lib/since.js';
 import { isShownSource } from '../lib/source-health.js';
+import { Callout } from '../ui/Callout.js';
 import { Textarea } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -50,8 +52,7 @@ import {
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
-import { HomeAttention } from './Attention.js';
-import { PinnedReports } from './Reports.js';
+import { PinnedReports } from './PinnedReports.js';
 
 const periods: { value: DigestPeriod; label: string }[] = [
   { value: 'week', label: 'Week' },
@@ -975,6 +976,37 @@ function PinnedSegments() {
           ))}
         </TableBody>
       </Table>
+    </section>
+  );
+}
+
+function HomeAttention() {
+  const q = useAttention(),
+    data = q.data;
+  if (!data)
+    return q.isError ? (
+      <LoadError what="issues and requests" onRetry={() => void q.refetch()} />
+    ) : null;
+  const total = data.issues + data.requests;
+  if (!total && !q.isError) return null;
+  return (
+    <section aria-label="Needs attention" className="shrink-0">
+      <Callout
+        title="Needs attention"
+        detail={`${data.issues} ${data.issues === 1 ? 'issue' : 'issues'} · ${data.requests} ${
+          data.requests === 1 ? 'request' : 'requests'
+        } · ${data.mine} assigned to me`}
+        action={
+          <span className="flex flex-wrap items-center justify-end gap-3">
+            {q.isError && (
+              <Control onClick={() => void q.refetch()}>Counts may be out of date. Retry</Control>
+            )}
+            <Link className={textLink} to="/attention">
+              View all {total} →
+            </Link>
+          </span>
+        }
+      />
     </section>
   );
 }

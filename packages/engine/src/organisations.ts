@@ -76,7 +76,10 @@ import { organisationLinks } from './link-reads.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { migrationOrganisationAssertions } from './migration/organization-assertions.js';
 import { corporateDomainSql, emailDomainSql } from './normalise.js';
-import { resolveOrganisationKey } from './organisation-alias-resolution.js';
+import {
+  resolveOrganisationKey,
+  resolveOrganisationKeys,
+} from './organisation-alias-resolution.js';
 import { organisationReadySql, staffOnlyOrganisationSql } from './organisation-community.js';
 import { organisationCustomFields } from './organisation-custom-fields.js';
 import {
@@ -1151,36 +1154,65 @@ function withOrganisationActivity(
   settings: WorkspaceSettingsView | undefined,
   team: boolean | undefined,
   erasure: SQL | undefined,
-  predicate?: SQL,
-  bounded = false,
+  predicate: SQL | undefined,
+  scope: 'accounts' | 'single' | 'selection' | 'workspace',
 ): SQL {
-  return sql`(
-    with selected as materialized (select * from ${relation} o ${predicate ? sql`where ${predicate}` : sql``}), active as (
-      select om.organisation_id,
-        count(distinct i.member_id) filter (where a.occurred_at >= now() - interval '90 days')::int as active_now,
-        count(distinct i.member_id) filter (where a.occurred_at < now() - interval '90 days')::int as active_before
-      from selected o join organisation_members om on om.organisation_id = o.id
-      join members m on m.id = om.member_id and m.status = 'active'
-      ${
-        bounded
-          ? sql`cross join lateral (
+  // A single organisation can carry its id through the aggregate without
+  // multiplying events. Joining its members again afterwards can produce a
+  // quadratic nested loop when its membership is much larger than average.
+  // For broad lists, aggregate once per person before expanding memberships.
+  const byOrganisation = scope === 'accounts' || scope === 'single';
+  const group = byOrganisation ? sql`om.organisation_id, i.member_id` : sql`i.member_id`;
+  const window = sql`a.occurred_at >= now() - interval '180 days' and a.occurred_at < now()`;
+  // Most of a community can belong to no organisation. Read activity only for
+  // people who can appear in the result, on the full list too.
+  const selectedPeople = byOrganisation
+    ? sql``
+    : sql`and m.id in (select sm.member_id from organisation_members sm
+        ${scope === 'selection' ? sql`join selected so on so.id = sm.organisation_id` : sql``})`;
+  const people = byOrganisation
+    ? sql`from selected o join organisation_members om on om.organisation_id = o.id
+      join members m on m.id = om.member_id`
+    : sql`from members m`;
+  // Fence the account probes only for small selections or stale statistics.
+  const accounts =
+    scope === 'accounts'
+      ? sql`cross join lateral (
         select i.id, i.member_id, i.workspace_id from identities i
         where i.workspace_id = m.workspace_id and i.member_id = m.id offset 0
       ) i
       cross join lateral (
         select a.occurred_at, a.type from activity_events a
         where a.workspace_id = i.workspace_id and a.identity_id = i.id
-          and a.occurred_at >= now() - interval '180 days' and a.occurred_at < now()
+          and ${window}
         offset 0
       ) a`
-          : sql`join identities i on i.member_id = m.id
-      join activity_events a on a.identity_id = i.id`
-      }
-      where a.occurred_at >= now() - interval '180 days' and a.occurred_at < now()
-        and a.type not in ${NON_CONTRIBUTION_SQL}
+      : sql`join identities i on i.member_id = m.id
+      join activity_events a on a.identity_id = i.id and ${window}`;
+  return sql`(
+    with selected as materialized (select * from ${relation} o ${predicate ? sql`where ${predicate}` : sql``}),
+    contributions as materialized (
+      select ${group},
+        bool_or(a.occurred_at >= now() - interval '90 days') as recent,
+        bool_or(a.occurred_at < now() - interval '90 days') as previous
+      ${people} ${accounts}
+      where m.status = 'active' and a.type not in ${NON_CONTRIBUTION_SQL}
+        ${selectedPeople}
         ${erasure ? sql`and ${erasure}` : sql``}
         ${team === false && settings ? sql`and not ${isOutsideCommunitySetSql(settings, sql`m.id`)}` : sql``}
-      group by om.organisation_id
+      group by ${group}
+    ), active as (
+      select organisation_id,
+        count(*) filter (where recent)::int as active_now,
+        count(*) filter (where previous)::int as active_before
+      from contributions c
+      ${
+        byOrganisation
+          ? sql``
+          : sql`join organisation_members om on om.member_id=c.member_id
+        join selected o on o.id=om.organisation_id`
+      }
+      group by organisation_id
     )
     select o.*, coalesce(active.active_now, 0) as active_members_90d,
       coalesce(active.active_before, 0) as active_members_prev_90d
@@ -1429,7 +1461,8 @@ function organisationsRelation(
           : prefilter
             ? sql`cross join lateral (
         select count(*)::int as n from activity_events ae
-        where ae.identity_id = i.id and ae.occurred_at >= now() - interval '90 days'
+        where ae.workspace_id = i.workspace_id and ae.identity_id = i.id
+          and ae.occurred_at >= now() - interval '90 days'
           ${activityErasure ? sql`and ${activityErasure}` : sql``}
       ) a`
             : sql`join activity_events a on a.identity_id = i.id
@@ -1496,12 +1529,11 @@ async function listOrganisationsPage(
     sql`not exists (select 1 from organisation_aliases a where a.alias_key = o.key and a.removed_at is null)`,
     sql`not ${excludedOrganisationSql(sql`o.key`)}`,
   ];
+  let selection: SQL | undefined;
   if (options.organisationIds !== undefined) {
-    const keys: string[] = [];
-    for (const ref of options.organisationIds) keys.push(await resolveOrganisationKey(tx, ref));
-    parts.push(
-      sql`(o.id::text = any(${sql.param(keys)}::text[]) or o.key = any(${sql.param(keys)}::text[]))`,
-    );
+    const keys = await resolveOrganisationKeys(tx, options.organisationIds);
+    selection = sql`(o.id::text = any(${sql.param(keys)}::text[]) or o.key = any(${sql.param(keys)}::text[]))`;
+    parts.push(selection);
   }
   const filter = organisationLegacyToFilter(options);
   const predicate = await organisationPredicate(tx, filter);
@@ -1510,54 +1542,61 @@ async function listOrganisationsPage(
   // Static conjuncts narrow the community recount; the complete predicate runs
   // after recounting but before either count or page reads contribution events.
   const staticFilter = organisationStaticFilter(filter);
-  const prefilter =
+  const staticWhere =
     staticFilter === filter ? predicate : await organisationPredicate(tx, staticFilter);
-  const relation = withOrganisationActivity(
-    organisationsRelation(
-      settings,
-      options.team,
-      undefined,
-      prefilter ?? undefined,
-      activityErasure,
-    ),
+  const prefilter =
+    selection && staticWhere ? sql`${selection} and (${staticWhere})` : (selection ?? staticWhere);
+  const filtered = predicate !== null || selection !== undefined;
+  const relation = organisationsRelation(
     settings,
     options.team,
+    undefined,
+    prefilter ?? undefined,
     activityErasure,
-    where,
-    predicate !== null,
   );
 
-  const recovery =
-    (sort === 'impact' || options.team === false) && (await underestimatedOrganisationRelation(tx));
-  // Both count and page can contain the community aggregate.
-  const { counts, total, rows } = await withPlanRecovery(tx, recovery && 'joins', async () => {
-    const [counts] = (
-      await tx.execute<{
-        n: number;
-        memberships: string;
-        new_this_month: number;
-        warming_count: number;
-        jit: string;
-      }>(sql`
-      select count(*)::int as n,
-             coalesce(sum(o.member_count), 0)::bigint as memberships,
-             current_setting('jit') as jit,
-             count(*) filter (where o.first_seen >= date_trunc('month', now()))::int as new_this_month,
-             count(*) filter (where ${warmingSql()})::int as warming_count
-      from ${relation} o where ${where}
-    `)
-    ).rows;
-
-    const total = counts?.n ?? 0;
-    const smallSelection = total <= 500 && Number(counts?.memberships ?? 0) <= 500;
-    const smallCommunitySelection = options.team === false && prefilter !== null && smallSelection;
-    const pageRelation = relation;
+  // Even name and member-count pages now compute live engagement for the
+  // warming total. A newly imported event table can otherwise be scanned
+  // once per account, even when the organisation totals are up to date.
+  const recovery = await underestimatedOrganisationRelation(tx);
+  const pageRows = await withPlanRecovery(tx, recovery && 'joins', async () => {
+    // Only a filtered page can switch to account probes. Stop sizing
+    // once the selection is too large, and never expose these estimates
+    // as totals. The next statement can see a different snapshot.
+    const sizing = filtered
+      ? (
+          await tx.execute<{ n: number; memberships: string; jit: string }>(sql`
+        select count(*)::int as n, coalesce(sum(sample.member_count), 0)::bigint as memberships,
+               current_setting('jit') as jit
+        from (select o.member_count from ${relation} o where ${where} limit 501) sample
+      `)
+        ).rows[0]
+      : undefined;
+    const smallSelection =
+      sizing !== undefined && sizing.n <= 500 && Number(sizing.memberships) <= 500;
+    const smallCommunitySelection = options.team === false && prefilter != null && smallSelection;
+    // The count needs no contribution windows. Read them once for the page
+    // and its warming total, using account probes only for small selections.
+    const pageRelation = withOrganisationActivity(
+      relation,
+      settings,
+      options.team,
+      activityErasure,
+      where,
+      smallSelection
+        ? 'accounts'
+        : sizing?.n === 1
+          ? 'single'
+          : filtered
+            ? 'selection'
+            : 'workspace',
+    );
 
     const order =
       sort === 'warming'
         ? sql`(o.active_members_90d - o.active_members_prev_90d) desc, o.active_members_90d desc, o.name, o.id`
         : sort === 'impact'
-          ? sql`coalesce(impact_totals.n, 0) desc, o.id`
+          ? sql`impact_score desc, o.id`
           : sort === 'growth'
             ? sql`o.new_members_12w desc, o.member_count desc, o.name, o.id`
             : sort === 'activity'
@@ -1566,63 +1605,78 @@ async function listOrganisationsPage(
                 ? sql`lower(o.name), o.id`
                 : sql`o.member_count desc, o.name, o.id`;
 
-    const scopedImpact = sort === 'impact' && predicate !== null && smallSelection;
+    const scopedImpact = sort === 'impact' && smallSelection;
+    const candidates = scopedImpact ? sql`impact_candidates` : sql`candidates`;
     const impactCte =
       sort === 'impact'
-        ? sql`with ${
-            scopedImpact
-              ? sql`impact_candidates as materialized (
-      select o.* from ${pageRelation} o where ${where}
-    ),`
-              : sql``
-          } impact_totals as materialized (
+        ? sql`, impact_totals as materialized (
     select oi.organisation_id, sum(${impactWeight()}) as n
     from organisation_members oi
     ${scopedImpact ? sql`join impact_candidates ic on ic.id = oi.organisation_id` : sql``}
     join members im on im.id = oi.member_id and im.status = 'active'
     join identities ai on ai.member_id = oi.member_id
-    join activity_events ae on ae.identity_id = ai.id
-    where ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()
-        and ${notErasedIdentitySql(sql`ai.id`)}
+    ${
+      scopedImpact
+        ? sql`cross join lateral (
+      select ae.type from activity_events ae
+      where ae.workspace_id=ai.workspace_id and ae.identity_id=ai.id
+        and ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()
+      offset 0
+    ) ae`
+        : sql`join activity_events ae on ae.identity_id = ai.id
+      and ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()`
+    }
+    where ${notErasedIdentitySql(sql`ai.id`)}
       ${options.team === false && settings ? sql`and not ${isOutsideCommunitySetSql(settings, sql`oi.member_id`)}` : sql``}
     group by oi.organisation_id
   )`
         : sql``;
     // RLS hides a selective text filter's true cardinality from the planner.
     // Its inflated estimates can spend far longer compiling this bounded page
-    // than reading it. Preserve the caller's setting and limit this to the small
-    // community plan; broad aggregate queries keep their configured JIT policy.
-    // The existing count captured this setting on this transaction, and no SQL
+    // than reading it. Broad pages keep the caller's configured JIT policy.
+    // The sizing query captured this setting on this transaction, and no SQL
     // runs between it and this page. Already-disabled JIT needs no extra calls.
-    const rows = await withPlanRecovery(
+    return withPlanRecovery(
       tx,
-      smallCommunitySelection && 'jit',
+      (smallCommunitySelection || scopedImpact) && 'jit',
       async () =>
         (
-          await tx.execute<OrgRow>(sql`
-      ${impactCte}
-      select o.*, ${hasLogoSql(sql`o.key`, settings)} as has_logo,
-             (select array_agg(t.name order by lower(t.name))
-                from ${organisationTags} ot join ${tagsTable} t on t.id = ot.tag_id
-               where ot.organisation_id = o.id and t.deleted_at is null) as tag_names
-      from ${scopedImpact ? sql`impact_candidates` : pageRelation} o
+          await tx.execute<
+            OrgRow & { warming_count: number; total: number; new_this_month: number }
+          >(sql`
+      with ${candidates} as materialized (select * from ${pageRelation} o)
+      ${impactCte}, page as (
+      select o.* ${sort === 'impact' ? sql`, coalesce(impact_totals.n, 0) as impact_score` : sql``}
+      from ${candidates} o
       ${sort === 'impact' ? sql`left join impact_totals on impact_totals.organisation_id = o.id` : sql``}
-      where ${scopedImpact ? sql`true` : where}
       ${
         after
-          ? sql`and (-(o.active_members_90d - o.active_members_prev_90d), -o.active_members_90d, o.name, o.id)
+          ? sql`where (-(o.active_members_90d - o.active_members_prev_90d), -o.active_members_90d, o.name, o.id)
         > (${-after.delta}, ${-after.active}, ${after.name}, ${after.id}::uuid)`
           : sql``
       }
       order by ${order}
       limit ${sort === 'warming' ? limit + 1 : limit} offset ${offset}
+      )
+      select o.*, totals.total, totals.new_this_month, totals.warming_count, ${hasLogoSql(sql`o.key`, settings)} as has_logo,
+             (select array_agg(t.name order by lower(t.name))
+                from ${organisationTags} ot join ${tagsTable} t on t.id = ot.tag_id
+               where ot.organisation_id = o.id and t.deleted_at is null) as tag_names
+      from (select count(*)::int as total,
+                   count(*) filter (where o.first_seen >= date_trunc('month', now()))::int as new_this_month,
+                   count(*) filter (where ${warmingSql()})::int as warming_count
+            from ${candidates} o) totals
+      left join page o on true
+      order by ${order}
     `)
         ).rows,
-      { jit: counts?.jit },
+      { jit: sizing?.jit },
     );
-    return { counts, total, rows };
   });
-
+  // A cursor beyond the last row still returns the full set's header.
+  const header = pageRows[0];
+  const total = header?.total ?? 0;
+  const rows = pageRows.filter((row) => row.id !== null);
   const hasMore = sort === 'warming' ? rows.length > limit : offset + rows.length < total;
   const page = rows.slice(0, limit);
   const trends = await organisationTrends(
@@ -1635,8 +1689,8 @@ async function listOrganisationsPage(
     total,
     limit,
     sort,
-    newThisMonth: counts?.new_this_month ?? 0,
-    warmingCount: counts?.warming_count ?? 0,
+    newThisMonth: header?.new_this_month ?? 0,
+    warmingCount: header?.warming_count ?? 0,
   };
   const last = page.at(-1);
   if (hasMore && last) {
@@ -1815,7 +1869,7 @@ export async function getOrganisation(
         false,
         activityErasure,
         undefined,
-        boundedDetail,
+        boundedDetail || unscoped.member_count <= 500 ? 'accounts' : 'single',
       )} o`,
     )
   ).rows;

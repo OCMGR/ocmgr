@@ -78,3 +78,20 @@ export function CopyField({ label, value }: { label: string; value: string }) {
     </Field>
   );
 }
+
+/** Native share when available; copying remains available in every browser. */
+export function useShareLink() {
+  const copy = useCopy();
+  return async (url: string, title: string) => {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, url });
+        return;
+      } catch (error) {
+        if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')
+          return;
+      }
+    }
+    await copy(url);
+  };
+}

@@ -350,6 +350,11 @@ const precisionCases: [string, string, string[]][] = [
     ],
   ],
   [
+    'zero-padded fractional seconds',
+    'guest:g:2026-09-25T09:30:00.064Z:registered',
+    ['2026-09-25T09:30:00.06405700000Z', '2026-09-25T09:30:00.064057Z'],
+  ],
+  [
     'second-precision',
     'guest:g:2026-09-25T09:30:00.000Z:registered',
     [

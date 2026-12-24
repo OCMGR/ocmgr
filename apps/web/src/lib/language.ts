@@ -11,6 +11,7 @@
  */
 import type { ReviewCard, ReviewItem, ReviewSignal } from '../api/client.js';
 import manifest from '../ui/source-icons.manifest.json';
+import { localFormatter } from './since.js';
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -33,8 +34,11 @@ const SOURCE_NAMES: Record<string, string> = {
  */
 const MANIFEST_NAMES: Record<string, { name: string } | undefined> = manifest.kinds;
 
-export const sourceName = (source: string): string =>
-  SOURCE_NAMES[source] ?? MANIFEST_NAMES[source]?.name ?? source;
+export function sourceName(source: string): string {
+  const label = SOURCE_NAMES[source];
+  if (typeof label === 'string') return label;
+  return Object.hasOwn(MANIFEST_NAMES, source) ? (MANIFEST_NAMES[source]?.name ?? source) : source;
+}
 
 /**
  * What one account is on, by its connection's name when the read carries one:
@@ -278,16 +282,22 @@ export function cardMeta(card: ReviewCard): string {
   return joined === undefined ? accountSource(card) : `${accountSource(card)} · joined ${joined}`;
 }
 
+const monthYearFormat = localFormatter('en-GB', { month: 'short', year: 'numeric' });
 export function monthYear(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  return monthYearFormat(d);
 }
 
+const dayMonthYearFormat = localFormatter('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 export function dayMonthYear(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return dayMonthYearFormat(d);
 }
 
 /** 0.87 → "87%". Never rounded up to 100 by a number that is not 1. */

@@ -10,42 +10,49 @@ export function networkLayout(
     y: height / 2 + ((height * 170) / 480) * Math.sin((i * 2 * Math.PI) / Math.max(1, ids.length)),
   }));
   const byId = new Map(points.map((p) => [p.id, p]));
+  // Topology stays fixed for the simulation. Resolve IDs once and reuse
+  // the force vectors for all 120 steps, preserving edge and pair order.
+  const nodes = points.map((point) => ({ point, x: 0, y: 0 }));
+  const lookup = new Map(nodes.map((node) => [node.point.id, node]));
+  const springs = [];
+  for (const edge of edges) {
+    const a = lookup.get(edge.source);
+    const b = lookup.get(edge.target);
+    if (a && b) springs.push({ a, b });
+  }
   for (let step = 0; step < 120; step++) {
-    const force = new Map(
-      points.map((p) => [p.id, { x: (width / 2 - p.x) * 0.008, y: (height / 2 - p.y) * 0.008 }]),
-    );
-    for (let i = 0; i < points.length; i++)
-      for (let j = i + 1; j < points.length; j++) {
-        const a = points[i],
-          b = points[j];
-        if (!a || !b) continue;
-        const dx = a.x - b.x,
-          dy = a.y - b.y,
-          distance = Math.max(1, dx * dx + dy * dy);
-        const af = force.get(a.id),
-          bf = force.get(b.id);
-        if (!af || !bf) continue;
-        af.x += (dx * 160) / distance;
-        af.y += (dy * 160) / distance;
-        bf.x -= (dx * 160) / distance;
-        bf.y -= (dy * 160) / distance;
-      }
-    for (const edge of edges) {
-      const a = byId.get(edge.source),
-        b = byId.get(edge.target);
-      const af = force.get(edge.source),
-        bf = force.get(edge.target);
-      if (!a || !b || !af || !bf) continue;
-      af.x += (b.x - a.x) * 0.008;
-      af.y += (b.y - a.y) * 0.008;
-      bf.x += (a.x - b.x) * 0.008;
-      bf.y += (a.y - b.y) * 0.008;
+    for (const f of nodes) {
+      f.x = (width / 2 - f.point.x) * 0.008;
+      f.y = (height / 2 - f.point.y) * 0.008;
     }
-    for (const p of points) {
-      const f = force.get(p.id);
-      if (!f) continue;
-      p.x += Math.max(-5, Math.min(5, f.x));
-      p.y += Math.max(-5, Math.min(5, f.y));
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      if (!a) continue;
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j];
+        if (!b) continue;
+        const dx = a.point.x - b.point.x;
+        const dy = a.point.y - b.point.y;
+        const distance = Math.max(1, dx * dx + dy * dy);
+        const x = (dx * 160) / distance;
+        const y = (dy * 160) / distance;
+        a.x += x;
+        a.y += y;
+        b.x -= x;
+        b.y -= y;
+      }
+    }
+    for (const { a, b } of springs) {
+      const x = (b.point.x - a.point.x) * 0.008;
+      const y = (b.point.y - a.point.y) * 0.008;
+      a.x += x;
+      a.y += y;
+      b.x -= x;
+      b.y -= y;
+    }
+    for (const f of nodes) {
+      f.point.x += Math.max(-5, Math.min(5, f.x));
+      f.point.y += Math.max(-5, Math.min(5, f.y));
     }
   }
   // Fit the settled layout as a whole. Clamping every simulation step piles

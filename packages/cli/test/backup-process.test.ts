@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { dumpTo, prune, STALE_PARTIAL_MS } from '../src/commands/backup.js';
-import { backupName, backupNamePattern } from '../src/commands/backup-name.js';
+import { backupName, backupNameMatcher } from '../src/commands/backup-name.js';
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn }));
@@ -110,8 +110,8 @@ it('gives runs at the same instant different local paths, sidecars, and object n
   const instant = '2026-11-20T03:00:00.000001Z';
   const first = backupName(instant, 'decisions', true);
   const second = backupName(instant, 'decisions', true);
-  expect(first).toMatch(backupNamePattern('decisions'));
-  expect(second).toMatch(backupNamePattern('decisions'));
+  expect(backupNameMatcher('decisions')(first)).toBe(true);
+  expect(backupNameMatcher('decisions')(second)).toBe(true);
   expect(first).not.toBe(second);
 });
 
@@ -170,6 +170,19 @@ it('retains an upload in progress while pruning legacy and current archive names
         `${recent}.manifest.json`,
       ].sort(),
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('never counts an impossible snapshot date against the retained dumps', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'backup-calendar-'));
+  try {
+    const valid = 'ocmgr-decisions-20240229T031700Z.dump.age';
+    const invalid = 'ocmgr-decisions-20260229T031700Z.dump.age';
+    for (const name of [valid, invalid]) await writeFile(join(dir, name), 'dump');
+    expect(await prune(dir, 1, 'decisions')).toEqual([]);
+    expect((await readdir(dir)).sort()).toEqual([valid, invalid]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
