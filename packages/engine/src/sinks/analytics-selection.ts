@@ -69,14 +69,16 @@ export async function enqueueAnalyticsEvent(
         : {},
     );
     const out: EnqueuedSinkDelivery[] = [];
+    // Even an unattempted test contains personal data. Preserve copy evidence
+    // (including timestamps and sent fields) until the separate check below.
+    await tx.execute(sql`update sink_deliveries set analytics_event = analytics_event - '{caseId,result}'::text[]
+      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(scope.memberIds)}::uuid[])
+        and analytics_event ?| '{caseId,result}'::text[]`);
     for (const memberId of scope.memberIds) {
       if (!(await sinkHasCopy(tx, sink.id, 'member', memberId, scope))) continue;
       await tx
         .update(schema.sinkDeliveries)
-        .set({
-          sentFields: {},
-          analyticsEvent: sql`${schema.sinkDeliveries.analyticsEvent} - '{caseId,result}'::text[]`,
-        })
+        .set({ sentFields: {} })
         .where(
           sql`${schema.sinkDeliveries.sinkId} = ${sink.id}::uuid and ${schema.sinkDeliveries.memberId} = ${memberId}::uuid`,
         );

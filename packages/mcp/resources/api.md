@@ -2374,9 +2374,16 @@ Joining a group uses the event that each tool's experiment report reads:
 The group is `A`, `B`, `C` or `D`. Every event also has `experiment_id`, `experiment_name`, `variation_id` and `variation_name`.
 Create the experiment in Amplitude or PostHog yourself, with the same key and groups.
 
-`Community: Test Result Recorded` follows when Datum knows the result.
-Filter `Community Test Result` to `Met` to count successes.
-A result can change after a late sync. Datum then sends another event with `Community Is Correction` set to true, because these tools cannot replace an event.
+In PostHog, you must set `community_experiment_viewed` as the experiment's custom exposure event.
+
+Filter the result property to `Met` to count successes. If a late sync changes the result, Datum sends another event with the correction property set to true.
+
+| Format | Tool | Result event | Result property | Correction property |
+| --- | --- | --- | --- | --- |
+| Descriptive | Amplitude, Mixpanel | `Community: Test Result Recorded` | `Community Test Result` | `Community Is Correction` |
+| Descriptive | Segment | `Community: Test Result Recorded` | `community_test_result` | `community_is_correction` |
+| Descriptive | PostHog | `community_test_result_recorded` | `community_test_result` | `community_is_correction` |
+| Classic | All four tools | `Community: Test result` | `result` | `correction` |
 
 Send tests to a sink with no audience filter. If a test changes who is in the audience, the results are wrong.
 Name an outcome before its test starts. Mixpanel shows a renamed test as a second experiment.

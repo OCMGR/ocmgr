@@ -185,7 +185,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
   }
   let after: string | undefined;
   while (sending.size) {
-    const page = await testEntries(tx, after, 500);
+    const { page, last } = await testEntries(tx, after, 500);
     const { rows, rearm } = await testEvents(
       tx,
       sink,
@@ -193,8 +193,8 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
       true,
     );
     result.events += rows.length + rearm.length;
-    after = page.at(-1)?.id;
-    if (page.length < 500) break;
+    after = last;
+    if (!after) break;
   }
   result.groups = groups.size;
   return result;
@@ -277,9 +277,11 @@ export async function analyticsBackfillPage(
         last = { phase: 'groups', id: org.id };
       }
   } else if (pos.phase === 'tests') {
-    const page = config.outcome_tests ? await testEntries(tx, pos.id, size, selected) : [];
-    tests = await backfillTestEntries(tx, sink, page, now);
-    if (page.length) last = { phase: 'tests', id: page.at(-1)?.id as string };
+    if (config.outcome_tests) {
+      const { page, last: id } = await testEntries(tx, pos.id, size, predicate);
+      tests = await backfillTestEntries(tx, sink, page, now);
+      if (id) last = { phase: 'tests', id };
+    }
   } else {
     activities = (
       await tx.execute<{

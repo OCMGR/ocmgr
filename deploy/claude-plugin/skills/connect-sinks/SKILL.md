@@ -480,8 +480,8 @@ add-on and default off, as do optional segment track events (`segment_events`)
 and Outcomes test groups and results (`outcome_tests`). Keep a sink that sends
 tests free of audience filters, or a test can skew its own results.
 Team and classified bots are excluded. Backfill sends users, optional groups,
-then activities oldest-first and is free. A merge only marks the losing user;
-already-sent events are immutable. A redact owes erasure even for an archived
+activities oldest-first, then test groups and results. Backfill is free.
+A merge only marks the losing user. Events already sent are immutable. A redact owes erasure even for an archived
 sink. `member_id` keys request asynchronous vendor deletion automatically.
 Every non-`member_id` key, including email and custom-field keys, instead waits
 indefinitely for admin confirmation. Review `deletion.confirmation.userIds` and
@@ -505,6 +505,19 @@ are audited once. To close without sending deletion, omit `--action` and use
 `--confirm --reason '<ticket>'`; prove `status: skipped` with the closed message.
 No new data may be sent under held or closed IDs. Report `deletion.state: requested`
 and its scheduled day as a request receipt, never as completed erasure.
+
+## Outcomes tests in analytics sinks
+
+In PostHog, you must set `community_experiment_viewed` as the experiment's custom exposure event.
+
+Filter the result property to `Met` to count successes. If a late sync changes the result, Datum sends another event with the correction property set to true.
+
+| Format | Tool | Result event | Result property | Correction property |
+| --- | --- | --- | --- | --- |
+| Descriptive | Amplitude, Mixpanel | `Community: Test Result Recorded` | `Community Test Result` | `Community Is Correction` |
+| Descriptive | Segment | `Community: Test Result Recorded` | `community_test_result` | `community_is_correction` |
+| Descriptive | PostHog | `community_test_result_recorded` | `community_test_result` | `community_is_correction` |
+| Classic | All four tools | `Community: Test result` | `result` | `correction` |
 
 ## Segment, Mixpanel and PostHog analytics
 

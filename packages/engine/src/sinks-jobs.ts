@@ -698,7 +698,9 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
         // One page always runs, so a busy event log cannot hold them back.
         let page: Awaited<ReturnType<typeof sweepTestEntries>>;
         do {
-          page = await ctx.db.tenant(workspaceId, (tx) => sweepTestEntries(tx));
+          page = await ctx.db.tenant(workspaceId, (tx) =>
+            sweepTestEntries(tx, SINK_SWEEP_BATCH, ctx.log),
+          );
           await send(page.created);
         } while (page.more && performance.now() < deadline && !ctx.signal?.aborted);
       } catch (error) {

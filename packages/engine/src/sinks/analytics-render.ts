@@ -11,6 +11,7 @@ import {
 } from '@ocmgr/pieces-host';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { notErasedActivitySql } from '../erasedGuard.js';
+import { resolveMemberIds } from '../member-resolution.js';
 import {
   activityOrganisationIds,
   renderOrganisationSubjects,
@@ -24,6 +25,7 @@ import {
   type Experiment,
   testEvent,
 } from './analytics-taxonomy.js';
+import { testMember } from './analytics-tests.js';
 import { sinkSelects, UUID } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
 import type { LoadedSink } from './runtime.js';
@@ -454,13 +456,27 @@ export async function analyticsProperties(
     };
   }
   if (row.analyticsEvent && isTest) {
+    const caseId = row.analyticsEvent.caseId;
     const [entry] = (
-      await tx.execute<{ experiment: Partial<Experiment> }>(sql`
-        select outcome_experiment(plan_id, revision, definition, group_index) as experiment
-        from outcome_cases where id = ${row.analyticsEvent.caseId ?? null}::uuid and member_id is not null`)
+      await tx.execute<{ experiment: Partial<Experiment>; member: string | null }>(sql`
+        select ${testMember} as member, outcome_experiment(plan_id, revision, definition, group_index) as experiment
+        from outcome_cases c where id = ${caseId ?? null}::uuid and member_id is not null`)
     ).rows;
     if (!entry?.experiment.experiment_id)
       return { properties: {}, reason: 'the test entry no longer exists' };
+    if (
+      !entry.member ||
+      (await resolveMemberIds(tx, [entry.member], 'omit')).get(entry.member) !== memberId
+    )
+      return { properties: {}, reason: 'test entry member changed before delivery' };
+    if (caseId && row.analyticsEvent.type === 'Community: Test result') {
+      const group = deterministicId('analytics-test', row.sinkId, caseId, '0');
+      const sent =
+        await tx.execute(sql`select 1 from sink_deliveries where sink_id = ${row.sinkId}::uuid
+        and event_id = ${group}::uuid and member_id = ${memberId}::uuid and status = 'sent'`);
+      if (!sent.rows.length)
+        return { properties: {}, reason: 'test group was not sent for this member' };
+    }
     const event = testEvent(adapter.id, entry.experiment as Experiment, row.analyticsEvent);
     return {
       properties: {

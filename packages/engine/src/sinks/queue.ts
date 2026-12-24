@@ -1,6 +1,7 @@
 /** Durable delivery rows, shared by event selection and graph-change cleanup. */
 import type { TenantTx } from '@ocmgr/db';
 import type { SinkSubjectKind } from '@ocmgr/pieces-host';
+import { chunk } from '../chunk.js';
 import { scrubPersonalOrganisationReceipts } from './organisation-history.js';
 import { type DeliveryRow, type SinkActionName, sinkDeliveries } from './shared.js';
 
@@ -48,10 +49,38 @@ export async function insertSinkDeliveries(
     const right = b.memberId?.toLowerCase() ?? '';
     return left < right ? -1 : left > right ? 1 : 0;
   });
-  const created = await tx
+  // Chunk only after sorting the whole page. Fan-out can exceed the bind limit.
+  const created = [];
+  for (const batch of chunk(ordered)) created.push(...(await insertBatch(tx, batch)));
+  const deliveryKey = (sinkId: string, eventId: string) =>
+    `${sinkId.toLowerCase()}:${eventId.toLowerCase()}`;
+  const ids = new Map(created.map((row) => [deliveryKey(row.sinkId, row.eventId), row]));
+  const out: EnqueuedSinkDelivery[] = [];
+  for (const { eventId, s3Cleanup: _cleanup, activityRefresh: _refresh, ...row } of pending) {
+    const key = deliveryKey(row.sinkId, eventId);
+    const inserted = ids.get(key);
+    if (inserted === undefined) continue;
+    const deliveryId = inserted.id;
+    if (row.action === 'dissolve' && row.organisationId)
+      await scrubPersonalOrganisationReceipts(
+        tx,
+        row.sinkId,
+        row.organisationId,
+        inserted.sequence,
+      );
+    out.push({ ...row, deliveryId });
+    // RETURNING order is unspecified; a repeated conflict key still emits only
+    // the first successful delivery.
+    ids.delete(key);
+  }
+  return out;
+}
+
+function insertBatch(tx: TenantTx, batch: PendingSinkDelivery[]) {
+  return tx
     .insert(sinkDeliveries)
     .values(
-      ordered.map(
+      batch.map(
         ({
           sinkId,
           eventId,
@@ -89,26 +118,4 @@ export async function insertSinkDeliveries(
       sinkId: sinkDeliveries.sinkId,
       eventId: sinkDeliveries.eventId,
     });
-  const deliveryKey = (sinkId: string, eventId: string) =>
-    `${sinkId.toLowerCase()}:${eventId.toLowerCase()}`;
-  const ids = new Map(created.map((row) => [deliveryKey(row.sinkId, row.eventId), row]));
-  const out: EnqueuedSinkDelivery[] = [];
-  for (const { eventId, s3Cleanup: _cleanup, activityRefresh: _refresh, ...row } of pending) {
-    const key = deliveryKey(row.sinkId, eventId);
-    const inserted = ids.get(key);
-    if (inserted === undefined) continue;
-    const deliveryId = inserted.id;
-    if (row.action === 'dissolve' && row.organisationId)
-      await scrubPersonalOrganisationReceipts(
-        tx,
-        row.sinkId,
-        row.organisationId,
-        inserted.sequence,
-      );
-    out.push({ ...row, deliveryId });
-    // RETURNING order is unspecified; a repeated conflict key still emits only
-    // the first successful delivery.
-    ids.delete(key);
-  }
-  return out;
 }

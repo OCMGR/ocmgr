@@ -1,5 +1,6 @@
 /** Outcomes tests in analytics sinks: who joined which group, and their result. */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { Connector } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
@@ -22,8 +23,11 @@ import {
   backfillSinkPage,
   createSink,
   deliverSink,
+  enqueueSinkDeliveries,
   previewSinkBackfill,
+  pruneSinkDeliveries,
   type SinkRuntime,
+  sweepSinkEvents,
   sweepTestEntries,
   updateSink,
 } from '../src/sinks.js';
@@ -70,6 +74,29 @@ describe('test events', () => {
       properties: same,
     });
   });
+  it('documents exposure and both result formats in the API and setup skill', () => {
+    for (const file of [
+      '../../mcp/resources/api.md',
+      '../../../deploy/claude-plugin/skills/connect-sinks/SKILL.md',
+    ]) {
+      const doc = readFileSync(new URL(file, import.meta.url), 'utf8');
+      expect(doc).toContain('custom exposure event');
+      expect(doc).toContain(testEvent('posthog', experiment, {}).name);
+      for (const adapter of ['amplitude', 'mixpanel', 'posthog', 'segment']) {
+        for (const format of [{}, { format: 'descriptive' as const }]) {
+          const event = testEvent(adapter, experiment, { ...format, result: 'met' });
+          const property = Object.entries(event.properties).find(
+            ([, value]) => value === 'Met',
+          )?.[0];
+          expect(doc).toContain(`\`${event.name}\` | \`${property}\``);
+        }
+      }
+    }
+    const outcomes = readFileSync(new URL('../../../docs/outcomes.md', import.meta.url), 'utf8');
+    expect(outcomes).toContain('changes back within a minute');
+    expect(outcomes).toContain('could not read its filter');
+  });
+
   it('names a result like other events in the sink', () => {
     const result = { result: 'missed', format: 'descriptive' } as const;
     expect(testEvent('amplitude', experiment, result)).toEqual({
@@ -224,6 +251,27 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     throw new Error('The backfill did not finish');
   }
 
+  // Release the first transaction only once Postgres confirms the second is
+  // waiting for it. A competing operation that finishes early fails the test.
+  async function blockedBy(tx: TenantTx, work: Promise<unknown>) {
+    const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() pid`);
+    const done = work.then(() => {
+      throw new Error('Expected a lock wait');
+    });
+    const deadline = Date.now() + 10_000;
+    do {
+      const wait = await Promise.race([
+        done,
+        t.superuser.query(
+          'select 1 from pg_stat_activity where datname=current_database() and $1=any(pg_blocking_pids(pid))',
+          [rows[0]?.pid],
+        ),
+      ]);
+      if (wait.rows.length) return;
+    } while (Date.now() < deadline);
+    throw new Error('No blocked transaction');
+  }
+
   it('sends the group after the person, then their result and each correction', async () => {
     const f = await fixture();
     const member = await join(f);
@@ -283,6 +331,57 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     expect(new Set(f.events.map((r) => r.insert_id)).size).toBe(5);
   });
 
+  it('skips a result until a backfill sends the skipped group first', async () => {
+    const f = await fixture();
+    const member = await join(f);
+    await settle(f, member, 'met');
+    const { created } = await sweep(f);
+    await send(f, created.slice(0, 1));
+    await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`update sink_deliveries set status='skipped'
+      where analytics_event->>'type'='Community: Test joined'`),
+    );
+    expect(await send(f, created.slice(2))).toMatchObject([
+      { status: 'skipped', reason: expect.stringContaining('group') },
+    ]);
+    expect(f.events).toEqual([]);
+    await backfill(f);
+    expect(f.events.map((e) => e.event_type)).toEqual([
+      '$exposure',
+      'Community: Test Result Recorded',
+    ]);
+  });
+
+  it('follows a stale anchor through two merges and checks ownership again at claim', async () => {
+    const f = await fixture();
+    const [original, middle, holder, other] = [
+      await join(f),
+      await person(f),
+      await person(f),
+      await person(f),
+    ];
+    await settle(f, original, 'met');
+    // Legacy redirects without merge evidence. The cached anchor still
+    // points at the original tombstone.
+    await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`update members set status='tombstone',
+      merged_into=case when id=${original} then ${middle}::uuid else ${holder}::uuid end
+      where id in (${original},${middle})`),
+    );
+    const { created } = await sweep(f);
+    expect(created.map((r) => r.memberId)).toEqual([holder, holder, holder]);
+    await send(f, created.slice(0, 1));
+    // Keep the queued holder active, so the generic member check still passes.
+    await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`update members set merged_into=${other} where id=${middle}`),
+    );
+    expect(await send(f, created.slice(1))).toMatchObject([
+      { status: 'skipped', reason: expect.stringContaining('member changed') },
+      { status: 'skipped', reason: expect.stringContaining('member changed') },
+    ]);
+    expect(f.events).toEqual([]);
+  });
+
   it('marks nothing unless a live sink asks, and only for a test', async () => {
     const f = await fixture({});
     const quiet = await join(f);
@@ -318,6 +417,12 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     const f = await fixture();
     await join(f);
     await join(f);
+    // A second sink has lost its audience since it was enabled.
+    const broken = randomUUID();
+    await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`insert into sinks(id,name,kind,mapping,connection_id,config,enabled,verified_at,filter)
+      select ${broken},'Broken',kind,mapping,connection_id,config,true,now(),jsonb_build_object('segmentId',gen_random_uuid()) from sinks`),
+    );
     const sent: { deliveryId?: string }[] = [];
     const ctx = {
       db: t.db,
@@ -332,6 +437,7 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     const { sweep: job } = sinkJobs(f.runtime);
     await job.run({ workspaceId: f.ws, prune: false }, ctx);
     expect(ctx.log).not.toHaveBeenCalledWith('sink: test entries failed', expect.anything());
+    expect(ctx.log).toHaveBeenCalledWith('sink: test audience unavailable', { sinkId: broken });
     expect(sent.filter((row) => row.deliveryId)).toHaveLength(4);
     await send(f, sent);
     expect(f.events.map((e) => e.event_type)).toEqual(['$exposure', '$exposure']);
@@ -353,6 +459,89 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     const { created } = await sweep(f);
     expect(new Set(created.map((r) => r.memberId))).toEqual(new Set([inside]));
     expect((await entry(f, outside)).sinkDue).toBe(false);
+  });
+
+  it('inserts a full page across sinks in member order, with groups before results', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.execute(sql`insert into sinks(name,kind,mapping,connection_id,config,enabled,verified_at)
+        select 'Copy '||n,kind,mapping,connection_id,config,true,now() from sinks,generate_series(1,5) n`);
+      await tx.execute(
+        sql`insert into members(id) select gen_random_uuid() from generate_series(1,500)`,
+      );
+      await tx.execute(sql`select enrol_outcome_for_holder(p,m.id,gen_random_uuid(),null,null,now()-interval '2 days',m.id)
+        from outcome_plans p, members m`);
+      await tx.execute(sql`update outcome_cases set state='missed'`);
+    });
+    expect((await sweep(f)).created).toHaveLength(9000);
+    const rows = await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`select 1 from (
+      select member_id, lag(member_id) over(order by sequence) prev,
+        row_number() over(partition by member_id,sink_id order by sequence) n,
+        analytics_event->>'type' event from sink_deliveries
+      ) d where prev>member_id or event is distinct from
+      case n when 2 then 'Community: Test joined' when 3 then 'Community: Test result' end`),
+    );
+    expect(rows.rows).toEqual([]);
+  });
+
+  const testPhase = (f: Fixture) =>
+    t.db.tenant(f.ws, async (tx) => {
+      await backfillSink(tx, f.sink.id);
+      await tx.execute(sql`update sinks set backfill_cursor='{"phase":"tests"}'`);
+    });
+
+  it('waits for evaluation and rechecks the mark before taking a free backfill result', async () => {
+    const f = await fixture({});
+    const member = await join(f);
+    await settle(f, member, 'missed');
+    await t.db.tenant(f.ws, (tx) =>
+      updateSink(tx, f.sink.id, { config: { user_key: 'member_id', outcome_tests: true } }),
+    );
+    await testPhase(f);
+    let page: ReturnType<typeof backfillSinkPage> | undefined;
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.execute(
+        sql`update outcome_cases set state='met',observed_at=started_at+interval '1 hour'`,
+      );
+      // Preview can see the old decision without waiting.
+      expect(
+        (
+          await t.db.tenant(f.ws, async (other) => {
+            await other.execute(sql`set local lock_timeout='1s'`);
+            return previewSinkBackfill(other, f.sink.id);
+          })
+        ).events,
+      ).toBe(2);
+      page = t.db.tenant(f.ws, (other) => backfillSinkPage(other, f.sink.id));
+      await blockedBy(tx, page);
+    });
+    expect((await page)?.deliveries).toEqual([]);
+    const { created } = await sweep(f);
+    expect(created.at(-1)).toMatchObject({
+      usageBackfill: false,
+      analyticsEvent: { result: 'met' },
+    });
+    expect((await entry(f, member)).sinkDue).toBe(false);
+  });
+
+  it('locks the sink before cases and leaves marked work to the live sweep', async () => {
+    const f = await fixture();
+    const member = await join(f);
+    await settle(f, member, 'missed');
+    await testPhase(f);
+    let live: ReturnType<typeof sweep> | undefined;
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.execute(sql`select id from sinks for update`);
+      live = sweep(f);
+      await blockedBy(tx, live);
+      await tx.execute(sql`select id from outcome_cases for update nowait`);
+      expect((await backfillSinkPage(tx, f.sink.id)).deliveries).toEqual([]);
+    });
+    expect((await live)?.created.at(-1)).toMatchObject({
+      usageBackfill: false,
+      analyticsEvent: { result: 'missed' },
+    });
   });
 
   it('backfills running tests once, and sends again what was skipped', async () => {
@@ -387,7 +576,56 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     expect(kinds()).toEqual(all);
   });
 
-  it('sends a result for merged accounts to the member who holds them', async () => {
+  it.each([true, false])(
+    'never replays a superseded skipped result (latest recorded: %s)',
+    async (recorded) => {
+      const f = await fixture();
+      const member = await join(f);
+      await send(f, (await sweep(f)).created);
+      await settle(f, member, 'met');
+      await sweep(f);
+      await t.db.tenant(f.ws, (tx) =>
+        tx.execute(sql`update sink_deliveries set status='skipped' where status='pending'`),
+      );
+      await settle(f, member, 'missed');
+      await send(f, (await sweep(f)).created);
+      if (!recorded) await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: false }));
+      await settle(f, member, 'met');
+      if (recorded) await send(f, (await sweep(f)).created);
+      else await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: true }));
+      expect((await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).events).toBe(
+        recorded ? 0 : 1,
+      );
+      await backfill(f);
+      expect(f.events.slice(1).map((e) => e.event_properties['Community Test Result'])).toEqual([
+        'Not Met',
+        'Met',
+      ]);
+    },
+  );
+
+  it('keeps sent test history through pruning until erasure removes the case ID', async () => {
+    const f = await fixture();
+    const member = await join(f);
+    await settle(f, member, 'met');
+    await send(f, (await sweep(f)).created);
+    await backfill(f); // A newer sent identify with the same far ID.
+    await t.db.tenant(f.ws, (tx) =>
+      tx.execute(
+        sql`update sink_deliveries set updated_at=now()-interval '91 days' where analytics_event is not null`,
+      ),
+    );
+    expect(await pruneSinkDeliveries(t.db, f.ws)).toBe(0);
+    await backfill(f);
+    expect(f.events).toHaveLength(2);
+    await settle(f, member, 'missed');
+    expect((await sweep(f)).created).toMatchObject([{ analyticsEvent: { correction: true } }]);
+    await redactMember(t.db, f.ws, { memberId: member, reason: 'request' });
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    expect(await pruneSinkDeliveries(t.db, f.ws)).toBe(2);
+  });
+
+  it('skips a result when the group was sent under the losing member ID', async () => {
     const f = await fixture();
     const [a, b] = [await join(f), await person(f)];
     await send(f, (await sweep(f)).created);
@@ -402,7 +640,51 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     await settle(f, a, 'missed');
     const { created } = await sweep(f);
     expect(new Set(created.map((r) => r.memberId))).toEqual(new Set([b]));
+    expect((await send(f, created)).at(-1)).toMatchObject({
+      status: 'skipped',
+      reason: expect.stringContaining('group'),
+    });
+    expect(f.events).toHaveLength(1);
   });
+
+  async function checkScrubbed(f: Fixture) {
+    const { rows } = await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`select analytics_event ? 'caseId' as linked,
+      analytics_event ? 'result' as measured from sink_deliveries where analytics_event is not null`),
+    );
+    expect(rows).toEqual(Array(2).fill({ linked: false, measured: false }));
+  }
+
+  it.each(['direct', 'sweep'])(
+    'scrubs a sweep committed just before erasure without vendor deletion (%s)',
+    async (path) => {
+      const f = await fixture();
+      const member = await join(f);
+      await settle(f, member, 'met');
+      let erasing: ReturnType<typeof redactMember> | undefined;
+      await t.db.tenant(f.ws, async (tx) => {
+        expect((await sweepTestEntries(tx)).created).toHaveLength(3);
+        erasing = redactMember(t.db, f.ws, { memberId: member, reason: 'request' });
+        await blockedBy(tx, erasing);
+      });
+      await erasing;
+      const deletions = await t.db.tenant(f.ws, async (tx) => {
+        if (path === 'sweep') return sweepSinkEvents(tx);
+        const [event] = await tx
+          .select()
+          .from(schema.outboundEvents)
+          .where(eq(schema.outboundEvents.topic, 'member.redacted'));
+        if (!event?.payload) throw new Error('No redaction event');
+        return enqueueSinkDeliveries(tx, {
+          topic: event.topic,
+          eventId: event.id,
+          payload: event.payload,
+        });
+      });
+      expect(deletions).toEqual([]);
+      await checkScrubbed(f);
+    },
+  );
 
   it('forgets the entry and result of an erased member', async () => {
     const f = await fixture();
@@ -411,6 +693,10 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
     await settle(f, member, 'met');
     const { created } = await sweep(f);
     await redactMember(t.db, f.ws, { memberId: member, reason: 'request' });
+    expect(await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx))).toMatchObject([
+      { action: 'redact' },
+    ]);
+    await checkScrubbed(f);
     await send(f, created);
     expect(f.events).toHaveLength(1);
     expect((await sweep(f)).created).toEqual([]);

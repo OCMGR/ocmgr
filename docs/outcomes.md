@@ -69,6 +69,8 @@ Datum queues each start with the entry, and `routine.sweep` delivers it within a
 
 An Amplitude, Mixpanel, PostHog or Segment sink can send tests itself. Turn on **Send Outcomes test groups and results** in the sink, or set `outcome_tests`. It uses the same user IDs as the sink's activities, so the tool can compare your other events between groups. `mark_outcome_sink_due` marks an entry when somebody joins or their result changes, and `sync.sweep` turns marks into deliveries (`packages/engine/src/sinks/analytics-tests.ts`).
 
+If a result changes and changes back within a minute, Datum sends nothing. Run a backfill if the sink was paused or could not read its filter.
+
 For other tools, use an analytics webhook. Choose `outcome.enrolled`, `outcome.evaluated` and `outcome.revised`. A workflow filter does not apply to outcome topics.
 
 Each outcome event has `case_id`, `plan_id`, `revision`, `outcome_name`, `state`, `eligible_at` and `as_of`. When the person is in a test group, Datum also sends these properties.
