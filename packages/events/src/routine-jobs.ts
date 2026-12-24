@@ -62,7 +62,10 @@ export function routineJobs(
             await ctx.enqueue(
               deliver,
               { workspaceId: row.workspace_id, deliveryId: item.id },
-              { singletonKey: item.id },
+              {
+                singletonKey: item.id,
+                ...(item.startAfter === undefined ? {} : { startAfter: item.startAfter }),
+              },
             );
           if (poll && process.env.OCMGR_WORKFLOWS !== 'off') {
             const due = await ctx.db.tenant(row.workspace_id, (tx) =>

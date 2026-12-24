@@ -30453,7 +30453,7 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @description Test delivery identity; inspect its attempt for the session URL. */
+            /** @description Test delivery identity; inspect its attempt for the result. */
             eventId: string;
           };
         };

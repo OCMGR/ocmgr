@@ -37,7 +37,7 @@ The same workflow reports failures through its Failed run trigger, so no second 
 
 Keep the reply node and the one-second wait. Discourse runs everything before the wait inside the web request, and the wait moves your action to the background.
 
-Discourse starts at most 10 runs a minute for one workflow and 20 a minute for the whole forum. Above that it drops the run but still answers 200. Datum sends at most five deliveries a minute to each Discourse destination, retries included. It counts a delivery as sent only when the reply is `{"accepted":true}`, and tries again otherwise. That is up to 7,200 deliveries a day. A delivery that has not been tried within 24 hours expires, so narrow the topics and filters before a large import. Discourse deletes run history after 30 days by default, and the link from Datum stops working then.
+Discourse starts at most 10 runs a minute for one workflow and 20 a minute for the whole forum. Above that it drops the run but still answers 200. Datum sends at most five deliveries a minute to each Discourse destination, retries included. It counts a delivery as sent only when the reply is `{"accepted":true}`, and tries again otherwise. Expect about 250 deliveries an hour, or 6,000 a day. A delivery that has not been tried within 24 hours expires, so narrow the topics and filters before a large import. Discourse deletes run history after 30 days by default, and the link from Datum stops working then.
 
 ### Zapier
 

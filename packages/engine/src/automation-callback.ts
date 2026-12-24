@@ -105,7 +105,9 @@ export async function automationCallback(
     operator: false,
     human: false,
   };
-  const steps = (route.providerConfig.steps?.split(',') ?? []).map((_, i) => `step_${i + 1}`);
+  // Cleared steps are saved as an empty string.
+  const labels = route.providerConfig.steps ? route.providerConfig.steps.split(',') : [];
+  const steps = labels.map((_, i) => `step_${i + 1}`);
   if (q.action === 'verify') {
     // A test that names its workflow also proves the ID real deliveries will be checked against.
     if (q.workflow_id && q.workflow_id !== route.providerConfig.workflow_id)

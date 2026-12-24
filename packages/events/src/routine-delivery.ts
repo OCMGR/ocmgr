@@ -52,12 +52,13 @@ export const ROUTINE_FIRES_PER_HOUR = 30;
 export const DISCOURSE_RUNS_PER_MINUTE = 5;
 /**
  * Attempts allowed per destination in a rolling window, retries and tests
- * included. The Discourse window is a little under a minute, so attempts made
- * a few seconds into one minutely sweep do not hold back the next one.
+ * included. With `queueNext`, the sweep also queues the next batch for when the
+ * window clears: attempts made a few seconds after one minutely sweep would
+ * otherwise hold back the whole of the next one.
  */
 const PACE = {
-  claude_routine: { limit: ROUTINE_FIRES_PER_HOUR, seconds: 3600 },
-  discourse_workflows: { limit: DISCOURSE_RUNS_PER_MINUTE, seconds: 50 },
+  claude_routine: { limit: ROUTINE_FIRES_PER_HOUR, seconds: 3600, queueNext: false },
+  discourse_workflows: { limit: DISCOURSE_RUNS_PER_MINUTE, seconds: 60, queueNext: true },
 };
 const paced = (provider: string): provider is keyof typeof PACE => Object.hasOwn(PACE, provider);
 /**
@@ -189,7 +190,7 @@ export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
   return { more };
 }
 
-/** One scan page, then the deliveries due now, within each destination's allowance. */
+/** One scan page, then the deliveries due now, or in `startAfter` seconds, within each allowance. */
 export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: BillingMode = 'off') {
   await scanRoutineEvents(tx, now);
   // Do not automatically repeat an HTTP call whose process died before recording its result.
@@ -213,8 +214,10 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
     .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
     .where(and(eq(d.status, 'pending'), backlogExpired(now)));
   const recent = Object.entries(PACE).map(
-    ([provider, { limit, seconds }]) => sql`
-      select ${d.destinationId} as destination_id, ${limit}::int - sum(cardinality(${recentAttempts(now, seconds)}))::int as remaining
+    ([provider, { limit, seconds, queueNext }]) => sql`
+      select ${d.destinationId} as destination_id, ${limit}::int - sum(cardinality(${recentAttempts(now, seconds)}))::int as remaining,
+        ${queueNext ? sql`${limit}::int` : sql`null::int`} as next_batch,
+        ceil(extract(epoch from max(${d.lastAttemptAt}) - ${now}::timestamptz) + ${seconds}::int)::int as clears_in
       from ${d}
       where ${d.lastAttemptAt} > ${now}::timestamptz - make_interval(secs => ${seconds})
       and ${d.destinationId} in (select id from routine_destinations where provider=${provider})
@@ -223,7 +226,7 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
   const limits = Object.entries(PACE).map(
     ([provider, { limit }]) => sql`when ${provider} then ${limit}::int`,
   );
-  const due = await tx.execute<{ id: string }>(sql`
+  const due = await tx.execute<{ id: string; start_after: number | null }>(sql`
     with recent as (${sql.join(recent, sql` union all `)}), ranked as (
       select ${d.id} as id, ${d.nextAttemptAt} as next_attempt_at,
         row_number() over (
@@ -231,17 +234,21 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
           order by ${d.test} desc, ${d.nextAttemptAt}, ${d.id}
         ) as position,
         coalesce(recent.remaining, (select case provider ${sql.join(limits, sql` `)} end
-          from routine_destinations r where r.id=${d.destinationId})) as allowed
+          from routine_destinations r where r.id=${d.destinationId})) as allowed,
+        recent.next_batch, recent.clears_in
       from ${d}
       left join recent on recent.destination_id = ${d.destinationId}
       where ${d.status} = 'pending' and ${d.nextAttemptAt} <= ${now}::timestamptz
         ${capped ? sql`and ${capped}` : sql``}
     )
-    select id from ranked
-    where allowed is null or position <= allowed
+    select id, case when position > allowed then clears_in end as start_after from ranked
+    where allowed is null or position <= greatest(allowed, next_batch)
     order by next_attempt_at, id
     limit 500`);
-  return due.rows.map((row) => ({ id: row.id }));
+  return due.rows.map((row) => ({
+    id: row.id,
+    ...(row.start_after === null ? {} : { startAfter: row.start_after }),
+  }));
 }
 export function routineRetryAt(attempt: number, retryAfter: string | null, now: Date) {
   const exponential = Math.min(3600_000, 30_000 * 2 ** Math.min(20, Math.max(0, attempt - 1)));
@@ -258,7 +265,6 @@ export async function deliverRoutine(
   id: string,
   options: { fetch?: typeof fetch; now?: Date; billing?: BillingMode } = {},
 ) {
-  const now = options.now ?? new Date();
   const prepared = await run(async (tx) => {
     const [candidate] = await tx
       .select({ destinationId: d.destinationId })
@@ -269,6 +275,8 @@ export async function deliverRoutine(
     // stale/overlapping sweep results harmless, across processes as well as jobs.
     await lockVault(tx, 'shared');
     const destination = await routineRow(tx, candidate.destinationId, { lockForUpdate: true });
+    // Read after the lock, so an attempt is never timed earlier than it can be sent.
+    const now = options.now ?? new Date();
     const capped = await allowedByUsageCap(tx, options.billing ?? 'off', now);
     await updateUsageHolds(tx, now, capped, id);
     await tx
@@ -367,13 +375,7 @@ export async function deliverRoutine(
     const token = vault
       .decrypt('routine_destinations', 'token_enc', destination.id, destination.tokenEnc)
       .toString();
-    await tx
-      .update(d)
-      .set({
-        routeVersion: destination.routeVersion,
-        attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)`,
-      })
-      .where(eq(d.id, id));
+    await tx.update(d).set({ routeVersion: destination.routeVersion }).where(eq(d.id, id));
     let send: ProviderSend | undefined;
     if (isAutomation(provider)) {
       const ref = row.test
@@ -408,6 +410,11 @@ export async function deliverRoutine(
         test: row.test,
       };
     }
+    // Only an attempt that is about to be sent uses the allowance.
+    await tx
+      .update(d)
+      .set({ attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)` })
+      .where(eq(d.id, id));
     return { url: destination.url, token, text, attempts: row.attempts, send };
   });
   if (!prepared) return;

@@ -473,16 +473,58 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     // Overlapping or late jobs are checked when they claim. Dropped runs count too.
     await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now, fetch: drop })));
     expect(drop).toHaveBeenCalledTimes(DISCOURSE_RUNS_PER_MINUTE);
-    expect(await run((tx) => sweepRoutines(tx, at(30)))).toHaveLength(0);
-    await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now: at(30), fetch: accept })));
-    expect(accept).not.toHaveBeenCalled();
-    expect(await run((tx) => sweepRoutines(tx, at(58)))).toHaveLength(DISCOURSE_RUNS_PER_MINUTE);
-    await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now: at(58), fetch: accept })));
-    expect(accept).toHaveBeenCalledTimes(DISCOURSE_RUNS_PER_MINUTE);
     const attempts = await run((tx) => routineAttempts(tx, {}));
     expect(attempts.attempts.find((a) => a.code === 'not_started')?.reason).toMatch(
       /did not confirm that it started/,
     );
+    // The next batch is queued for the moment the window clears.
+    const next = await run((tx) => sweepRoutines(tx, at(45)));
+    expect(next.map((r) => r.startAfter)).toEqual(Array(DISCOURSE_RUNS_PER_MINUTE).fill(15));
+    await Promise.all(
+      queued.map((r) => deliverRoutine(run, r.id, { now: at(59.999), fetch: accept })),
+    );
+    expect(accept).not.toHaveBeenCalled();
+    await Promise.all(queued.map((r) => deliverRoutine(run, r.id, { now: at(60), fetch: accept })));
+    expect(accept).toHaveBeenCalledTimes(DISCOURSE_RUNS_PER_MINUTE);
+  });
+  it('completes a Discourse run after its steps were cleared, and skipped sends use no allowance', async () => {
+    const { run, id, call, subscription } = await setup(
+      'discourse_workflows',
+      DISCOURSE_RUNS_PER_MINUTE + 1,
+    );
+    const row = await run((tx) => routineRow(tx, subscription));
+    await run((tx) =>
+      updateRoutine(tx, subscription, { config: { ...row.providerConfig, steps: '' } }, actor),
+    );
+    // An edit skips what was already waiting. None of it reached Discourse.
+    const send = vi.fn<typeof fetch>(async () => Response.json({ accepted: true }));
+    const waiting = (
+      await run((tx) => tx.execute<{ id: string }>(sql`select id from routine_deliveries`))
+    ).rows;
+    for (const r of waiting) await deliverRoutine(run, r.id, { fetch: send });
+    expect(send).not.toHaveBeenCalled();
+    await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'] },
+      }),
+    );
+    const now = new Date(Date.now() + 1000);
+    const [fresh] = await run((tx) => sweepRoutines(tx, now));
+    expect(fresh).toEqual({ id: expect.not.stringMatching(id) });
+    await deliverRoutine(run, fresh?.id ?? '', { now, fetch: send });
+    expect(send).toHaveBeenCalledOnce();
+    const ref = { delivery: fresh?.id, workflow_id: '71', execution_id: '5' };
+    const claim = await call({ ...ref, action: 'claim' });
+    expect(claim).toMatchObject({ proceed: true, steps: [] });
+    await call({
+      ...ref,
+      action: 'checkpoint',
+      checkpoint_id: 'step_1_done',
+      state: 'completed',
+      final: true,
+    });
+    expect((await run((tx) => showRun(tx, owner, claim.run_id ?? ''))).state).toBe('completed');
   });
   it('checks the workflow ID in a Discourse test and still reports a run whose claim reply was lost', async () => {
     const { run, id, call } = await setup('discourse_workflows');

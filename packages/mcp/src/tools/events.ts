@@ -1121,9 +1121,7 @@ export const send_destination_test = defineTool({
     'Queue one clearly labelled test at an automation destination. An n8n or Discourse workflow checks its connection. A Claude routine or ChatGPT agent starts a run and consumes plan usage. Admin scope required. Inspect delivery attempts for the result.',
   input: z.strictObject({ id: DestinationId }),
   output: z.object({
-    eventId: z
-      .string()
-      .describe('Test delivery identity; inspect its attempt for the session URL.'),
+    eventId: z.string().describe('Test delivery identity; inspect its attempt for the result.'),
   }),
   annotations: WRITE('Send a destination test', false),
   write: true,

@@ -450,13 +450,21 @@ export function routineFailureReason(code: string | null, provider = 'claude_rou
 function automationFailureReason(code: string, provider: AutomationProvider) {
   const name = AUTOMATION_TYPES.find((type) => type.type === provider)?.label ?? 'the automation';
   if (code === 'not_started')
-    return 'Discourse answered, but the workflow did not confirm that it started. Check that it is published, that its Datum steps succeed, and that the forum is within its limit of 10 runs a minute.';
+    return 'Discourse answered, but the workflow did not confirm that it started. Check that it is published, that its Datum steps succeed, and that Discourse is within its limits: 10 runs a minute for one workflow and 20 for the forum.';
   if (code === 'http_401' || code === 'http_403')
     return `Access denied by ${name}. Check the secret or token before retrying.`;
   if (code === 'http_404')
     return `Not found in ${name}. Check the address and whether the workflow is still published.`;
   if (code === 'http_400')
     return `Request rejected by ${name}. Check the workflow before retrying.`;
+  if (code === 'http_429')
+    return `${name} is limiting requests. Wait for its limit to reset before retrying.`;
+  if (/^http_5\d\d$/.test(code))
+    return `${name} had a problem and could not take the delivery. Check its status before retrying.`;
+  if (code === 'zap_not_paired')
+    return 'No Zap is connected. Turn on the Zap in Zapier before retrying.';
+  if (code === 'reporter_unavailable')
+    return 'The reporting key was revoked or changed, or reporting is off. Choose a report-only key on this destination.';
   if (code === 'connection_failed')
     return `Could not connect to ${name}. Check the network and the address.`;
   if (code === 'outcome_unknown')
