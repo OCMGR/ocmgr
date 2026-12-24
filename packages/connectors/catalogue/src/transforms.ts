@@ -8,7 +8,12 @@
  * that faithfully stores all of them as cross-references gives the matcher four
  * kinds of nonsense to block on.
  */
-import { profileRef as loginRef, normaliseEmail, profileRefFromUrl } from '@ocmgr/core';
+import {
+  filterInstant,
+  profileRef as loginRef,
+  normaliseEmail,
+  profileRefFromUrl,
+} from '@ocmgr/core';
 
 /** Placeholders an export writes where a human meant "nothing". */
 const EMPTY_VALUES: ReadonlySet<string> = new Set([
@@ -129,25 +134,17 @@ export function domain(raw: string): string | null {
 }
 
 /**
- * An ISO 8601 instant.
+ * The instant a cell names, read as UTC unless the cell names a zone.
  *
- * Bare `YYYY-MM-DD` is read as UTC midnight rather than local: an export has no
- * timezone, and reading it locally would move a member's first-seen date by a
- * day depending on where the import ran. A date and time with no offset
- * (`2026-03-03 10:00`, `2026-03-03T10:00:00`) is read as UTC for the same
- * reason — `Date` reads that form in the importing machine's own zone.
+ * An export has no timezone, and reading it locally would move a member's
+ * first-seen date depending on where the import ran. That holds for every form
+ * a spreadsheet writes (`2026-03-03`, `2026-03-03 10:00`, `3/3/2026 10:00:00`,
+ * `Mar 3, 2026`), not only the ISO ones. A day that does not exist, such as
+ * 30 February, is refused: `Date` would roll it over to 2 March, a date
+ * nobody wrote.
  */
 export function datetime(raw: string): string | null {
-  const v = raw.trim();
-  if (v.length === 0) return null;
-  const iso = /^\d{4}-\d{2}-\d{2}$/.test(v)
-    ? `${v}T00:00:00.000Z`
-    : /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/.test(v)
-      ? `${v.replace(' ', 'T')}Z`
-      : v;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toISOString();
+  return filterInstant(raw)?.at.toISOString() ?? null;
 }
 
 /**
