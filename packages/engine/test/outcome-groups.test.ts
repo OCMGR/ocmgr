@@ -257,6 +257,33 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     });
   });
 
+  it('starts the workflow for the survivor after undoing a merge', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const plan = await save(tx, definition([{ workflow: await routine(tx) }]));
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection);
+      const b = await seedIdentity(tx, connection, { activity: 1 });
+      await enter(tx, plan.id, [a.memberId]);
+      expect(await entries(tx, plan.id)).toMatchObject([{ workflow_state: 'pending' }]);
+      const merged = await mergeMembers(tx, { memberId: b.memberId, otherMemberId: a.memberId });
+      expect(merged.memberId).toBe(b.memberId);
+      if (!merged.linkId) throw new Error('Expected a merge');
+      await unmergeLink(tx, merged.linkId, {
+        by: { type: 'user' },
+        reason: 'Two people',
+        allowPinned: true,
+      });
+      await enter(tx, plan.id, [b.memberId]);
+      const entry = (await entries(tx, plan.id)).find((e) => e.member_id === b.memberId);
+      expect(entry?.workflow_state).toBe('pending');
+      const { rows } = await tx.execute(
+        sql`select event_id from routine_deliveries where member_id=${b.memberId}`,
+      );
+      expect(rows).toEqual([{ event_id: `outcome_${entry?.id}` }]);
+    });
+  });
+
   it('starts the winner for someone whose earlier start was skipped', async () => {
     const ws = await workspace();
     await t.db.tenant(ws, async (tx) => {
@@ -336,6 +363,14 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       await results(tx, plan.id, [
         [1, 5],
         [4, 5],
+      ]);
+      expect(await evaluateOutcomes(tx)).toBe(0);
+      const stored = await tx.execute(
+        sql`select verdicts->'1'->'groups' as groups from outcome_plans where id=${plan.id}`,
+      );
+      expect(stored.rows[0]?.groups).toEqual([
+        { met: 2, measured: 20 },
+        { met: 18, measured: 20 },
       ]);
       const { test, entries: rows } = await report(tx, plan.id);
       expect(test).toMatchObject({
@@ -499,7 +534,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       const plan = await save(tx, definition([{}, { workflow: await routine(tx) }]));
       const connection = await seedConnection(tx, 'github');
       const people = [];
-      for (let i = 0; i < 12; i++)
+      for (let i = 0; i < 24; i++)
         people.push((await seedIdentity(tx, connection, { externalId: `m${i}` })).memberId);
       await enter(tx, plan.id, people);
       const placed = await entries(tx, plan.id);
@@ -507,7 +542,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       if (!a || !b) throw new Error('Both groups need someone.');
       const merged = await mergeMembers(tx, { memberId: a, otherMemberId: b });
       const { test, entries: rows } = await report(tx, plan.id);
-      expect(test).toMatchObject({ joined: 10, leftOut: { merged: 2 } });
+      expect(test).toMatchObject({ joined: 22, leftOut: { merged: 2 } });
       expect(
         rows
           .filter((r) => r.merged)
@@ -522,7 +557,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         allowPinned: true,
       });
       const restored = await report(tx, plan.id);
-      expect(restored.test).toMatchObject({ joined: 11, leftOut: { merged: 1 } });
+      expect(restored.test).toMatchObject({ joined: 23, leftOut: { merged: 1 } });
       expect(restored.entries.find((e) => e.member === merged.memberId)?.merged).toBe(false);
     });
   });

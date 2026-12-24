@@ -34,6 +34,10 @@ BEGIN
         SELECT who UNION SELECT m.id FROM members m JOIN profiles h ON m.merged_into=h.id
       )
       SELECT FROM outcome_cases c JOIN profiles h ON h.id=c.member_id WHERE c.plan_id=p.id
+      -- After an unmerge the old profile still points at the survivor.
+      AND (h.id=who OR NOT EXISTS(
+        SELECT FROM members m JOIN identities i ON i.id=m.anchor_identity_id
+        WHERE m.id=h.id AND i.member_id NOT IN (who,holder)))
       AND c.workflow_state<>'skipped' AND c.definition->'groups'->c.group_index->>'workflow'=r.id);
  END IF;
  ends:=start_at+make_interval(hours=>(p.definition->>'hours')::integer);

@@ -683,12 +683,11 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   const { rows } = await tx.execute<{ id: string }>(
     sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
   );
-  if (!rows.length) return 0;
-  const settings = await getWorkspaceSettings(tx);
-  const evidence = await evidenceSql(tx, settings);
-
   const ids = sql`select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid`;
-  await tx.execute(sql`with due as materialized (
+  if (rows.length) {
+    const settings = await getWorkspaceSettings(tx);
+    const evidence = await evidenceSql(tx, settings);
+    await tx.execute(sql`with due as materialized (
  select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
  where id in (${ids}) and member_id is not null
  ), ${decisionsSql(tx, evidence)}
@@ -700,16 +699,27 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  when c.deadline>now()-interval '1 day' then c.deadline+interval '1 day'
  when c.deadline>now()-interval '7 days' then c.deadline+interval '7 days' end
  from decisions d where c.id=d.id`);
+  }
 
+  // A merge, unmerge or erasure can finish a test without a case coming due.
   const tests = await tx.execute<{
     id: string;
     revision: number;
     definition: z.infer<typeof outcomeDefinition>;
   }>(sql`
-    select distinct on (c.plan_id,c.revision) c.plan_id id,c.revision,c.definition
-    from outcome_cases c join outcome_plans p on p.id=c.plan_id
-    where c.id in (${ids}) and c.member_id is not null and jsonb_array_length(c.definition->'groups')>=2
-      and p.verdicts->c.revision::text is null`);
+    select distinct on (id,revision) * from (
+      select c.plan_id id,c.revision,c.definition
+      from outcome_cases c join outcome_plans p on p.id=c.plan_id
+      where c.workspace_id=${tx.workspaceId} and c.id in (${ids}) and c.member_id is not null
+        and jsonb_array_length(c.definition->'groups')>=2 and p.verdicts->c.revision::text is null
+      union all
+      select p.id,p.revision,p.definition from outcome_plans p
+      where p.workspace_id=${tx.workspaceId} and jsonb_array_length(p.definition->'groups')>=2
+        and p.verdicts->p.revision::text is null
+        and (select count(*) from outcome_cases c
+          where c.workspace_id=p.workspace_id and c.plan_id=p.id and c.revision=p.revision
+            and c.member_id is not null and c.state in ('met','missed')) >= (p.definition->>'people')::int
+    ) candidates`);
   for (const plan of tests.rows) {
     const test = (await outcomeTests(tx, [plan], new Map())).get(plan.id);
     if (!test || test.status === 'collecting') continue;
