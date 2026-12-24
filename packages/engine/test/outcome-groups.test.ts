@@ -111,6 +111,12 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         sql`select id,member_id,group_index,workflow_state,revision from outcome_cases where plan_id=${plan} order by created_at,id`,
       )
     ).rows;
+  /**
+   * Entries carry their transaction's start in whole milliseconds, while an
+   * outcome starts to the microsecond. Without a gap, a transaction that opens
+   * straight after the save can read as before it and enrol nobody.
+   */
+  const outlastStart = (tx: TenantTx) => tx.execute(sql`select pg_sleep(0.002)`);
   /** Finished entries: `met` of `n` in each group, oldest first. */
   async function results(tx: TenantTx, plan: string, groups: [met: number, n: number][]) {
     for (const [group, [met, n]] of groups.entries())
@@ -752,6 +758,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
           goal: 'contribution',
           hours: 24,
         });
+        await outlastStart(tx);
         return { ada, staff, bot, segment, plans: [test, plain] };
       });
       // Entries count from when the outcome started, so they come in a later transaction.
@@ -798,6 +805,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         const start = { start: 'segment', startSegment: segment.id, startActivity: undefined };
         const grouped = await save(tx, definition([{ workflow: await routine(tx) }], start));
         const plain = await save(tx, { ...start, goal: 'contribution', hours: 24 });
+        await outlastStart(tx);
         return { a, b, c, plans: [grouped, plain] };
       });
       await t.db.tenant(ws, async (tx) => {
