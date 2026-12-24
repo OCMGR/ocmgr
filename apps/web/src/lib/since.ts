@@ -106,6 +106,9 @@ export function localFormatter(locale: string | undefined, options: Intl.DateTim
   };
 }
 
+export const localDayMonth = localFormatter('en-GB', { day: 'numeric', month: 'short' });
+export const localHourMinute = localFormatter('en-GB', { hour: '2-digit', minute: '2-digit' });
+
 const longDay = { weekday: 'long', day: 'numeric', month: 'long' } as const;
 const thisYear = localFormatter('en-GB', longDay);
 const otherYear = localFormatter('en-GB', { ...longDay, year: 'numeric' });
@@ -160,3 +163,15 @@ export const zone = () =>
 
 /** The same zone by name, for a log's footer: "Europe/London". */
 export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');
+
+const utcMonthYear = new Intl.DateTimeFormat('en-GB', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+export function monthYear(value?: string) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Invalid Date' : utcMonthYear.format(date);
+}

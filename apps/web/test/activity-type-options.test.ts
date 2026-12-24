@@ -7,7 +7,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { eventVerb, SOURCE_TYPES, typeOptions, workspaceSources } from '../src/screens/Activity.js';
+import {
+  eventVerb,
+  SOURCE_TYPES,
+  typeOptions,
+  workspaceSources,
+} from '../src/lib/activity-types.js';
 import { historyVerb } from '../src/screens/member/contributions.js';
 
 /**

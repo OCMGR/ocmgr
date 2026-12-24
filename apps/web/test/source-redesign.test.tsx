@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Connection, Json200 } from '../src/api/client.js';
-import { reconnectHref } from '../src/screens/Source.js';
+import { reconnectHref } from '../src/lib/source-catalogue.js';
 import { mountAt } from './render.js';
 import { recorded, reset, server, setAuth } from './server.js';
 import { SOURCE_FIXTURES } from './source-fixtures.js';

@@ -19,6 +19,8 @@ import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { agentSessionHref, zapHistory } from '../lib/href.js';
 import { byDay, clock, localFormatter, zone, zoneName } from '../lib/since.js';
+import { sinkDestination, sinkSourceKind, vendorOf } from '../lib/sink-mappings.js';
+import { wording } from '../lib/workflow-labels.js';
 import { Confirm } from '../ui/Confirm.js';
 import { CopyButton } from '../ui/Copy.js';
 import { Disclosure } from '../ui/Disclosure.js';
@@ -64,7 +66,6 @@ import { Toolbar } from '../ui/Toolbar.js';
 import { usePages, useShownPage } from '../ui/usePages.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
-import { useWorkflowRun, wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
 import {
   attemptOutcome,
@@ -75,7 +76,7 @@ import {
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
 import { RunLink, runsKey } from './run-link.js';
-import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
+import { useWorkflowRun } from './Workflow.js';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
 type Query = NonNullable<operations['list_outbox_deliveries']['parameters']['query']>;

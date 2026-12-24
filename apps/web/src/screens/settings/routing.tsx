@@ -17,6 +17,7 @@ import {
   useDiscoveredTargets,
 } from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
+import { eventVerb, SOURCE_TYPES } from '../../lib/activity-types.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
 import { messagingLabel, provider, readableRuleName } from '../../lib/messaging.js';
@@ -49,7 +50,6 @@ import { TabBar, TabCount, tabClass } from '../../ui/Tabs.js';
 import { Tile } from '../../ui/Tile.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
-import { eventVerb, SOURCE_TYPES } from '../Activity.js';
 import { AgentRules } from './agent-rules.js';
 import { message } from './shared.js';
 import '../plumbing-mobile.css';

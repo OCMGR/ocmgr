@@ -164,15 +164,27 @@ function wantsHtml(accept: string | undefined): boolean {
  */
 const HASHED = /-[A-Za-z0-9_-]{8,}\.[a-z0-9]+(\.map)?$/;
 
-// Only use a prebuilt variant when gzip is explicitly accepted. A proxy
-// can still negotiate another encoding if the client asks for one.
-function acceptsGzip(value: string | undefined) {
-  return value?.split(',').some((part) => {
-    const [encoding, ...params] = part.split(';');
-    if (encoding?.trim().toLowerCase() !== 'gzip') return false;
-    const quality = params.find((p) => /^\s*q\s*=/i.test(p));
-    return quality === undefined || Number(quality.split('=')[1]) > 0;
-  });
+// A wildcard alone may come from a proxy. Only use explicitly accepted
+// variants, preferring Brotli at equal quality. Each sibling must pass the
+// same real-path containment check as the original file.
+function compressedAsset(root: string, path: string, file: string, accept: string | undefined) {
+  if (!accept) return;
+  const quality = { br: 0, gzip: 0, identity: 0 };
+  for (const part of accept.split(',')) {
+    const [token, ...params] = part.split(';');
+    const encoding = token?.trim().toLowerCase();
+    if (encoding !== 'br' && encoding !== 'gzip' && encoding !== 'identity') continue;
+    const q = params.find((p) => /^\s*q\s*=/i.test(p));
+    const weight = q === undefined ? 1 : Number(q.split('=')[1]);
+    if (weight >= 0 && weight <= 1) quality[encoding] = weight;
+  }
+  const order = quality.gzip > quality.br ? (['gzip', 'br'] as const) : (['br', 'gzip'] as const);
+  for (const encoding of order) {
+    if (!quality[encoding] || quality[encoding] < quality.identity) continue;
+    const suffix = encoding === 'br' ? '.br' : '.gz';
+    const variant = fileIn(root, path + suffix);
+    if (variant === file + suffix) return { file: variant, encoding };
+  }
 }
 
 export interface StaticOptions {
@@ -225,15 +237,13 @@ export function mountWebUi(app: Hono<ApiEnv>, options: StaticOptions): void {
 
     const immutable = file !== indexFile && HASHED.test(file);
     const compressible = immutable && /\.(js|css|json)$/.test(file);
-    const gzip =
-      compressible && acceptsGzip(c.req.header('accept-encoding'))
-        ? fileIn(root, `${path}.gz`)
-        : undefined;
-    const compressed = gzip === `${file}.gz`;
+    const compressed = compressible
+      ? compressedAsset(root, path, file, c.req.header('accept-encoding'))
+      : undefined;
     const headers = {
       ...SECURITY_HEADERS,
       ...(compressible ? { vary: 'Accept-Encoding' } : {}),
-      ...(compressed ? { 'content-encoding': 'gzip' } : {}),
+      ...(compressed ? { 'content-encoding': compressed.encoding } : {}),
       ...transportSecurityHeaders(options.publicUrl),
       'content-type': typeOf(file),
       // The bundle's filenames carry a content hash, so they are immutable;
@@ -245,7 +255,7 @@ export function mountWebUi(app: Hono<ApiEnv>, options: StaticOptions): void {
     // Keep the metadata, but do not open a stream that nobody will consume.
     if (c.req.method === 'HEAD') return c.body(null, 200, headers);
     return c.body(
-      Readable.toWeb(createReadStream(compressed ? gzip : file)) as ReadableStream,
+      Readable.toWeb(createReadStream(compressed?.file ?? file)) as ReadableStream,
       200,
       headers,
     );

@@ -21,6 +21,7 @@ import { Card } from '../ui/Card.js';
 import { useChartTheme } from '../ui/Chart.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
+import { useShareLink } from '../ui/Copy.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -43,7 +44,6 @@ import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { CommunityPulse } from './CommunityPulse.js';
-import { useShareLink } from './Links.js';
 import { PinnedReport, ReportTable } from './PinnedReports.js';
 import {
   ReportStar,

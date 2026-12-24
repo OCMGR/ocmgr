@@ -6,7 +6,6 @@ import { ApiError, api, unwrap } from '../api/client.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import {
-  type Connector,
   type ConnectorSetup,
   useConnector,
   useConnectors,
@@ -16,6 +15,8 @@ import {
 import { hasFileDiagnostics } from '../api/verification.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
+import { ADD_SINK_PREFIX } from '../lib/sink-mappings.js';
+import { categoryLabel, groupsFor, sourceOptions, writesOnly } from '../lib/source-catalogue.js';
 import { isShownSource } from '../lib/source-health.js';
 import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
 import {
@@ -31,7 +32,6 @@ import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { StatusDot } from '../ui/StatusDot.js';
 import { ConnectionReadiness } from './ConnectionReadiness.js';
-import { ADD_SINK_PREFIX } from './Sinks.js';
 import { SlackExportUpload } from './SlackExportUpload.js';
 import { HumanSteps, VerifyFacts } from './SourceFacts.js';
 import { SourceWebhook } from './SourceWebhook.js';
@@ -55,46 +55,6 @@ function parseSetting(value: string): unknown {
     );
   }
 }
-
-/*
- * Only kinds something is read from. A write-only kind (`direction: 'sink'`:
- * Amplitude, Segment, Mixpanel, PostHog Analytics, BigQuery, Salesforce,
- * Snowflake, Postgres, S3, Google Sheets) holds the credential a destination
- * writes with, so it is connected from Destinations and is not on
- * this picker. HubSpot reads and writes, so it is on both.
- */
-const CATEGORIES = [
-  ['community', 'Community platforms'],
-  ['developer', 'Developer'],
-  ['data', 'Data and files'],
-  ['enrichment', 'Enrichment'],
-  ['crm-warehouse', 'CRM'],
-] as const;
-
-/**
- * `category` is a registry enum key, not a display label. Use readable words
- * for group headings instead of raw values such as `CRM-WAREHOUSE`.
- */
-const categoryLabel = (category: string) =>
-  CATEGORIES.find(([key]) => key === category)?.[1] ?? category;
-
-/**
- * Draw the five named categories in order, then every other category the
- * registry returns. Derive the groups from the rows so a new category stays
- * visible and the grid agrees with the "All" count without editing this file.
- */
-function groupsFor(rows: readonly { category: string }[]): [string, string][] {
-  const extra = [...new Set(rows.map((r) => r.category))]
-    .filter((key) => !CATEGORIES.some(([known]) => known === key))
-    .map((key): [string, string] => [key, categoryLabel(key)]);
-  return [...CATEGORIES.map(([key, label]): [string, string] => [key, label]), ...extra].filter(
-    ([key]) => rows.some((r) => r.category === key),
-  );
-}
-
-/** Whether a catalogue kind is only ever written to: a destination's connection. */
-const writesOnly = (connector: { direction: string } | undefined) =>
-  connector?.direction === 'sink';
 
 // Stable starting order for the grid. Additional registry entries follow in
 // their original order, including connectors in newly introduced categories.
@@ -121,19 +81,6 @@ const sourceOrder = [
   'dev',
   'circle',
 ];
-
-export function sourceOptions(connectors: Connector[], connected: Set<string>) {
-  return connectors
-    .filter((c) => !writesOnly(c))
-    .map((c) => ({
-      kind: c.kind,
-      name: c.name,
-      description: c.description,
-      credential: c.credential,
-      category: categoryLabel(c.category),
-      connected: connected.has(c.kind),
-    }));
-}
 
 export function SourceConnect({ kind }: { kind?: string } = {}) {
   const phone = usePhone();

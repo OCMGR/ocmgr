@@ -11,7 +11,7 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { webHref } from '../lib/href.js';
 import { sourceName as sourceLabel } from '../lib/language.js';
 import { networkLabels, networkLayout } from '../lib/network-layout.js';
-import { dayKey } from '../lib/since.js';
+import { dayKey, localDayMonth } from '../lib/since.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Select } from '../ui/Field.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
@@ -34,9 +34,7 @@ const replyKind = (kind: string) =>
 
 function evidenceDay(iso: string) {
   const day = dayKey(iso);
-  return day === 'Today' || day === 'Yesterday'
-    ? day
-    : new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return day === 'Today' || day === 'Yesterday' ? day : localDayMonth(new Date(iso));
 }
 
 export function Network() {
