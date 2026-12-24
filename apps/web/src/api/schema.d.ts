@@ -928,7 +928,7 @@ export interface paths {
      * Export observed event attendance
      * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.
      */
@@ -3833,7 +3833,7 @@ export interface paths {
      * Export activity
      * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.
      */
@@ -3857,7 +3857,7 @@ export interface paths {
      * Export members
      * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.
      */
@@ -4069,7 +4069,7 @@ export interface paths {
      * Export organisations
      * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.
      */

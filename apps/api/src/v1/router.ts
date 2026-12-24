@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { open, unlink } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { auditActorNames, authNoteMentions, workspaceMemberContact } from '@ocmgr/auth';
 /**
@@ -62,6 +63,12 @@ function wantsCsvFile(c: Context<ApiEnv>, parsed: unknown): boolean {
   return (c.req.header('accept') ?? '')
     .split(',')
     .some((part) => part.trim().toLowerCase().startsWith('text/csv'));
+}
+
+async function openThenUnlink(path: string): Promise<ReadableStream<Uint8Array>> {
+  const file = await open(path, 'r');
+  await unlink(path);
+  return Readable.toWeb(file.createReadStream()) as ReadableStream<Uint8Array>;
 }
 
 export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiEnv> {
@@ -323,19 +330,21 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         );
       }
       if (route.csvAttachment !== undefined && wantsCsvFile(c, parsed)) {
-        const envelope = result as { content?: unknown; truncated?: boolean };
+        const envelope = result as { content?: unknown; path?: unknown };
         /*
-         * Only the inline answer becomes a file. Past the inline cap the tool
-         * has written the export to disk on the server and the envelope is the
-         * path and the size — which is the whole of the answer, and is what
-         * this hands back, with its 200, rather than streaming a community
-         * through a browser because a link was clicked.
+         * A caller that asked for the file gets the file, whatever its size.
+         * Past the inline cap the tool has written it to this server's disk,
+         * and a path there is no answer to somebody who cannot log in to the
+         * server. It is unlinked once open: the response is the only copy
+         * anybody asked for, so none waits for the hourly sweep.
          */
-        if (envelope.truncated !== true && typeof envelope.content === 'string') {
+        const file =
+          typeof envelope.path === 'string' ? await openThenUnlink(envelope.path) : undefined;
+        if (file !== undefined || typeof envelope.content === 'string') {
           c.header('Content-Type', 'text/csv; charset=utf-8');
           c.header('Cache-Control', 'private, no-store');
           c.header('Content-Disposition', `attachment; filename="${route.csvAttachment}"`);
-          return c.body(envelope.content);
+          return c.body(file ?? (envelope.content as string));
         }
       }
       const status =

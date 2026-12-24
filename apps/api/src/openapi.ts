@@ -413,7 +413,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
           ? `${route.tool}_${route.method === 'DELETE' ? 'delete' : 'by_member'}`
           : route.tool),
       summary: route.definition.title,
-      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
+      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
       security:
         runLinkAddress ||
         route.tool === 'create_api_key' ||

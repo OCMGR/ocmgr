@@ -7,7 +7,7 @@
  * worst possible bug is "a key from workspace A cannot see workspace B" — and
  * it is here, run against two real workspaces in one database with RLS on.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApiKey, schema } from '@ocmgr/db';
@@ -666,11 +666,7 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
     expect(envelope.format).toBe('csv');
   });
 
-  it('answers a download with the envelope when the export went to a file', async () => {
-    // Past the inline cap the export is on the server's disk and the envelope
-    // is the path and the size. That is the whole answer, so it is what comes
-    // back — with its 200 — rather than a browser being handed a community it
-    // did not ask for as a file it cannot resume.
+  it('downloads the whole export when it went to a file, and leaves no copy behind', async () => {
     const exportDir = mkdtempSync(join(tmpdir(), 'ocmgr-export-'));
     tempDirs.push(exportDir);
     const small = await apiHarness({
@@ -678,11 +674,21 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
       exportDir,
     });
     try {
-      const res = await small.request('/v1/export?download=1', { token: small.token });
-      expect(res.status).toBe(200);
-      expect(res.headers.get('Content-Type')).toContain('application/json');
-      expect(res.headers.get('Content-Disposition')).toBeNull();
-      expect(await res.json()).toMatchObject({ truncated: true, format: 'csv' });
+      for (const [path, filename] of [
+        ['/v1/export', 'members.csv'],
+        ['/v1/export/organisations', 'organisations.csv'],
+      ] as const) {
+        const res = await small.request(`${path}?download=1`, { token: small.token });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Content-Type')).toBe('text/csv; charset=utf-8');
+        expect(res.headers.get('Content-Disposition')).toBe(`attachment; filename="${filename}"`);
+        expect((await res.text()).split('\n')[0]).toContain('name');
+      }
+      expect(readdirSync(exportDir)).toEqual([]);
+      // Without asking for the file, the envelope still names where it is.
+      const envelope = await small.request('/v1/export', { token: small.token });
+      expect(await envelope.json()).toMatchObject({ truncated: true, format: 'csv' });
+      expect(readdirSync(exportDir)).toHaveLength(1);
     } finally {
       await small.close();
     }
@@ -700,6 +706,17 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
     const res = await h.request('/v1/members/00000000-0000-4000-8000-000000000000');
     expect(res.status).toBe(404);
     expect(await res.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  it('a NUL character is the caller’s to remove, not an unreachable database', async () => {
+    for (const path of ['/v1/members?query=%00', '/v1/segments/%00', '/v1/activity?type=a%00b']) {
+      const res = await h.request(path);
+      expect(res.status, path).toBe(400);
+      const { error } = (await res.json()) as { error: { code: string; message: string } };
+      expect(error).toMatchObject({ code: 'USAGE', message: expect.stringContaining('NUL') });
+    }
+    const write = await h.request('/v1/tags', { method: 'POST', body: { name: 'a\u0000b' } });
+    expect(write.status).toBe(400);
   });
 
   it('a limit that is not a number is a USAGE envelope, not a clamp', async () => {

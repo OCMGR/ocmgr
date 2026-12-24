@@ -1072,6 +1072,16 @@ export function classifyError(err: unknown): ClassifiedError {
     return { kind: 'unique_violation', code: 'CONFLICT', message: what, details: conflict };
   }
   const code = pgError(err)?.code;
+  // Text Postgres cannot store: a NUL in a string (22021) or in jsonb (22P05).
+  // The value is the caller's, so sending it again fails the same way. The
+  // driver's message is the SQL with its parameters, so it is not repeated.
+  if (code === '22021' || code === '22P05')
+    return {
+      kind: 'invalid_input',
+      code: 'USAGE',
+      message: 'A value contains a NUL character (U+0000), which cannot be stored or searched.',
+      hint: 'Remove the NUL character and send the request again.',
+    };
   // A failover, a lost session, a full pool or an overloaded server: retrying
   // later can succeed, so the caller is told when (503 with Retry-After) rather
   // than handed a 500 that reads as a bug. node-postgres reports most of these
