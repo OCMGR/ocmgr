@@ -42,7 +42,22 @@ type Cause = {
 };
 type Occurrence = { operation: string; runId?: string; dispatchId?: string; deliveryId?: string };
 
-function issueDetail(item: Item) {
+type JournalItem = Pick<
+  Item,
+  | 'id'
+  | 'episode'
+  | 'version'
+  | 'kind'
+  | 'source'
+  | 'service'
+  | 'reason'
+  | 'state'
+  | 'impact'
+  | 'principal'
+  | 'closedAt'
+>;
+
+function issueDetail(item: JournalItem) {
   return {
     item_id: item.id,
     episode: item.episode,
@@ -65,9 +80,26 @@ export async function journal(
   comment?: string,
   silent = false,
 ) {
-  await tx
-    .insert(history)
-    .values({ itemId: item.id, actor, action, key, comment: comment ?? null });
+  return journalBatch(tx, [{ item, key }], actor, action, comment, silent);
+}
+
+async function journalBatch(
+  tx: TenantTx,
+  entries: { item: JournalItem; key: string }[],
+  actor: string,
+  action: string,
+  comment?: string,
+  silent = false,
+) {
+  await tx.insert(history).values(
+    entries.map(({ item, key }) => ({
+      itemId: item.id,
+      actor,
+      action,
+      key,
+      comment: comment ?? null,
+    })),
+  );
   if (silent) return;
   // A manual reopen keeps its command name in the activity history. Both
   // manual and automatic reopens use the same notification preference.
@@ -80,21 +112,33 @@ export async function journal(
       assign: 'assigned',
       resolve: 'resolved',
       resolved: 'resolved',
-      review: item.closedAt ? null : 'updated',
-    } as Record<string, string | null>
+      review: 'updated',
+    } as Record<string, string>
   )[event];
-  if (topic && item.principal === 'workspace' && item.kind === 'issue') {
-    const detail = issueDetail(item);
-    await tx.execute(
-      sql`select queue_signal(${`attention.${topic}`},null,${JSON.stringify(detail)}::jsonb) where not exists(select from attention_followers where item_id=${item.id} and recipient='workspace' and muted_until>now())`,
-    );
+  if (topic) {
+    const details = entries
+      .filter(
+        ({ item }) =>
+          item.principal === 'workspace' &&
+          item.kind === 'issue' &&
+          !(event === 'review' && item.closedAt),
+      )
+      .map(({ item }) => issueDetail(item));
+    if (details.length)
+      await tx.execute(sql`select queue_signal(${`attention.${topic}`},null,detail)
+        from jsonb_array_elements(${JSON.stringify(details)}::jsonb) detail
+        where not exists(select from attention_followers where item_id=(detail->>'item_id')::uuid
+          and recipient='workspace' and muted_until>now())`);
   }
   // Only explicitly subscribed recipients can generate a delivery intent.
   await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
- select ${item.id},recipient,${`${item.id}:${item.episode}:${key}`},${event}
- from attention_preferences p where (recipient='workspace' and ${item.principal === 'workspace' && item.kind === 'issue'}
- or (${item.source === 'gateway' && item.kind === 'request'} and recipient like 'user:%' and attention_owner(substr(recipient,6))) or recipient=${item.assignee} or exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and following))
- and (settings->'events') ? ${event} and not exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and muted_until>now())
+ select i.id,p.recipient,e.key,${event}
+ from unnest(${sql.param(entries.map(({ item }) => item.id))}::uuid[],
+   ${sql.param(entries.map(({ item, key }) => `${item.id}:${item.episode}:${key}`))}::text[]) e(id,key)
+ join attention_items i on i.id=e.id cross join attention_preferences p
+ where (p.recipient='workspace' and i.principal='workspace' and i.kind='issue'
+ or (i.source='gateway' and i.kind='request' and p.recipient like 'user:%' and attention_owner(substr(p.recipient,6))) or p.recipient=i.assignee or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=p.recipient and following))
+ and (p.settings->'events') ? ${event} and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=p.recipient and muted_until>now())
  on conflict do nothing`);
 }
 export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
@@ -174,126 +218,173 @@ export type NewSourceIssue = Pick<Cause, 'key' | 'reason' | 'service' | 'silent'
   operation: string;
 };
 
-// No one can follow, mute or claim a newly inserted item before commit.
-// Only the workspace preference can apply to these initial notifications.
-// Races and existing episodes use the ordinary locked lifecycle instead.
 export async function openSourceIssues(tx: TenantTx, issues: NewSourceIssue[]) {
-  if (!issues.length) return;
-  const source = { source: 'source_connection', principal: 'workspace', clientId: '' };
+  const groups = new Map<string, NewIssue>();
+  for (const { operation, ...issue } of issues)
+    groups.set(issue.key, {
+      ...issue,
+      principal: 'workspace',
+      client: '',
+      occurrences: [{ operation }],
+    });
+  await openIssues(tx, 'source_connection', groups);
+}
+
+export type NewIssue = Pick<
+  Cause,
+  'key' | 'reason' | 'service' | 'silent' | 'principal' | 'client'
+> & {
+  occurrences: Occurrence[];
+};
+
+// Acquire unique-index entries in a consistent order across workers, then
+// lock conflicting items by id, matching recovery's lock order.
+export async function openIssues(tx: TenantTx, source: string, groups: Map<string, NewIssue>) {
+  const ordered = Array.from(groups.values())
+    .filter((group) => group.occurrences.length)
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  if (!ordered.length) return;
   const created = await tx
     .insert(items)
     .values(
-      issues.map((i) => ({
-        ...source,
-        kind: 'issue',
-        sourceKey: i.key,
-        reason: i.reason,
-        service: i.service,
-      })),
+      ordered.map((group) => {
+        // A fresh item cannot conflict with previous operations, but the
+        // page itself may repeat one. Match the occurrence unique index.
+        const count = new Set(group.occurrences.map((o) => o.operation)).size;
+        return {
+          source,
+          sourceKey: group.key,
+          principal: group.principal,
+          clientId: group.client,
+          kind: 'issue',
+          reason: group.reason,
+          service: group.service,
+          impact: count,
+          version: count,
+        };
+      }),
     )
     .onConflictDoNothing()
     .returning();
-  const byKey = new Map(issues.map((i) => [i.key, i]));
-  if (created.length) {
-    await tx.insert(links).values(
-      created.map((item) => ({
-        itemId: item.id,
-        episode: item.episode,
-        operation: byKey.get(item.sourceKey)?.operation ?? unavailable(),
-      })),
-    );
-    await tx.insert(history).values(
-      created.map((item) => ({
-        itemId: item.id,
-        actor: 'system',
-        action: 'opened',
-        key: `opened-${item.episode}`,
-      })),
-    );
-    const notify = created.filter((item) => !byKey.get(item.sourceKey)?.silent);
-    if (notify.length) {
-      await tx.execute(sql`select queue_signal('attention.opened',null,detail)
-        from jsonb_array_elements(${JSON.stringify(notify.map(issueDetail))}::jsonb) detail`);
-      await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
-        select i.id,p.recipient,i.id::text||':'||i.episode||':opened-'||i.episode,'opened'
-        from attention_items i cross join attention_preferences p
-        where i.id=any(${sql.param(notify.map((item) => item.id))}::uuid[])
-        and p.recipient='workspace' and (p.settings->'events') ? 'opened'
-        on conflict do nothing`);
-    }
-    for (const item of created) byKey.delete(item.sourceKey);
+  const fresh = new Set(created.map((item) => item.sourceKey));
+  const conflicts = ordered.filter((group) => !fresh.has(group.key));
+  const existing = conflicts.length
+    ? await tx
+        .select()
+        .from(items)
+        .where(sql`source=${source} and (source_key, principal, client_id) in (
+        select * from unnest(${sql.param(conflicts.map((c) => c.key))}::text[],
+          ${sql.param(conflicts.map((c) => c.principal))}::text[],
+          ${sql.param(conflicts.map((c) => c.client))}::text[]))`)
+        .orderBy(items.id)
+        .for('update')
+    : [];
+  if (existing.length !== conflicts.length) return unavailable();
+  const added = await tx
+    .insert(links)
+    .values(
+      [...created, ...existing].flatMap((item) => {
+        const group = groups.get(item.sourceKey) ?? unavailable();
+        const episode = item.episode + Number(!!item.closedAt);
+        return group.occurrences.map((o) => ({ ...o, itemId: item.id, episode }));
+      }),
+    )
+    .onConflictDoNothing()
+    .returning({ itemId: links.itemId });
+  // A replay on a closed item must neither reopen it nor count toward a
+  // later episode. Only advance by operations the unique index accepted.
+  const changed = new Set(added.map((row) => row.itemId));
+  if (existing.some((item) => changed.has(item.id))) {
+    await tx.execute(sql`update attention_items i set
+        episode=i.episode+(i.closed_at is not null)::int,
+        state=case when i.closed_at is null then i.state else 'open' end,
+        impact=case when i.closed_at is null then i.impact else 0 end+c.n,
+        version=i.version+c.n,closed_at=null,updated_at=clock_timestamp()
+      from (select id,count(*)::int n from unnest(${sql.param(added.map((row) => row.itemId))}::uuid[]) ids(id)
+        group by id) c
+      where i.id=c.id and i.id=any(${sql.param(existing.map((item) => item.id))}::uuid[])`);
   }
-  for (const issue of byKey.values()) {
-    await openAttention(tx, { ...source, ...issue, client: '' }, { operation: issue.operation });
+  // Opening notifications describe the first occurrence even if the same
+  // batch added several more to the stored impact.
+  const reopened = existing.filter((item) => item.closedAt && changed.has(item.id));
+  for (const [action, rows] of [
+    ['opened', created],
+    ['reopened', reopened],
+  ] as const) {
+    for (const silent of [false, true]) {
+      const entries = rows
+        .filter((item) => !!groups.get(item.sourceKey)?.silent === silent)
+        .map((item) => {
+          const episode = item.episode + Number(!!item.closedAt);
+          return {
+            item: {
+              ...item,
+              episode,
+              state: 'open',
+              closedAt: null,
+              impact: 1,
+              version: item.closedAt ? item.version + 1 : 1,
+            },
+            key: `opened-${episode}`,
+          };
+        });
+      if (entries.length) await journalBatch(tx, entries, 'system', action, undefined, silent);
+    }
   }
 }
 
-// The first delivery opens (or reopens) the episode and journals the original
-// impact of one. The item lock then covers the rest of this same-cause run.
-export async function openDeliveryIssues(
-  tx: TenantTx,
-  cause: Cause,
-  deliveries: Occurrence[],
-): Promise<void> {
-  const [first, ...rest] = deliveries;
-  if (!first) return;
-  const item = await openAttention(tx, cause, first);
-  if (!rest.length) return;
-  if (item.closedAt) {
-    // The first operation was a duplicate on a closed episode.
-    return openDeliveryIssues(tx, cause, rest);
+export async function openDeliveryIssues(tx: TenantTx, cause: Cause, deliveries: Occurrence[]) {
+  if (!deliveries.length) return;
+  if (cause.request || cause.due || cause.assignee !== undefined) {
+    // Requests and explicitly assigned items need the full creation path.
+    for (const delivery of deliveries) await openAttention(tx, cause, delivery);
+    return;
   }
-  const added = await tx
-    .insert(links)
-    .values(rest.map((o) => ({ ...o, itemId: item.id, episode: item.episode })))
-    .onConflictDoNothing()
-    .returning({ id: links.id });
-  if (added.length)
-    await tx
-      .update(items)
-      .set({
-        impact: item.impact + added.length,
-        version: item.version + added.length,
-        updatedAt: new Date(),
-      })
-      .where(eq(items.id, item.id));
+  await openIssues(tx, cause.source, new Map([[cause.key, { ...cause, occurrences: deliveries }]]));
 }
 
 export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recovered') {
   // Use the same item-before-occurrence lock order as ingestion and manual review.
   const affected = await tx
-    .select()
+    .select({ id: items.id })
     .from(items)
     .where(
-      sql`closed_at is null and id in (select item_id from issue_occurrences where state='open' and ${where})`,
+      sql`closed_at is null and id in (select item_id from issue_occurrences where state='open' and (${where}))`,
     )
     .orderBy(items.id)
     .for('update');
-  for (const item of affected) {
-    const changed = await tx
-      .update(links)
-      .set({ state })
-      .where(and(eq(links.itemId, item.id), eq(links.state, 'open'), where))
-      .returning({ delivery: links.deliveryId });
-    if (!changed.length) continue;
-    const impact = Math.max(0, item.impact - changed.length);
-    const [next] = await tx
-      .update(items)
-      .set({
-        impact,
-        updatedAt: new Date(),
-        // A delivery projection advances once per signal. Workflow recoveries
-        // have no delivery id and advance once per affected item.
-        version: item.version + new Set(changed.map((c) => c.delivery)).size,
-        ...(impact
-          ? {}
-          : { state: item.kind === 'request' ? state : 'resolved', closedAt: new Date() }),
-      })
-      .where(eq(items.id, item.id))
-      .returning();
-    if (!impact && next)
-      await journal(tx, next, 'system', next.state, `closed-${item.episode}-${next.version}`);
-  }
+  if (!affected.length) return;
+  // Only count occurrences actually changed after acquiring the locks. Deliveries
+  // advance once per delivery, Slack corrections once per execution, and other
+  // workflows once per item (all their delivery IDs are null).
+  const changed = await tx.execute<JournalItem>(sql`with recovered as (
+    update issue_occurrences set state=${state}
+    where item_id=any(${sql.param(affected.map((i) => i.id))}::uuid[]) and state='open' and (${where})
+    returning item_id,delivery_id
+  ), counts as (
+    select item_id,count(*)::int n,
+      count(distinct delivery_id)::int + bool_or(delivery_id is null)::int revisions
+    from recovered group by item_id
+  )
+  update attention_items i set
+    impact=greatest(0,i.impact-c.n),
+    version=i.version+case when i.source='slack_workflow' then c.n else c.revisions end,
+    updated_at=clock_timestamp(),
+    state=case when i.impact>c.n then i.state when i.kind='request' then ${state} else 'resolved' end,
+    closed_at=case when i.impact<=c.n then clock_timestamp() end
+  from counts c where i.id=c.item_id
+  returning i.id,i.episode,i.version,i.kind,i.source,i.service,i.reason,i.state,i.impact,i.principal,i.closed_at as "closedAt"`);
+  // Requests take the supplied decision, issues always resolve.
+  const closed = changed.rows.filter((i) => !i.impact);
+  for (const action of new Set(closed.map((i) => i.state)))
+    await journalBatch(
+      tx,
+      closed
+        .filter((i) => i.state === action)
+        .map((item) => ({ item, key: `closed-${item.episode}-${item.version}` })),
+      'system',
+      action,
+    );
 }
 export const attentionQuery = z.strictObject({
   ...pageInput,

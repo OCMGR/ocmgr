@@ -96,19 +96,32 @@ export function networkBetweenness(
   }
   const ids = [...adjacency.keys()];
   const indices = new Map(ids.map((id, index) => [id, index]));
-  const neighbours = ids.map((id) =>
-    [...(adjacency.get(id) ?? [])].map((next) => indices.get(next) as number),
-  );
+  // Every BFS walks these same lists. Store them contiguously,
+  // preserving Set iteration order for equal paths and floating-point sums.
   const n = ids.length;
+  const offsets = new Uint32Array(n + 1);
+  let i = 0;
+  let count = 0;
+  for (const neighbours of adjacency.values()) {
+    count += neighbours.size;
+    offsets[++i] = count;
+  }
+  const arcs = new Uint32Array(count);
+  let cursor = 0;
+  for (const neighbours of adjacency.values())
+    for (const id of neighbours) arcs[cursor++] = indices.get(id) as number;
   const scores = new Float64Array(n);
   const distance = new Int32Array(n),
     queue = new Int32Array(n);
   const paths = new Float64Array(n),
     dependency = new Float64Array(n);
-  // Integer adjacency and reusable arrays avoid allocating maps for every
-  // shortest-path walk. The reverse BFS visits every predecessor before its
-  // dependency is consumed; no per-source predecessor lists are needed.
+  // Each predecessor is a neighbour, so the adjacency offsets also
+  // reserve enough space for every shortest-path predecessor. Reuse the
+  // storage across sources and skip unrelated edges on the reverse walk.
+  const predecessors = new Uint32Array(count);
+  const lengths = new Uint32Array(n);
   for (let source = 0; source < n; source++) {
+    lengths.fill(0);
     distance.fill(-1);
     paths.fill(0);
     dependency.fill(0);
@@ -119,21 +132,30 @@ export function networkBetweenness(
     for (let head = 0; head < tail; head++) {
       const vertex = queue[head] as number;
       const nextDistance = (distance[vertex] as number) + 1;
-      for (const next of neighbours[vertex] ?? []) {
+      const end = offsets[vertex + 1] as number;
+      for (let j = offsets[vertex] as number; j < end; j++) {
+        const next = arcs[j] as number;
         if (distance[next] === -1) {
           distance[next] = nextDistance;
           queue[tail++] = next;
         }
-        if (distance[next] === nextDistance)
+        if (distance[next] === nextDistance) {
           paths[next] = (paths[next] as number) + (paths[vertex] as number);
+          const length = lengths[next] as number;
+          predecessors[(offsets[next] as number) + length] = vertex;
+          lengths[next] = length + 1;
+        }
       }
     }
     for (let index = tail - 1; index >= 0; index--) {
       const vertex = queue[index] as number;
       const factor = (1 + (dependency[vertex] as number)) / (paths[vertex] as number);
-      for (const parent of neighbours[vertex] ?? [])
-        if (distance[parent] === (distance[vertex] as number) - 1)
-          dependency[parent] = (dependency[parent] as number) + (paths[parent] as number) * factor;
+      const start = offsets[vertex] as number;
+      const end = start + (lengths[vertex] as number);
+      for (let j = start; j < end; j++) {
+        const parent = predecessors[j] as number;
+        dependency[parent] = (dependency[parent] as number) + (paths[parent] as number) * factor;
+      }
       if (vertex !== source)
         scores[vertex] = (scores[vertex] as number) + (dependency[vertex] as number);
     }

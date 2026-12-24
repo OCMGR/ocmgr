@@ -140,30 +140,39 @@ export async function listAutomations(
  ${a.human ? sql`left join connections c on c.id::text=a.client_id` : sql.empty()}
  where a.principal='workspace' and a.kind='slack_workflow'`,
     );
+  // Both the trigger and the optional profile use the same send. Join
+  // once on the bounded page, keeping the subscription check. The send
+  // primary key includes the workspace, so a row can have at most one match.
   const showNames = a.human && a.owner;
   const rows = (
     await tx.execute<
       z.infer<typeof row> & { storedMember: string | null }
-    >(sql`with page as materialized (select * from (${sql.join(branches, sql` union all `)}) u order by stamp desc,type desc,id desc limit ${take})
+    >(sql`with page as materialized (
+ -- Parse the UUID on the bounded page. In the join condition PostgreSQL
+ -- can repeat the regex for every candidate send under stale statistics.
+ select *, case when event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then event_key::uuid end as event_uuid
+ from (${sql.join(branches, sql` union all `)}) u order by stamp desc,type desc,id desc limit ${take})
  select p.*, null::text subject,
  -- Routine sends have no outbox receipt, and a receipt can predate its topic.
  coalesce(p.topic,
  (select case when p.event_key not like '%.commonroom' then e.topic else case e.topic when 'member.created' then 'commonroom.contact' when 'organisation.created' then 'commonroom.organization' when 'activity.created' then 'commonroom.activity' end end
  from outbound_events e where e.redacted_at is null and e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}([.]commonroom)?$' then split_part(p.event_key,'.',1)::uuid end),
- (select case when ms.member_id is null then 'organisation.sent' else 'member.sent' end from agent_member_sends ms where ms.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and ms.subscription_id=p.destination_id),
+ case when ms.id is null then null when ms.member_id is null then 'organisation.sent' else 'member.sent' end,
  case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' end) as trigger,
  ${
    showNames
      ? sql`coalesce(p.direct,
- (select (e.payload->>'member_id')::uuid from outbound_events e where e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and e.redacted_at is null and e.payload->>'member_id' ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'),
- (select ms.member_id from agent_member_sends ms where ms.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and ms.subscription_id=p.destination_id))`
+ (select (e.payload->>'member_id')::uuid from outbound_events e where e.id=p.event_uuid and e.redacted_at is null and e.payload->>'member_id' ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'),
+ ms.member_id)`
      : sql`null::uuid`
 } as "storedMember",
  (select jsonb_build_object('id',id,'kind',kind) from attention_items where ${attentionVisibility(a)} and closed_at is null and id in (select item_id from issue_occurrences o where o.dispatch_id=p.dispatch and o.run_id=p.id and o.state='open') order by created_at desc limit 1) attention,
  (select s.detail->'steps'->-1->>'reason' from workflow_steps s where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) reason,
  case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
  case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n','Discourse') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) end step
- from page p order by stamp desc,type desc,id desc`)
+ from page p
+ left join agent_member_sends ms on ms.id=p.event_uuid and ms.subscription_id=p.destination_id
+ order by p.stamp desc,p.type desc,p.id desc`)
   ).rows;
   const runs = rows.slice(0, limit);
   if (showNames)

@@ -3,7 +3,7 @@ import type { Connector } from '@ocmgr/core';
 import { createDb, rebuildMemberCache, schema, unlink } from '@ocmgr/db';
 import { listOutbox, mcpLiveEventId, mcpTenantId, recordEvent } from '@ocmgr/events';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   databaseUrl,
@@ -39,6 +39,7 @@ import {
   memberTimeline,
   mergeMembers,
   openAttention,
+  openDeliveryIssues,
   operationsAccess,
   recoverAttention,
   redactMember,
@@ -81,9 +82,17 @@ it('binds every protected reference to a tool, exact pointer and live generation
 });
 describe.skipIf(databaseUrl() === null)('agent operations', () => {
   let t: TestDatabase;
+  let meter: ReturnType<typeof measurePool>;
+  let db: ReturnType<typeof createDb>;
   beforeAll(async () => {
     vi.stubEnv('OCMGR_WORKFLOWS', undefined);
     t = await freshDatabase();
+    // Each createDb registers pool listeners. Share one instrumented client.
+    meter = measurePool(t.pool);
+    db = createDb(meter.pool);
+  });
+  beforeEach(() => {
+    meter.statements.length = 0;
   });
   afterAll(async () => {
     vi.unstubAllEnvs();
@@ -102,8 +111,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         select 'generic','Source '||n,'needs_reauth' from generate_series(1,50)n`);
       return claimSources(tx);
     });
-    const meter = measurePool(t.pool);
-    await createDb(meter.pool).tenant(ws, (tx) => projectSources(tx, {}, batch));
+    await db.tenant(ws, (tx) => projectSources(tx, {}, batch));
     expect(
       meter.statements.filter((q) => /insert into "attention_items"/i.test(q.text)),
     ).toHaveLength(1);
@@ -121,6 +129,22 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         and data->>'source'='source_connection' and data->>'affected_count'='1'`)
         ).rows,
       ).toHaveLength(50);
+    });
+    const restored = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update connections set status='active',last_verify_ok=true,
+        last_verify_at=clock_timestamp()+interval '1 second',last_success_at=clock_timestamp()+interval '2 seconds'`);
+      return claimSources(tx);
+    });
+    meter.statements.length = 0;
+    await db.tenant(ws, (tx) => projectSources(tx, {}, restored));
+    expect(meter.statements.filter((q) => /update issue_occurrences/i.test(q.text))).toHaveLength(
+      1,
+    );
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='resolved'`)).rows,
+      ).toHaveLength(50);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
     });
   });
   it('keeps source work independent of workflow reporting and verifies recovery before closing', async () => {
@@ -396,10 +420,216 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     );
     await expect(t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).rejects.toThrow();
   });
+  it('counts distinct operations in a fresh batch and ignores old operations on reopen', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const cause = {
+        source: 'remote',
+        key: 'hook:failed',
+        service: 'hook',
+        reason: 'failed',
+        principal: 'workspace',
+        client: '',
+      };
+      const first = { operation: 'remote:first:1', deliveryId: 'first' };
+      const next = { operation: 'remote:next:1', deliveryId: 'next' };
+      await openDeliveryIssues(tx, cause, [first, first]);
+      expect(
+        (await tx.execute(sql`select episode,impact,version from attention_items`)).rows,
+      ).toEqual([{ episode: 1, impact: 1, version: 1 }]);
+      await recoverAttention(tx, sql`delivery_id='first'`);
+      await openDeliveryIssues(tx, cause, [first, next, next]);
+      expect(
+        (await tx.execute(sql`select episode,impact,version from attention_items`)).rows,
+      ).toEqual([{ episode: 2, impact: 1, version: 3 }]);
+    });
+  });
+  it('batches Slack execution results and preserves impact and version through corrections', async () => {
+    const ws = await seedWorkspace(t.system);
+    const c = await t.db.tenant(ws, async (tx) => {
+      const id = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"slack-workflows"}' where id=${id}`,
+      );
+      return id;
+    });
+    const page = async (state: 'succeeded' | 'failed', second: number) => {
+      const facts = Array.from({ length: 100 }, (_, i) => ({
+        provider: 'slack-workflows' as const,
+        key: `Tr12345${i}`,
+        at: `2026-12-15T00:00:0${second}.000Z`,
+        micros: 1797292800000000 + second * 1000000,
+        kind: 'workflow_execution_result' as const,
+        state,
+      }));
+      meter.statements.length = 0;
+      await db.tenant(ws, (tx) => writeProviderOutcomes(tx, c, 'slack-workflows', facts));
+      expect.soft(meter.statements.length).toBeLessThan(25);
+    };
+    await page('succeeded', 1);
+    await page('failed', 2);
+    await page('succeeded', 3);
+    await page('succeeded', 3);
+    // A later correction to failed still names the same executions. None
+    // can open a second occurrence, even when the whole page is a replay.
+    await page('failed', 4);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (await tx.execute(sql`select impact,state,version from attention_items`)).rows,
+      ).toEqual([{ impact: 0, state: 'resolved', version: 200 }]);
+      expect(
+        (await tx.execute(sql`select action from attention_activity order by action`)).rows,
+      ).toEqual([{ action: 'opened' }, { action: 'resolved' }]);
+    });
+  });
+  it('opens and recovers independent issues in bulk and respects followers and mutes', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+        select 'remote',n::text,'hook'||n,'failed','open' from generate_series(1,50)n`);
+    });
+    expect(await db.tenant(ws, projectAttention)).toBe(50);
+    expect.soft(meter.statements.length).toBeLessThan(25);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_preferences(recipient,settings)
+        values ('workspace','{"events":["resolved"]}'),('user:other','{"events":["resolved"]}')`);
+      await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.resolved'],'{}',true)`);
+      await tx.execute(sql`insert into attention_followers(item_id,recipient,following,muted_until)
+        select id,'workspace',false,now()+interval '1 hour' from attention_items where service='hook1'
+        union all select id,'user:other',true,null from attention_items where service='hook2'`);
+      await tx.execute(sql`update attention_signals set state='recovered',pending=true`);
+    });
+    meter.statements.length = 0;
+    expect(await db.tenant(ws, projectAttention)).toBe(50);
+    expect.soft(meter.statements.length).toBeLessThan(25);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select 1 from attention_items where state='resolved' and impact=0 and version=2`,
+          )
+        ).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='resolved'`)).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from signal_deliveries where topic='attention.resolved'`))
+          .rows,
+      ).toHaveLength(49);
+      expect(
+        (
+          await tx.execute(
+            sql`select recipient,count(*)::int n from attention_notifications group by recipient order by recipient`,
+          )
+        ).rows,
+      ).toEqual([
+        { recipient: 'user:other', n: 1 },
+        { recipient: 'workspace', n: 49 },
+      ]);
+    });
+  });
+  it('batches repeat failures and reopens once per issue, ignoring replayed operations', async () => {
+    const ws = await seedWorkspace(t.system);
+    async function project(phase: string, expected: number) {
+      meter.statements.length = 0;
+      expect(await db.tenant(ws, projectAttention)).toBe(expected);
+      expect.soft(meter.statements.length, phase).toBeLessThan(25);
+    }
+    async function fail(page: number) {
+      await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+          select 'remote',${page}::text||'-'||n,'hook'||n,'failed','open' from generate_series(1,50)n`),
+      );
+    }
+    await fail(1);
+    await project('first', 50);
+    await fail(2);
+    await project('more', 50);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update attention_signals set state='recovered',pending=true`),
+    );
+    await project('recover', 100);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update attention_signals set state='open',pending=true`),
+    );
+    await project('replay', 100);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select 1 from attention_items where state='resolved' and impact=0 and version=4 and episode=1`,
+          )
+        ).rows,
+      ).toHaveLength(50);
+    });
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.reopened'],'{}',true)`),
+    );
+    await fail(3);
+    await fail(4);
+    await project('reopen', 100);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select 1 from attention_items where state='open' and impact=2 and version=6 and episode=2`,
+          )
+        ).rows,
+      ).toHaveLength(50);
+      // The notification records the first new occurrence, even though the
+      // second has already been folded into the stored impact and revision.
+      expect(
+        (
+          await tx.execute(sql`select 1 from signal_deliveries where topic='attention.reopened'
+        and data->>'episode'='2' and data->>'affected_count'='1' and data->>'revision'='5'`)
+        ).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='reopened'`)).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from issue_occurrences where state='open' and episode=2`))
+          .rows,
+      ).toHaveLength(100);
+    });
+  });
+  it('keeps missing and private subscriptions out of workspace alerts in a mixed batch', async () => {
+    const { ws, actor, sub } = await testSubscription();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into attention_preferences(recipient,settings)
+        values ('workspace','{"events":["opened","resolved"]}')`);
+      await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.opened','attention.resolved'],'{}',true)`);
+      await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+        values ('remote','1','hook','failed','open'),('remote','2',${sub},'failed','open'),
+               ('remote','3','sub_missing','failed','open'),('remote','4','hook','failed','open')`);
+      expect(await projectAttention(tx)).toBe(4);
+      expect((await listAttention(tx, other, { limit: 10 })).items).toMatchObject([
+        { service: 'hook', impact: 2, version: 2 },
+      ]);
+      expect((await listAttention(tx, actor, { limit: 10 })).items).toHaveLength(2);
+      await tx.execute(sql`update attention_signals set state='recovered',pending=true`);
+      expect(await projectAttention(tx)).toBe(4);
+      expect(
+        (await tx.execute(sql`select kind from attention_notifications order by kind`)).rows,
+      ).toEqual([{ kind: 'opened' }, { kind: 'resolved' }]);
+      expect(
+        (
+          await tx.execute(
+            sql`select topic,data->>'affected_count' impact,data->>'revision' revision from signal_deliveries order by topic`,
+          )
+        ).rows,
+      ).toEqual([
+        { topic: 'attention.opened', impact: '1', revision: '1' },
+        { topic: 'attention.resolved', impact: '0', revision: '4' },
+      ]);
+    });
+  });
   it('bounds statements for a page of failures and recoveries of one destination', async () => {
     const ws = await seedWorkspace(t.system);
-    const meter = measurePool(t.pool);
-    const db = createDb(meter.pool);
     await t.db.tenant(ws, (tx) =>
       tx.execute(
         sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
@@ -1009,8 +1239,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       });
       return r;
     });
-    const meter = measurePool(t.pool);
-    await createDb(meter.pool).tenant(ws, (tx) =>
+    await db.tenant(ws, (tx) =>
       reportProgress(tx, actor, {
         run_id: run.id,
         update_id: 'two',
@@ -2156,6 +2385,8 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         );
         expect(page.runs).toHaveLength(40);
         expect(page.runs.every((run) => run.subject === `Profile ${run.id}`)).toBe(true);
+        expect(page.runs.every((run) => run.trigger === 'member.sent')).toBe(true);
+        expect(page.runs[0]).not.toHaveProperty('event_uuid');
         for (const run of page.runs) seen.add(run.id);
         cursor = page.nextCursor ?? undefined;
         if (i) durations.push(performance.now() - start);

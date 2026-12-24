@@ -6,8 +6,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
-import { agentSessionHref } from '../lib/href.js';
-import { Callout } from '../ui/Callout.js';
+import { stamp, wording } from '../lib/workflow-labels.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -38,81 +37,11 @@ import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
 import { NotificationSettings } from './NotificationSettings.js';
 import { ReviewAccess } from './ProtectedActions.js';
-import { RunLink, runsKey } from './run-link.js';
 
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
-const labels: Record<string, string> = {
-  waiting_for_sync: 'Connection restored · Waiting for a successful sync',
-  disconnected: 'Source disconnected',
-  reconnect_required: 'Reconnect this source',
-  email_scope_missing: 'Grant access for email matching',
-  setup_incomplete: 'Finish source setup',
-  delivery_failed: 'Check failed intake',
-  run_failed: 'Imports failed',
-  presence_failed: 'Presence checks failed',
-  gateway_rotation_pending: 'Finish credential rotation',
-  gateway_rotation_overdue: 'Credential rotation overdue',
-  verify_failed: 'Source verification failed',
-  slack_workflow: 'Slack workflow',
-  journey_completed: 'Journey completed',
-  milestone_completed: 'Milestone reached',
-  award_given: 'Award received',
-  event_registered: 'Registered for an event',
-  event_unregistered: 'Registration cancelled',
-  tightknit_activity: 'Tightknit activity log',
-  workflow_execution_started: 'Workflow started',
-  workflow_execution_result: 'Workflow result',
-  workflow_step_execution_result: 'Step result',
-  team_card: 'Team card',
-  profile_sync: 'Profile sync',
-  sync_queue: 'Queued for sync',
-  'google-sheets_receipt': 'Google Sheets confirmed one row written',
-  s3_receipt: 'S3 stored the export object',
-  postgres_receipt: 'PostgreSQL confirmed one row written',
-  snowflake_receipt: 'Snowflake confirmed one row written',
-  bigquery_receipt: 'BigQuery confirmed one row written',
-  tightknit_mirror: 'Tightknit recorded the same Slack post',
-  slack_receipt: 'Slack confirmed the team post',
-  teams_receipt: 'Microsoft Teams confirmed the team post',
-  crm_queue: 'Queued for CRM',
-  crm_receipt: 'CRM record saved',
-  contact: 'CRM contact',
-  reconnect: 'Reconnect',
-  failed: 'Failed',
-  workflow_failed: 'Workflow failed',
-  rejected: 'Update rejected',
-  uncertain: 'Check delivery',
-  approval_required: 'Approval requested',
-  input_required: 'Input needed',
-  access_requested: 'Review access',
-  timeout: 'Check outcome',
-  connection: 'Check connection',
-  blocked: 'Action blocked',
-  no_update: 'No update',
-  needs_input: 'Needs input',
-  in_progress: 'In progress',
-  opened: 'Opened',
-  claim: 'Claimed',
-  assign: 'Reassigned',
-  resolve: 'Resolved',
-  reopen: 'Reopened',
-  comment: 'Commented',
-};
-export const wording = (s: string) =>
-  labels[s] ??
-  (/^workflow_step_(started|result)_\d+$/.test(s)
-    ? `Step ${s.split('_').at(-1)} ${s.includes('started') ? 'started' : 'result'}`
-    : s[0]?.toUpperCase() + s.slice(1).replaceAll('_', ' '));
 const title = (i: Item) =>
   `${i.reason === 'failed' ? 'Delivery failed' : wording(i.reason)} · ${i.service}`;
-const stamp = (iso: string) =>
-  new Date(iso).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 const impact = (i: Item) =>
   i.connection_id
     ? 'Source connection'
@@ -127,36 +56,6 @@ const tones: Record<string, DotTone> = {
 };
 function State({ item }: { item: Item }) {
   return <ResultDot tone={tones[item.state] ?? 'quiet'}>{wording(item.state)}</ResultDot>;
-}
-export function HomeAttention() {
-  const q = useAttention(),
-    data = q.data;
-  if (!data)
-    return q.isError ? (
-      <LoadError what="issues and requests" onRetry={() => void q.refetch()} />
-    ) : null;
-  const total = data.issues + data.requests;
-  if (!total && !q.isError) return null;
-  return (
-    <section aria-label="Needs attention" className="shrink-0">
-      <Callout
-        title="Needs attention"
-        detail={`${data.issues} ${data.issues === 1 ? 'issue' : 'issues'} · ${data.requests} ${
-          data.requests === 1 ? 'request' : 'requests'
-        } · ${data.mine} assigned to me`}
-        action={
-          <span className="flex flex-wrap items-center justify-end gap-3">
-            {q.isError && (
-              <Control onClick={() => void q.refetch()}>Counts may be out of date. Retry</Control>
-            )}
-            <Link className={textLink} to="/attention">
-              View all {total} →
-            </Link>
-          </span>
-        }
-      />
-    </section>
-  );
 }
 export function Attention() {
   const summary = useAttention().data,
@@ -474,109 +373,6 @@ export function Attention() {
   );
 }
 const fine = 'block text-fine text-muted';
-export function Workflow({ id }: { id: string }) {
-  return <Run key={id} initial={id} />;
-}
-/** One automation run. `null` asks for nothing. */
-export function useWorkflowRun(id: string | null) {
-  const workspace = useSession().data?.activeWorkspaceId;
-  return useQuery({
-    queryKey: [...runsKey(workspace), id],
-    enabled: id !== null,
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET('/v1/workflow-runs/{id}', { signal, params: { path: { id: id ?? '' } } }),
-      ),
-    refetchInterval: (q) =>
-      ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
-  });
-}
-function Run({ initial }: { initial: string }) {
-  const [id, select] = useState(initial);
-  const q = useWorkflowRun(id);
-  if (!q.data)
-    return <p className="text-muted">{q.isError ? 'Run unavailable' : 'Checking workflow…'}</p>;
-  const r = q.data;
-  const session = agentSessionHref(r.session_url);
-  return (
-    <section className={panelStack}>
-      <SectionHeading level="card" title={`${r.name} · ${wording(r.state)}`} />
-      {r.receipt_id && (
-        <Link className={textLink} to="/outbox" search={{ delivery: r.receipt_id }}>
-          Delivery receipt →
-        </Link>
-      )}
-      <RunLink run={r} manage />
-      {session ? (
-        <a className={textLink} target="_blank" rel="noopener noreferrer" href={session}>
-          {session.startsWith('https://chatgpt.com/')
-            ? 'Open conversation in ChatGPT ↗'
-            : 'Open session in Claude ↗'}
-        </a>
-      ) : r.session_url ? (
-        <p className="text-muted">Session link unavailable.</p>
-      ) : null}
-      {r.executions && r.executions.length > 1 && (
-        <Field label="Execution">
-          <Select value={id} onChange={(e) => select(e.target.value)}>
-            {!r.executions.some((e) => e.id === id) && (
-              <option value={id}>Earlier execution</option>
-            )}
-            {r.executions.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.latest ? 'Latest · ' : ''}
-                {stamp(e.at)} · {wording(e.state)}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      )}
-      {r.updates.map((u) => (
-        <div key={u.sequence + u.source + u.at}>
-          <small className={fine}>
-            {stamp(u.at)} · {wording(u.source)} {u.tool && <> · {u.tool}</>}{' '}
-            {u.duration !== undefined && <> · {u.duration} ms</>}
-          </small>
-          {u.source === 'provider' && (
-            <p>
-              Run status · {wording(u.state)}
-              {u.state === 'completed' ? ' · Individual actions need separate confirmation.' : ''}
-            </p>
-          )}
-          {u.steps.map((s) => (
-            <p key={s.key}>
-              {r.plan.find((p) => p.key === s.key)?.label ?? wording(s.key)} · {wording(s.state)}{' '}
-              {s.reason && wording(s.reason)}
-            </p>
-          ))}
-        </div>
-      ))}
-      {r.actions?.length ? (
-        <>
-          <SectionHeading level="card" title="Member actions" />
-          {r.actions.map((action) => (
-            <div key={action.id}>
-              <p>
-                {wording(action.kind)} · {wording(action.state)} · {wording(action.evidence)}
-              </p>
-              <small className={fine}>
-                {stamp(action.at)}
-                {action.receipts
-                  .map(wording)
-                  .map((text) => ` · ${text}`)
-                  .join('')}
-              </small>
-            </div>
-          ))}
-          {r.more_actions && <small className={fine}>Showing the latest 20 actions.</small>}
-        </>
-      ) : null}
-      <Control className="self-start" onClick={() => void q.refetch()}>
-        Check for updates
-      </Control>
-    </section>
-  );
-}
 function Issue({
   id,
   close,

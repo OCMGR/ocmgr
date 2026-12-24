@@ -286,3 +286,15 @@ it('names the columns of a result with no rows', async () => {
     'members',
   ]);
 });
+
+it('pages through repeated report rows and shows the final partial page', async () => {
+  run([...Array(100).fill({ channel: 'Same', members: 1 }), { channel: 'Last', members: 2 }]);
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  expect(await screen.findAllByText('Same')).toHaveLength(100);
+  expect(screen.queryByText('Last')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText('Last')).toBeVisible();
+  expect(screen.queryByText('Same')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Previous' }));
+  expect(await screen.findAllByText('Same')).toHaveLength(100);
+});

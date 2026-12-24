@@ -1,8 +1,7 @@
 import type { Member } from '../../api/client.js';
 import { useActivitySummary } from '../../api/queries.js';
-import { ago } from '../../lib/since.js';
+import { ago, monthYear } from '../../lib/since.js';
 import { Fact, FactStrip } from '../../ui/Facts.js';
-import { monthYear } from './contributions.js';
 
 /**
  * The four numbers that decide what you do next with a person, in one bordered

@@ -1,12 +1,6 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import {
-  journal,
-  type NewSourceIssue,
-  openAttention,
-  openSourceIssues,
-  recoverAttention,
-} from './attention.js';
+import { journal, type NewSourceIssue, openSourceIssues, recoverAttention } from './attention.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import {
   type ConnectionHealthDescriptor,
@@ -96,6 +90,7 @@ export async function projectSources(
  join issue_occurrences o on o.item_id=i.id and i.episode=o.episode
  where i.source='source_connection' and split_part(i.source_key,':',1)=any(${sql.param(ids)}::text[])`);
   const prior = new Map(previous.rows.map((r) => [r.source_key, r]));
+  const recoveries: string[] = [];
   const newIssues: NewSourceIssue[] = [];
   for (const c of views) {
     const f = byId.get(c.id);
@@ -153,35 +148,20 @@ export async function projectSources(
           return;
         }
         const operation = `source:${key}:${(old?.episode ?? 0) + 1}:${proof ?? ''}`;
-        if (!old) {
-          newIssues.push({
-            key,
-            reason: failed,
-            service: c.kind,
-            silent: initial.has(c.id),
-            operation,
-          });
-          return;
-        }
-        await openAttention(
-          tx,
-          {
-            source: 'source_connection',
-            key,
-            principal: 'workspace',
-            client: '',
-            reason: failed,
-            service: c.kind,
-          },
-          { operation },
-        );
+        newIssues.push({
+          key,
+          reason: failed,
+          service: c.kind,
+          silent: !old && initial.has(c.id),
+          operation,
+        });
       } else if (
         old &&
         !old.closed_at &&
         recovered &&
         (recovered === true || new Date(recovered) > new Date(old.opened))
       ) {
-        await recoverAttention(tx, sql`operation=${old.operation}`);
+        recoveries.push(old.operation);
       }
     }
     const rotation = reason === 'gateway_rotation_pending' || reason === 'gateway_rotation_overdue';
@@ -268,6 +248,8 @@ export async function projectSources(
       f.intake ?? undefined,
     );
   }
+  if (recoveries.length)
+    await recoverAttention(tx, sql`operation=any(${sql.param(recoveries)}::text[])`);
   await openSourceIssues(tx, newIssues);
   await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state,pending)
  select 'source_dirty',id::text,id::text,'checked','recovered',false from unnest(${keys}) x(id) on conflict(workspace_id,source,delivery) do nothing`);

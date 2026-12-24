@@ -34,7 +34,7 @@ import {
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { corporateDomainSql } from './normalise.js';
-import { resolveOrganisationKey } from './organisation-alias-resolution.js';
+import { resolveOrganisationKeys } from './organisation-alias-resolution.js';
 import { likeEscape } from './query-helpers.js';
 import { instantParam } from './segment-filter.js';
 import { filterReferences } from './segment-filter-references.js';
@@ -225,15 +225,8 @@ async function compileCondition(
       return value === true ? corporate : sql`not ${corporate}`;
     }
     case 'organisation.key': {
-      // One at a time: a transaction is one client, which serves one query at
-      // a time (pg 8 queues the rest and warns; pg 9 refuses them).
-      const keys: string[] = [];
-      for (const key of value as string[]) keys.push(await resolveOrganisationKey(tx, key));
-      const wanted = sql.join(
-        keys.map((key) => sql`${key}`),
-        sql`, `,
-      );
-      const has = sql`o.key in (${wanted})`;
+      const keys = await resolveOrganisationKeys(tx, value as string[]);
+      const has = sql`o.key = any(${sql.param(keys)}::text[])`;
       return op === 'none_of' ? sql`not (${has})` : has;
     }
     case 'organisation.members':

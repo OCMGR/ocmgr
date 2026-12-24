@@ -1,0 +1,72 @@
+import { localFormatter } from './since.js';
+
+const labels: Record<string, string> = {
+  waiting_for_sync: 'Connection restored · Waiting for a successful sync',
+  disconnected: 'Source disconnected',
+  reconnect_required: 'Reconnect this source',
+  email_scope_missing: 'Grant access for email matching',
+  setup_incomplete: 'Finish source setup',
+  delivery_failed: 'Check failed intake',
+  run_failed: 'Imports failed',
+  presence_failed: 'Presence checks failed',
+  gateway_rotation_pending: 'Finish credential rotation',
+  gateway_rotation_overdue: 'Credential rotation overdue',
+  verify_failed: 'Source verification failed',
+  slack_workflow: 'Slack workflow',
+  journey_completed: 'Journey completed',
+  milestone_completed: 'Milestone reached',
+  award_given: 'Award received',
+  event_registered: 'Registered for an event',
+  event_unregistered: 'Registration cancelled',
+  tightknit_activity: 'Tightknit activity log',
+  workflow_execution_started: 'Workflow started',
+  workflow_execution_result: 'Workflow result',
+  workflow_step_execution_result: 'Step result',
+  team_card: 'Team card',
+  profile_sync: 'Profile sync',
+  sync_queue: 'Queued for sync',
+  'google-sheets_receipt': 'Google Sheets confirmed one row written',
+  s3_receipt: 'S3 stored the export object',
+  postgres_receipt: 'PostgreSQL confirmed one row written',
+  snowflake_receipt: 'Snowflake confirmed one row written',
+  bigquery_receipt: 'BigQuery confirmed one row written',
+  tightknit_mirror: 'Tightknit recorded the same Slack post',
+  slack_receipt: 'Slack confirmed the team post',
+  teams_receipt: 'Microsoft Teams confirmed the team post',
+  crm_queue: 'Queued for CRM',
+  crm_receipt: 'CRM record saved',
+  contact: 'CRM contact',
+  reconnect: 'Reconnect',
+  failed: 'Failed',
+  workflow_failed: 'Workflow failed',
+  rejected: 'Update rejected',
+  uncertain: 'Check delivery',
+  approval_required: 'Approval requested',
+  input_required: 'Input needed',
+  access_requested: 'Review access',
+  timeout: 'Check outcome',
+  connection: 'Check connection',
+  blocked: 'Action blocked',
+  no_update: 'No update',
+  needs_input: 'Needs input',
+  in_progress: 'In progress',
+  opened: 'Opened',
+  claim: 'Claimed',
+  assign: 'Reassigned',
+  resolve: 'Resolved',
+  reopen: 'Reopened',
+  comment: 'Commented',
+};
+export const wording = (s: string) =>
+  labels[s] ??
+  (/^workflow_step_(started|result)_\d+$/.test(s)
+    ? `Step ${s.split('_').at(-1)} ${s.includes('started') ? 'started' : 'result'}`
+    : s[0]?.toUpperCase() + s.slice(1).replaceAll('_', ' '));
+
+const formatStamp = localFormatter('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+export const stamp = (iso: string) => formatStamp(new Date(iso));

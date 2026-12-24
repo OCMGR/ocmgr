@@ -30,6 +30,8 @@ import { measurePool } from './measure-pool.js';
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 interface PlanNode {
   'Node Type'?: string;
+  'Relation Name'?: string;
+  'Actual Loops'?: number;
   'Shared Hit Blocks'?: number;
   'Index Name'?: string;
   'Actual Rows'?: number;
@@ -242,6 +244,13 @@ describe.skipIf(databaseUrl() === null)('recovery queue access plans', () => {
         expect(removed(plan)).toBe(0);
         // Ten thousand owned, stopped and exhausted rows sit before the ready
         // ones. Through the broader pending index the claim read every one.
+        if (kind === 'drain') {
+          expect(
+            walk(plan)
+              .filter((n) => n['Relation Name'] === 'workspace_settings')
+              .map((n) => n['Actual Loops']),
+          ).toEqual([1]);
+        }
         if (kind !== 'inbound') expect(plan['Shared Hit Blocks']).toBeLessThan(200);
       }
     }
@@ -294,11 +303,11 @@ describe.skipIf(databaseUrl() === null)('recovery queue access plans', () => {
           'outbound_publications_publish_owner_idx',
         );
         expect(removed(plan)).toBe(0);
-        // Per returned row: the owner index and narrow heap, the per-row
-        // eligibility probe of workspace_settings (2), the outbound_events
-        // primary-key probe for the body lock taken before state (3) and the
-        // row lock itself; about 7 blocks a row, 222 for a 32-row page in the
-        // cloud. Reading the 10,000 owned rows instead would cost thousands.
+        // The boundary is read at most once, even for a full owner page.
+        // A missing owner can skip the lookup entirely.
+        for (const node of walk(plan).filter((n) => n['Relation Name'] === 'workspace_settings'))
+          expect(node['Actual Loops']).toBeLessThanOrEqual(1);
+        // Keep room for the owner index and the body probes and locks.
         expect(plan['Shared Hit Blocks']).toBeLessThan(8 * EVENTS_PUBLISH_BATCH_SIZE + 16);
       });
     }

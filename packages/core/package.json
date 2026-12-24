@@ -4,6 +4,7 @@
   "description": "Pure domain logic for ocmgr: types, normalisers, blocking keys, scoring, clustering, survivorship, review. No I/O.",
   "license": "Apache-2.0",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

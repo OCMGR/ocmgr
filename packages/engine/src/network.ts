@@ -38,7 +38,7 @@ export async function networkPlanRecovery(tx: TenantTx): Promise<boolean> {
   ]);
 }
 
-async function networkRelation(tx: TenantTx, raw: NetworkQuery) {
+async function networkRelation(tx: TenantTx, raw: NetworkQuery, view: 'snapshot' | 'evidence') {
   const input = NetworkQuery.parse(raw);
   // Compare whole milliseconds first, then their remaining decimal digits.
   // A positive interval can be shorter than a stored PostgreSQL microsecond.
@@ -74,6 +74,9 @@ async function networkRelation(tx: TenantTx, raw: NetworkQuery) {
     identityId: sql`i.id`,
   });
   const settings = await getWorkspaceSettings(tx);
+  // Keep the materialized activity window narrow. A provider URL can be
+  // long and only the evidence page returns it. Using JSONB containment
+  // lets PostgreSQL estimate visibility from the payload statistics.
   const relation = sql`with scopes as (select * from jsonb_to_recordset(${JSON.stringify(scopes)}::jsonb) s(id uuid, scope text)),
     accounts as materialized (
       select i.id, i.member_id, s.scope,
@@ -81,11 +84,11 @@ async function networkRelation(tx: TenantTx, raw: NetworkQuery) {
         (${live ?? sql`true`}) as live
       from identities i join scopes s on s.id = i.connection_id
     ), selected as materialized (
-      select a.id, a.external_id, a.connection_id, a.identity_id, a.occurred_at, a.ref, i.member_id as author, c.scope_hash, c.content_hash, c.kind, c.target_content_hash, c.target_identity_hash,
+      select a.id, a.connection_id, a.occurred_at, ${view === 'evidence' ? sql`a.ref,` : sql``} i.member_id as author, c.scope_hash, c.content_hash, c.kind, c.target_content_hash, c.target_identity_hash,
         c.author_redacted_at, c.target_redacted_at
       from activity_events a join accounts i on i.id = a.identity_id
       left join activity_contexts c on c.activity_event_id = a.id
-      where a.occurred_at >= ${postgresMicrosecondBound(since, 'ceil')}::timestamptz and a.occurred_at < ${postgresMicrosecondBound(until, 'ceil')}::timestamptz and i.live and a.payload->>'networkVisibility' = 'public'
+      where a.occurred_at >= ${postgresMicrosecondBound(since, 'ceil')}::timestamptz and a.occurred_at < ${postgresMicrosecondBound(until, 'ceil')}::timestamptz and i.live and a.payload @> '{"networkVisibility":"public"}'::jsonb
         ${input.connectionIds ? sql`and a.connection_id = any(${sql.param(input.connectionIds)}::uuid[])` : sql``}
     ), parent_keys as (select distinct scope_hash, target_content_hash from selected where target_content_hash is not null),
     parents as materialized (
@@ -109,26 +112,39 @@ async function networkRelation(tx: TenantTx, raw: NetworkQuery) {
       left join recipients d on d.scope = r.scope_hash and d.hash = r.target_identity_hash
       where r.kind is not null and r.author_redacted_at is null and r.target_redacted_at is null
         ${input.kinds ? sql`and r.kind = any(${sql.param(input.kinds)}::text[])` : sql``}
-    ), consistent as (
-      select scope_hash, content_hash from attributed group by scope_hash, content_hash
-      having count(distinct author) = 1 and count(distinct target_content_hash) <= 1
-        and count(distinct target_identity_hash) <= 1
-    ), resolved as (
-      select *, coalesce(parent_member, direct_member)::uuid as recipient from attributed
-      where (scope_hash, content_hash) in (select scope_hash, content_hash from consistent)
+    ), checked as (
+      -- MIN/MAX ignore nulls like count(distinct). A missing target is
+      -- permitted but two distinct targets make the entire key ambiguous.
+      -- Carry the verdict on each row to avoid joining the replies back to
+      -- a grouped copy, which can turn quadratic on small row estimates.
+      select *, min(author::text) over k = max(author::text) over k
+        and min(target_content_hash) over k is not distinct from max(target_content_hash) over k
+        and min(target_identity_hash) over k is not distinct from max(target_identity_hash) over k as consistent
+      from attributed window k as (partition by scope_hash, content_hash)
+    ), replies as (
+      -- Retain unmatched replies for coverage. Both endpoints are non-null
+      -- member IDs when resolution succeeds, before team and self filtering.
+      select id, connection_id, occurred_at, scope_hash, content_hash, author,
+        ${view === 'evidence' ? sql`kind, ref,` : sql``}
+        case when consistent
         and parent_count <= 1 and direct_count <= 1 and not coalesce(erased, false) and not coalesce(direct_erased, false)
         and not coalesce(conflict, false) and (parent_count = 1 or direct_count = 1)
         and (parent_member is null or direct_member is null or parent_member = direct_member)
+        then coalesce(parent_member, direct_member)::uuid end as recipient
+      from checked
     ), eligible as (
-      select r.* from resolved r where author <> recipient
+      select * from replies where author <> recipient
         ${input.includeTeam ? sql`` : sql`and author not in (${outsideCommunityIdsSql(settings)}) and recipient not in (${outsideCommunityIdsSql(settings)})`}
-    ), unambiguous as (
-      select scope_hash, content_hash from eligible group by scope_hash, content_hash
-      having count(distinct author) = 1 and count(distinct recipient) = 1
+    ), candidates as (
+      -- Authors already agree. Keep the first eligible copy only when all
+      -- eligible copies resolved to the same recipient.
+      select distinct on (scope_hash, content_hash) *,
+        min(recipient::text) over k = max(recipient::text) over k as unambiguous
+      from eligible window k as (partition by scope_hash, content_hash)
+      order by scope_hash, content_hash, occurred_at, id
     ), evidence as materialized (
-      select distinct on (r.scope_hash, r.content_hash) r.* from eligible r
-      join unambiguous u using (scope_hash, content_hash)
-      order by r.scope_hash, r.content_hash, r.occurred_at, r.id
+      select author, recipient ${view === 'evidence' ? sql`, id, connection_id, kind, occurred_at, ref` : sql``}
+      from candidates where unambiguous
     ), pairs as (
       select least(author, recipient) as source, greatest(author, recipient) as target, count(*)::int as interactions
       from evidence group by 1, 2
@@ -140,18 +156,28 @@ export async function communityNetwork(
   tx: TenantTx,
   raw: NetworkQuery = {},
 ): Promise<CommunityNetwork> {
-  const { input, since, until, relation } = await networkRelation(tx, raw);
+  const { input, since, until, relation } = await networkRelation(tx, raw, 'snapshot');
   // One statement: degree, evidence, coverage and centrality inputs share one
   // snapshot, including a concurrent merge or erasure. Parent/recipient lookup
   // is set-based rather than one scan of all accounts for each response.
-  const snapshotSql = sql`${relation}, counts as materialized (
-    select (select count(*)::int from selected) as activities,
-      (select count(*)::int from selected where content_hash is not null) as "withContext",
-      (select count(*)::int from selected where kind is not null) as responses,
+  // Group before joining connections so an idle connection never scans
+  // the workspace's entire activity window. Unresolved counts use raw replies
+  // before team filtering and deduplication, while resolved counts use evidence.
+  const snapshotSql = sql`${relation}, coverage as materialized (
+      select connection_id, count(*) as activities, count(content_hash) as contexts, count(kind) as responses
+      from selected group by connection_id
+    ), missing as materialized (
+      select connection_id, count(*) as unresolved
+      from replies where recipient is null group by connection_id
+    ), counts as materialized (
+    select coalesce(sum(activities),0)::int as activities,
+      coalesce(sum(contexts),0)::int as "withContext",
+      coalesce(sum(responses),0)::int as responses,
       (select count(*)::int from evidence) as resolved,
-      ((select count(*) from attributed) - (select count(*) from resolved))::int as unresolved,
+      (select coalesce(sum(unresolved),0)::int from missing) as unresolved,
       (select count(*)::int from (select source from pairs union select target from pairs) n) as "totalNodes",
       (select count(*)::int from pairs) as "totalEdges"
+    from coverage
     ), directions as (
       select author as member, recipient as peer, 0 as incoming, count(*)::int as outgoing from evidence group by 1, 2
       union all select recipient, author, count(*)::int, 0 from evidence group by 1, 2
@@ -179,11 +205,14 @@ export async function communityNetwork(
           when c.backfill_cursor is not null or latest.status in ('running', 'deferred') then 'in_progress'
           when c.last_success_at is null then 'not_started' else 'idle' end,
           'lastSuccessAt', c.last_success_at, 'lastRunStatus', latest.status) as collection,
-        (select count(*)::int from selected s where s.connection_id = c.id) as activities,
-        (select count(*)::int from selected s where s.connection_id = c.id and s.content_hash is not null) as "withContext",
-        (select count(*)::int from selected s where s.connection_id = c.id and s.kind is not null) as responses,
-        ((select count(*) from attributed a where a.connection_id = c.id) - (select count(*) from resolved r where r.connection_id = c.id))::int as unresolved
-      from connections c left join lateral (
+        coalesce(a.activities,0)::int as activities,
+        coalesce(a.contexts,0)::int as "withContext",
+        coalesce(a.responses,0)::int as responses,
+        coalesce(m.unresolved,0)::int as unresolved
+      from connections c
+      left join coverage a on a.connection_id = c.id
+      left join missing m on m.connection_id = c.id
+      left join lateral (
         select r.status from ingest_runs r where r.connection_id = c.id order by r.started_at desc, r.id desc limit 1
       ) latest on true ${input.connectionIds ? sql`where c.id = any(${sql.param(input.connectionIds)}::uuid[])` : sql``} order by c.id
     ) select (select row_to_json(c) from counts c) as counts,
@@ -222,9 +251,9 @@ export async function communityNetwork(
         a.memberId.localeCompare(b.memberId),
     );
   const displayed = nodes.slice(0, input.limit);
-  const selectedIds = displayed.map((node) => node.memberId);
+  const selectedIds = new Set(displayed.map((node) => node.memberId));
   const edges = admitted.filter(
-    (edge) => selectedIds.includes(edge.source) && selectedIds.includes(edge.target),
+    (edge) => selectedIds.has(edge.source) && selectedIds.has(edge.target),
   );
   return {
     since,
@@ -259,15 +288,19 @@ export async function networkEvidence(
 ): Promise<NetworkEvidence> {
   const input = NetworkEvidenceQuery.parse(raw);
   // NetworkQuery is strict: pass only its own fields, never the evidence-only ones.
-  const { relation } = await networkRelation(tx, {
-    since: input.since,
-    until: input.until,
-    connectionIds: input.connectionIds,
-    kinds: input.kinds,
-    includeTeam: input.includeTeam,
-    rankBy: input.rankBy,
-    limit: input.limit,
-  });
+  const { relation } = await networkRelation(
+    tx,
+    {
+      since: input.since,
+      until: input.until,
+      connectionIds: input.connectionIds,
+      kinds: input.kinds,
+      includeTeam: input.includeTeam,
+      rankBy: input.rankBy,
+      limit: input.limit,
+    },
+    'evidence',
+  );
   const references = input.peerId === undefined ? [input.memberId] : [input.memberId, input.peerId];
   let resolved: Map<string, string>;
   try {
