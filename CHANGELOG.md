@@ -35,6 +35,8 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Say in the Zapier step's refusal message that the destination must be on ([#161](https://github.com/OCMGR/ocmgr/pull/161))
 - Report how long ago the nightly and hourly database dumps last worked ([#162](https://github.com/OCMGR/ocmgr/pull/162))
 - Show Outcomes as a list, newest first, with archiving from each row ([#166](https://github.com/OCMGR/ocmgr/pull/166))
+- Speed up presence summaries, member and organisation lists, and outbound event claims ([#167](https://github.com/OCMGR/ocmgr/pull/167))
+- Speed up Datum startup, Network, Automations and issue processing ([#168](https://github.com/OCMGR/ocmgr/pull/168))
 
 ### Changed
 
@@ -45,6 +47,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Count an outcome as missed only after its sources are read to the end ([#163](https://github.com/OCMGR/ocmgr/pull/163))
 - **Breaking:** Fix incorrect segment matches, invalid dates and crashes on custom activity names ([#164](https://github.com/OCMGR/ocmgr/pull/164))
 - Show saved segment dates accurately and preserve blank text in reports with date parameters ([#165](https://github.com/OCMGR/ocmgr/pull/165))
+- Preserve routing filters and link attribution, and fix check-in times and backup selection ([#171](https://github.com/OCMGR/ocmgr/pull/171))
 
 ## [0.3.6] - 2026-12-23
 
