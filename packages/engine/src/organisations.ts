@@ -1154,19 +1154,29 @@ function withOrganisationActivity(
   settings: WorkspaceSettingsView | undefined,
   team: boolean | undefined,
   erasure: SQL | undefined,
-  predicate?: SQL,
-  bounded = false,
+  predicate: SQL | undefined,
+  scope: 'accounts' | 'single' | 'selection' | 'workspace',
 ): SQL {
-  // Small selections probe only their accounts. For broad reads, group
-  // events once per member before joining their organisation memberships.
-  // Materialize this aggregate so a stale membership estimate cannot
-  // repeat the entire event history inside a nested loop.
-  const group = bounded ? sql`om.organisation_id, i.member_id` : sql`i.member_id`;
+  // A single organisation can carry its id through the aggregate without
+  // multiplying events. Joining its members again afterwards can produce a
+  // quadratic nested loop when its membership is much larger than average.
+  // For broad lists, aggregate once per person before expanding memberships.
+  const byOrganisation = scope === 'accounts' || scope === 'single';
+  const group = byOrganisation ? sql`om.organisation_id, i.member_id` : sql`i.member_id`;
   const window = sql`a.occurred_at >= now() - interval '180 days' and a.occurred_at < now()`;
-  const accounts = bounded
+  const selectedPeople =
+    scope === 'selection'
+      ? sql`and m.id in (select sm.member_id from organisation_members sm
+        join selected so on so.id = sm.organisation_id)`
+      : sql``;
+  const people = byOrganisation
     ? sql`from selected o join organisation_members om on om.organisation_id = o.id
-      join members m on m.id = om.member_id
-      cross join lateral (
+      join members m on m.id = om.member_id`
+    : sql`from members m`;
+  // Fence the account probes only for small selections or stale statistics.
+  const accounts =
+    scope === 'accounts'
+      ? sql`cross join lateral (
         select i.id, i.member_id, i.workspace_id from identities i
         where i.workspace_id = m.workspace_id and i.member_id = m.id offset 0
       ) i
@@ -1176,7 +1186,7 @@ function withOrganisationActivity(
           and ${window}
         offset 0
       ) a`
-    : sql`from members m join identities i on i.member_id = m.id
+      : sql`join identities i on i.member_id = m.id
       join activity_events a on a.identity_id = i.id and ${window}`;
   return sql`(
     with selected as materialized (select * from ${relation} o ${predicate ? sql`where ${predicate}` : sql``}),
@@ -1184,8 +1194,9 @@ function withOrganisationActivity(
       select ${group},
         bool_or(a.occurred_at >= now() - interval '90 days') as recent,
         bool_or(a.occurred_at < now() - interval '90 days') as previous
-      ${accounts}
+      ${people} ${accounts}
       where m.status = 'active' and a.type not in ${NON_CONTRIBUTION_SQL}
+        ${selectedPeople}
         ${erasure ? sql`and ${erasure}` : sql``}
         ${team === false && settings ? sql`and not ${isOutsideCommunitySetSql(settings, sql`m.id`)}` : sql``}
       group by ${group}
@@ -1195,7 +1206,7 @@ function withOrganisationActivity(
         count(*) filter (where previous)::int as active_before
       from contributions c
       ${
-        bounded
+        byOrganisation
           ? sql``
           : sql`join organisation_members om on om.member_id=c.member_id
         join selected o on o.id=om.organisation_id`
@@ -1571,7 +1582,13 @@ async function listOrganisationsPage(
       options.team,
       activityErasure,
       where,
-      smallSelection,
+      smallSelection
+        ? 'accounts'
+        : sizing?.n === 1
+          ? 'single'
+          : filtered
+            ? 'selection'
+            : 'workspace',
     );
 
     const order =
@@ -1851,8 +1868,7 @@ export async function getOrganisation(
         false,
         activityErasure,
         undefined,
-        // A known small detail should never aggregate unrelated activity.
-        boundedDetail || unscoped.member_count <= 500,
+        boundedDetail || unscoped.member_count <= 500 ? 'accounts' : 'single',
       )} o`,
     )
   ).rows;

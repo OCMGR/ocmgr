@@ -26,6 +26,7 @@ const tables = [
 ] as const;
 const size = 800;
 interface Plan {
+  'Subplan Name'?: string;
   'Actual Rows': number;
   'Actual Loops': number;
   'Rows Removed by Filter'?: number;
@@ -133,6 +134,7 @@ describe.skipIf(databaseUrl() === null)(
             { sort: 'impact', team: false },
             { sort: 'name', team: false },
             { sort: 'impact', team: false, query: 'Selected' },
+            { sort: 'members', query: 'Other' },
           ] satisfies ListOrganisationsOptions[]) {
             const capture = vi.spyOn(tx, 'execute');
             const result = await listOrganisations(proxy, { ...options, limit: 25 });
@@ -144,9 +146,12 @@ describe.skipIf(databaseUrl() === null)(
             const selected = 'query' in options;
             expect(queries.some((q) => q.includes('as memberships'))).toBe(selected);
             const community = 'team' in options && options.team === false;
-            const expected = (selected ? ids.slice(0, 10) : ids).filter(
-              (id) => !community || id !== ids[0],
-            );
+            const matches = !selected
+              ? ids
+              : options.query === 'Other'
+                ? ids.slice(10)
+                : ids.slice(0, 10);
+            const expected = matches.filter((id) => !community || id !== ids[0]);
             const ordered =
               options.sort === 'name' || options.sort === 'members'
                 ? [
@@ -292,6 +297,49 @@ describe.skipIf(databaseUrl() === null)(
           if (!plan) throw Error('Missing detail plan');
           expect(activityWork(plan)).toBe(5);
         }
+      });
+    });
+
+    it('limits activity to community contributors in a large organisation', async () => {
+      const ws = await seed();
+      const org = await t.db.tenant(ws, async (tx) => {
+        const [row] = (
+          await tx.execute<{ id: string }>(
+            sql`select id from organisations order by id desc limit 1`,
+          )
+        ).rows;
+        if (!row) throw Error('Missing fixture');
+        // 600 more people, including the staff member (lowest id), make this a
+        // broad detail. The other 199 active people belong to other organisations.
+        await tx.execute(sql`insert into organisation_members(organisation_id,member_id)
+          select ${row.id}::uuid,id from members order by id limit 600`);
+        await tx.execute(sql`update organisations set member_count=601 where id=${row.id}::uuid`);
+        return row;
+      });
+      // Healthy statistics keep this on the broad (unbounded) detail path.
+      await t.superuser.query(tables.map((x) => `analyze ${x}`).join(';'));
+      await t.db.tenant(ws, async (tx) => {
+        const capture = vi.spyOn(tx, 'execute');
+        const detail = await getOrganisation(tx, org.id);
+        const query = capture.mock.calls.find(([q]) =>
+          text(q).includes('as active_members_prev_90d'),
+        )?.[0];
+        capture.mockRestore();
+        if (!query || typeof query === 'string') throw Error('Missing detail activity');
+        if (benchmark) {
+          const plan = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
+            sql`explain(analyze,buffers,format json) ${query.getSQL()}`,
+          );
+          const root = plan.rows[0]?.['QUERY PLAN'][0]?.Plan;
+          if (!root) throw Error('Missing detail plan');
+          const nodes = (p: Plan): Plan[] => [p, ...(p.Plans ?? []).flatMap(nodes)];
+          const grouped = nodes(root).find((p) => p['Subplan Name'] === 'CTE contributions');
+          // Exclude unrelated people before grouping and avoid rejoining
+          // all members to all contributions on a skewed membership estimate.
+          expect(grouped?.['Actual Rows']).toBe(600);
+          expect(work(root)).toBeLessThan(size * 100);
+        }
+        expect(detail).toMatchObject({ activeMembers90d: 600, activeMembersPrev90d: 0 });
       });
     });
 
