@@ -3,7 +3,7 @@ import type { Connector } from '@ocmgr/core';
 import { createDb, rebuildMemberCache, schema, unlink } from '@ocmgr/db';
 import { listOutbox, mcpLiveEventId, mcpTenantId, recordEvent } from '@ocmgr/events';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   databaseUrl,
@@ -39,6 +39,7 @@ import {
   memberTimeline,
   mergeMembers,
   openAttention,
+  openDeliveryIssues,
   operationsAccess,
   recoverAttention,
   redactMember,
@@ -81,9 +82,17 @@ it('binds every protected reference to a tool, exact pointer and live generation
 });
 describe.skipIf(databaseUrl() === null)('agent operations', () => {
   let t: TestDatabase;
+  let meter: ReturnType<typeof measurePool>;
+  let db: ReturnType<typeof createDb>;
   beforeAll(async () => {
     vi.stubEnv('OCMGR_WORKFLOWS', undefined);
     t = await freshDatabase();
+    // Each createDb registers pool listeners. Share one instrumented client.
+    meter = measurePool(t.pool);
+    db = createDb(meter.pool);
+  });
+  beforeEach(() => {
+    meter.statements.length = 0;
   });
   afterAll(async () => {
     vi.unstubAllEnvs();
@@ -102,8 +111,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         select 'generic','Source '||n,'needs_reauth' from generate_series(1,50)n`);
       return claimSources(tx);
     });
-    const meter = measurePool(t.pool);
-    await createDb(meter.pool).tenant(ws, (tx) => projectSources(tx, {}, batch));
+    await db.tenant(ws, (tx) => projectSources(tx, {}, batch));
     expect(
       meter.statements.filter((q) => /insert into "attention_items"/i.test(q.text)),
     ).toHaveLength(1);
@@ -128,7 +136,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       return claimSources(tx);
     });
     meter.statements.length = 0;
-    await createDb(meter.pool).tenant(ws, (tx) => projectSources(tx, {}, restored));
+    await db.tenant(ws, (tx) => projectSources(tx, {}, restored));
     expect(meter.statements.filter((q) => /update issue_occurrences/i.test(q.text))).toHaveLength(
       1,
     );
@@ -412,6 +420,30 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     );
     await expect(t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).rejects.toThrow();
   });
+  it('counts distinct operations in a fresh batch and ignores old operations on reopen', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const cause = {
+        source: 'remote',
+        key: 'hook:failed',
+        service: 'hook',
+        reason: 'failed',
+        principal: 'workspace',
+        client: '',
+      };
+      const first = { operation: 'remote:first:1', deliveryId: 'first' };
+      const next = { operation: 'remote:next:1', deliveryId: 'next' };
+      await openDeliveryIssues(tx, cause, [first, first]);
+      expect(
+        (await tx.execute(sql`select episode,impact,version from attention_items`)).rows,
+      ).toEqual([{ episode: 1, impact: 1, version: 1 }]);
+      await recoverAttention(tx, sql`delivery_id='first'`);
+      await openDeliveryIssues(tx, cause, [first, next, next]);
+      expect(
+        (await tx.execute(sql`select episode,impact,version from attention_items`)).rows,
+      ).toEqual([{ episode: 2, impact: 1, version: 3 }]);
+    });
+  });
   it('batches Slack execution results and preserves impact and version through corrections', async () => {
     const ws = await seedWorkspace(t.system);
     const c = await t.db.tenant(ws, async (tx) => {
@@ -421,8 +453,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       );
       return id;
     });
-    const meter = measurePool(t.pool);
-    const db = createDb(meter.pool);
     const page = async (state: 'succeeded' | 'failed', second: number) => {
       const facts = Array.from({ length: 100 }, (_, i) => ({
         provider: 'slack-workflows' as const,
@@ -440,6 +470,9 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     await page('failed', 2);
     await page('succeeded', 3);
     await page('succeeded', 3);
+    // A later correction to failed still names the same executions. None
+    // can open a second occurrence, even when the whole page is a replay.
+    await page('failed', 4);
     await t.db.tenant(ws, async (tx) => {
       expect(
         (await tx.execute(sql`select impact,state,version from attention_items`)).rows,
@@ -455,8 +488,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
         select 'remote',n::text,'hook'||n,'failed','open' from generate_series(1,50)n`);
     });
-    const meter = measurePool(t.pool);
-    const db = createDb(meter.pool);
     expect(await db.tenant(ws, projectAttention)).toBe(50);
     expect.soft(meter.statements.length).toBeLessThan(25);
     await t.db.tenant(ws, async (tx) => {
@@ -501,8 +532,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   });
   it('batches repeat failures and reopens once per issue, ignoring replayed operations', async () => {
     const ws = await seedWorkspace(t.system);
-    const meter = measurePool(t.pool);
-    const db = createDb(meter.pool);
     async function project(phase: string, expected: number) {
       meter.statements.length = 0;
       expect(await db.tenant(ws, projectAttention)).toBe(expected);
@@ -601,8 +630,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   });
   it('bounds statements for a page of failures and recoveries of one destination', async () => {
     const ws = await seedWorkspace(t.system);
-    const meter = measurePool(t.pool);
-    const db = createDb(meter.pool);
     await t.db.tenant(ws, (tx) =>
       tx.execute(
         sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
@@ -1212,8 +1239,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       });
       return r;
     });
-    const meter = measurePool(t.pool);
-    await createDb(meter.pool).tenant(ws, (tx) =>
+    await db.tenant(ws, (tx) =>
       reportProgress(tx, actor, {
         run_id: run.id,
         update_id: 'two',

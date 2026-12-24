@@ -237,30 +237,37 @@ export type NewIssue = Pick<
   occurrences: Occurrence[];
 };
 
-// Each group has one key within this source and distinct operations. Lock
-// any conflicting identities in a stable order before
-// advancing their episode, including items concurrently created by a worker.
+// Acquire unique-index entries in a consistent order across workers, then
+// lock conflicting items by id, matching recovery's lock order.
 export async function openIssues(tx: TenantTx, source: string, groups: Map<string, NewIssue>) {
-  if (!groups.size) return;
+  const ordered = Array.from(groups.values())
+    .filter((group) => group.occurrences.length)
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  if (!ordered.length) return;
   const created = await tx
     .insert(items)
     .values(
-      Array.from(groups.values(), (group) => ({
-        source,
-        sourceKey: group.key,
-        principal: group.principal,
-        clientId: group.client,
-        kind: 'issue',
-        reason: group.reason,
-        service: group.service,
-        impact: group.occurrences.length,
-        version: group.occurrences.length,
-      })),
+      ordered.map((group) => {
+        // A fresh item cannot conflict with previous operations, but the
+        // page itself may repeat one. Match the occurrence unique index.
+        const count = new Set(group.occurrences.map((o) => o.operation)).size;
+        return {
+          source,
+          sourceKey: group.key,
+          principal: group.principal,
+          clientId: group.client,
+          kind: 'issue',
+          reason: group.reason,
+          service: group.service,
+          impact: count,
+          version: count,
+        };
+      }),
     )
     .onConflictDoNothing()
     .returning();
   const fresh = new Set(created.map((item) => item.sourceKey));
-  const conflicts = Array.from(groups.values()).filter((group) => !fresh.has(group.key));
+  const conflicts = ordered.filter((group) => !fresh.has(group.key));
   const existing = conflicts.length
     ? await tx
         .select()
@@ -326,35 +333,14 @@ export async function openIssues(tx: TenantTx, source: string, groups: Map<strin
   }
 }
 
-// The first delivery opens (or reopens) the episode and journals the original
-// impact of one. The item lock then covers the rest of this same-cause run.
-export async function openDeliveryIssues(
-  tx: TenantTx,
-  cause: Cause,
-  deliveries: Occurrence[],
-): Promise<void> {
-  const [first, ...rest] = deliveries;
-  if (!first) return;
-  const item = await openAttention(tx, cause, first);
-  if (!rest.length) return;
-  if (item.closedAt) {
-    // The first operation was a duplicate on a closed episode.
-    return openDeliveryIssues(tx, cause, rest);
+export async function openDeliveryIssues(tx: TenantTx, cause: Cause, deliveries: Occurrence[]) {
+  if (!deliveries.length) return;
+  if (cause.request || cause.due || cause.assignee !== undefined) {
+    // Requests and explicitly assigned items need the full creation path.
+    for (const delivery of deliveries) await openAttention(tx, cause, delivery);
+    return;
   }
-  const added = await tx
-    .insert(links)
-    .values(rest.map((o) => ({ ...o, itemId: item.id, episode: item.episode })))
-    .onConflictDoNothing()
-    .returning({ id: links.id });
-  if (added.length)
-    await tx
-      .update(items)
-      .set({
-        impact: item.impact + added.length,
-        version: item.version + added.length,
-        updatedAt: new Date(),
-      })
-      .where(eq(items.id, item.id));
+  await openIssues(tx, cause.source, new Map([[cause.key, { ...cause, occurrences: deliveries }]]));
 }
 
 export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recovered') {
