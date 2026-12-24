@@ -33,6 +33,14 @@ export interface RunningServer {
 const SWEEP_INTERVAL_MS = 60_000;
 export const HTTP_REQUEST_TIMEOUT_MS = 120_000;
 export const HTTP_HEADERS_TIMEOUT_MS = 15_000;
+/**
+ * Longer than the 60 seconds a reverse proxy commonly keeps an idle connection.
+ * With Node's default of 5 seconds this side closes first, and a request the
+ * proxy sends at that moment fails with a 502 it cannot safely retry when it is
+ * a POST, such as a webhook.
+ */
+export const HTTP_KEEP_ALIVE_TIMEOUT_MS = 75_000;
+const IDLE_CLOSE_INTERVAL_MS = 100;
 
 export async function startServer(options: ServeOptions): Promise<RunningServer> {
   const pool =
@@ -49,9 +57,19 @@ export async function startServer(options: ServeOptions): Promise<RunningServer>
     clearInterval(sweep);
     try {
       if (server !== undefined) {
-        await new Promise<void>((resolve, reject) =>
-          server?.close((err) => (err === undefined || err === null ? resolve() : reject(err))),
-        );
+        const closing = server;
+        // `close` drops the connections idle now. One still answering goes idle
+        // afterwards and would hold the drain for the whole keep-alive timeout.
+        const idle = setInterval(() => {
+          if ('closeIdleConnections' in closing) closing.closeIdleConnections();
+        }, IDLE_CLOSE_INTERVAL_MS);
+        try {
+          await new Promise<void>((resolve, reject) =>
+            closing.close((err) => (err === undefined || err === null ? resolve() : reject(err))),
+          );
+        } finally {
+          clearInterval(idle);
+        }
       }
     } finally {
       await pool?.end();
@@ -77,6 +95,7 @@ export async function startServer(options: ServeOptions): Promise<RunningServer>
             serverOptions: {
               requestTimeout: HTTP_REQUEST_TIMEOUT_MS,
               headersTimeout: HTTP_HEADERS_TIMEOUT_MS,
+              keepAliveTimeout: HTTP_KEEP_ALIVE_TIMEOUT_MS,
             },
           },
           () => {
