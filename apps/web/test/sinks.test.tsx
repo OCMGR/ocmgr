@@ -13,7 +13,7 @@
  * 4. The connection picker offers only reviewed pieces, which is the engine's
  *    refusal made visible as an absence rather than as an error afterwards.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -676,7 +676,13 @@ describe('Destinations → Sinks', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Not verified')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+    const switchOn = screen.getByRole('button', { name: 'Switch on' });
+    expect(switchOn).toBeDisabled();
+    // Why it is off is reachable without a mouse, with the guide.
+    fireEvent.keyDown(switchOn.closest('[aria-disabled="true"]') as HTMLElement, { key: 'Enter' });
+    const reason = within(await screen.findByRole('dialog', { name: 'Switch on' }));
+    expect(reason.getByText('Verify it first')).toBeVisible();
+    expect(reason.getByRole('link')).toHaveAttribute('href', expect.stringContaining('switching'));
     expect(screen.getByRole('button', { name: 'Backfill' })).toBeDisabled();
     expect(screen.queryByText('Before you save')).toBeNull();
     expect(recorded.some((r) => r.path.endsWith('/verify') || r.path.endsWith('/backfill'))).toBe(

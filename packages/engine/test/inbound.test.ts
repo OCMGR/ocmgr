@@ -4,7 +4,7 @@ import { SWEEPER_ROLE, schema } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
 import { PieceCapacityError } from '@ocmgr/pieces-host';
 import { installRegistry } from '@ocmgr/telemetry';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -143,6 +143,48 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     const copy = await run((tx) => getInbound(tx, replay.inbound_event_id));
     expect(copy.observedAt).toBe(original.observedAt);
     expect(copy.replayedFrom).toBe(original.id);
+    // A replay is old evidence, so Outcomes must not take it as a fresh read.
+    const runs = await run((tx) =>
+      tx
+        .select({ id: schema.inboundEvents.id, counts: schema.ingestRuns.counts })
+        .from(schema.inboundEvents)
+        .innerJoin(schema.ingestRuns, eq(schema.ingestRuns.id, schema.inboundEvents.ingestRunId))
+        .where(inArray(schema.inboundEvents.id, [original.id, copy.id])),
+    );
+    expect(runs.find((r) => r.id === original.id)?.counts).not.toHaveProperty('partialRead');
+    expect(runs.find((r) => r.id === copy.id)?.counts).toHaveProperty('partialRead', 1);
+  });
+  it.each([
+    ['connector', 3600000, false],
+    ['connector', 3600001, true],
+    ['csv-upload', 3600001, false],
+  ] as const)('checks freshness of %s after %i ms', async (adapter, lag, partial) => {
+    const workspace = await seedWorkspace(t.system);
+    const received = new Date();
+    const receipt = await t.db.tenant(workspace, async (tx) => {
+      const upload = adapter === 'csv-upload';
+      const connectionId = await seedConnection(tx, upload ? 'csv' : 'generic');
+      if (upload) await tx.update(schema.connections).set({ config: { connector: 'csv' } });
+      return recordInbound(tx, {
+        connectionId,
+        adapter,
+        raw: Buffer.from(
+          upload ? '{"fragments":[],"activities":[]}' : '{"users":[{"id":"one","name":"One"}]}',
+        ),
+        verified: true,
+        now: received,
+      });
+    });
+    await processInbound(
+      t.db,
+      workspace,
+      receipt.inbound_event_id,
+      undefined,
+      () => new Date(received.getTime() + lag),
+    );
+    const [run] = await t.db.tenant(workspace, (tx) => tx.select().from(schema.ingestRuns));
+    expect(run?.status).toBe('succeeded');
+    expect(run?.counts.partialRead).toBe(partial ? 1 : undefined);
   });
   it('records receipt-to-commit freshness once, excluding re-dispatch of existing effects', async () => {
     const receipt = await run((tx) =>

@@ -60,7 +60,7 @@ beforeEach(() => {
 async function open() {
   const mounted = mountAt('/members/mem-1');
   await mounted.user.click(await screen.findByRole('button', { name: 'Member actions' }));
-  await mounted.user.click(screen.getByRole('menuitemradio', { name: 'Erase personal data…' }));
+  await mounted.user.click(screen.getByRole('menuitem', { name: 'Erase personal data…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Erase personal data' });
   await within(dialog).findByText(canonical);
   return { ...mounted, dialog };
@@ -122,7 +122,7 @@ it('hides erasure from non-owners', async () => {
   setAuth({ role: 'member' });
   const { user } = mountAt('/members/mem-1');
   await user.click(await screen.findByRole('button', { name: 'Member actions' }));
-  expect(screen.queryByRole('menuitemradio', { name: 'Erase personal data…' })).toBeNull();
+  expect(screen.queryByRole('menuitem', { name: 'Erase personal data…' })).toBeNull();
   expect(requests).toHaveLength(0);
 });
 
@@ -184,7 +184,7 @@ it('shows an erased member as erased, with nothing to add and no account id', as
     .mockReturnValue(undefined as unknown as Clipboard);
   try {
     await user.click(screen.getByRole('button', { name: 'Copy id' }));
-    expect(await screen.findByText("Couldn't copy the id.")).toBeVisible();
+    expect(await screen.findByText("Couldn't copy the member ID.")).toBeVisible();
   } finally {
     clipboard.mockRestore();
   }

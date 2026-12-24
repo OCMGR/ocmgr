@@ -172,7 +172,9 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
           .values({
             identityId: m.id,
             connectionId: k,
-            occurredAt: new Date(),
+            // The event must fall between plan activation and tag removal,
+            // both timestamped by Postgres, even when Docker's clock differs.
+            occurredAt: sql`clock_timestamp()`,
             type: 'message',
             externalId: 'first',
           })
@@ -193,6 +195,10 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
         });
         await tx.execute(sql`delete from member_tags where tag_id=${tag.id}`);
         await enrolActivities(tx, [a.id]);
+        const cases = await tx.execute(
+          sql`select id from outcome_cases where plan_id=${plan.id} and activity_id=${a.id}`,
+        );
+        expect(cases.rows).toHaveLength(1);
       });
       expect(await post('outcomes/preview', { definition })).toMatchObject({
         eligible: 1,
@@ -207,6 +213,16 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
         );
         expect(await evaluateOutcomes(tx)).toBe(1);
       });
+      for (const [timing, total] of [
+        ['unreported', 1],
+        ['before', 0],
+      ] as const) {
+        const response = await h.request(`/v1/outcomes/${plan.id}?measured=yes&timing=${timing}`, {
+          cookies,
+        });
+        expect(response.status).toBe(200);
+        expect(((await response.json()) as { entries: unknown[] }).entries).toHaveLength(total);
+      }
       const merged = await post<{ memberId: string }>(`members/${other.memberId}/merge`, {
         other_member_id: m.memberId,
         reason: 'Test duplicate',

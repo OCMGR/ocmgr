@@ -334,7 +334,7 @@ it.each(['/sources', '/sources/c1'])(
       ),
     ).toBe(true);
     server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [slack] })));
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(
       await screen.findByRole('link', {
         name: path === '/sources' ? 'Slack' : 'Slack setup guide ↗',
@@ -361,8 +361,7 @@ it('opens list tooltips on hover and focus and keeps row/menu keyboard navigatio
   const actions = screen.getByRole('button', { name: 'Actions for Slack' });
   actions.focus();
   await user.keyboard('{Enter}');
-  await user.tab();
-  expect(screen.getByRole('button', { name: 'Verify' })).toHaveFocus();
+  expect(screen.getByRole('menuitem', { name: 'Verify' })).toHaveFocus();
   await user.keyboard('{Escape}');
   expect(actions).toHaveFocus();
   screen.getByRole('link', { name: 'Slack' }).focus();
@@ -571,11 +570,11 @@ it('keeps neighboring regions when stats/runs fail and retries them', async () =
   await within(fed).findByRole('alert');
   expect(screen.getByRole('button', { name: 'Grant email scope' })).toBeVisible();
   server.use(http.get('/v1/connections/:id/stats', () => HttpResponse.json(stats)));
-  await user.click(within(fed).getByRole('button', { name: 'Retry' }));
+  await user.click(within(fed).getByRole('button', { name: 'Try again' }));
   expect(await within(fed).findByText('1,500')).toBeVisible();
   expect(
     within(screen.getByRole('region', { name: 'Recent runs' })).getByRole('alert'),
-  ).toHaveTextContent("Couldn't load runs");
+  ).toHaveTextContent('Couldn’t load runs');
 });
 
 it('shows aggregate skeletons while their requests are pending', async () => {
@@ -631,7 +630,7 @@ it('imports a newer file by saving its path then resetting the backfill cursor',
   );
   const { user, router } = mountAt('/sources');
   await user.click(await screen.findByRole('button', { name: 'Actions for Slack' }));
-  await user.click(screen.getByRole('button', { name: 'Import newer export' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Import newer export' }));
   await waitFor(() => expect(router.state.location.href).toBe('/sources/c1?tab=settings'));
   await user.type(await screen.findByLabelText('Import path'), '/imports/new.csv');
   await user.click(screen.getByRole('button', { name: 'Import newer export' }));

@@ -38,7 +38,7 @@ import {
   toFilter,
 } from '../lib/segment-filter.js';
 import { isShownSource } from '../lib/source-health.js';
-import { inputClass, SearchInput } from '../ui/Field.js';
+import { SearchInput, TextInput } from '../ui/Field.js';
 import { useMemberSelection } from '../ui/MemberBulk.js';
 import {
   accountsShown,
@@ -71,7 +71,7 @@ const SORTS: { value: MemberSort; label: string }[] = [
 
 export function Members() {
   const phone = usePhone();
-  const search = useSearch({ from: '/members' });
+  const raw = useSearch({ from: '/members' });
   const navigate = useNavigate();
   const stats = useStats();
   const download = useMemberExport();
@@ -82,7 +82,13 @@ export function Members() {
     'ocmgr.columns.members',
     MEMBERS_COLUMNS.map((c) => c.key),
   );
-  const tree = useMemo(() => decodeFilter(search.filter), [search.filter]);
+  const tree = useMemo(() => decodeFilter(raw.filter, 'member'), [raw.filter]);
+  // A discarded tree must not count as a narrowing or enable Save as segment.
+  const search = useMemo<typeof raw>(() => {
+    if (!raw.filter || tree) return raw;
+    const { filter: _, ...rest } = raw;
+    return rest;
+  }, [raw, tree]);
 
   const filter: MembersFilter = useMemo(
     () => ({
@@ -330,6 +336,7 @@ export function Members() {
                         ))}
                       <Link
                         to="/segments"
+                        role="menuitem"
                         search={{ open: 'new' }}
                         className="block px-3 py-[7px] text-base text-ink hover:bg-wash"
                         onClick={close}
@@ -714,7 +721,7 @@ function Picker({
       {(close) => (
         <>
           {onSearch !== undefined && (
-            <input
+            <TextInput
               type="search"
               aria-label={`Find ${label.toLowerCase()}`}
               placeholder="Type to narrow"
@@ -723,7 +730,7 @@ function Picker({
                 setVisible(30);
                 onSearch(e.target.value);
               }}
-              className={cx(inputClass, 'mx-2 mb-1')}
+              className="mx-2 mb-1"
             />
           )}
           {options.length === 0 && (
@@ -748,8 +755,11 @@ function Picker({
           ))}
           {(options.length > visible || nextPage) && (
             <Control
-              disabled={loadingMore}
+              role="menuitem"
+              // Not `disabled`, which would drop the keyboard's place in the menu.
+              aria-disabled={loadingMore || undefined}
               onClick={() => {
+                if (loadingMore) return;
                 setVisible(visible + 30);
                 if (visible >= options.length) nextPage?.();
               }}

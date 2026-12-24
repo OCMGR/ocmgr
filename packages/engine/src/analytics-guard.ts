@@ -314,6 +314,8 @@ export function validateQuery(
   statement: Statement;
   sql: string;
   parameters: string[];
+  /** Direct date/time casts, including CAST($1 AS date) and ($1)::date. */
+  dateParameters: ReadonlySet<string>;
   /** The result's column names as the guard derives them; null is `?column?`. */
   columns: AnalyticsColumns;
 } {
@@ -328,6 +330,7 @@ export function validateQuery(
   if (!['select', 'with', 'union', 'union all'].includes(statement.type))
     refuse('Only SELECT is allowed');
   const parameters = new Set<string>();
+  const dateParameters = new Set<string>();
   const quantifiedCalls = new WeakSet<object>();
   const quantifiedArrays = new WeakSet<object>();
   // A whole-row reference can be cast to text, or nested into another CTE's
@@ -748,6 +751,13 @@ export function validateQuery(
         (t.doubleQuoted && t.name.includes(' '))
       )
         refuse('Only built-in scalar casts are allowed');
+      const operand = n.operand as { type: string; name?: string };
+      if (
+        operand.type === 'parameter' &&
+        operand.name &&
+        ['date', 'timestamp', 'timestamptz'].includes(castColumnNames[t.name] ?? '')
+      )
+        dateParameters.add(operand.name.slice(1));
     }
     if ((n.type === 'binary' || n.type === 'unary') && !operators.has(String(n.op)))
       refuse(`Operator ${String(n.op)} is outside the analytics vocabulary`);
@@ -820,26 +830,46 @@ export function validateQuery(
     statement,
     sql: emitted,
     parameters: [...parameters],
+    dateParameters,
     columns: outputOf(statement),
   };
 }
-/** Tokenise the regenerated SQL, preserving quoted strings/identifiers exactly. */
-export function boundQuery(
+type BindingOptions = GuardOptions & { blankDatesAsNull?: boolean };
+
+export function validateBindings(
   source: string,
   params: z.infer<typeof QueryInput>['params'],
-  options: GuardOptions = {},
-): SQL {
+  options: BindingOptions = {},
+) {
   const validated = validateQuery(source, options);
   for (const key of validated.parameters)
     if (!Object.hasOwn(params, key)) refuse(`Missing parameter ${key}`);
   for (const key of Object.keys(params))
     if (!validated.parameters.includes(key)) refuse(`Unused parameter ${key}`);
+  // Only saved reports use blank dates to request the query's fallback.
+  // A normal run_query must bind exactly what the caller supplied.
+  if (!options.blankDatesAsNull || !validated.dateParameters.size)
+    return { sql: validated.sql, params };
+  const normalized = { ...params };
+  for (const key of validated.dateParameters) {
+    if (normalized[key] === '') normalized[key] = null;
+  }
+  return { sql: validated.sql, params: normalized };
+}
+
+/** Tokenise the regenerated SQL, preserving quoted strings/identifiers exactly. */
+export function boundQuery(
+  source: string,
+  params: z.infer<typeof QueryInput>['params'],
+  options: BindingOptions = {},
+): SQL {
+  const validated = validateBindings(source, params, options);
   const parts: SQL[] = [];
   const re = /'(?:''|[^'])*'|"(?:""|[^"])*"|\$([1-9][0-9]*)/g;
   let last = 0;
   for (const m of validated.sql.matchAll(re)) {
     if (!m[1]) continue;
-    parts.push(sql.raw(validated.sql.slice(last, m.index)), sql`${params[m[1]]}`);
+    parts.push(sql.raw(validated.sql.slice(last, m.index)), sql`${validated.params[m[1]]}`);
     last = (m.index ?? 0) + m[0].length;
   }
   parts.push(sql.raw(validated.sql.slice(last)));

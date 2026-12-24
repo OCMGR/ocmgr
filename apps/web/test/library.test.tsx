@@ -7,6 +7,7 @@ import { Card, PropertyRow } from '../src/ui/Card.js';
 import { Checkbox } from '../src/ui/Checkbox.js';
 import { DetailHero } from '../src/ui/DetailHero.js';
 import { Disclosure } from '../src/ui/Disclosure.js';
+import { FactList, FactRow } from '../src/ui/Facts.js';
 import { Field, Select, Textarea } from '../src/ui/Field.js';
 import { InlineMarkdown } from '../src/ui/InlineMarkdown.js';
 import { LoadError } from '../src/ui/LoadError.js';
@@ -228,6 +229,30 @@ it('says what failed in the same words everywhere, with Try again', async () => 
   expect(retry).toHaveBeenCalled();
 });
 
+it('adds the server’s own reason to a failed load when given one', () => {
+  render(<LoadError what="notes" reason="You need read access." />);
+  expect(screen.getByRole('alert').textContent).toBe('Couldn’t load notes. You need read access.');
+});
+
+it('wraps what a cut would hide: hero facts, and cells of chips', () => {
+  render(
+    <>
+      <DetailHero name="Acme" meta={<span>acme.com · ~4,200 employees</span>} />
+      <Table label="Key people">
+        <TableBody>
+          <TableRow>
+            <Td>Priya</Td>
+            <Td wrap>champion #1 active</Td>
+          </TableRow>
+        </TableBody>
+      </Table>
+    </>,
+  );
+  expect(screen.getByText(/employees/).closest('.truncate')).toBeNull();
+  expect(screen.getByRole('cell', { name: 'Priya' })).toHaveClass('truncate');
+  expect(screen.getByRole('cell', { name: 'champion #1 active' })).toHaveClass('whitespace-normal');
+});
+
 it('folds optional settings away until asked', async () => {
   render(
     <Disclosure title="Connection settings" meta="Slack">
@@ -292,7 +317,11 @@ it('starts every menu label at the same edge, with the tick before a trailing co
     </Menu>,
   );
   await userEvent.click(screen.getByRole('button', { name: 'Saved segments' }));
-  const rows = within(screen.getByRole('menu')).getAllByRole('menuitemradio');
+  const menu = within(screen.getByRole('menu'));
+  // Choices say whether they are picked. An action isn't a choice.
+  const action = menu.getByRole('menuitem', { name: 'New segment' });
+  expect(action).not.toHaveAttribute('aria-checked');
+  const rows = [...menu.getAllByRole('menuitemradio'), action];
   expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
     'Champions',
     'Newcomers',
@@ -318,4 +347,16 @@ it('formats inline Markdown in a shared description and leaves other text alone'
   expect(container.querySelector('strong')).toHaveTextContent('verified');
   expect(container.querySelector('em')).toHaveTextContent('your');
   expect(container.querySelector('code')).toHaveTextContent('organisation.*');
+});
+
+it('lists facts and leaves out the ones nobody knows', () => {
+  render(
+    <FactList>
+      <FactRow label="Attempts">{0}</FactRow>
+      <FactRow label="Response code">{undefined}</FactRow>
+      <FactRow label="Reason">{''}</FactRow>
+    </FactList>,
+  );
+  expect(screen.getAllByRole('term').map((term) => term.textContent)).toEqual(['Attempts']);
+  expect(screen.getByRole('definition')).toHaveTextContent('0');
 });

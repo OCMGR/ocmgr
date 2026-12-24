@@ -1,7 +1,10 @@
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
+import { Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
 
 type Guest = {
   guestId: string;
@@ -74,9 +77,8 @@ export function LumaRoster({ connectionId }: { connectionId: string }) {
             check.mutate({ page: 1, size: Number(pageSize) });
         }}
       >
-        <label className="w-full text-base">
-          Luma event ID
-          <input
+        <Field label="Luma event ID" className="w-full">
+          <TextInput
             value={eventId}
             maxLength={256}
             required
@@ -85,12 +87,10 @@ export function LumaRoster({ connectionId }: { connectionId: string }) {
               setEventId(event.target.value);
               check.reset();
             }}
-            className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
           />
-        </label>
-        <label className="text-base">
-          Rows per page
-          <input
+        </Field>
+        <Field label="Rows per page">
+          <TextInput
             type="number"
             min={1}
             max={100}
@@ -102,14 +102,14 @@ export function LumaRoster({ connectionId }: { connectionId: string }) {
               setPageSize(event.target.value);
               check.reset();
             }}
-            className="mt-2 block w-24 rounded-control border border-input-rule bg-ground px-3 py-2"
+            className="w-24"
           />
-        </label>
+        </Field>
         <Control type="submit" disabled={!eventId.trim() || !validPageSize || check.isPending}>
           {check.isPending ? 'Reading…' : 'Read guest status'}
         </Control>
       </form>
-      {check.error && <p role="alert">{check.error.message}</p>}
+      <ErrorLine>{check.error?.message}</ErrorLine>
       {check.data && (
         <>
           <p role="status" className="text-base">
@@ -118,33 +118,31 @@ export function LumaRoster({ connectionId }: { connectionId: string }) {
           {check.data.guests.length === 0 ? (
             <p className="text-base">No answered registrations on this page.</p>
           ) : (
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-left text-fine">
-                <caption className="sr-only">Current guest status for {check.data.eventId}</caption>
-                <thead>
-                  <tr>
-                    {['Guest ID', 'Status', 'Registered', 'Checked in', 'Join link clicked'].map(
-                      (heading) => (
-                        <th key={heading} scope="col" className="p-2">
-                          {heading}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {check.data.guests.map((guest) => (
-                    <tr key={guest.guestId}>
-                      <td className="p-2 font-mono">{guest.guestId}</td>
-                      <td className="p-2">{guest.status}</td>
-                      <td className="p-2">{guest.registeredAt ?? '—'}</td>
-                      <td className="p-2">{guest.checkedInAt ?? 'Not checked in'}</td>
-                      <td className="p-2">{guest.joinedAt ?? 'Not clicked'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table
+              framed
+              columns="content"
+              label={`Current guest status for ${check.data.eventId}`}
+              frameClassName="w-full"
+            >
+              <TableHead>
+                {['Guest ID', 'Status', 'Registered', 'Checked in', 'Join link clicked'].map(
+                  (heading) => (
+                    <Th key={heading}>{heading}</Th>
+                  ),
+                )}
+              </TableHead>
+              <TableBody>
+                {check.data.guests.map((guest) => (
+                  <TableRow key={guest.guestId} density="compact">
+                    <Td className="font-mono text-fine">{guest.guestId}</Td>
+                    <Td>{guest.status}</Td>
+                    <Td kind="meta">{guest.registeredAt ?? '—'}</Td>
+                    <Td kind="meta">{guest.checkedInAt ?? 'Not checked in'}</Td>
+                    <Td kind="meta">{guest.joinedAt ?? 'Not clicked'}</Td>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
           <p className="text-fine text-muted">
             Unanswered invitations are omitted. Each page is a separate read. A join-link click does

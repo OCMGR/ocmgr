@@ -12,13 +12,64 @@ import {
 import { ChevronDown, cx, describedBy, SearchIcon } from './primitives.js';
 
 /**
- * The one text box (DESIGN.md, "Field"): 32px tall, the same
+ * The box `TextInput`, `Select` and `SearchInput` share: 32px tall, the same
  * height as a `Control` so a box and a button share a baseline in a toolbar,
- * 10px of side padding, 13px text and a muted placeholder. A screen adds a
- * width and nothing else.
+ * 10px of side padding, 13px text and a muted placeholder.
  */
 export const inputClass =
   'h-control rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted';
+
+/**
+ * The one text box (DESIGN.md, "Field"). A screen gives it a width and
+ * nothing else; `mono` is for a value that is copied or compared character by
+ * character, such as a key, a URL or a query. Inside a `Field` it needs no
+ * label of its own.
+ */
+export function TextInput({
+  className,
+  mono = false,
+  ref,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'className'> & {
+  /** Width and layout only. */
+  className?: string | undefined;
+  mono?: boolean;
+  ref?: Ref<HTMLInputElement> | undefined;
+}) {
+  return (
+    <input
+      {...props}
+      ref={ref}
+      className={cx(inputClass, 'min-w-0', mono && 'font-mono text-fine', className)}
+    />
+  );
+}
+
+/** HTML allows longer years, but instant filters require YYYY-MM-DD. */
+export function DateFilterInput({
+  value,
+  onChange,
+  max = '9999-12-31',
+  ...props
+}: AriaAttributes &
+  Pick<InputHTMLAttributes<HTMLInputElement>, 'onBlur' | 'onKeyDown'> & {
+    value: string;
+    max?: string;
+    onChange: (day: string) => void;
+  }) {
+  return (
+    <TextInput
+      {...props}
+      type="date"
+      max={max}
+      value={value}
+      onChange={(event) => {
+        const day = event.target.value;
+        if (!day || (day.length === 10 && day <= max)) onChange(day);
+      }}
+    />
+  );
+}
 
 const CONTROLS = new Set(['input', 'select', 'textarea']);
 
@@ -67,6 +118,34 @@ export function Field({
 }
 
 /**
+ * Choices that answer one question: radio cards, or checkboxes. The question is
+ * a `<legend>` that looks like a field's label, and `disabled` covers them all.
+ */
+export function FieldSet({
+  legend,
+  hint,
+  disabled,
+  children,
+  className,
+}: {
+  legend: ReactNode;
+  /** Under the choices: what is missing, or what a change does. */
+  hint?: ReactNode;
+  disabled?: boolean | undefined;
+  children: ReactNode;
+  /** Layout only. */
+  className?: string;
+}) {
+  return (
+    <fieldset disabled={disabled} className={cx('flex min-w-0 flex-col gap-2', className)}>
+      <legend className="mb-2 text-fine font-medium text-muted">{legend}</legend>
+      {children}
+      {hint != null && hint !== false && <p className="text-fine text-muted">{hint}</p>}
+    </fieldset>
+  );
+}
+
+/**
  * The one search box: the field above with a 13px glass inside it. The
  * placeholder is a noun ("Search members"), with no trailing ellipsis, and
  * `label` is what a screen reader hears.
@@ -111,15 +190,18 @@ export function SearchInput({
  * at the right. It stays a native `<select>`, so the phone's own picker and
  * every keyboard behaviour come for free. A screen adds a width and nothing
  * else; `label` is what a screen reader hears when no `Field` names it.
+ * `fit` makes it as wide as the choice it shows, for one inside a sentence.
  */
 export function Select({
   label,
+  fit = false,
   className,
   children,
   ref,
   ...props
 }: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'className'> & {
   label?: string;
+  fit?: boolean;
   /** Width and layout only: `w-[180px]`, `grow`. */
   className?: string;
   ref?: Ref<HTMLSelectElement>;
@@ -132,7 +214,8 @@ export function Select({
         aria-label={label ?? props['aria-label']}
         className={cx(
           inputClass,
-          'w-full min-w-0 cursor-pointer appearance-none truncate pr-7 disabled:cursor-not-allowed',
+          'min-w-0 cursor-pointer appearance-none truncate pr-7 disabled:cursor-not-allowed',
+          fit ? 'max-w-full [field-sizing:content]' : 'w-full',
         )}
       >
         {children}
@@ -154,12 +237,14 @@ export function Select({
  */
 export function Textarea({
   className,
+  mono = false,
   rows = 3,
   ref,
   ...props
 }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'className'> & {
   /** Width and layout only. */
   className?: string;
+  mono?: boolean;
   ref?: Ref<HTMLTextAreaElement>;
 }) {
   return (
@@ -169,6 +254,7 @@ export function Textarea({
       rows={rows}
       className={cx(
         'min-w-0 resize-y rounded-control border border-input-rule bg-ground px-2.5 py-2 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted',
+        mono && 'font-mono text-fine',
         className,
       )}
     />

@@ -1,4 +1,5 @@
 import { Confirm } from '../../ui/Confirm.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { message } from './shared.js';
 
 const paths = {
@@ -70,11 +71,9 @@ export function AgentAccessConfirm({
           Adding it again won’t restore their tokens.
         </>
       )}
-      {error != null && (
-        <span role="alert" className="mt-2 block text-ink">
-          {message(error)}
-        </span>
-      )}
+      <ErrorLine as="span" className="mt-2 block">
+        {error != null && message(error)}
+      </ErrorLine>
     </Confirm>
   );
 }

@@ -38,6 +38,7 @@ import {
   setWorkspaceDestination,
 } from './browser-session.js';
 import { api, unwrap } from './client.js';
+import { useSecretRequest } from './secret-request.js';
 import { clearSessionData, SESSION_KEY } from './session-cache.js';
 
 export { SESSION_KEY } from './session-cache.js';
@@ -135,13 +136,14 @@ export function useInvitations(workspaceId: string | undefined) {
   });
 }
 
+/** The answer can hold a one-time invitation link. */
 export function useInvite(workspaceId: string | undefined) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { email: string; role: Workspace['role'] }) =>
+  return useSecretRequest(
+    (input: { email: string; role: Workspace['role'] }) =>
       inviteMember({ organizationId: workspaceId as string, ...input }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['auth', 'invitations'] }),
-  });
+    { onSuccess: () => client.invalidateQueries({ queryKey: ['auth', 'invitations'] }) },
+  );
 }
 
 export function useCancelInvitation() {
@@ -207,7 +209,12 @@ export function useRevokeApiKey() {
   return useMutation({
     mutationFn: async (id: string) =>
       unwrap(await api.DELETE('/v1/api-keys/{id}', { params: { path: { id } } })),
-    onSuccess: () => client.invalidateQueries({ queryKey: API_KEYS_KEY }),
+    // Revoking a key also ends the subscriptions made with it.
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: API_KEYS_KEY }),
+        client.invalidateQueries({ queryKey: ['event-subscriptions'] }),
+      ]),
   });
 }
 

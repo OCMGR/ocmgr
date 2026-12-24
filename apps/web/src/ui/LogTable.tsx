@@ -152,27 +152,6 @@ export function LogCell({
   );
 }
 
-export type ResultTone = 'healthy' | 'attention' | 'waiting' | 'quiet';
-
-/** A result: the dot carries the colour, the word stays ink. */
-export function ResultDot({ tone, children }: { tone: ResultTone; children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 text-base text-ink">
-      <span
-        aria-hidden="true"
-        className={cx(
-          'size-1.5 shrink-0 rounded-full',
-          tone === 'healthy' && 'bg-healthy',
-          tone === 'attention' && 'bg-ink',
-          tone === 'waiting' && 'bg-muted',
-          tone === 'quiet' && 'bg-faint',
-        )}
-      />
-      {children}
-    </span>
-  );
-}
-
 /**
  * DESIGN.md's segmented control: a grey track, the chosen segment raised.
  * For a log's filter (All, Failed, …), not for navigation.
@@ -182,10 +161,12 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  disabled,
   className,
 }: {
   className?: string;
   label: string;
+  disabled?: boolean | undefined;
   options: { value: T; label: ReactNode }[];
   value: T;
   onChange: (value: T) => void;
@@ -193,6 +174,7 @@ export function Segmented<T extends string>({
   return (
     <fieldset
       aria-label={label}
+      disabled={disabled}
       className={cx(
         'm-0 flex w-fit min-w-0 gap-0.5 rounded-panel border-0 bg-wash p-0.5',
         className,
@@ -205,7 +187,7 @@ export function Segmented<T extends string>({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cx(
-            'rounded-control px-2.5 py-1.5 text-base whitespace-nowrap',
+            'rounded-control px-2.5 py-1.5 text-base whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60',
             value === option.value
               ? 'raised bg-raised font-semibold text-ink'
               : 'text-muted hover:text-ink',

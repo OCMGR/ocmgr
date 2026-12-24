@@ -3,7 +3,7 @@ import { createDb, schema } from '@ocmgr/db';
 import type { EventsClient, PublishInput } from '@ocmgr/events';
 import { recordEvent } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -40,6 +40,39 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
   afterAll(async () => {
     await t?.close();
   });
+  it('preserves the exact tracking cutoff on rename and uses database time on reactivation', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const input = saveOutcomeInput.parse({
+        name: 'Return',
+        state: 'active',
+        request_key: randomUUID(),
+        definition: { start: 'first', goal: 'contribution', hours: 24 },
+      });
+      const { id, revision } = await saveOutcome(tx, input);
+      const edit = { ...input, id, revision, name: 'Next visit' };
+      await tx.execute(
+        sql`update outcome_plans set since='2026-01-01T00:00:00.123456Z' where id=${id}`,
+      );
+      await saveOutcome(tx, { ...edit, request_key: randomUUID() });
+      const exact = await tx.execute(
+        sql`select since='2026-01-01T00:00:00.123456Z'::timestamptz as unchanged from outcome_plans where id=${id}`,
+      );
+      expect.soft(exact.rows[0]?.unchanged).toBe(true);
+      await saveOutcome(tx, { ...edit, state: 'paused', request_key: randomUUID() });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2000-01-01T00:00:00Z'));
+        await saveOutcome(tx, { ...edit, request_key: randomUUID() });
+      } finally {
+        vi.useRealTimers();
+      }
+      const resumed = await tx.execute(
+        sql`select since between now() and clock_timestamp() as current from outcome_plans where id=${id}`,
+      );
+      expect(resumed.rows[0]?.current).toBe(true);
+    });
+  });
   it('tracks a distinct return, keeps open windows out of the rate and isolates workspaces', async () => {
     const ws = await seedWorkspace(t.system);
     const p = await t.db.tenant(ws, (tx) =>
@@ -63,7 +96,7 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
           identityId: m.id,
           type: 'message',
           externalId: 'a',
-          occurredAt: new Date(),
+          occurredAt: sql`clock_timestamp()`,
         })
         .returning();
       if (!a) throw new Error('Missing activity');
@@ -96,7 +129,26 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         sql`insert into activity_events(connection_id,identity_id,type,external_id,occurred_at) select connection_id,identity_id,type,'reply',now()-interval '36 hours' from activity_events limit 1`,
       );
       await evaluateOutcomes(tx);
-      expect((await outcomeReport(tx, { id: p.id, limit: 10 }, true)).counts.met).toBe(1);
+      const query = { id: p.id, limit: 10, measured: 'yes' as const };
+      expect((await outcomeReport(tx, query, true)).counts).toMatchObject({
+        met: 1,
+        withoutReport: 1,
+      });
+      for (const [offset, timing, total] of [
+        [-1, 'after', 'afterReport'],
+        [0, 'same', 'sameTime'],
+        [1, 'before', 'beforeReport'],
+      ] as const) {
+        await tx.execute(
+          sql`update outcome_cases set action_at=observed_at+${offset}::int*interval '1 microsecond'`,
+        );
+        const report = await outcomeReport(tx, { ...query, timing }, true);
+        expect(report.counts[total]).toBe(1);
+        expect(report.entries[0]?.timing).toBe(timing);
+        expect(
+          (await outcomeReport(tx, { ...query, timing: 'unreported' }, true)).entries,
+        ).toHaveLength(0);
+      }
     });
     await expect(
       t.db.tenant(await seedWorkspace(t.system), (tx) =>
@@ -259,6 +311,37 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         candidates: 3,
         eligible: 1,
       });
+      await tx.execute(
+        sql`insert into member_profiles(member_id,attrs) values(${m.memberId},'{"name":"Ada"}'::jsonb) on conflict(workspace_id,member_id) do update set attrs=excluded.attrs`,
+      );
+      const scoped = {
+        definition: {
+          ...d,
+          audience: [...d.audience, { type: 'segment' as const, id: seg.id, exclude: false }],
+        },
+      };
+      const summary = await previewOutcome(tx, scoped);
+      expect(summary).not.toHaveProperty('examples');
+      expect(summary.breakdown).toEqual([
+        { reason: 'condition:0', count: 2 },
+        { reason: 'condition:1', count: 1 },
+      ]);
+      expect((await previewOutcome(tx, scoped, true)).examples?.[0]?.name).toBe('Ada');
+      // With "any", an exclusion failed every condition rather than the first.
+      expect(
+        await previewOutcome(tx, { definition: { ...scoped.definition, match: 'any' } }),
+      ).toMatchObject({
+        breakdown: [
+          { reason: 'included', count: 1 },
+          { reason: 'unmatched', count: 2 },
+        ],
+      });
+      expect(
+        (await previewOutcome(tx, { definition: { ...d, audience: [], once: true } })).breakdown,
+      ).toEqual([
+        { reason: 'included', count: 1 },
+        { reason: 'repeat', count: 2 },
+      ]);
       const exclude = { type: 'segment' as const, id: seg.id, exclude: true };
       expect(
         (
@@ -289,6 +372,46 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         (await previewOutcome(tx, { definition: { ...d, start: 'workflow', workflow: 'demo' } }))
           .eligible,
       ).toBe(0);
+    });
+  });
+  it('leaves the latest results out of the trend until misses have had their first recheck', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const p = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          name: 'Return',
+          state: 'active',
+          request_key: randomUUID(),
+          definition: { start: 'first', goal: 'contribution', hours: 24 },
+        }),
+      );
+      const k = await seedConnection(tx),
+        back = await seedIdentity(tx, k),
+        away = await seedIdentity(tx, k);
+      await tx.execute(
+        sql`insert into activity_events(connection_id,identity_id,type,external_id,occurred_at) values (${k},${back.id},'message','return',now()-interval '3 hours')`,
+      );
+      // The source last ran before these deadlines, so only the success is known.
+      for (const m of [back, away])
+        await tx.execute(
+          sql`insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,next_check)
+              select id,revision,definition,gen_random_uuid(),${m.memberId},now()-interval '25 hours',now()-interval '1 hour',now() from outcome_plans where id=${p.id}`,
+        );
+      await evaluateOutcomes(tx);
+      const report = () => outcomeReport(tx, { id: p.id, days: 7, limit: 10 }, true);
+      const early = await report();
+      expect(early.counts).toMatchObject({ met: 1, missed: 0, incomplete: 1 });
+      expect(early.trend).toMatchObject({ candidate: { met: 0, measured: 0 }, settling: 2 });
+      await tx.execute(
+        sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at) values (${k},'poll','succeeded',now(),now())`,
+      );
+      await tx.execute(sql`update outcome_cases set next_check=now() where state='incomplete'`);
+      await evaluateOutcomes(tx);
+      expect((await report()).trend).toMatchObject({
+        candidate: { met: 1, measured: 2 },
+        settling: 0,
+      });
     });
   });
   it('orders merge and split corrections per destination without exposing raw graph ids', async () => {
@@ -463,6 +586,52 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
       const before = performance.now();
       expect(await previewOutcome(tx, plan)).toMatchObject({ eligible: n, candidates: n });
       expect(performance.now() - before).toBeLessThan(5000);
+    });
+  });
+  it('checks 200 expired cases across long run histories and a backlog of newer deliveries', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const plan = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          name: 'Return',
+          state: 'active',
+          request_key: randomUUID(),
+          definition: { start: 'first', goal: 'contribution', hours: 24 },
+        }),
+      );
+      const live = await seedConnection(tx);
+      const broken = await seedConnection(tx);
+      const n = process.env.DATABASE_PERFORMANCE_BENCHMARK ? 250 : 100;
+      await tx.execute(sql`insert into connections(kind,name)
+        select 'github','Source '||i from generate_series(1,48) i`);
+      await tx.execute(sql`update connections set status='error' where id=${broken}`);
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at)
+        select k.id,'poll',case when k.id=${broken} then 'failed' else 'succeeded' end::ingest_run_status,
+          now()-i*interval '1 hour',now()-i*interval '1 hour'
+        from connections k cross join lateral generate_series(0,case when k.id=${broken} then ${n * 25}::int else ${n}::int end) i`);
+      const backlog = process.env.DATABASE_PERFORMANCE_BENCHMARK ? 50000 : 5000;
+      await tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,adapter,verified,received_at)
+        select ${live},i::text,'connector',true,now() from generate_series(1,${backlog}) i`);
+      await tx.execute(sql`with people as (
+        insert into members(id) select gen_random_uuid() from generate_series(1,200) returning id
+      )
+      insert into identities(connection_id,source_kind,external_id,member_id)
+      select case when row_number() over () <= 100 then ${live}::uuid else ${broken}::uuid end,
+        'github',id::text,id from people`);
+      await tx.execute(sql`insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,next_check)
+        select p.id,p.revision,p.definition,i.member_id,i.id,now()-interval '25 hours',now()-interval '1 hour',now()
+        from outcome_plans p cross join identities i where p.id=${plan.id}`);
+      const before = performance.now();
+      expect(await evaluateOutcomes(tx)).toBe(200);
+      expect(performance.now() - before).toBeLessThan(5000);
+      const { rows } = await tx.execute(
+        sql`select state,count(*)::int n from outcome_cases group by state order by state`,
+      );
+      expect(rows).toEqual([
+        { state: 'incomplete', n: 100 },
+        { state: 'missed', n: 100 },
+      ]);
     });
   });
   it('bounds worker and page sizes across a large backlog', async () => {

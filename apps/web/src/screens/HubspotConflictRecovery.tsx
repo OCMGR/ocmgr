@@ -6,6 +6,9 @@ import { useSendSinkTest } from '../api/queries.js';
 import type { operations } from '../api/schema.js';
 import { docsUrl } from '../lib/docs.js';
 import { Confirm } from '../ui/Confirm.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 type Preview =
@@ -72,11 +75,8 @@ export function HubspotConflictRecovery({ sinkId }: { sinkId: string }) {
     send.reset();
   };
   return (
-    <details className="text-base">
-      <summary className="cursor-pointer text-accent-text">
-        Resolve a retired HubSpot contact conflict
-      </summary>
-      <div className="mt-3 flex flex-col gap-3">
+    <Disclosure title="Resolve a retired HubSpot contact conflict">
+      <div className="flex flex-col gap-3">
         <p className="text-fine text-muted">
           Find the original delivery and retired contact IDs in{' '}
           <Link
@@ -88,33 +88,27 @@ export function HubspotConflictRecovery({ sinkId }: { sinkId: string }) {
           </Link>
           . Preview checks the account lineage and current HubSpot record before any change.
         </p>
-        <label className="flex flex-col gap-1.5">
-          Skipped delivery ID
-          <input
-            className="rounded-control border border-rule bg-ground px-3 py-2 font-mono"
+        <Field label="Skipped delivery ID">
+          <TextInput
             value={delivery}
             disabled={busy}
             onChange={(event) => change(setDelivery, event.target.value)}
           />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          Retired Datum member ID
-          <input
-            className="rounded-control border border-rule bg-ground px-3 py-2 font-mono"
+        </Field>
+        <Field label="Retired Datum member ID">
+          <TextInput
             value={retiredMember}
             disabled={busy}
             onChange={(event) => change(setRetiredMember, event.target.value)}
           />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          Retired HubSpot contact ID
-          <input
-            className="rounded-control border border-rule bg-ground px-3 py-2 font-mono"
+        </Field>
+        <Field label="Retired HubSpot contact ID">
+          <TextInput
             value={contact}
             disabled={busy}
             onChange={(event) => change(setContact, event.target.value)}
           />
-        </label>
+        </Field>
         <Control
           disabled={busy || !deliveryId || !retiredMemberId || !contactId}
           onClick={() => {
@@ -155,9 +149,9 @@ export function HubspotConflictRecovery({ sinkId }: { sinkId: string }) {
             Send current member
           </Control>
         )}
-        {resolve.error && <p role="alert">{resolve.error.message}</p>}
+        <ErrorLine>{resolve.error?.message}</ErrorLine>
         {send.error && (
-          <p role="alert">Retired email is clear. Sending failed: {send.error.message}</p>
+          <ErrorLine>Retired email is clear. Sending failed: {send.error.message}</ErrorLine>
         )}
         {send.data && <p role="status">Current member delivery: {send.data.status}.</p>}
         <a
@@ -200,6 +194,6 @@ export function HubspotConflictRecovery({ sinkId }: { sinkId: string }) {
           recovery.
         </Confirm>
       )}
-    </details>
+    </Disclosure>
   );
 }

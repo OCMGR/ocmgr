@@ -73,20 +73,26 @@ export async function outboxBrowser(request: BrowserRequest) {
     if (page.viewportSize()?.width === 390)
       await page.getByRole('button', { name: 'Filter deliveries' }).click();
     await filter.selectOption(reason);
-    const row = page.locator('.ob-row');
+    const row = page
+      .getByRole('table', { name: 'Deliveries' })
+      .getByRole('row')
+      .filter({ has: page.locator('[data-row-link]') });
     await row.first().waitFor();
     assert.equal(await row.count(), 1);
     assert.match(await row.innerText(), reason === 'input' ? /Needs input/i : /Workflow failed/i);
     assert.ok(await page.locator('body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
     await row.click();
-    await page.locator('.ob-receipt').waitFor();
+    await page.getByRole('complementary', { name: 'Receipt' }).waitFor();
   }
   async function runs(page: Page, state: string, agent: string) {
     await page.goto(`${origin}/automations`);
+    if ((page.viewportSize()?.width ?? 0) < 768)
+      await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    else await page.getByRole('button', { name: 'More filters' }).click();
     const status = page.getByLabel('Run status');
     await status.selectOption(state);
     await page.getByLabel('Origin', { exact: true }).selectOption('datum');
-    const executor = page.getByLabel('Executor', { exact: true });
+    const executor = page.getByLabel('Runs in', { exact: true });
     await executor.fill(agent);
     await executor.press('Enter');
     await page.waitForURL(
@@ -95,12 +101,17 @@ export async function outboxBrowser(request: BrowserRequest) {
         url.searchParams.get('state') === state &&
         url.searchParams.get('origin') === 'datum',
     );
-    const rows = page.locator('a.automation-row');
+    const rows = page.getByRole('row').filter({ has: page.locator('a[data-row-link]') });
     await rows.first().waitFor();
     const labels = await rows.allInnerTexts();
     for (const text of labels) {
       assert.ok(text.includes(`Welcome ${agent}`), text);
-      assert.ok(text.toLowerCase().includes(state === 'no_update' ? 'no update yet' : state), text);
+      assert.ok(
+        state === 'waiting'
+          ? /waiting|needs input/i.test(text)
+          : text.toLowerCase().includes(state === 'no_update' ? 'no update yet' : state),
+        text,
+      );
     }
     return rows;
   }
@@ -113,10 +124,10 @@ export async function outboxBrowser(request: BrowserRequest) {
         const waiting = await runs(page, 'waiting', 'Hermes');
         assert.equal(await waiting.count(), 1);
         await waiting.click();
-        const run = page.getByRole('dialog', { name: 'Automation run' });
-        await run.getByText('Welcome Hermes · Waiting').waitFor();
+        const run = page.getByRole('article', { name: 'Automation run' });
+        await run.getByRole('heading', { name: /Welcome Hermes/ }).waitFor();
         await run.getByText(/Run agent · Waiting.*Approval requested/).waitFor();
-        await run.getByRole('link', { name: /Delivery receipt/ }).click();
+        await run.getByRole('link', { name: /View Outbox receipt/ }).click();
         await page.waitForURL((url) => url.searchParams.get('delivery') === receipt);
         await page.getByRole('link', { name: /Review request/ }).waitFor();
         await open(page, 'input');
@@ -131,22 +142,26 @@ export async function outboxBrowser(request: BrowserRequest) {
       await Promise.all(
         views.map(async (page) => {
           await page
-            .locator('.ob-receipt')
+            .getByRole('complementary', { name: 'Receipt' })
             .getByText(/View run · Completed/i)
             .waitFor();
           assert.equal(await page.getByRole('link', { name: /Review request/ }).count(), 0);
           await page
-            .locator('.ob-receipt')
+            .getByRole('complementary', { name: 'Receipt' })
             .getByRole('link', { name: /View run/ })
             .click();
-          const panel = page.getByRole('dialog', { name: 'Automation run' });
-          await panel.getByText('Welcome Hermes · Completed').waitFor();
-          const steps = await panel.locator('.work-panel p').allInnerTexts();
+          const panel = page.getByRole('article', { name: 'Automation run' });
+          await panel.getByRole('heading', { name: /Welcome Hermes/ }).waitFor();
+          await panel.getByText('Run agent · Completed', { exact: true }).waitFor();
+          const steps = await panel
+            .locator('ol li b')
+            .filter({ hasText: /^Run agent ·/ })
+            .allInnerTexts();
           assert.deepEqual(
             steps.map((step) => step.trim()),
             [
               'Run agent · Running',
-              'Run agent · Waiting Approval requested',
+              'Run agent · Waiting · Approval requested',
               'Run agent · Running',
               'Run agent · Completed',
             ],
@@ -154,7 +169,10 @@ export async function outboxBrowser(request: BrowserRequest) {
           await home(page, 0, 0, 0);
           const completed = await runs(page, 'completed', 'OpenClaw');
           await completed.click();
-          await panel.getByText(/Announce in chat · Completed/).waitFor();
+          await page
+            .getByRole('article', { name: 'Automation run' })
+            .getByText(/Announce in chat · Completed/)
+            .waitFor();
         }),
       );
     },
@@ -163,11 +181,16 @@ export async function outboxBrowser(request: BrowserRequest) {
         const pending = await runs(page, 'no_update', 'OpenClaw');
         assert.equal(await pending.count(), 1);
         await pending.click();
+        await page
+          .getByRole('article', { name: 'Automation run' })
+          .getByText('Outcome unknown')
+          .waitFor();
+        await page.getByRole('link', { name: /View Outbox receipt/ }).click();
         await page.waitForURL((url) => url.searchParams.get('delivery') === delivery);
         await page.getByText(/No update from the agent yet/).waitFor();
         assert.equal(
           await page
-            .locator('.ob-receipt')
+            .getByRole('complementary', { name: 'Receipt' })
             .getByRole('link', { name: /View run/ })
             .count(),
           0,
@@ -178,10 +201,10 @@ export async function outboxBrowser(request: BrowserRequest) {
       for (const page of views) {
         const failures = await runs(page, 'failed', 'OpenClaw');
         assert.equal(await failures.count(), 2);
-        const failed = failures.filter({ hasText: 'Announcement' });
+        const failed = failures.filter({ has: page.locator(`a[data-row-link][href*="${runId}"]`) });
         await failed.click();
         await page.waitForURL((url) => url.searchParams.get('run') === runId);
-        const panel = page.getByRole('dialog', { name: 'Automation run' });
+        const panel = page.getByRole('article', { name: 'Automation run' });
         await panel.getByText(/Run agent · Completed/).waitFor();
         await panel.getByText(/Announce in chat · Failed/).waitFor();
         await open(page, 'workflow', event);

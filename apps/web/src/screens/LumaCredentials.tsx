@@ -2,6 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useScreenRequest } from '../api/screen-request.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -50,10 +52,8 @@ export function LumaCredentials({
           void save.run();
         }}
       >
-        <label className="w-full text-base">
-          {label}
-          <input
-            className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
+        <Field label={label} className="w-full">
+          <TextInput
             type="password"
             autoComplete="off"
             placeholder="Leave empty to keep the saved value"
@@ -64,11 +64,11 @@ export function LumaCredentials({
               save.reset();
             }}
           />
-        </label>
+        </Field>
         <Control type="submit" disabled={!dirty || save.isPending}>
           {credential === 'apiKey' ? 'Save API key' : 'Save signing secret'}
         </Control>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        <ErrorLine>{save.error?.message}</ErrorLine>
         {save.status === 'success' && <p role="status">Credentials saved.</p>}
       </form>
     </section>

@@ -28,6 +28,7 @@ const UNIT = [
   'test/admin-access.test.ts',
   'test/docs-reference.test.ts',
   'test/tool-list.test.ts',
+  'test/portable-schemas.test.ts',
   'test/explore-sandbox.test.ts',
   'test/explore-policy.test.ts',
   'test/hosted-protocol.test.ts',

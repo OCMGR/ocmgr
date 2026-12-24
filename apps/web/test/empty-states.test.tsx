@@ -171,6 +171,16 @@ it('names an agent subscription without reporting and opens its reporting panel'
   expect(await screen.findByRole('button', { name: 'Enable reporting' })).toBeVisible();
 });
 
+it('names the API key of an agent without reporting', async () => {
+  watched({ ...watching, principal: 'api:key-1', clientId: 'api:key-1' });
+  mountAt('/automations');
+  expect(
+    await screen.findByRole('link', {
+      name: 'Set up reporting for zapier push · Member updated →',
+    }),
+  ).toBeVisible();
+});
+
 it('lets the owner reach subscriptions beyond the first three by purpose', async () => {
   watched(
     ...['a', 'b', 'c', 'd', 'e'].map((id) => ({
@@ -368,8 +378,8 @@ it.each([
     ),
   );
   mountAt(`/automations?${param}=${id}`);
-  await screen.findByText(/No matching runs/);
-  const detail = screen.getByRole('dialog', { name: title });
+  if (param === 'item') await screen.findByText(/No matching runs/);
+  const detail = await screen.findByRole(param === 'run' ? 'article' : 'dialog', { name: title });
   expect(await within(detail).findByText(/Greeting/)).toBeVisible();
   expect(screen.queryByTestId('automations-empty')).toBeNull();
 });

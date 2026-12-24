@@ -82,8 +82,14 @@ export function usePopover(
       const a = (
         anchorParent ? anchor.current?.parentElement : anchor.current
       )?.getBoundingClientRect();
-      const p = panel.current?.getBoundingClientRect();
-      if (!a || !p) return;
+      if (!a || !panel.current) return;
+      // The panel scales in, so its box on screen is still too small. The
+      // layout size isn't affected.
+      const box = panel.current.getBoundingClientRect();
+      const p = {
+        width: panel.current.offsetWidth || box.width,
+        height: panel.current.offsetHeight || box.height,
+      };
       const constrain = viewport === 'always' || window.innerWidth < 768;
       const below = window.innerHeight - a.bottom - 12;
       const above = a.top - 12;

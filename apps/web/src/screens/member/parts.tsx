@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { usePhone } from '../../ui/Shell.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
 
@@ -88,11 +89,11 @@ export function Skeleton({
 }
 export function Retry({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
   return (
-    <p role="alert" className="text-fine text-ink">
+    <ErrorLine>
       {children}{' '}
       <button type="button" className={textAction} onClick={onRetry}>
         Retry
       </button>
-    </p>
+    </ErrorLine>
   );
 }

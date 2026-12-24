@@ -38,6 +38,7 @@ import {
   LinksIcon,
   MembersIcon,
   MoreIcon,
+  moveInMenu,
   NetworkIcon,
   OrgsIcon,
   PersonIcon,
@@ -51,6 +52,7 @@ import {
   TagIcon,
   TickIcon,
 } from './primitives.js';
+import { StatusDot } from './StatusDot.js';
 import { Tooltip } from './Tooltip.js';
 import { UserAvatar } from './UserAvatar.js';
 import { usePopover } from './usePopover.js';
@@ -592,9 +594,11 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
     <button
       type="button"
       role="menuitem"
-      aria-disabled={atCap || switching.isPending || !settings.data || undefined}
+      // At the cap the row says why, so it stays in reach. Otherwise it only waits.
+      disabled={!atCap && (switching.isPending || !settings.data)}
+      aria-disabled={atCap || undefined}
       onClick={() => {
-        if (atCap || switching.isPending || !settings.data) return;
+        if (atCap) return;
         setOpen(false);
         setCreating(true);
       }}
@@ -680,6 +684,8 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
             style={position}
             className="popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[264px] flex-col rounded-panel bg-panel p-1.5"
             role="menu"
+            tabIndex={-1}
+            onKeyDown={(e) => moveInMenu(e, menu.current)}
           >
             {all.map((w) => (
               <button
@@ -932,15 +938,7 @@ function DestinationsHealth() {
                 ? 'A destination has failed deliveries.'
                 : `${count} ${count === 1 ? 'destination' : 'destinations'} active.`
       }
-      icon={
-        <span
-          aria-hidden="true"
-          className={cx(
-            'inline-block size-1.5 shrink-0 rounded-full',
-            !known || !count ? 'bg-faint' : failing ? 'bg-danger' : 'bg-healthy',
-          )}
-        />
-      }
+      icon={<StatusDot tone={!known || !count ? 'quiet' : failing ? 'danger' : 'healthy'} />}
     />
   );
 }
@@ -987,18 +985,16 @@ function SourcesHealth() {
                 : 'Sources paused, waiting or without recent data.'
       }
       icon={
-        <span
-          className={cx(
-            'inline-block size-1.5 shrink-0 rounded-full',
+        <StatusDot
+          tone={
             isPending || isError
-              ? 'bg-faint'
+              ? 'quiet'
               : unhappy.length > 0
-                ? 'bg-danger'
+                ? 'danger'
                 : healthy
-                  ? 'bg-healthy'
-                  : 'bg-faint',
-          )}
-          aria-hidden="true"
+                  ? 'healthy'
+                  : 'quiet'
+          }
         />
       }
     />

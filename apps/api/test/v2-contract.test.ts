@@ -17,6 +17,7 @@ import {
   addToSegment,
   createSegment,
   createTag,
+  defineCustomField,
   listOrganisations,
   rebuildOrganisations,
   segmentMemberCounts,
@@ -133,7 +134,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
 
   beforeAll(async () => {
     h = await apiHarness();
-    await h.request(
+    const pushed = await h.request(
       '/community/v1/source/2001/activity',
       post({
         id: 'act-1',
@@ -154,6 +155,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
         },
       }),
     );
+    expect(pushed.status, await pushed.text()).toBe(202);
     const listed = await h.json<{ data: { id: string }[] }>('/api/v2/contacts');
     contactId = listed.data[0]?.id as string;
   });
@@ -198,6 +200,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
       ['number', '0.000000002', 'number', 2e-9],
       ['boolean', 'yes', 'boolean', true],
       ['boolean', '0', 'boolean', false],
+      ['boolean', '\tNO ', 'boolean', false],
       ['enum', 'Enterprise', 'string', 'Enterprise'],
       ['date', '2026-02-28', 'date', '2026-02-28T00:00:00.000Z'],
       ['date', '2026-02-28T13:00:00.432156+01:00', 'date', '2026-02-28T12:00:00.432156Z'],
@@ -219,6 +222,14 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
         });
         fields[`cf_${field.fieldId}`] = { type, value: rendered };
       }
+      // An import can retain a value that a typed manual write would reject.
+      const memberId = contactId.slice(2);
+      const { id: fieldId } = await defineCustomField(tx, {
+        key: 'imported-flag',
+        valueType: 'boolean',
+      });
+      await tx.insert(schema.memberCustomValues).values({ memberId, fieldId, value: 'unknown' });
+      fields[`cf_${fieldId}`] = { type: 'string', value: 'unknown' };
       return fields;
     });
     for (const [path, schemaPath] of [
@@ -807,7 +818,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 pages cost what they claim', ()
   beforeAll(async () => {
     h = await apiHarness();
     for (let i = 0; i < 12; i += 1) {
-      await h.request(
+      const pushed = await h.request(
         `/community/v1/source/3001/activity`,
         post({
           id: `cost-${i}`,
@@ -822,6 +833,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 pages cost what they claim', ()
           },
         }),
       );
+      expect(pushed.status, await pushed.text()).toBe(202);
     }
     // Ten segments, half of them carrying a saved filter — the expensive half,
     // because a filter is a member scan and an explicit list is an index read.
@@ -1008,7 +1020,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 answers the same question twice
       ['quiet', 1],
     ] as const) {
       for (let i = 0; i < n; i += 1) {
-        await h.request(
+        const pushed = await h.request(
           '/community/v1/source/4001/activity',
           post({
             id: `${person}-${i}`,
@@ -1023,9 +1035,10 @@ describe.skipIf(databaseUrl() === null)('/api/v2 answers the same question twice
             },
           }),
         );
+        expect(pushed.status, await pushed.text()).toBe(202);
       }
     }
-    await h.request(
+    const pushed = await h.request(
       '/community/v1/source/4001/user',
       post({
         id: 'silent',
@@ -1034,6 +1047,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 answers the same question twice
         companyName: 'Analytical Engines',
       }),
     );
+    expect(pushed.status, await pushed.text()).toBe(202);
     const segment = await h.t.db.tenant(h.workspaceId, (tx) =>
       createSegment(tx, { name: 'Engineers', definition: { company: 'Analytical' } }),
     );
@@ -1136,7 +1150,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 contacts: recentActivities', ()
     h = await apiHarness();
     for (const person of PEOPLE) {
       for (let i = 0; i < 7; i += 1) {
-        await h.request(
+        const pushed = await h.request(
           '/community/v1/source/5001/activity',
           post({
             id: `${person}-${i}`,
@@ -1146,6 +1160,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 contacts: recentActivities', ()
             user: { id: person, fullName: person, email: `${person}@example.test` },
           }),
         );
+        expect(pushed.status, await pushed.text()).toBe(202);
       }
     }
   });

@@ -4,25 +4,30 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import { type Gateway, useGateways } from '../api/gateways.js';
 import { useApiKeys, useSession } from '../api/session.js';
 import { CONTACT_FIELDS } from '../lib/gateway-fields.js';
-import { Control } from '../ui/primitives.js';
-import './attention.css';
+import { Checkbox } from '../ui/Checkbox.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
+import { LoadError } from '../ui/LoadError.js';
+import { Control, panelStack } from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
 
 type Rules = Json200<'get_gateway_request'>['rules'];
 function Actions({ rules }: { rules: Rules }) {
   return (
     <>
       {rules.map((r) => (
-        <div key={r.tool} className="rounded-panel bg-wash p-3">
-          <strong>{r.tool}</strong>
+        <div key={r.tool} className="flex flex-col gap-1 rounded-panel bg-panel p-3">
+          <span className="font-semibold">{r.tool}</span>
           {Object.entries(r.inputs).map(([path, fields]) => (
             <p key={path}>
               {fields.join(', ')} → {path.slice(1)}
             </p>
           ))}
-          {!Object.keys(r.inputs).length && <p>No protected fields</p>}
+          {!Object.keys(r.inputs).length && <p className="text-muted">No protected fields</p>}
         </div>
       ))}
-      {!rules.length && <p>No actions allowed</p>}
+      {!rules.length && <p className="text-muted">No actions allowed</p>}
     </>
   );
 }
@@ -49,7 +54,12 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
       await client.invalidateQueries({ queryKey: ['gateway-servers'] });
     },
   });
-  if (!r) return <p>{request.isError ? 'Request unavailable' : 'Loading request…'}</p>;
+  if (!r)
+    return (
+      <p className="text-base text-muted">
+        {request.isError ? 'Request unavailable' : 'Loading request…'}
+      </p>
+    );
   const removed = (gateway?.policy.rules ?? []).flatMap((rule) => {
     const proposed = r.rules.find((p) => p.tool === rule.tool);
     if (!proposed) return [rule.tool];
@@ -61,14 +71,14 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
   });
   const stale = !gateway?.connected || gateway.policy_revision !== r.revision;
   return (
-    <div className="work-panel">
-      <p>
+    <div className={panelStack}>
+      <p className="text-muted">
         {r.requester} · {r.state} · expires {new Date(r.expires).toLocaleString()}
       </p>
       {gateway && (
         <>
-          <h3>Current access · {gateway.display_name}</h3>
-          <p>
+          <SectionHeading level="card" title={`Current access · ${gateway.display_name}`} />
+          <p className="text-muted">
             {gateway.url ? new URL(gateway.url).host : gateway.mapping} ·{' '}
             {gateway.policy.max_members_per_call} members per call
           </p>
@@ -84,17 +94,17 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
       )}
       {removed.length > 0 && (
         <>
-          <h3>Access that will be removed</h3>
-          <ul>
+          <SectionHeading level="card" title="Access that will be removed" />
+          <ul className="flex list-disc flex-col gap-1 pl-4">
             {removed.map((v) => (
               <li key={v}>{v}</li>
             ))}
           </ul>
         </>
       )}
-      <h3>Proposed replacement</h3>
+      <SectionHeading level="card" title="Proposed replacement" />
       <Actions rules={r.rules} />
-      <p>
+      <p className="text-muted">
         Everyone using this connection gets these permissions across workflows. Other actions and
         fields will be removed. Approval won’t run the workflow.
       </p>
@@ -105,16 +115,20 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
             <Control disabled={save.isPending} onClick={() => save.mutate('declined')}>
               Decline
             </Control>
-            <Control disabled={save.isPending || stale} onClick={() => save.mutate('approved')}>
+            <Control
+              variant="solid"
+              disabled={save.isPending || stale}
+              onClick={() => save.mutate('approved')}
+            >
               Approve access
             </Control>
           </div>
         </>
       )}
       {save.isError && (
-        <p role="alert">
+        <ErrorLine>
           The request could not be applied. Check for connection or schema changes.
-        </p>
+        </ErrorLine>
       )}
     </div>
   );
@@ -177,69 +191,73 @@ export function ProtectedActions({
   const current = revision !== undefined && list.data?.revision === revision;
   if (!enabled)
     return gateway.policy.version ? (
-      <p>Protected access is enforced. Editing is disabled.</p>
+      <p className="text-base text-muted">Protected access is enforced. Editing is disabled.</p>
     ) : null;
   if (!open)
     return (
-      <div className="work-panel">
-        <strong>Shared field list</strong>
-        <Control onClick={() => setOpen(true)}>Choose actions and protected inputs</Control>
+      <div className={panelStack}>
+        <SectionHeading level="card" title="Shared field list" />
+        <Control className="self-start" onClick={() => setOpen(true)}>
+          Choose actions and protected inputs
+        </Control>
       </div>
     );
   return (
-    <section className="work-panel">
-      <h2>Protected actions</h2>
-      <p>
-        Select only the actions and fields you want this service to receive. Each field can be used
-        only in the selected input.
-      </p>
+    <section className={panelStack}>
+      <SectionHeading
+        title="Protected actions"
+        description="Select only the actions and fields you want this service to receive. Each field can be used only in the selected input."
+      />
       {!gateway.connected ? (
-        <p>Connect this service to discover actions.</p>
+        <p className="text-muted">Connect this service to discover actions.</p>
       ) : list.isError ? (
-        <Control onClick={() => void list.refetch()}>Couldn’t load actions. Retry</Control>
+        <LoadError what="actions" onRetry={() => void list.refetch()} />
       ) : !list.data ? (
-        <p>Checking available actions…</p>
+        <p className="text-muted">Checking available actions…</p>
       ) : !list.data.actions.length ? (
-        <p>No actions available.</p>
+        <p className="text-muted">No actions available.</p>
       ) : (
         list.data.actions.map((t) => {
           const rule = rules.find((r) => r.tool === t.tool);
           return (
-            <div key={t.tool} className="work-panel">
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={!t.supported}
-                  checked={!!rule}
-                  onChange={(e) =>
-                    setRules(
-                      e.target.checked
-                        ? [
-                            ...rules,
-                            {
-                              tool: t.tool,
-                              fingerprint: t.fingerprint,
-                              inputs: Object.fromEntries(
-                                t.inputs.flatMap((i) =>
-                                  i.suggested ? [[i.path, [i.suggested]]] : [],
-                                ),
+            <div key={t.tool} className="flex flex-col gap-3">
+              <Checkbox
+                label={
+                  <>
+                    {t.tool} {!t.supported && '· Unsupported input schema'}
+                  </>
+                }
+                disabled={!t.supported}
+                checked={!!rule}
+                onChange={(e) =>
+                  setRules(
+                    e.target.checked
+                      ? [
+                          ...rules,
+                          {
+                            tool: t.tool,
+                            fingerprint: t.fingerprint,
+                            inputs: Object.fromEntries(
+                              t.inputs.flatMap((i) =>
+                                i.suggested ? [[i.path, [i.suggested]]] : [],
                               ),
-                            },
-                          ]
-                        : rules.filter((r) => r.tool !== t.tool),
-                    )
-                  }
-                />
-                {t.tool} {!t.supported && '· Unsupported input schema'}
-              </label>
+                            ),
+                          },
+                        ]
+                      : rules.filter((r) => r.tool !== t.tool),
+                  )
+                }
+              />
               {rule &&
                 t.inputs
                   .filter((i) => i.type === 'string')
                   .map((i) => (
-                    <label key={i.path}>
-                      {i.path.slice(1)}
-                      {i.required ? ' (required)' : ''}
-                      <select
+                    <Field
+                      key={i.path}
+                      className="pl-[22px]"
+                      label={`${i.path.slice(1)}${i.required ? ' (required)' : ''}`}
+                    >
+                      <Select
                         value={rule.inputs[i.path]?.[0] ?? ''}
                         onChange={(e) => {
                           const inputs = { ...rule.inputs };
@@ -254,8 +272,8 @@ export function ProtectedActions({
                             {f.label}
                           </option>
                         ))}
-                      </select>
-                    </label>
+                      </Select>
+                    </Field>
                   ))}
             </div>
           );
@@ -265,10 +283,13 @@ export function ProtectedActions({
         <ReviewAccess id={send.data.id} owner />
       ) : (
         <>
-          <h3>Preview · sample member</h3>
+          <SectionHeading level="card" title="Preview · sample member" />
           <Actions rules={rules} />
-          <p>Only the fields listed above can be filled from Datum. No sample data will be sent.</p>
+          <p className="text-muted">
+            Only the fields listed above can be filled from Datum. No sample data will be sent.
+          </p>
           <Control
+            className="self-start"
             disabled={!current || sending}
             onClick={() => {
               if (current) send.mutate({ rules, revision });
@@ -278,13 +299,14 @@ export function ProtectedActions({
           </Control>
           {list.data && !current && (
             <Control
+              className="self-start"
               onClick={() => void client.invalidateQueries({ queryKey: ['gateway-servers'] })}
             >
               Refresh gateway
             </Control>
           )}
           {send.isError && (
-            <p role="alert">Couldn’t prepare this request. Refresh the action list.</p>
+            <ErrorLine>Couldn’t prepare this request. Refresh the action list.</ErrorLine>
           )}
         </>
       )}
@@ -292,7 +314,7 @@ export function ProtectedActions({
   );
 }
 /** A link to this panel arrives before the list has loaded, so the browser cannot scroll to it. */
-const reveal = (panel: HTMLDetailsElement | null) => panel?.scrollIntoView?.({ block: 'center' });
+const reveal = (panel: HTMLElement | null) => panel?.scrollIntoView?.({ block: 'center' });
 export function Reporting({
   id,
   webhook = false,
@@ -337,85 +359,83 @@ export function Reporting({
   });
   if (!enabled) return null;
   return (
-    <details open={linked || undefined} ref={linked ? reveal : undefined}>
-      <summary>Workflow reporting</summary>
-      <div className="work-panel">
-        {webhook ? (
-          <>
-            <label>
-              Reporting key
-              <select value={key} onChange={(e) => setKey(e.target.value)}>
-                <option value="">Choose a key</option>
-                {keys.map((k) => (
+    <div ref={linked ? reveal : undefined}>
+      <Disclosure title="Workflow reporting" defaultOpen={linked}>
+        <div className={panelStack}>
+          {webhook ? (
+            <>
+              <Field label="Reporting key">
+                <Select value={key} onChange={(e) => setKey(e.target.value)}>
+                  <option value="">Choose a key</option>
+                  {keys.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <p className="text-muted">
+                Create a workflow reports only key in Settings → Access. Give it to this destination
+                only. Use the delivery reference{' '}
+                <code className="font-mono text-fine">
+                  webhook.{workspace}.{'{event_id}'}.{id}
+                </code>{' '}
+                after the webhook arrives.
+              </p>
+            </>
+          ) : (
+            <p className="text-muted">
+              Reporting applies to future deliveries. Ask the agent to start a run using the full
+              delivery ID and report each step so you can follow its progress in Automations.
+            </p>
+          )}
+          <Field label="Workflow name">
+            <TextInput value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Steps, separated by commas">
+            <TextInput value={steps} onChange={(e) => setSteps(e.target.value)} />
+          </Field>
+          <Field label="External run link (optional)">
+            <TextInput
+              value={executionLink}
+              placeholder="https://example.org/runs/{id}"
+              onChange={(e) => setLink(e.target.value)}
+            />
+          </Field>
+          <Checkbox
+            label="Allow this reporter to link its traces when tracing is enabled"
+            checked={trace}
+            onChange={(e) => trust(e.target.checked)}
+          />
+          <Field label="Let another service report selected steps">
+            <Select
+              value={executor}
+              onChange={(e) => {
+                pair(e.target.value);
+                select([]);
+              }}
+            >
+              <option value="">No other service</option>
+              {keys
+                .filter((k) => k.id !== key)
+                .map((k) => (
                   <option key={k.id} value={k.id}>
                     {k.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <p>
-              Create a workflow reports only key in Settings → Access. Give it to this destination
-              only. Use the delivery reference{' '}
-              <code>
-                webhook.{workspace}.{'{event_id}'}.{id}
-              </code>{' '}
-              after the webhook arrives.
-            </p>
-          </>
-        ) : (
-          <p>
-            Reporting applies to future deliveries. Ask the agent to start a run using the full
-            delivery ID and report each step so you can follow its progress in Automations.
-          </p>
-        )}
-        <label>
-          Workflow name
-          <input value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label>
-          Steps, separated by commas
-          <input value={steps} onChange={(e) => setSteps(e.target.value)} />
-        </label>
-        <label>
-          External run link (optional)
-          <input
-            value={executionLink}
-            placeholder="https://example.org/runs/{id}"
-            onChange={(e) => setLink(e.target.value)}
-          />
-        </label>
-        <label>
-          <input type="checkbox" checked={trace} onChange={(e) => trust(e.target.checked)} /> Allow
-          this reporter to link its traces when tracing is enabled
-        </label>
-        <label>
-          Let another service report selected steps
-          <select
-            value={executor}
-            onChange={(e) => {
-              pair(e.target.value);
-              select([]);
-            }}
-          >
-            <option value="">No other service</option>
-            {keys
-              .filter((k) => k.id !== key)
-              .map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        {executor && (
-          <fieldset>
-            <legend>Only this service can report these steps</legend>
-            {steps.split(',').map((s, i) => {
-              const k = `step_${i + 1}`;
-              return (
-                <label key={k}>
-                  <input
-                    type="checkbox"
+            </Select>
+          </Field>
+          {executor && (
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-fine font-medium text-muted">
+                Only this service can report these steps
+              </legend>
+              {steps.split(',').map((s, i) => {
+                const k = `step_${i + 1}`;
+                return (
+                  <Checkbox
+                    key={k}
+                    label={s.trim()}
                     checked={delegated.includes(k)}
                     onChange={(e) =>
                       select(
@@ -423,36 +443,35 @@ export function Reporting({
                       )
                     }
                   />
-                  {s.trim()}
-                </label>
-              );
-            })}
-            <p>
-              The main reporter requests a handoff and sends its ID to this service. It expires in
-              15 minutes.
+                );
+              })}
+              <p className="text-muted">
+                The main reporter requests a handoff and sends its ID to this service. It expires in
+                15 minutes.
+              </p>
+            </fieldset>
+          )}
+          <div className="flex gap-2">
+            <Control
+              disabled={save.isPending || (webhook && !key) || (!!executor && !delegated.length)}
+              onClick={() => save.mutate(true)}
+            >
+              Enable reporting
+            </Control>
+            <Control disabled={save.isPending} onClick={() => save.mutate(false)}>
+              Stop reporting
+            </Control>
+          </div>
+          {save.data && (
+            <p role="status" className="text-muted">
+              {save.data.enabled
+                ? 'Reporting enabled. Use step_1, step_2 and so on in order.'
+                : 'Reporting disabled.'}
             </p>
-          </fieldset>
-        )}
-        <div className="flex gap-2">
-          <Control
-            disabled={save.isPending || (webhook && !key) || (!!executor && !delegated.length)}
-            onClick={() => save.mutate(true)}
-          >
-            Enable reporting
-          </Control>
-          <Control disabled={save.isPending} onClick={() => save.mutate(false)}>
-            Stop reporting
-          </Control>
+          )}
+          {save.isError && <ErrorLine>Check the steps and subscription access.</ErrorLine>}
         </div>
-        {save.data && (
-          <p>
-            {save.data.enabled
-              ? 'Reporting enabled. Use step_1, step_2 and so on in order.'
-              : 'Reporting disabled.'}
-          </p>
-        )}
-        {save.isError && <p role="alert">Check the steps and subscription access.</p>}
-      </div>
-    </details>
+      </Disclosure>
+    </div>
   );
 }

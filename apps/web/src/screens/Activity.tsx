@@ -35,11 +35,12 @@ import { memberTotalLabel } from '../lib/member-total.js';
 import { deliveryLabel, messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
-import { ago, dayKey, localMidnight } from '../lib/since.js';
+import { ago, dayKey, localDate, localMidnight } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
-import { SearchInput, Select } from '../ui/Field.js';
+import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { ViaTag } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -56,7 +57,8 @@ import {
   Tag,
 } from '../ui/primitives.js';
 import { Scope, ScopeStatus, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
-import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { SlackTargetPicker } from '../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { VolumeStrip } from '../ui/Sparkline.js';
@@ -148,8 +150,12 @@ const EVENT_VERBS: Record<string, string> = {
   chapter_left: 'Left a chapter',
 };
 
-export const eventVerb = (type: string): string =>
-  EVENT_VERBS[type] ?? type.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+export function eventVerb(type: string): string {
+  const verb = EVENT_VERBS[type];
+  return typeof verb === 'string'
+    ? verb
+    : type.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+}
 
 /**
  * Named placeholder rows, so the skeleton's keys are values rather than array
@@ -268,12 +274,9 @@ export function Activity() {
           counts={{ reply: undefined, first: undefined }}
           onChange={(view) => void navigate({ to: '/activity', search: { view } })}
         />
-        <div className="overflow-auto p-6">
-          <Link to="/automations" className="text-accent" search={{ view: 'actions' }}>
-            Agent actions →
-          </Link>
+        <ScrollPage>
           <Actions outcomes initial={search.item} />
-        </div>
+        </ScrollPage>
       </>
     );
   return <ActivityList search={search} />;
@@ -312,9 +315,6 @@ type ActivitySearch = {
   to?: string | undefined;
   connection?: string | undefined;
 };
-function localDate(at: Date) {
-  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
-}
 function ActivityList({
   search,
   onChange,
@@ -387,7 +387,10 @@ function ActivityList({
         : {
             ...base,
             ...range,
-            since: range.since ?? localMidnight(windowStart),
+            // An older "up to" link ends before the default strip even starts.
+            since:
+              range.since ??
+              (search.until && search.until < windowStart ? undefined : localMidnight(windowStart)),
             sort: search.sort,
             firstContribution: search.first,
           };
@@ -688,7 +691,7 @@ function ActivityList({
               {daily.isPending ? (
                 <div className="flex h-[85px] items-end justify-between">
                   {Array.from({ length: 30 }, (_, i) => `day-${i}`).map((key) => (
-                    <span key={key} className="h-8 w-4 animate-pulse bg-wash" />
+                    <Skeleton key={key} className="h-8 w-4" />
                   ))}
                 </div>
               ) : (
@@ -1096,10 +1099,10 @@ function ContributionsFeed({
         {query.isPending &&
           SKELETON_ROWS.slice(0, 6).map((row) => (
             <div key={row} className="flex gap-4 border-b border-rule px-6 py-3.5">
-              <span className="size-7 animate-pulse rounded-full bg-wash" />
+              <Skeleton round className="size-7" />
               <span className="flex grow flex-col gap-2">
-                <span className="h-3.5 w-52 animate-pulse rounded bg-wash" />
-                <span className="h-3 w-80 animate-pulse rounded bg-wash" />
+                <Skeleton className="h-3.5 w-52" />
+                <Skeleton className="h-3 w-80" />
               </span>
             </div>
           ))}
@@ -1733,7 +1736,6 @@ function RouteActivity({
       if (!lifecycle.controller.signal.aborted) onSent(label);
     },
   });
-  const field = 'rounded-control border border-input-rule bg-ground px-3 py-2 text-base text-ink';
   return (
     <Overlay
       title={
@@ -1779,16 +1781,13 @@ function RouteActivity({
       ) : (
         <>
           {connections.isPending ? (
-            <span
-              className="block h-8 w-full animate-pulse rounded bg-wash"
-              role="status"
-              aria-label="Loading messaging connections"
-            />
+            <div role="status" aria-label="Loading messaging connections">
+              <Skeleton className="h-8" />
+            </div>
           ) : connections.isError ? (
-            <p role="alert">
-              Could not read messaging connections.{' '}
-              <Control onClick={() => void connections.refetch()}>Try again</Control>
-            </p>
+            <ErrorLine onRetry={() => void connections.refetch()}>
+              Could not read messaging connections.
+            </ErrorLine>
           ) : picker.postable.length === 0 ? (
             <>
               <p>Connect Slack or Teams to send cards.</p>
@@ -1838,15 +1837,13 @@ function RouteActivity({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <label className="flex flex-col gap-1 text-base">
-                Note (optional)
-                <input
-                  className={field}
+              <Field label="Note (optional)">
+                <TextInput
                   disabled={send.isPending}
                   value={picker.note}
                   onChange={(e) => picker.setNote(e.target.value)}
                 />
-              </label>
+              </Field>
             </>
           )}
           {(send.isPending || progress > 0) && (
@@ -1858,11 +1855,11 @@ function RouteActivity({
             </p>
           )}
           {send.isError && (
-            <p role="alert">
+            <ErrorLine>
               {send.error instanceof ApiError && send.error.code === 'FORBIDDEN'
                 ? 'Sending a card needs an owner.'
                 : send.error.message}
-            </p>
+            </ErrorLine>
           )}
           <div className="flex flex-col-reverse justify-end gap-2 md:flex-row">
             <Control onClick={onClose} disabled={send.isPending}>
@@ -1942,11 +1939,7 @@ function BusiestThreads({ filter }: { filter: FeedFilter }) {
   return (
     <div className="grow overflow-y-auto px-6 py-4">
       {query.isPending && <p className="text-base text-muted">Loading threads…</p>}
-      {query.isError && (
-        <p role="alert" className="text-base text-ink">
-          {query.error.message}
-        </p>
-      )}
+      <ErrorLine>{query.error?.message}</ErrorLine>
       {!query.isPending && !query.isError && !threads.length && (
         <p className="text-base text-muted">No threads match these filters.</p>
       )}
@@ -2013,17 +2006,16 @@ function ActivityTagEditor({
             );
           }}
         >
-          <input
+          <TextInput
             aria-label="Activity tag name"
             disabled={mutation.isPending}
             value={tag}
             onChange={(e) => setTag(e.target.value)}
-            className="rounded-control border border-input-rule bg-ground px-2 py-1 text-ink"
           />
           <Control type="submit" disabled={!tag.trim() || mutation.isPending}>
             Apply tag
           </Control>
-          {mutation.isError && <p role="alert">{mutation.error.message}</p>}
+          <ErrorLine>{mutation.error?.message}</ErrorLine>
         </form>
       )}
     </Menu>

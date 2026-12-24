@@ -155,6 +155,11 @@ never white. `test/colour-rule.test.ts` enforces this.
 Keep **one primary button per screen**. Secondary actions use the default
 `Control`.
 
+**Buttons.** Hover changes a button's colour, background or shadow, never its
+weight or size: bold words are wider, so they would move what is beside them.
+Bold marks what is selected. `test/hover-size.test.ts` looks for hover rules that
+set weight or size in the stylesheets and Tailwind classes.
+
 **Add buttons.** Where an "add" sits decides how it looks, never which
 section happened to be free of another primary:
 
@@ -188,8 +193,9 @@ uses) is shown disabled with the reason in its tooltip, not left to fail.
 A value takes one line. When it does not fit it is cut with an ellipsis
 (`truncate`, on a `min-w-0` parent) and the whole value goes in `title`; it
 never wraps onto a second line and pushes its neighbours down. This holds for
-a card title on Home, a job title in a hero, a tag in a cell and a figure in a
-lane.
+a card title on Home, a tag in a cell and a figure in a lane. The exceptions
+are a hero's meta, and a `Td wrap` of chips and counts, where a cut would hide a
+fact with no other place to read it.
 
 - **A row is at most two lines**: the anchor, and one muted line of meta under
   it. The meta line is a single `h-[18px]` no-wrap line, so a row with three
@@ -350,20 +356,32 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | --- | --- | --- |
 | Switch what a page shows | `TabBar`, `Tab`, `tabClass` (`ui/Tabs.tsx`) | A pink underline, filled chips |
 | Filter one list | `Segmented` (`ui/LogTable.tsx`) | A row of buttons with one filled |
-| Text, search, select, long text | `Field`, `SearchInput`, `Select`, `Textarea` (`ui/Field.tsx`) | A restyled raw `<select>` |
-| Yes or no | `Checkbox` (`ui/Checkbox.tsx`) or the switch | A native checkbox with its own classes |
+| Text, search, select, long text | `Field` around `TextInput`, `SearchInput`, `Select` or `Textarea` (`ui/Field.tsx`) | A raw `<input>` or `<select>`, even with `inputClass` |
+| Yes or no, saved with the form | `Checkbox` (`ui/Checkbox.tsx`) | A native checkbox with its own classes |
+| On or off, at once | `Switch` (`ui/Switch.tsx`) | A black switch, a checkbox drawn as one |
 | Two to four choices with a sentence each | `RadioCard` (`ui/RadioCard.tsx`) | |
+| Choices under one question | `FieldSet` (`ui/Field.tsx`) around `RadioCard`s or `Checkbox`es | A `<fieldset>` with its own legend style |
 | A section's heading | `SectionHeading` (`ui/SectionHeading.tsx`) | A one-off `<h2>` size |
 | Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
+| Facts read one under another, in full | `FactList`, `FactRow` (`ui/Facts.tsx`) | A `<dl>` with its own grid |
 | Rows of things | `Table` and its parts (`ui/Table.tsx`) | A raw `<table>` |
+| A chart with nothing to draw yet | `ChartLoading`, `ChartMessage` (`ui/ChartFrame.tsx`) | A blank space, a red sentence |
 | Something to act on now | `Callout` (`ui/Callout.tsx`) | A paragraph in a box |
 | A part that didn't load | `LoadError` (`ui/LoadError.tsx`) | A new sentence or style |
+| What a form or button answers | `ErrorLine`, `DoneLine` (`ui/FormMessage.tsx`), or a toast | A `<p role="alert">` of its own, red words |
+| A part still loading | `Skeleton` (`ui/Skeleton.tsx`), one per line it stands for | `animate-pulse` in a screen |
+| A status | `ResultDot` in a line or cell, `DotPill` beside a name, `StatusDot` alone (`ui/StatusDot.tsx`) | Coloured words, a dot drawn by hand |
+| A share of a whole beside its number | `Meter` (`ui/Meter.tsx`) | A bar drawn by hand |
+| A thing with no photo | `Tile` (`ui/Tile.tsx`) | A letter in a box of its own size |
+| Copy something | `CopyButton`, `CopyField`, `useCopy` (`ui/Copy.tsx`) | `navigator.clipboard`, a button that turns into "Copied" |
+| A secret shown one time | `SecretOnce` (`ui/SecretOnce.tsx`) | A key in a plain paragraph |
 | Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
 | One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
 | The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
-| Pick or act from a menu | `Menu`, `MenuItem` (`ui/primitives.tsx`) | A tick before the label, a count inside it |
+| Pick or act from a menu | `Menu`, `MoreMenu`, `MenuItem` (`ui/primitives.tsx`); `ActionMenu` (`ui/ActionMenu.tsx`) for a list of actions, some unavailable for a reason | A tick before the label, a count inside it, `selected` on an action |
 | Explain a row in a list people pick from | `Tooltip` with `list`, and `dock` if the list scrolls (`ui/Tooltip.tsx`) | A bubble over the next row |
-| A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
+| A settings section | `SettingsSection` (`ui/SettingsSection.tsx`), `wide` around a table | Horizontal rules |
+| A dialog or a side sheet | `Overlay` (`ui/Overlay.tsx`), with `SheetFooter` when a form is longer than the screen | A `role="dialog"` and a focus trap of its own |
 | The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
 
 `test/library-ratchet.test.ts` counts the hand-built copies that are left in
@@ -377,9 +395,10 @@ actions; its views go in a row under the header. A detail page shows a
 breadcrumb and actions only, and its name goes in the hero below.
 
 **Detail hero** (`DetailHero`). 56px avatar or icon tile, `text-hero` name with
-its status beside it, one muted line of meta. At most three actions on the
-right (primary last), or the tags. Admin actions go in the ⋯ menu. The key
-facts strip goes under the hero.
+its status beside it, a muted line of meta that wraps when it has to. At most
+three actions on the right (primary last), or the tags. Admin actions go in
+the ⋯ menu. The key facts strip goes under the hero. On a phone a long name
+wraps, and the status goes under it when both do not fit on one line.
 
 **Property card** (`Card`, `PropertyRow`). `SectionHeading level="card"`: the
 title, a muted count, and an action right-aligned in `text-accent-text`. Then
@@ -393,7 +412,23 @@ with an arrow. Rows are `h-row` with `border-rule` between them and
 muted line. The two anchors follow rule 5, every cell follows rule 9, and the
 footer follows rule 6. A table never scrolls sideways at 1280px: give one
 column no width so it takes the slack, and keep the fixed lanes under the
-rest.
+rest. A click anywhere in a row does what its `[data-row-link]` does: a link to
+a page, or a button that opens a panel (`useRowLinks`). `TableMessage` holds
+what the table says while it loads, when it fails and when it is empty. On a
+phone a table has two lanes, a name over muted lines and a status over a time;
+`PhoneTableHead` names them for a screen reader. When a panel beside the table
+narrows it, drop columns with `useWidth` rather than with a CSS class: a day
+heading or a footer still counts a column that CSS hides.
+A fact whose column goes moves into the muted line under the name. When more
+than one goes, `CellAnchor fold` gives each a line there, wrapped and never cut. A read that
+fails never clears rows already on screen: `TableLoadError` goes above them for
+a refresh and below them for a next page. A list that shows one page at a time
+uses `usePages` and `useShownPage`, which keep the last good page until the one
+asked for arrives. Filters folded away on a phone stay in
+view as `FilterChip`s. A table whose columns come from a query (a report) uses
+`columns="content"`, which sizes each column to its values and may scroll
+sideways. Its text cells take `wrap`, because a cut value can't be read on a
+touchscreen, and its headings show with no rows too. `Td kind="negative"` is for a number that went down.
 
 **Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
@@ -404,8 +439,9 @@ search: 32px, the 13px glass, 10px side padding, a muted noun placeholder,
 `type="search"`. 220px wide in a toolbar; full width at the top of a picker or
 a narrow column. Do not restyle an `<input>` to look like one.
 
-**Field** (`Field` and `inputClass` in `ui/Field.tsx`). A 12px muted label
-sits 6px above a 32px single-line control or a text area. An optional muted
+**Field** (`Field` and `TextInput` in `ui/Field.tsx`). A 12px muted label
+sits 6px above a 32px single-line control or a text area. A `TextInput` takes a
+width and nothing else; `mono` is for a key, a URL or a query. An optional muted
 hint goes below it. Fields in a form are 16px apart. A side sheet's form
 groups them 28px apart under a 12px muted group label ("When", "Post to").
 
@@ -413,7 +449,14 @@ groups them 28px apart under a 12px muted group label ("When", "Post to").
 in one bordered `rounded-sheet` row (rule 6). Each has a 12px muted label above
 a 20px semibold value with an optional muted note beside it. The member profile,
 an organization, Settings → Usage and the destinations status all use it. Use
-it wherever a screen would otherwise list numbers in sentences.
+it wherever a screen would otherwise list numbers in sentences. A number is
+never cut: a note that doesn't fit beside it goes under it, and `stack` turns
+the strip into rows in a narrow pane.
+
+**Fact list** (`FactList` and `FactRow` in `ui/Facts.tsx`). A muted label in a
+116px lane with its value beside it, 10px between rows. The value wraps, because
+a cut ID or address is no use. A row with no value is left out. For a receipt
+or an attempt; a card uses `PropertyRow`.
 
 **Log table** (`ui/LogTable.tsx`). A source's runs, a push source's intake log
 and a destination's delivery attempts share one shape: time first (a log is
@@ -428,10 +471,16 @@ working".
 the log stays readable beside it: a neutral callout when it failed, what was
 sent or what arrived, then the delivery facts in a label lane.
 
+**Sheet footer** (`SheetFooter`). A form longer than the screen keeps its buttons in
+view: a hairline, a muted note on the left and the buttons on the right. The note
+wraps, and goes above the buttons on a phone.
+
 **Settings tab** (`SettingsSection`, `.settings-sections`). The tab title
 (`SettingsHeading`) is 16px. Each section has a 13px semibold heading in a
 220px lane on the left, with 40px before the controls. The lanes stack below
 900px. Leave 28px (`gap-7`) between sections, with no rules.
+A section that holds a table is `wide`: the heading goes above it, with its one
+outline button on the right, and the table has the whole width.
 A connection leads with what a person recognises (its name, when it was
 connected and its health); identifiers such as the connection id and kind go
 in a footer at the end.
@@ -461,7 +510,8 @@ person can fill it, show a clickable "Add…" in muted, so it meets 4.5:1 contra
 three sides. A dot, a 13px medium title, a muted detail line and one pink
 link on the right. Use `accent` (pink wash) for something pink owns,
 `neutral` (panel) for information and `attention` (panel, danger dot) for
-a source or destination that needs fixing. One per screen.
+a source or destination that needs fixing. One per screen. On a phone the
+detail line wraps and a wide action goes under the words.
 
 **Tabs** (`TabBar`, `Tab`, `tabClass`). 42px row, 20px apart, 13px labels; the
 current one ink and semibold on a 2px ink underline, the rest muted; a count
@@ -471,22 +521,69 @@ and `aria-current="page"` on the current tab. For local state, use a `Tab` butto
 
 **Section heading** (`SectionHeading`). Use `section` (16/22) for a page
 section and `card` (13/16) inside a card. At most one muted sentence and
-one action. In settings that action is an outline "Add noun" button.
+one action. In settings that action is an outline "Add noun" button. The action
+goes under the title when it would leave the title less than 160px.
 
 **Select and text area** (`Select`, `Textarea`). Both use the input rule and
-the accent on focus. A native select is 32px tall with a muted chevron.
+the accent on focus. A native select is 32px tall with a muted chevron. `fit`
+makes it as wide as its choice, for one inside a sentence.
 A text area defaults to three rows with 8px of vertical padding.
 
 **Checkbox and radio card** (`Checkbox`, `RadioCard`). A 14px box in the
 accent with a 13px label and one muted line. Two to four choices that each
 need a sentence are radio cards: the chosen one has an accent border and wash.
+A choice between products has its logo or `Tile` as `icon`. `FieldSet` puts one
+question above the choices, in the style of a field's label.
+
+**Switch** (`Switch`). 36 × 20px, pink when on. It takes effect at once, or it is
+the last choice before a sheet's submit. With a `label` it is a row: the words and
+at most one muted line on the left, the switch on the right.
+
+**Form message** (`ErrorLine`, `DoneLine`). What went wrong or what happened, in
+13px on a line of its own by the button that caused it. An error is ink and read
+out at once; the result of a success is muted. `onRetry` adds "Try again". Both
+draw nothing with nothing to say, so pass `save.error?.message` as it is.
+
+**Loading** (`Skeleton`). A `bg-wash` bar in the place and size of what is coming,
+still when motion is reduced. The parent says what is loading (`role="status"`).
+
+**Status** (`StatusDot`, `ResultDot`, `DotPill`). A 6px dot carries the colour and
+the words stay ink. Green is working, red is broken, ink went wrong in a list
+where red would shout, grey is waiting, pale grey is off, and an outline is not
+set up yet.
+
+**Copy** (`CopyButton`, `CopyField`, `useCopy`). The copy icon and "Copy", or
+"Copy" and at most two more words. A toast says "Copied." When the browser
+refuses, the toast says to select the text. A value to take somewhere else is a
+`CopyField`: a read-only mono box with the button beside it.
+
+**Secret** (`SecretOnce`). A key or signing secret that Datum shows one time: what
+it is, one or two sentences on where it goes, the whole value, "Copy secret" and
+"I’ve saved it". The value wraps, so nobody saves half of it. Send a request that
+carries or returns a secret with `useSecretRequest` (`api/secret-request.ts`), never
+`useMutation`, whose shared cache keeps both. `SettingsLeaveGuard` asks before
+someone leaves without it, and nothing issues a second one while the first shows.
+
+**Tile** (`Tile`). An icon or a first letter on `bg-wash`: 32px in a row, 40px at the
+top of a sheet, 56px in a hero.
+
+**Action menu** (`ActionMenu`). The ⋯ button at the end of a row. Its first row takes
+focus when it opens. An action that can't be used now stays in the list, muted,
+and says why on hover and on focus.
 
 **Load error** (`LoadError`). "Couldn’t load <things>." in muted 13px and an
-outline "Try again". Inline in a card, rail or toolbar; `block` in an empty
+outline "Try again". `reason` adds the server's own sentence where a read can
+be refused. Inline in a card, rail or toolbar; `block` in an empty
 table or panel. No red: a failed load is not a danger.
 
 **Disclosure** (`Disclosure`). A chevron, a 13px semibold title and muted meta
 on the right; the content indents 20px under it.
+
+**Chart states** (`ChartLoading`, `ChartMessage`). While a chart loads, four
+gridlines and a grey line shape hold its space. A chart that failed or has no
+rows says so in one ink sentence and one muted sentence, with "Show SQL" when
+the query can be fixed. A chart that a person can’t read as a picture keeps its
+values in a `Disclosure` under it.
 
 **Icon button** (`IconButton`). 32px square, outline or ghost, one icon and a
 required `label`.
@@ -524,8 +621,8 @@ The S3 provider picker offers SAML 2.0 beside OIDC. S5 reuses the side sheet,
 three-step progress, fields, copy controls, status text and removal confirmation.
 The first save stays disabled and reveals the ACS URL, entity ID, metadata URL,
 emailAddress NameID format and attribute names under “Copy into your identity
-provider”. URL entry is the default; “Paste XML instead” and “Enter manually”
-are explicit alternatives. Display name previews “Continue with <name>”, default
+provider”. A `Segmented` control picks “Metadata URL” (the default), “Metadata XML”
+or “Enter manually”. Display name previews “Continue with <name>”, default
 SSO. Saved details show the IdP entity ID, SSO URL, SHA-256 fingerprints, expiry
 and last refresh. Certificates within thirty days show an inline warning.
 “Refresh metadata” uses the saved URL; it does not run on a timer. “Test sign-in”

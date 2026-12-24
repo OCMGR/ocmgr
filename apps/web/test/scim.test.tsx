@@ -6,7 +6,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScimConnection } from '../src/api/scim.js';
 import type { SsoProvider } from '../src/api/sso.js';
-import { mountAt } from './render.js';
+import { mountAt, watchMutations } from './render.js';
 import { recorded, server, setAuth } from './server.js';
 
 const provider: SsoProvider = {
@@ -159,22 +159,17 @@ describe('Provisioning (SCIM)', () => {
     expect(screen.getByText('Connected', { exact: true })).toBeVisible();
     const masked = screen.getByText('scim_••••••••');
     expect(masked).toBeVisible();
-    const band = screen.getByText('SCIM base URL').parentElement?.parentElement;
-    expect(band).toHaveClass('bg-panel', 'px-4', 'py-3.5', 'flex', 'flex-col', 'gap-3.5');
-    expect(band).toContainElement(masked);
-    expect(screen.getByRole('button', { name: 'Copy' })).toHaveClass(
-      'text-muted',
-      'hover:text-ink',
-    );
-    expect(screen.getByRole('button', { name: 'Copy' })).not.toHaveClass('underline');
+    expect(screen.getByRole('textbox', { name: 'SCIM base URL' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy SCIM base URL' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Revoke token oken' })).not.toHaveClass('underline');
-    expect(screen.getByText(/^Expires /)).toHaveClass('text-accent');
+    expect(screen.getByText(/^Expires /).querySelector('.bg-ink')).not.toBeNull();
     expect(
       screen
         .getByText("Kept r•••@acme.test. They're the last owner, so add another owner first.")
-        .closest('li'),
-    ).toHaveClass('text-accent');
-    expect(screen.queryByLabelText('SCIM token')).toBeNull();
+        .closest('li')
+        ?.querySelector('.bg-ink'),
+    ).not.toBeNull();
+    expect(screen.queryByText(plainToken)).toBeNull();
   });
   it('shows a waiting status until the provider makes its first request', async () => {
     mockScim(true, null);
@@ -187,13 +182,8 @@ describe('Provisioning (SCIM)', () => {
     const view = mountAt('/settings?section=security');
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     await view.user.click(await screen.findByRole('button', { name: 'Connect SCIM' }));
-    expect(await screen.findByLabelText('SCIM token')).toHaveValue(plainToken);
-    expect(screen.getByText(/Copy the token now\. You won't see it again\./)).toHaveClass(
-      'text-accent-text',
-    );
-    expect(screen.getByText('SCIM base URL').parentElement?.parentElement).toHaveClass(
-      'bg-accent-wash',
-    );
+    expect(await screen.findByText(plainToken)).toBeVisible();
+    expect(screen.getByText('Copy the token now. You won’t see it again.')).toBeVisible();
     expect(
       screen.getByText('People Okta adds join as Viewers. Only acme.test addresses are accepted.'),
     ).toBeVisible();
@@ -207,19 +197,34 @@ describe('Provisioning (SCIM)', () => {
           .map((q) => q.state.data),
       ),
     ).not.toContain(plainToken);
-    await view.user.click(screen.getByRole('button', { name: "I've saved the token" }));
-    expect(screen.queryByLabelText('SCIM token')).toBeNull();
+    await view.user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
+    expect(screen.queryByText(plainToken)).toBeNull();
     view.unmount();
     mountAt('/settings?section=security');
     expect(await screen.findByText('Waiting for Okta')).toBeVisible();
-    expect(screen.queryByDisplayValue(plainToken)).toBeNull();
+    expect(screen.queryByText(plainToken)).toBeNull();
     expect(calls).toEqual(['create']);
+  });
+  it('asks before the owner leaves a new token behind', async () => {
+    mockScim();
+    const { user, router, queryClient } = mountAt('/settings?section=security');
+    const seen = watchMutations(queryClient);
+    await user.click(await screen.findByRole('button', { name: 'Rotate token' }));
+    expect(await screen.findByText(plainToken)).toBeVisible();
+    expect(seen()).not.toContain(plainToken);
+    void router.navigate({ to: '/settings', search: { section: 'members' } });
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
+    expect(screen.getByText(plainToken)).toBeVisible();
+    void router.navigate({ to: '/settings', search: { section: 'members' } });
+    await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
+    expect(await screen.findByLabelText('Invite by email')).toBeVisible();
+    expect(screen.queryByText(plainToken)).toBeNull();
   });
   it('rotates once and leaves the overlapping token visible and revocable', async () => {
     const calls = mockScim();
     const { user } = mountAt('/settings?section=security');
     await user.click(await screen.findByRole('button', { name: 'Rotate token' }));
-    expect(await screen.findByLabelText('SCIM token')).toHaveValue(plainToken);
+    expect(await screen.findByText(plainToken)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Rotate token' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Revoke token oken' })).toBeVisible();
     expect(calls).toEqual(['rotate']);
@@ -265,7 +270,7 @@ describe('Provisioning (SCIM)', () => {
     await user.click(await screen.findByRole('button', { name: 'Rotate token' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Revoke an existing token first.');
     expect(screen.getByText('SCIM 2.0 · 41 people provisioned')).toBeVisible();
-    expect(screen.queryByLabelText('SCIM token')).toBeNull();
+    expect(screen.queryByText(plainToken)).toBeNull();
   });
   it('labels only actively provisioned members', async () => {
     server.use(
@@ -291,9 +296,9 @@ describe('Provisioning (SCIM)', () => {
       ),
     );
     mountAt('/settings?section=members');
-    const label = await screen.findByText('Provisioned');
+    const label = await screen.findByText(/^Provisioned · /);
     expect(label.closest('tr')).toHaveTextContent('Grace Hopper');
-    expect(screen.getAllByText('Provisioned')).toHaveLength(1);
+    expect(screen.getAllByText(/^Provisioned · /)).toHaveLength(1);
   });
 });
 

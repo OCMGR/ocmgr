@@ -86,7 +86,7 @@ describe('reviewed UI interactions', () => {
     await user.click(screen.getByRole('button', { name: 'Filters' }));
     await user.click(screen.getByRole('button', { name: 'Activity tag' }));
     expect(screen.getAllByRole('menu')).toHaveLength(2);
-    await user.click(screen.getByRole('menuitemradio', { name: 'Feedback' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Feedback' }));
     expect(screen.getAllByRole('menu')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Activity tag' })).toHaveFocus();
   });
@@ -103,6 +103,21 @@ describe('reviewed UI interactions', () => {
     expect(screen.getByRole('dialog')).toBeVisible();
     rerender(form(true));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps a panel on screen by its layout size, not its size while it scales in', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(660);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(700, 100, 640, 291),
+    );
+    vi.stubGlobal('innerWidth', 1000);
+    render(<FieldPicker fields={[]} onPick={() => {}} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: '+ Condition' }));
+    // 1000 wide, less the 660 panel and an 8 pixel margin.
+    expect(screen.getByRole('dialog')).toHaveStyle({ left: '332px' });
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('does not silently hide older first contributions behind a default date filter', async () => {

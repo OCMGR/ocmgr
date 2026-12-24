@@ -3,19 +3,36 @@ import { useState } from 'react';
 import type { Workspace } from '../../api/auth.js';
 import { resetTwoFactor } from '../../api/auth.js';
 import { signInLabel, useWorkspaceUsers, WORKSPACE_USERS_KEY } from '../../api/two-factor.js';
-import { useCopyText } from '../../lib/clipboard.js';
 import { dayMonthYear } from '../../lib/language.js';
+import { ActionMenu } from '../../ui/ActionMenu.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { Field, inputClass } from '../../ui/Field.js';
-import { Control, cx, MoreMenu, Panel } from '../../ui/primitives.js';
+import { Field, Select, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
+import { Avatar, Control, Tag } from '../../ui/primitives.js';
+import { SecretOnce } from '../../ui/SecretOnce.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { SettingsSection } from '../../ui/SettingsSection.js';
+import {
+  CellAnchor,
+  Table,
+  TableBody,
+  TableHead,
+  TableMessage,
+  TableRow,
+  Td,
+  Th,
+} from '../../ui/Table.js';
+import { useWidth } from '../../ui/useWidth.js';
 import { message } from './shared.js';
 import { useMembershipSettings } from './use-members.js';
 
 // ---------------------------------------------------------------------------
 // People
 // ---------------------------------------------------------------------------
+
+const ROLE: Record<string, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
 
 export function Members({
   workspaceId,
@@ -41,6 +58,8 @@ export function Members({
     setRemoving,
   } = useMembershipSettings({ workspaceId, isOwner });
   const users = useWorkspaceUsers(isOwner);
+  const [box, width] = useWidth();
+  const narrow = width < 640;
   const queryClient = useQueryClient();
   const [resetting, setResetting] = useState<{ userId: string; name: string } | null>(null);
   const reset = useMutation({
@@ -50,7 +69,7 @@ export function Members({
       void queryClient.invalidateQueries({ queryKey: WORKSPACE_USERS_KEY });
       toast({ message: 'Two-factor reset. All their sessions have ended.' });
     },
-    onError: (error) => toast({ message: message(error) }),
+    onError: (error) => toast({ message: message(error), tone: 'error' }),
   });
   const [unsent, setUnsent] = useState<{ email: string; url: string; expiresAt: string } | null>(
     null,
@@ -58,7 +77,7 @@ export function Members({
 
   if (!isOwner) {
     return (
-      <section className="flex flex-col gap-5">
+      <section className="flex flex-col gap-7">
         <SettingsHeading title="Members" description="Manage who can access this workspace." />
         <p className="text-base text-muted">
           Only workspace owners can invite people, change roles or remove members. Ask an owner if
@@ -69,53 +88,55 @@ export function Members({
   }
 
   return (
-    <section className="flex flex-col gap-5">
-      <SettingsLeaveGuard dirty={email !== ''} pending={invite.isPending} />
+    <section className="flex flex-col gap-7">
+      <SettingsLeaveGuard
+        dirty={email !== ''}
+        pending={invite.isPending}
+        secret={unsent !== null}
+        onLeave={() => setUnsent(null)}
+      />
       <SettingsHeading title="Members" description="Manage who can access this workspace." />
 
       <form
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (invite.isPending) return;
+          if (invite.isPending || unsent !== null) return;
           const address = email.trim();
           if (address === '') return;
-          invite.mutate(
-            { email: address, role },
-            {
-              onSuccess: (created) => {
-                setEmail('');
-                if (created.inviteUrl !== undefined) {
-                  setUnsent({
-                    email: address,
-                    url: created.inviteUrl,
-                    expiresAt: created.expiresAt,
-                  });
-                  return;
-                }
-                setUnsent(null);
-                toast({ message: `Invited ${address}. They'll get an email with a link.` });
-              },
+          invite.mutateAsync({ email: address, role }).then(
+            (created) => {
+              setEmail('');
+              if (created.inviteUrl !== undefined) {
+                setUnsent({
+                  email: address,
+                  url: created.inviteUrl,
+                  expiresAt: created.expiresAt,
+                });
+                return;
+              }
+              toast({ message: `Invited ${address}. They'll get an email with a link.` });
+            },
+            () => {
+              /* The error is shown below. */
             },
           );
         }}
       >
-        <Field label="Invite by email">
-          <input
+        <Field label="Invite by email" className="w-[280px] max-md:w-full">
+          <TextInput
             disabled={invite.isPending}
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="colleague@example.com"
-            aria-label="Invite by email"
-            className={cx(inputClass, 'w-[280px]')}
           />
         </Field>
         <Field label="Role">
-          <select
+          <Select
+            label="Role"
             disabled={invite.isPending}
             value={role}
-            aria-label="Role"
             onChange={(e) =>
               setRole(
                 e.target.value === 'owner'
@@ -125,22 +146,22 @@ export function Members({
                     : 'member',
               )
             }
-            className={inputClass}
           >
             <option value="member">Member</option>
             <option value="viewer">Viewer</option>
             <option value="owner">Owner</option>
-          </select>
+          </Select>
         </Field>
-        <Control variant="accent" type="submit" disabled={invite.isPending || email.trim() === ''}>
+        <Control
+          variant="accent"
+          type="submit"
+          disabled={invite.isPending || unsent !== null || email.trim() === ''}
+          title={unsent === null ? undefined : 'Copy the link below and press Done first.'}
+        >
           {invite.isPending ? 'Inviting…' : 'Send invitation'}
         </Control>
       </form>
-      {invite.isError && (
-        <p className="text-fine text-ink" role="alert">
-          {message(invite.error)}
-        </p>
-      )}
+      <ErrorLine>{invite.error && message(invite.error)}</ErrorLine>
       {unsent !== null && (
         <UnsentInvitation
           email={unsent.email}
@@ -150,159 +171,150 @@ export function Members({
         />
       )}
 
-      <div>
-        <h3 className="text-base font-semibold">Workspace members</h3>
-        <p className="mt-1 text-fine text-muted">Sign-in shows how each person gets in.</p>
-      </div>
-      {users.isError && (
-        <p role="alert" className="text-fine text-ink">
-          {message(users.error)}
-        </p>
-      )}
-      <div className="overflow-x-auto rounded-sheet border border-rule">
-        <table className="settings-phone-table w-full text-left">
-          <thead className="h-thead bg-panel text-fine text-muted">
-            <tr>
-              <th className="px-4 font-normal">Name</th>
-              <th className="pr-4 font-normal">Role</th>
-              <th className="pr-4 font-normal">Sign-in</th>
-              <th className="pr-4 font-normal">Joined</th>
-              <th className="w-px">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {(members.data ?? []).map((m, _index, all) => {
-              const you = m.userId === session.data?.user?.id;
-              const signIn = users.data?.users.find((user) => user.userId === m.userId);
-              const confirmReset = () =>
-                setResetting({ userId: m.userId, name: m.user.name || m.user.email });
-              const removeMember = () => setRemoving(m.user.email);
-              return (
-                <tr key={m.id} className="border-t border-rule hover:bg-wash">
-                  <td className="px-4 py-3">
-                    <span className="flex items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-wash text-fine text-muted"
-                      >
-                        {(m.user.name || m.user.email)
-                          .split(/\s+/)
-                          .slice(0, 2)
-                          .map((part) => part[0])
-                          .join('')
-                          .toUpperCase()}
-                      </span>
-                      <span className="flex min-w-0 flex-col gap-px">
-                        <span className="text-row font-medium">
-                          {m.user.name || m.user.email}
-                          {you && <span className="text-muted"> · you</span>}
-                          {signIn?.provisioned && (
-                            <span className="ml-2 rounded-chip bg-wash px-2 py-0.5 text-fine font-normal text-muted">
-                              Provisioned
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-fine text-muted">{m.user.email}</span>
-                      </span>
-                    </span>
-                  </td>
-                  <td className="pr-4">
-                    <select
-                      aria-label={`Role for ${m.user.email}`}
-                      className={inputClass}
-                      value={m.role}
-                      disabled={
-                        updateRole.isPending ||
-                        (m.role === 'owner' &&
-                          all.filter((person) => person.role === 'owner').length === 1)
-                      }
-                      onChange={(e) =>
-                        updateRole.mutate(
-                          { memberId: m.id, role: e.target.value as Workspace['role'] },
-                          { onError: (err) => toast({ message: message(err) }) },
-                        )
-                      }
-                    >
-                      <option value="owner">Owner</option>
-                      <option value="member">Member</option>
-                      <option value="viewer">Viewer</option>
-                    </select>
-                  </td>
-                  <td className="whitespace-nowrap pr-4 text-fine">
-                    <span
-                      className={cx(
-                        signIn?.lastSignInMethod &&
-                          signIn.lastSignInMethod !== 'email_link' &&
-                          'rounded-chip bg-wash px-2 py-1',
-                      )}
-                    >
-                      {users.isPending
-                        ? 'Loading…'
-                        : users.isError
-                          ? 'Unavailable'
-                          : signInLabel(signIn?.lastSignInMethod)}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap pr-4 text-fine text-muted">
-                    {dayMonthYear(m.createdAt)}
-                  </td>
-                  <td className="pr-3 text-right">
-                    {!you && signIn?.twoFactorEnabled ? (
-                      <MoreMenu label={`Actions for ${m.user.email}`}>
-                        {(close) => (
+      <SettingsSection
+        wide
+        title="Workspace members"
+        description="Sign-in shows how each person gets in."
+      >
+        {members.isError && (
+          <LoadError
+            what={members.data ? 'the latest members' : 'members'}
+            reason={message(members.error)}
+            onRetry={() => void members.refetch()}
+          />
+        )}
+        {users.isError && (
+          <LoadError
+            what="sign-in methods"
+            reason={message(users.error)}
+            onRetry={() => void users.refetch()}
+          />
+        )}
+        {members.isPending && <p className="text-base text-muted">Loading members…</p>}
+        {members.data && (
+          <div ref={box} className="contain-inline-size">
+            <Table framed label="Workspace members">
+              <TableHead>
+                <Th>Name</Th>
+                <Th width={narrow ? 'w-[112px]' : 'w-[132px]'}>Role</Th>
+                {!narrow && (
+                  <>
+                    <Th width="w-[124px]">Sign-in</Th>
+                    <Th width="w-[116px]">Joined</Th>
+                  </>
+                )}
+                <Th width={narrow ? 'w-12' : 'w-16'}>
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </TableHead>
+              {members.data.length === 0 ? (
+                <TableMessage colSpan={narrow ? 3 : 5}>
+                  Nobody yet, which cannot be right.
+                </TableMessage>
+              ) : (
+                <TableBody>
+                  {members.data.map((m, _index, all) => {
+                    const you = m.userId === session.data?.user?.id;
+                    const signIn = users.data?.users.find((user) => user.userId === m.userId);
+                    const name = m.user.name || m.user.email;
+                    const method = users.isPending
+                      ? 'Loading…'
+                      : users.isError
+                        ? 'Unavailable'
+                        : signInLabel(signIn?.lastSignInMethod);
+                    const joined = dayMonthYear(m.createdAt);
+                    const actions = [
+                      ...(signIn?.twoFactorEnabled
+                        ? [
+                            {
+                              label: 'Reset two-factor',
+                              onSelect: () => setResetting({ userId: m.userId, name }),
+                            },
+                          ]
+                        : []),
+                      ...(you
+                        ? []
+                        : [
+                            {
+                              label: 'Remove',
+                              disabled: remove.isPending,
+                              onSelect: () => setRemoving(m.user.email),
+                            },
+                          ]),
+                    ];
+                    return (
+                      <TableRow key={m.id}>
+                        <Td kind="anchor" className="py-2">
+                          <CellAnchor
+                            lead={<Avatar name={name} />}
+                            secondary={
+                              signIn?.provisioned && !narrow ? (
+                                <>Provisioned · {m.user.email}</>
+                              ) : (
+                                m.user.email
+                              )
+                            }
+                            fold={
+                              narrow && [
+                                signIn?.provisioned && 'Provisioned',
+                                method,
+                                `Joined ${joined}`,
+                              ]
+                            }
+                          >
+                            {name}
+                            {you && <span className="text-muted"> · you</span>}
+                          </CellAnchor>
+                        </Td>
+                        <Td>
+                          <Select
+                            label={`Role for ${m.user.email}`}
+                            className="w-full"
+                            value={m.role}
+                            disabled={
+                              updateRole.isPending ||
+                              (m.role === 'owner' &&
+                                all.filter((person) => person.role === 'owner').length === 1)
+                            }
+                            onChange={(e) =>
+                              updateRole.mutate(
+                                { memberId: m.id, role: e.target.value as Workspace['role'] },
+                                {
+                                  onError: (err) => toast({ message: message(err), tone: 'error' }),
+                                },
+                              )
+                            }
+                          >
+                            <option value="owner">Owner</option>
+                            <option value="member">Member</option>
+                            <option value="viewer">Viewer</option>
+                          </Select>
+                        </Td>
+                        {!narrow && (
                           <>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="px-3 py-2 text-left text-base hover:bg-wash"
-                              onClick={() => {
-                                close();
-                                confirmReset();
-                              }}
-                            >
-                              Reset two-factor
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="px-3 py-2 text-left text-base hover:bg-wash"
-                              disabled={remove.isPending}
-                              onClick={() => {
-                                close();
-                                removeMember();
-                              }}
-                            >
-                              Remove
-                            </button>
+                            <Td>
+                              {signIn?.lastSignInMethod &&
+                              signIn.lastSignInMethod !== 'email_link' ? (
+                                <Tag>{method}</Tag>
+                              ) : (
+                                method
+                              )}
+                            </Td>
+                            <Td kind="meta">{joined}</Td>
                           </>
                         )}
-                      </MoreMenu>
-                    ) : !you ? (
-                      <Control
-                        variant="ghost"
-                        aria-label={`Remove ${m.user.email}`}
-                        disabled={remove.isPending}
-                        onClick={removeMember}
-                      >
-                        Remove
-                      </Control>
-                    ) : signIn?.twoFactorEnabled ? (
-                      <Control variant="ghost" onClick={confirmReset}>
-                        Reset two-factor
-                      </Control>
-                    ) : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {members.data?.length === 0 && (
-          <p className="px-4 py-3 text-base text-muted">Nobody yet, which cannot be right.</p>
+                        <Td align="right" className="overflow-visible">
+                          {actions.length > 0 && <ActionMenu name={m.user.email} items={actions} />}
+                        </Td>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              )}
+            </Table>
+          </div>
         )}
-      </div>
+      </SettingsSection>
       {resetting && (
         <Confirm
           title={`Reset ${resetting.name}'s two-factor?`}
@@ -330,7 +342,7 @@ export function Members({
               },
               onError: (err) => {
                 setRemoving(null);
-                toast({ message: message(err) });
+                toast({ message: message(err), tone: 'error' });
               },
             })
           }
@@ -341,41 +353,45 @@ export function Members({
       )}
 
       {(invitations.data ?? []).length > 0 && (
-        <>
-          <h3 className="text-cell font-semibold text-ink">Invited, not yet signed in</h3>
-          <Panel>
-            {(invitations.data ?? []).map((i, index, all) => (
-              <div
-                key={i.id}
-                className={cx(
-                  'flex items-center gap-3 px-4 py-3',
-                  index < all.length - 1 && 'border-b border-rule',
-                )}
-              >
-                <span className="flex min-w-0 grow flex-col gap-px">
-                  <span className="truncate text-cell text-ink">{i.email}</span>
-                  <span className="text-fine text-muted">
-                    {i.role ?? 'member'} · expires {dayMonthYear(i.expiresAt)}
-                  </span>
-                </span>
-                <Control
-                  variant="ghost"
-                  className="shrink-0"
-                  disabled={cancel.isPending}
-                  onClick={() =>
-                    cancel.mutate(i.id, {
-                      onSuccess: () =>
-                        toast({ message: `Cancelled the invitation to ${i.email}.` }),
-                      onError: (err) => toast({ message: message(err) }),
-                    })
-                  }
-                >
-                  Cancel
-                </Control>
-              </div>
-            ))}
-          </Panel>
-        </>
+        <SettingsSection wide title="Invited, not yet signed in">
+          <Table framed label="Invitations">
+            <TableHead>
+              <Th>Email</Th>
+              <Th width="w-[92px]">
+                <span className="sr-only">Actions</span>
+              </Th>
+            </TableHead>
+            <TableBody>
+              {(invitations.data ?? []).map((i) => (
+                <TableRow key={i.id}>
+                  <Td kind="anchor">
+                    <CellAnchor
+                      secondary={`${ROLE[i.role ?? 'member'] ?? i.role} · expires ${dayMonthYear(i.expiresAt)}`}
+                    >
+                      {i.email}
+                    </CellAnchor>
+                  </Td>
+                  <Td align="right">
+                    <Control
+                      variant="ghost"
+                      aria-label={`Cancel the invitation to ${i.email}`}
+                      disabled={cancel.isPending}
+                      onClick={() =>
+                        cancel.mutate(i.id, {
+                          onSuccess: () =>
+                            toast({ message: `Cancelled the invitation to ${i.email}.` }),
+                          onError: (err) => toast({ message: message(err), tone: 'error' }),
+                        })
+                      }
+                    >
+                      Cancel
+                    </Control>
+                  </Td>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </SettingsSection>
       )}
     </section>
   );
@@ -397,23 +413,16 @@ function UnsentInvitation({
   expiresAt: string;
   dismiss: () => void;
 }) {
-  const copy = useCopyText();
   return (
-    <Panel className="gap-3 p-4">
-      <h3 className="text-cell font-semibold text-ink">No email was sent to {email}</h3>
-      <p className="text-base text-muted">
-        Email isn't set up on this instance. Send them this link yourself, privately. It expires{' '}
-        {dayMonthYear(expiresAt)}, and they sign in with {email} to accept it. It's shown only now.
-      </p>
-      <code className="break-all rounded-control bg-wash p-3 font-mono text-fine">{url}</code>
-      <div className="flex gap-2">
-        <Control onClick={() => copy(url, 'Copy failed. Select the link and copy it manually.')}>
-          Copy invitation link
-        </Control>
-        <Control variant="ghost" onClick={dismiss}>
-          Done
-        </Control>
-      </div>
-    </Panel>
+    <SecretOnce
+      title={`No email was sent to ${email}`}
+      value={url}
+      copy="Copy invitation link"
+      done="Done"
+      onDone={dismiss}
+    >
+      Email isn't set up on this instance. Send them this link yourself, privately. It expires{' '}
+      {dayMonthYear(expiresAt)}, and they sign in with {email} to accept it. It's shown only now.
+    </SecretOnce>
   );
 }

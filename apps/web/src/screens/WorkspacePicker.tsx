@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Workspace } from '../api/auth.js';
 import { useSwitchWorkspace } from '../api/session.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 /** Select on the server before any workspace queries are allowed to mount. */
@@ -39,9 +40,7 @@ export function WorkspacePicker({ workspaces }: { workspaces: Workspace[] }) {
           </p>
         )}
         {change.isError && (
-          <p role="alert" className="text-fine text-ink">
-            Could not open the workspace. Select it to try again.
-          </p>
+          <ErrorLine>Could not open the workspace. Select it to try again.</ErrorLine>
         )}
       </div>
     </main>

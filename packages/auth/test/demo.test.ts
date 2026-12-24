@@ -122,7 +122,10 @@ describe.skipIf(databaseUrl() === null)('demo magic links', () => {
             const response = await h.call(`/auth/organization/${route}${query}`, {
               cookies: visitor.cookies,
             });
-            expect(response.status, `${role} ${route}${query}`).toBe(role === 'viewer' ? 403 : 200);
+            // Only a role that can invite may list who is invited.
+            expect(response.status, `${role} ${route}${query}`).toBe(
+              role === 'viewer' || (role === 'member' && route === 'list-invitations') ? 403 : 200,
+            );
           }
           // Postgres reads these as the same uuid. Only the canonical spelling
           // is accepted, so the viewer check and the plugin read the same id.

@@ -10,6 +10,7 @@ import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
 import { deliveryLabel } from '../../lib/messaging.js';
 import { ViaTag } from '../../ui/LinkVia.js';
+import { Segmented } from '../../ui/LogTable.js';
 import { cx } from '../../ui/primitives.js';
 import { usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -19,7 +20,6 @@ import { Glance } from './glance.js';
 import { LinkClicks } from './link-clicks.js';
 import { AddActivity } from './manual-activity.js';
 import { Retry, Skeleton, SourceGlyph, textAction } from './parts.js';
-import '../outbox.css';
 
 // Compact labels for the fixed member-history lane; the full feed keeps its sentences.
 const HISTORY_VERBS: Record<string, string> = {
@@ -47,8 +47,18 @@ const HISTORY_VERBS: Record<string, string> = {
   answer: 'Answered',
   article: 'Published',
 };
+/** A source names its own types, so one can also be a name every object inherits. */
+export const historyVerb = (type: string): string =>
+  Object.hasOwn(HISTORY_VERBS, type) ? (HISTORY_VERBS[type] as string) : eventVerb(type);
 export const shortDate = (value: string) =>
   new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+/** The viewer's own clock, as in the "All" history that shares these rows' filter. */
+const localDay = (value: string) =>
+  new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const localTime = (value: string) =>
+  new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const localMonth = (value: string) =>
+  new Date(value).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 export const monthYear = (value: string) =>
   new Date(value).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 /**
@@ -56,6 +66,13 @@ export const monthYear = (value: string) =>
  * rail on an ordinary profile.
  */
 const HISTORY_PAGE = 25;
+type HistoryTab = 'all' | 'contributions' | 'events' | 'actions';
+const HISTORY_TABS: { value: HistoryTab; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'contributions', label: 'Contributions' },
+  { value: 'events', label: 'Milestones & events' },
+  { value: 'actions', label: 'Actions' },
+];
 export function Contributions({
   member,
   source,
@@ -65,7 +82,7 @@ export function Contributions({
 }) {
   const phone = usePhone();
   const enabled = useSession().data?.workflows;
-  const [tab, setTab] = useState('All');
+  const [tab, setTab] = useState<HistoryTab>('all');
   const navigate = useNavigate();
   const query = useActivityFeed({ memberId: member.memberId, source });
   const [visible, setVisible] = useState(HISTORY_PAGE);
@@ -74,7 +91,7 @@ export function Contributions({
   const deliveries = useDeliveriesFor(shown.map((e) => e.id));
   const groups = new Map<string, typeof shown>();
   for (const event of shown) {
-    const month = new Date(event.occurredAt).toISOString().slice(0, 7);
+    const month = localMonth(event.occurredAt);
     groups.set(month, [...(groups.get(month) ?? []), event]);
   }
   const sourceKinds = [...new Set(member.identities.map((i) => i.source))];
@@ -93,6 +110,9 @@ export function Contributions({
   const sources = sourceKinds.filter((_, index) => (counts[index]?.data?.total ?? 0) > 0);
   const countFor = (source: string) =>
     counts[sourceKinds.indexOf(source as SourceKind)]?.data?.total;
+  // With the filter row the phone has the whole history here. Without it, the
+  // phone shows the latest three and links to the Activity tab.
+  const brief = !enabled;
   const more = events.length > visible || query.hasNextPage;
   return (
     <section className="flex min-w-0 flex-col gap-6" aria-label="Contribution history">
@@ -128,7 +148,7 @@ export function Contributions({
                 )}
                 onClick={() => {
                   setVisible(HISTORY_PAGE);
-                  if (enabled) setTab('Contributions');
+                  if (enabled) setTab('contributions');
                   void navigate({
                     from: '/members/$id',
                     to: '/members/$id',
@@ -153,19 +173,23 @@ export function Contributions({
         <Glance key={member.memberId} member={member} source={source} />
       )}
       {enabled && (
-        <div className="ob-tabs">
-          {['All', 'Contributions', 'Actions'].map((t) => (
-            <button type="button" key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-              {t}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="History type"
+          options={HISTORY_TABS}
+          value={tab}
+          onChange={setTab}
+          className="max-w-full overflow-x-auto"
+        />
       )}
-      {enabled && tab === 'All' && !member.erasedAt && (
-        <MemberHistory key={member.memberId} member={member.memberId} />
+      {enabled && (tab === 'all' || tab === 'events') && !member.erasedAt && (
+        <MemberHistory
+          key={member.memberId + tab}
+          member={member.memberId}
+          {...(tab === 'events' ? { record: 'member_event' } : {})}
+        />
       )}
-      {enabled && tab === 'Actions' && !member.erasedAt && <Actions member={member.memberId} />}
-      {(!enabled || tab === 'Contributions' || !!member.erasedAt) && (
+      {enabled && tab === 'actions' && !member.erasedAt && <Actions member={member.memberId} />}
+      {(!enabled || tab === 'contributions' || !!member.erasedAt) && (
         <>
           <div className="hidden flex-wrap items-start gap-3 md:flex">
             <AddActivity memberId={member.memberId} />
@@ -189,14 +213,8 @@ export function Contributions({
           )}
           {[...groups].map(([month, rows]) => (
             <section key={month} className="flex flex-col gap-2">
-              <h3 className="hidden items-baseline gap-2 pt-1 md:flex">
-                <span className="text-base font-semibold text-ink">
-                  {new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', {
-                    month: 'long',
-                    year: 'numeric',
-                    timeZone: 'UTC',
-                  })}
-                </span>
+              <h3 className={cx('items-baseline gap-2 pt-1 md:flex', brief ? 'hidden' : 'flex')}>
+                <span className="text-base font-semibold text-ink">{month}</span>
                 <span className="text-fine text-muted">· {rows.length}</span>
               </h3>
               {rows.map((event) => {
@@ -214,8 +232,8 @@ export function Contributions({
                   <div
                     key={event.id}
                     className={cx(
-                      !events.slice(0, 3).includes(event) && 'max-md:hidden',
-                      'daily-contribution grid min-h-12 grid-cols-[24px_minmax(0,1fr)_52px] items-center gap-2 border-b border-rule py-2 text-cell md:min-h-9 md:grid-cols-[18px_112px_minmax(0,1fr)_minmax(80px,150px)_52px] md:items-start md:gap-3 md:max-xl:grid-cols-[18px_112px_minmax(0,1fr)_52px]',
+                      brief && !events.slice(0, 3).includes(event) && 'max-md:hidden',
+                      'daily-contribution grid min-h-12 grid-cols-[24px_minmax(0,1fr)_52px] items-center gap-2 border-b border-rule py-2 text-cell md:min-h-9 md:grid-cols-[18px_112px_minmax(0,1fr)_minmax(80px,150px)_92px] md:items-start md:gap-3 md:max-xl:grid-cols-[18px_112px_minmax(0,1fr)_92px]',
                     )}
                   >
                     <SourceGlyph phoneCode source={event.source} />
@@ -225,7 +243,7 @@ export function Contributions({
                       mark="none"
                     >
                       <span className="hidden truncate text-muted md:block">
-                        {HISTORY_VERBS[event.type] ?? eventVerb(event.type)}
+                        {historyVerb(event.type)}
                       </span>
                     </Tooltip>
                     <div className="min-w-0">
@@ -278,7 +296,8 @@ export function Contributions({
                       className="text-right font-mono text-fine text-muted"
                       dateTime={event.occurredAt}
                     >
-                      {shortDate(event.occurredAt)}
+                      {localDay(event.occurredAt)}{' '}
+                      <span className="max-md:block">{localTime(event.occurredAt)}</span>
                     </time>
                   </div>
                 );
@@ -289,7 +308,11 @@ export function Contributions({
             <button
               type="button"
               disabled={query.isFetchingNextPage}
-              className={`${textAction} hidden self-start disabled:opacity-45 md:block`}
+              className={cx(
+                textAction,
+                'self-start disabled:opacity-45 md:block',
+                brief && 'hidden',
+              )}
               onClick={async () => {
                 if (visible >= events.length) {
                   const result = await query.fetchNextPage();

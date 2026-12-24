@@ -91,6 +91,29 @@
           }
         }
       }
+    },
+    {
+      "includes": ["apps/web/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "noLabelWithoutControl": {
+              "level": "error",
+              "options": {
+                "inputComponents": [
+                  "TextInput",
+                  "DateFilterInput",
+                  "Select",
+                  "Textarea",
+                  "SearchInput",
+                  "Checkbox",
+                  "Switch"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

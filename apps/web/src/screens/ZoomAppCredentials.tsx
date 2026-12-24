@@ -3,6 +3,9 @@ import { useState } from 'react';
 import { connectionStartHref } from '../api/browser-session.js';
 import { api, unwrap } from '../api/client.js';
 import { useScreenRequest } from '../api/screen-request.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -35,9 +38,8 @@ export function ZoomAppCredentials({ connectionId }: { connectionId: string }) {
   );
   const dirty = Boolean(clientId || clientSecret);
   return (
-    <details className="text-base">
-      <summary className="cursor-pointer text-accent-text">Replace OAuth app</summary>
-      <section aria-label="Zoom OAuth app credentials" className="mt-3 flex flex-col gap-3">
+    <Disclosure title="Replace OAuth app">
+      <section aria-label="Zoom OAuth app credentials" className="flex flex-col gap-3">
         <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
         <p className="text-muted">
           Use a separate Zoom app for each product. Replacing the app keeps imported history and
@@ -56,10 +58,8 @@ export function ZoomAppCredentials({ connectionId }: { connectionId: string }) {
             { label: 'OAuth client ID', value: clientId, set: setClientId },
             { label: 'OAuth client secret', value: clientSecret, set: setClientSecret },
           ].map(({ label, value, set }) => (
-            <label className="w-full" key={label}>
-              {label}
-              <input
-                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
+            <Field key={label} label={label} className="w-full">
+              <TextInput
                 type="password"
                 autoComplete="off"
                 required
@@ -70,12 +70,12 @@ export function ZoomAppCredentials({ connectionId }: { connectionId: string }) {
                   setSaved(false);
                 }}
               />
-            </label>
+            </Field>
           ))}
           <Control type="submit" disabled={!clientId || !clientSecret || save.isPending}>
             Save app credentials
           </Control>
-          {save.error && <p role="alert">Could not save app credentials. Please try again.</p>}
+          {save.error && <ErrorLine>Could not save app credentials. Please try again.</ErrorLine>}
           {saved && (
             <p role="status">
               App credentials saved.{' '}
@@ -89,6 +89,6 @@ export function ZoomAppCredentials({ connectionId }: { connectionId: string }) {
           )}
         </form>
       </section>
-    </details>
+    </Disclosure>
   );
 }

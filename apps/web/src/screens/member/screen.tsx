@@ -9,9 +9,21 @@ import { errorCopy } from '../../lib/error-copy.js';
 import { dayMonthYear, percent, sourceName } from '../../lib/language.js';
 import { receiptProvider } from '../../lib/messaging.js';
 import { isAuthError, Refused } from '../../ui/Boundary.js';
+import { useCopy } from '../../ui/Copy.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { MergeWith } from '../../ui/MergeWith.js';
 import { Overlay } from '../../ui/Overlay.js';
-import { Avatar, Control, Menu, MenuItem, More, SourceChip, Tag } from '../../ui/primitives.js';
+import {
+  Avatar,
+  Control,
+  controlClass,
+  cx,
+  Menu,
+  MenuItem,
+  More,
+  SourceChip,
+  Tag,
+} from '../../ui/primitives.js';
 import { Page, PageHeader, ScrollPage, usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
@@ -79,6 +91,7 @@ function MemberScreen() {
   const canWrite = useCanWrite();
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
+  const copy = useCopy();
   if (member.isError) {
     const code = member.error instanceof ApiError ? member.error.code : undefined;
     return (
@@ -89,7 +102,7 @@ function MemberScreen() {
             <Refused error={member.error} />
           ) : (
             <>
-              <p role="alert" className="text-base text-ink">
+              <ErrorLine>
                 {code === 'NOT_FOUND'
                   ? 'No member with this id in this workspace.'
                   : code === 'CONFLICT' && /eras|redact/i.test(member.error.message)
@@ -97,7 +110,7 @@ function MemberScreen() {
                     : code === 'DATABASE'
                       ? "Can't reach the database. Try again."
                       : errorCopy(member.error).message}
-              </p>
+              </ErrorLine>
               {code !== 'CONFLICT' && (
                 <Link to="/members" className={textAction}>
                   Back to members
@@ -130,14 +143,6 @@ function MemberScreen() {
   const open = links.filter((l) => l.removedAt === undefined);
   const removed = links.filter((l) => l.removedAt !== undefined);
   const pending = review.data?.items ?? [];
-  const copyId = async (memberId: string) => {
-    try {
-      await navigator.clipboard.writeText(memberId);
-      toast({ message: 'Copied' });
-    } catch {
-      toast({ message: "Couldn't copy the id.", tone: 'error' });
-    }
-  };
   const closeExplain = () =>
     void navigate({
       to: '/members/$id',
@@ -190,7 +195,10 @@ function MemberScreen() {
             <MenuItem
               onClick={() => {
                 close();
-                void copyId(data.memberId);
+                void copy(data.memberId, {
+                  what: 'Member ID',
+                  failed: "Couldn't copy the member ID.",
+                });
               }}
             >
               Copy id
@@ -218,11 +226,20 @@ function MemberScreen() {
         actions={
           data &&
           (erased ? (
-            <Control onClick={() => void copyId(data.memberId)}>Copy id</Control>
+            <Control
+              onClick={() =>
+                void copy(data.memberId, {
+                  what: 'Member ID',
+                  failed: "Couldn't copy the member ID.",
+                })
+              }
+            >
+              Copy id
+            </Control>
           ) : (
             <>
               <Link
-                className="text-accent text-cell"
+                className={controlClass('ghost')}
                 to="/outcomes"
                 search={{ member: data.memberId }}
               >
@@ -397,7 +414,7 @@ function MemberScreen() {
                     </Control>
                   </WriteAccess>
                   <Link
-                    className="text-accent text-cell"
+                    className={cx(controlClass(), 'h-11 flex-1 justify-center')}
                     to="/outcomes"
                     search={{ member: data.memberId }}
                   >

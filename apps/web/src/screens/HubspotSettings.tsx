@@ -8,6 +8,10 @@ import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { verifyConnection } from '../api/verification.js';
 import { docsUrl } from '../lib/docs.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
@@ -68,18 +72,15 @@ function CrmClearsSetting({
         and other sources’ values stay. On applies at the next read; off catches up in the
         background.
       </p>
-      <label className="flex items-center gap-2 text-base text-ink">
-        <input
-          type="checkbox"
-          checked={retract}
-          disabled={save.isPending}
-          onChange={(event) => {
-            save.reset();
-            setRetract(event.target.checked);
-          }}
-        />
-        Stop showing values cleared in HubSpot
-      </label>
+      <Checkbox
+        label="Stop showing values cleared in HubSpot"
+        checked={retract}
+        disabled={save.isPending}
+        onChange={(event) => {
+          save.reset();
+          setRetract(event.target.checked);
+        }}
+      />
       {retract && !saved && (
         <p role="note" className="text-base text-muted">
           An organisation left with no members is dissolved, and any Company sink that received it
@@ -93,7 +94,7 @@ function CrmClearsSetting({
       >
         {save.isPending ? 'Saving…' : 'Save clear handling'}
       </Control>
-      {save.error && <p role="alert">{save.error.message}</p>}
+      <ErrorLine>{save.error?.message}</ErrorLine>
       {save.isSuccess && <p role="status">Clear handling saved.</p>}
     </section>
   );
@@ -170,15 +171,17 @@ export function HubspotSettings({
           }}
         >
           {(Object.keys(defaults) as (keyof Choices)[]).map((kind) => (
-            <details key={kind} className="text-base">
-              <summary className="cursor-pointer text-accent-text">
-                {kind === 'contact' ? 'Contact properties' : 'Company properties'}
-              </summary>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Disclosure
+              key={kind}
+              title={kind === 'contact' ? 'Contact properties' : 'Company properties'}
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
                 {Object.entries(defaults[kind]).map(([key, fallback]) => (
-                  <label key={key} className="flex flex-col gap-1.5">
-                    {`${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`}
-                    <input
+                  <Field
+                    key={key}
+                    label={`${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`}
+                  >
+                    <TextInput
                       value={choices[kind][key] ?? ''}
                       placeholder={fallback}
                       disabled={save.isPending}
@@ -191,12 +194,11 @@ export function HubspotSettings({
                           [kind]: { ...previous[kind], [key]: event.target.value },
                         }));
                       }}
-                      className="rounded-control border border-rule bg-ground px-3 py-2 font-mono"
                     />
-                  </label>
+                  </Field>
                 ))}
               </div>
-            </details>
+            </Disclosure>
           ))}
           <a
             className="text-base text-accent-text hover:underline"
@@ -210,10 +212,10 @@ export function HubspotSettings({
             {save.isPending ? 'Saving…' : 'Save and verify'}
           </Control>
           {save.error && (
-            <p role="alert">
+            <ErrorLine>
               {stored ? 'Mappings saved. ' : ''}
               {save.error.message}
-            </p>
+            </ErrorLine>
           )}
           {save.data && (
             <p role="status">

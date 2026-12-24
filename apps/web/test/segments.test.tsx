@@ -255,6 +255,9 @@ describe('the filter builder', () => {
     await user.type(await screen.findByPlaceholderText('Champions'), 'champions');
     await user.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/A segment called “Champions” already exists/)).toBeVisible();
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(/already exists/);
     expect(postsTo('/v1/segments')).toHaveLength(0);
   });
 

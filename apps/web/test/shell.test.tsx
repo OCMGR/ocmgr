@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { memberPresets } from '../src/lib/member-presets.js';
 import { daysAgo } from '../src/lib/since.js';
-import { mountAt } from './render.js';
+import { mountAt, watchMutations } from './render.js';
 import { bodyOf, recorded, reset, setAuth, WORKSPACES } from './server.js';
 
 beforeEach(() => {
@@ -268,11 +268,10 @@ describe('settings', () => {
     const colleague = await screen.findByText('grace@lattice.com');
     expect(colleague).toBeVisible();
     const row = within(colleague.closest('tr') as HTMLElement);
-    expect(row.getByRole('button', { name: 'Remove grace@lattice.com' })).toBeVisible();
-    expect(row.queryByRole('button', { name: 'Actions for grace@lattice.com' })).toBeNull();
+    expect(row.getByRole('button', { name: 'Actions for grace@lattice.com' })).toBeVisible();
     // You cannot remove yourself from the list you are reading.
     const you = (await screen.findByText('· you')).closest('tr') as HTMLElement;
-    expect(within(you).queryByRole('button', { name: /^Remove/ })).toBeNull();
+    expect(within(you).queryByRole('button', { name: /^Actions/ })).toBeNull();
     expect(await screen.findByText('newcomer@lattice.com')).toBeVisible();
   });
 
@@ -316,19 +315,25 @@ describe('settings', () => {
         }),
       ),
     );
-    const { user } = mountAt('/settings?section=members');
+    const { user, queryClient, router } = mountAt('/settings?section=members');
+    const seen = watchMutations(queryClient);
     await user.type(await screen.findByLabelText('Invite by email'), 'new@lattice.com');
     await user.click(screen.getByRole('button', { name: 'Send invitation' }));
     expect(await screen.findByText('No email was sent to new@lattice.com')).toBeVisible();
+    expect(seen()).not.toContain('inv-unsent');
+    // A second invitation would replace this link before it is copied.
+    await user.type(screen.getByLabelText('Invite by email'), 'next@lattice.com');
+    expect(screen.getByRole('button', { name: 'Send invitation' })).toBeDisabled();
+    await user.clear(screen.getByLabelText('Invite by email'));
+    void router.navigate({ to: '/settings', search: { section: 'security' } });
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
     expect(screen.getByText('https://ocmgr.test/invitations/inv-unsent')).toBeVisible();
     expect(screen.getByText(/It expires 9 Nov 2026/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Copy invitation link' }));
     expect(await navigator.clipboard.readText()).toBe('https://ocmgr.test/invitations/inv-unsent');
     vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard);
     await user.click(screen.getByRole('button', { name: 'Copy invitation link' }));
-    expect(
-      await screen.findByText('Copy failed. Select the link and copy it manually.'),
-    ).toBeVisible();
+    expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
     expect(screen.getByText('https://ocmgr.test/invitations/inv-unsent')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText('https://ocmgr.test/invitations/inv-unsent')).toBeNull();
@@ -353,15 +358,23 @@ describe('settings', () => {
     });
 
     // Dismissing it is the last time it exists anywhere in this document.
-    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
     await waitFor(() =>
       expect(document.body.textContent).not.toContain('ocmgr_live_beefbeef_thisisthesecretpart'),
     );
   });
 
   it('revokes a key without removing the record of it, and only after a confirmation', async () => {
+    const { server, http, HttpResponse } = await import('./failing.js');
+    let reads = 0;
+    server.use(
+      http.get('/v1/events/subscriptions', () => {
+        reads++;
+        return HttpResponse.json({ subscriptions: [], failedDeliveries: [] });
+      }),
+    );
     const { user } = mountAt('/settings?section=access');
-    const row = (await screen.findByText(/zapier push/)).closest('div') as HTMLElement;
+    const row = (await screen.findByText(/zapier push/)).closest('tr') as HTMLElement;
     const revoked = () =>
       recorded.some((r) => r.method === 'DELETE' && r.path === '/v1/api-keys/key-1');
 
@@ -379,8 +392,11 @@ describe('settings', () => {
     const confirm = await screen.findByRole('dialog', { name: 'Revoke zapier push?' });
     expect(confirm).toHaveTextContent('cannot be un-revoked');
     expect(revoked()).toBe(false);
+    const before = reads;
     await user.click(within(confirm).getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(revoked()).toBe(true));
+    // The key's subscriptions ended with it, so they are read again.
+    await waitFor(() => expect(reads).toBe(before + 1));
   });
 
   it('asks before removing somebody else from the workspace', async () => {
@@ -390,9 +406,10 @@ describe('settings', () => {
       recorded.filter((r) => r.path === '/auth/organization/remove-member').length;
     await user.click(
       within(colleague.closest('tr') as HTMLElement).getByRole('button', {
-        name: 'Remove grace@lattice.com',
+        name: 'Actions for grace@lattice.com',
       }),
     );
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     const confirm = await screen.findByRole('dialog', { name: 'Remove grace@lattice.com?' });
     expect(removals()).toBe(0);
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
@@ -400,9 +417,10 @@ describe('settings', () => {
 
     await user.click(
       within(colleague.closest('tr') as HTMLElement).getByRole('button', {
-        name: 'Remove grace@lattice.com',
+        name: 'Actions for grace@lattice.com',
       }),
     );
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     await user.click(
       within(await screen.findByRole('dialog', { name: 'Remove grace@lattice.com?' })).getByRole(
         'button',

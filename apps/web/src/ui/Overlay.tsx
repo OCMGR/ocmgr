@@ -133,7 +133,11 @@ export function Overlay({
       const last = focusable[focusable.length - 1];
       if (first === undefined || last === undefined) return;
       const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === panel.current)) {
+      if (!panel.current.contains(active)) {
+        // Focus got out (a toast, a control that was removed): bring it back.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && (active === first || active === panel.current)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && active === last) {
@@ -224,6 +228,23 @@ export function Overlay({
         </div>
         {children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The end of a side sheet (DESIGN.md, "Sheet footer"): it stays in view while
+ * the form scrolls, with a hairline above, a muted note on the left and the
+ * buttons on the right. The note wraps, and goes above the buttons when both
+ * don't fit.
+ */
+export function SheetFooter({ note, children }: { note?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-6 z-10 -mx-6 mt-auto -mb-6 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-rule bg-ground px-6 py-3 max-md:-bottom-(--sheet-bottom) max-md:-mx-4 max-md:-mb-(--sheet-bottom) max-md:px-4 max-md:pb-(--sheet-bottom)">
+      {note != null && (
+        <span className="min-w-0 grow basis-[200px] text-fine text-muted">{note}</span>
+      )}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
     </div>
   );
 }

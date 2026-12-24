@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { docsUrl } from '../../lib/docs.js';
+import { Checkbox } from '../../ui/Checkbox.js';
+import { Field, TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -44,44 +46,31 @@ export function ConfirmDialog({
     >
       {children}
       <p className="font-mono text-base text-ink [overflow-wrap:anywhere]">{confirmation.label}</p>
-      <label className="flex flex-col gap-1.5">
-        <span className="text-base text-muted">Reason, stored on the audit row</span>
-        <input
-          disabled={busy}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
-        />
-      </label>
+      <Field label="Reason, stored on the audit row">
+        <TextInput disabled={busy} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </Field>
       {!undo && (
-        <label className="flex items-start gap-2.5">
-          <input
-            disabled={busy}
-            type="checkbox"
-            checked={neverAgain}
-            onChange={(e) => setNeverAgain(e.target.checked)}
-            className="mt-1"
-          />
-          <span className="flex flex-col gap-0.5">
+        <Checkbox
+          disabled={busy}
+          checked={neverAgain}
+          onChange={(e) => setNeverAgain(e.target.checked)}
+          label={
             <Tooltip
               content="Records that this account is not any of its former siblings."
               docsHref={docsUrl('members/matching')}
             >
-              <span className="text-base text-ink">And never propose it again</span>
+              <span>And never propose it again</span>
             </Tooltip>
-          </span>
-        </label>
+          }
+        />
       )}
       {!undo && (
-        <label className="flex items-center gap-2 text-base">
-          <input
-            type="checkbox"
-            checked={dryRun}
-            disabled={busy}
-            onChange={(e) => setDryRun(e.target.checked)}
-          />
-          Preview without saving
-        </label>
+        <Checkbox
+          checked={dryRun}
+          disabled={busy}
+          onChange={(e) => setDryRun(e.target.checked)}
+          label="Preview without saving"
+        />
       )}
       {failure !== null && <p className="text-base text-ink">{failure}</p>}
       <div className="flex items-center gap-2">

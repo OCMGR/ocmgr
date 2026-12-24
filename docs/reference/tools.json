@@ -452,6 +452,58 @@
             "OpenClaw"
           ]
         },
+        "host_run": {
+          "description": "For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "job": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[\\x21-\\x7e]+$"
+                },
+                "run": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[\\x21-\\x7e]+$"
+                }
+              },
+              "required": [
+                "address",
+                "job",
+                "run"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "session": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[\\x21-\\x7e]+$"
+                }
+              },
+              "required": [
+                "address",
+                "session"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "update": {
           "type": "object",
           "properties": {
@@ -544,6 +596,146 @@
       "required": [
         "delivery",
         "subscription"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "decide_run_link",
+    "title": "Allow or stop links to the address an agent reported",
+    "description": "Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.",
+    "group": "agent-operations",
+    "write": true,
+    "scope": "admin",
+    "cli": "ocmgr events run link",
+    "route": "POST /v1/workflow-runs/{id}/link",
+    "readOnly": false,
+    "cliArguments": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "The address shown on this run. It must match exactly."
+        },
+        "allowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "allowed"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_run_link_addresses",
+    "title": "List the agent addresses an owner allowed or declined for run links",
+    "description": "List up to 500 run-link decisions, including addresses whose runs have expired. Allowed addresses come first, newest decisions first within each group. Only a signed-in owner or the operator at a terminal can read them.",
+    "group": "agent-operations",
+    "write": false,
+    "scope": "admin",
+    "cli": "ocmgr events run addresses",
+    "route": "GET /v1/run-link-addresses",
+    "readOnly": true,
+    "cliArguments": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_run_link_address",
+    "title": "Withdraw or restore run links to an agent address",
+    "description": "Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.",
+    "group": "agent-operations",
+    "write": true,
+    "scope": "admin",
+    "cli": "ocmgr events run address",
+    "route": "PATCH /v1/run-link-addresses/{id}",
+    "readOnly": false,
+    "cliArguments": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "allowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "allowed"
       ],
       "additionalProperties": false
     }
@@ -1381,6 +1573,22 @@
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
+        "timing": {
+          "type": "string",
+          "enum": [
+            "after",
+            "before",
+            "same",
+            "unreported",
+            "reported"
+          ]
+        },
+        "measured": {
+          "type": "string",
+          "enum": [
+            "yes"
+          ]
+        },
         "state": {
           "type": "string",
           "enum": [
@@ -1680,6 +1888,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "cursor": {
           "type": "string",

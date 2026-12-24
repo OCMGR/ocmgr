@@ -169,7 +169,7 @@ it('reads organization sets and membership without creation, editing, refresh or
   );
   const { user } = mountAt('/organisations');
   await user.click(await screen.findByRole('button', { name: 'Community' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Saved sets' }));
   await user.click(await screen.findByRole('button', { name: 'View Growing' }));
   await screen.findByText('No organizations in this set.');
   for (const name of [

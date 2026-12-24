@@ -69,12 +69,14 @@ import {
 import {
   mergePieceLifecycle,
   PIECE_RATE_LIMIT_MESSAGE,
+  PIECE_WALK_WARNING_KEY,
   PieceStateConflictError,
+  pieceSourceFailed,
   readPieceStore,
   writePieceStore,
 } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
-import { finishIngestRun } from './runs.js';
+import { finishIngestRun, PARTIAL_READ } from './runs.js';
 import { missingSetupInputs } from './setup-inputs.js';
 import { runTonePass } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
@@ -100,13 +102,9 @@ function sourceFailing(loaded: {
   state?: { lastError: string | null } | undefined;
   store: Record<string, unknown>;
 }) {
-  const lastError = loaded.state?.lastError ?? null;
   return (
     loaded.connection.status === 'error' ||
-    (lastError !== null &&
-      lastError !== PIECE_BUSY_MESSAGE &&
-      lastError !== PIECE_RATE_LIMIT_MESSAGE &&
-      lastError !== loaded.store['ocmgr:walkWarning'])
+    pieceSourceFailed(loaded.state?.lastError ?? null, loaded.store[PIECE_WALK_WARNING_KEY])
   );
 }
 export interface PieceJobRuntime extends PieceRuntime {
@@ -248,6 +246,8 @@ export async function pollPiece(
   let store = loaded.store;
   let revision = loaded.revision;
   let completedIngest = false;
+  /** A walk has pages left. Not the same as `!completedIngest`: some pieces have nothing to poll. */
+  let unfinished = false;
   let nextPollAt = new Date(now.getTime() + 15 * 60000);
   // A signed webhook's subscription carries the gateway URL and the signing key;
   // rotating either must resubscribe, or the vendor posts where nothing listens.
@@ -265,6 +265,7 @@ export async function pollPiece(
       fingerprint,
       typeformRequest(mapping, ctx, runtime),
     );
+    unfinished = !reconciled.complete;
     store = reconciled.store;
     page.stats = reconciled.page.stats;
     nextPollAt = new Date(now.getTime() + (reconciled.complete ? 15 * 60000 : 1000));
@@ -378,6 +379,7 @@ export async function pollPiece(
     page.crmAssertions = outcome.page.crmAssertions;
     store = outcome.store;
     completedIngest = outcome.complete;
+    unfinished = !outcome.complete;
     nextPollAt = new Date(now.getTime() + (outcome.complete ? 15 * 60000 : 1000));
   }
   let walkError: string | null = null;
@@ -455,6 +457,7 @@ export async function pollPiece(
         }
         mapped = outcome.page;
         completedIngest &&= outcome.cursor === null;
+        unfinished ||= outcome.cursor !== null;
         store = {
           ...outcome.store,
           [cursorKey]: outcome.cursor,
@@ -610,6 +613,7 @@ export async function pollPiece(
         observations: applied.observations,
         erasedDropped: applied.erasedDropped,
         activityEvents: applied.activityEvents,
+        ...(!config.enabled || unfinished ? PARTIAL_READ : {}),
       },
     });
     // A successfully committed poll is a run even when the provider returned
@@ -630,7 +634,9 @@ export async function pollPiece(
     await writePieceStore(tx, connectionId, revision, {
       ...store,
       // A committed walk can carry a warning without failing the poll.
-      ...(walkError || store['ocmgr:walkWarning'] ? { 'ocmgr:walkWarning': walkError } : {}),
+      ...(walkError || store[PIECE_WALK_WARNING_KEY]
+        ? { [PIECE_WALK_WARNING_KEY]: walkError }
+        : {}),
       'ocmgr:effects': effects,
     });
     return effects;

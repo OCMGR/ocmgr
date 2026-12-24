@@ -29,8 +29,12 @@ import { memberTotalLabel } from '../lib/member-total.js';
 import { receiptProvider } from '../lib/messaging.js';
 import { shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
+import { DetailHero } from '../ui/DetailHero.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
+import { Field, Textarea, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { viaLabel } from '../ui/LinkVia.js';
+import { LoadError } from '../ui/LoadError.js';
 import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
@@ -47,8 +51,10 @@ import {
 } from '../ui/primitives.js';
 import { Scope, ScopeStatus } from '../ui/Scope.js';
 import { grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { Sparkline } from '../ui/Sparkline.js';
+import { CellAnchor, Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { ToneSummary } from '../ui/ToneSummary.js';
 import { Tooltip } from '../ui/Tooltip.js';
@@ -274,14 +280,14 @@ function OrganisationPage() {
             className="grid grow md:grid-cols-[minmax(0,1fr)_340px]"
           >
             <div className="space-y-6 p-6">
-              <div className="h-7 w-64 animate-pulse bg-wash" />
-              <div className="h-24 animate-pulse bg-wash" />
+              <Skeleton className="h-7 w-64" />
+              <Skeleton className="h-24" />
               {['a', 'b', 'c', 'd', 'e'].map((id) => (
-                <div key={id} className="h-row-compact animate-pulse bg-wash" />
+                <Skeleton key={id} className="h-row-compact" />
               ))}
             </div>
             <div className="border-l border-rule p-6">
-              <div className="h-40 animate-pulse bg-wash" />
+              <Skeleton className="h-40" />
             </div>
           </div>
         )}
@@ -328,32 +334,32 @@ function OrganisationPage() {
             )}
             <div className="flex min-h-0 grow flex-col xl:flex-row">
               <div className="min-w-0 grow space-y-6 px-4 py-4 md:px-6 md:py-6 xl:px-8">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Avatar
-                    name={o.name ?? o.id}
-                    organisationId={o.id}
-                    hasLogo={o.hasLogo}
-                    className="max-md:size-16! max-md:rounded-sheet"
-                    size={40}
-                  />
-                  <div className="min-w-0 flex-1 space-y-1 md:space-y-0 md:contents">
-                    <h2 className="text-hero md:text-head font-semibold text-ink">
-                      {o.name ?? o.id}
-                    </h2>
-                    <Tooltip
-                      content={`Worked out by Datum from ${o.domain ? `work-email domain @${o.domain}` : ''}${o.domain && o.githubLogin ? ' and ' : ''}${o.githubLogin ? `GitHub org ${o.githubLogin}` : ''}.`}
-                      docsHref={docsUrl('members/organisations')}
-                    >
-                      <span className="text-base text-muted">
-                        {o.domain ?? `github.com/${o.githubLogin ?? ''}`}
-                      </span>
-                    </Tooltip>
-                  </div>
-                  <OrganisationTags key={o.id} id={o.id} tags={o.tags} />
-                  {o.employees !== undefined && (
-                    <span className="text-fine text-muted">~{grouped(o.employees)} employees</span>
-                  )}
-                </div>
+                <DetailHero
+                  gutter={false}
+                  lead={
+                    <Avatar
+                      name={o.name ?? o.id}
+                      organisationId={o.id}
+                      hasLogo={o.hasLogo}
+                      size={56}
+                    />
+                  }
+                  name={o.name ?? o.id}
+                  meta={
+                    <>
+                      <Tooltip
+                        content={`Worked out by Datum from ${o.domain ? `work-email domain @${o.domain}` : ''}${o.domain && o.githubLogin ? ' and ' : ''}${o.githubLogin ? `GitHub org ${o.githubLogin}` : ''}.`}
+                        docsHref={docsUrl('members/organisations')}
+                      >
+                        <span>{o.domain ?? `github.com/${o.githubLogin ?? ''}`}</span>
+                      </Tooltip>
+                      {o.employees !== undefined && (
+                        <span> · ~{grouped(o.employees)} employees</span>
+                      )}
+                    </>
+                  }
+                  end={<OrganisationTags key={o.id} id={o.id} tags={o.tags} />}
+                />
                 {phone && canWrite && (
                   <div className="flex flex-wrap gap-2">
                     <Control variant="accent" onClick={addNote}>
@@ -385,12 +391,13 @@ function OrganisationPage() {
                         Restore
                       </Control>
                     )}
-                    {exclusion.error && <p role="alert">{errorCopy(exclusion.error).message}</p>}
+                    {exclusion.error && !restoring && (
+                      <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
+                    )}
                     {sinks.isError && (
-                      <p role="alert">
-                        Couldn't check CRM records.{' '}
-                        <Control onClick={() => void sinks.refetch()}>Retry</Control>
-                      </p>
+                      <ErrorLine onRetry={() => void sinks.refetch()}>
+                        Couldn't check CRM records.
+                      </ErrorLine>
                     )}
                   </section>
                 ) : (
@@ -610,21 +617,20 @@ function OrganisationPage() {
                 </p>
                 <OrganisationCleanup />
                 {sinks.isError && (
-                  <p role="alert">
-                    Couldn't check CRM records.{' '}
-                    <Control onClick={() => void sinks.refetch()}>Retry</Control>
-                  </p>
+                  <ErrorLine onRetry={() => void sinks.refetch()}>
+                    Couldn't check CRM records.
+                  </ErrorLine>
                 )}
-                <label className="flex flex-col gap-2 text-base">
-                  Reason (optional)
-                  <textarea
+                <Field label="Reason (optional)">
+                  <Textarea
                     maxLength={500}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    className="rounded-control border border-input-rule bg-ground p-2"
                   />
-                </label>
-                {exclusion.error && <p role="alert">{errorCopy(exclusion.error).message}</p>}
+                </Field>
+                {exclusion.error && !restoring && (
+                  <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
+                )}
                 <div className="flex justify-end gap-2">
                   <Control disabled={exclusion.isPending} onClick={() => setExcluding(false)}>
                     Cancel
@@ -695,7 +701,9 @@ function OrganisationPage() {
                 onConfirm={restore}
               >
                 Re-create the company record in {organisationSinks.map((s) => s.name).join(', ')}.
-                {exclusion.error && <span role="alert"> {errorCopy(exclusion.error).message}</span>}
+                {exclusion.error && (
+                  <ErrorLine as="span">{errorCopy(exclusion.error).message}</ErrorLine>
+                )}
               </Confirm>
             )}
           </>
@@ -831,88 +839,80 @@ function KeyPeople({
         </Link>
       </div>
       {(top.isError || (hasChampion && champions.isError) || tags.isError) && (
-        <p role="alert" className="text-base">
-          Couldn't load key people{' '}
-          <Control
-            onClick={() => {
-              void top.refetch();
-              void tags.refetch();
-              if (hasChampion) void champions.refetch();
-            }}
-          >
-            Retry
-          </Control>
-        </p>
+        <LoadError
+          what="key people"
+          onRetry={() => {
+            void top.refetch();
+            void tags.refetch();
+            if (hasChampion) void champions.refetch();
+          }}
+        />
       )}
-      <table className="w-full table-fixed border-collapse text-cell">
-        <caption className="sr-only">Key people</caption>
-        <thead className="hidden md:table-header-group">
-          <tr className="h-7 border-b border-rule text-left text-fine font-normal text-muted">
-            <th className="w-[37%] font-normal">Person</th>
-            <th className="w-[21%] font-normal">
-              <Tooltip
-                content="The five most active here over twelve weeks, plus everyone tagged champion."
-                docsHref={docsUrl('members/organisations')}
-              >
-                Why
-              </Tooltip>
-            </th>
-            <th className="w-[24%] font-normal">Accounts</th>
-            <th className="w-[8%] text-right font-normal">12 wk</th>
-            <th className="w-[10%] text-right font-normal">Last seen</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table label="Key people" framed>
+        <TableHead className="max-md:hidden">
+          <Th>Person</Th>
+          <Th width="w-[20%]">
+            <Tooltip
+              content="The five most active here over twelve weeks, plus everyone tagged champion."
+              docsHref={docsUrl('members/organisations')}
+            >
+              Why
+            </Tooltip>
+          </Th>
+          <Th width="w-[22%]">Accounts</Th>
+          <Th width="w-16" align="right">
+            12 wk
+          </Th>
+          <Th width="w-[88px]" align="right">
+            Last seen
+          </Th>
+        </TableHead>
+        <TableBody>
           {top.isPending &&
             ['a', 'b', 'c', 'd', 'e'].map((id) => (
-              <tr key={id} className="h-16 md:h-row-compact border-b border-rule">
-                <td colSpan={5}>
-                  <span className="block h-4 animate-pulse bg-wash" />
-                </td>
-              </tr>
+              <TableRow key={id} density="compact" className="max-md:h-16">
+                <Td colSpan={5}>
+                  <Skeleton className="h-4" />
+                </Td>
+              </TableRow>
             ))}
           {!top.isPending && !top.isError && people.length === 0 && (
-            <tr>
-              <td colSpan={5} className="py-4 text-muted">
+            <TableRow density="compact">
+              <Td colSpan={5} kind="meta">
                 Nobody here has been active yet.
-              </td>
-            </tr>
+              </Td>
+            </TableRow>
           )}
           {people.map((p) => {
             const rank = leaders.findIndex((l) => l.memberId === p.memberId);
             const championTag = p.tags?.find((name) => name.toLowerCase() === 'champion');
             const sources = [...new Set(p.accounts?.map((a) => a.source) ?? [])];
             return (
-              <tr key={p.memberId} className="h-16 md:h-row-compact border-b border-rule">
-                <td className="py-1.5 pr-2">
-                  <Link
-                    to="/members/$id"
-                    params={{ id: p.memberId }}
-                    className="flex items-center gap-2.5"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-clay text-fine font-semibold text-solid-ink"
-                    >
-                      {p.name?.slice(0, 1)}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-row font-medium">
-                        {p.name ?? 'Unnamed member'}
-                      </span>
-                      {p.title && (
-                        <span className="block truncate text-fine text-muted">
-                          {p.title}
-                          {phone && championTag ? ` · ${championTag}` : ''}
+              <TableRow key={p.memberId} density="compact" className="max-md:h-16">
+                <Td kind="anchor">
+                  <Link to="/members/$id" params={{ id: p.memberId }} className="block">
+                    <CellAnchor
+                      lead={
+                        <span
+                          aria-hidden="true"
+                          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-clay text-fine font-semibold text-solid-ink"
+                        >
+                          {p.name?.slice(0, 1)}
                         </span>
-                      )}
-                    </span>
+                      }
+                      secondary={
+                        p.title && `${p.title}${phone && championTag ? ` · ${championTag}` : ''}`
+                      }
+                    >
+                      {p.name ?? 'Unnamed member'}
+                    </CellAnchor>
                   </Link>
-                </td>
-                <td className="hidden md:table-cell pr-2 text-fine text-muted">
-                  {championTag && <Tag>{championTag}</Tag>} {rank >= 0 && `#${rank + 1} active`}
-                </td>
-                <td className="hidden md:table-cell">
+                </Td>
+                <Td kind="meta" wrap className="max-md:hidden">
+                  {championTag && <Tag>{championTag}</Tag>}{' '}
+                  {rank >= 0 && <span className="whitespace-nowrap">#{rank + 1} active</span>}
+                </Td>
+                <Td wrap className="max-md:hidden">
                   <span className="flex flex-wrap gap-1">
                     {sources.slice(0, 2).map((s) => (
                       <SourceChip key={s} kind={s}>
@@ -923,23 +923,25 @@ function KeyPeople({
                       <span className="text-fine text-muted">+{sources.length - 2}</span>
                     )}
                   </span>
-                </td>
-                <td className="w-16 md:w-auto text-right text-base tabular-nums">
+                </Td>
+                <Td kind="figure" align="right" className="max-md:w-20">
                   {p.activityCount === undefined || p.activityCount === null
                     ? '—'
                     : grouped(p.activityCount)}
                   {phone && (
-                    <span className="block text-fine text-muted">{shortAgo(p.lastSeen)}</span>
+                    <span className="block text-fine font-normal text-muted">
+                      {shortAgo(p.lastSeen)}
+                    </span>
                   )}
-                </td>
-                <td className="hidden md:table-cell text-right text-muted">
+                </Td>
+                <Td kind="meta" align="right" className="max-md:hidden">
                   {shortAgo(p.lastSeen)}
-                </td>
-              </tr>
+                </Td>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </section>
   );
 }
@@ -973,14 +975,8 @@ function RecentActivity({
         </Link>
       </div>
       {query.isPending &&
-        ['a', 'b', 'c', 'd', 'e'].map((id) => (
-          <div key={id} className="h-row-compact animate-pulse bg-wash" />
-        ))}
-      {query.isError && (
-        <p role="alert" className="text-base">
-          Couldn't load activity <Control onClick={() => void query.refetch()}>Retry</Control>
-        </p>
-      )}
+        ['a', 'b', 'c', 'd', 'e'].map((id) => <Skeleton key={id} className="h-row-compact" />)}
+      {query.isError && <LoadError what="activity" onRetry={() => void query.refetch()} />}
       {query.data?.events.length === 0 && (
         <p className="text-base text-muted">No activity from {o.name ?? o.id} yet.</p>
       )}
@@ -1043,19 +1039,20 @@ function LinksThatBroughtPeople({
   return (
     <section className="space-y-2">
       <h3 className={sectionLabel}>Links that brought people in</h3>
-      <table className="w-full table-fixed border-collapse text-cell">
-        <caption className="sr-only">Links that brought people in</caption>
-        <thead>
-          <tr className="h-7 border-b border-rule text-left text-fine font-normal text-muted">
-            <th className="font-normal">Link</th>
-            <th className="w-[18%] text-right font-normal">People</th>
-            <th className="w-[18%] text-right font-normal">Conversions</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table label="Links that brought people in" framed>
+        <TableHead>
+          <Th>Link</Th>
+          <Th width="w-20" align="right">
+            People
+          </Th>
+          <Th width="w-[108px]" align="right">
+            Conversions
+          </Th>
+        </TableHead>
+        <TableBody>
           {links.map((link) => (
-            <tr key={link.linkId} className="h-9 border-b border-rule">
-              <td className="truncate pr-2">
+            <TableRow key={link.linkId} density="compact">
+              <Td kind="anchor">
                 <Link
                   to="/links/$id"
                   params={{ id: link.linkId }}
@@ -1063,13 +1060,17 @@ function LinksThatBroughtPeople({
                 >
                   {viaLabel(link)}
                 </Link>
-              </td>
-              <td className="text-right text-base tabular-nums">{grouped(link.people)}</td>
-              <td className="text-right text-base tabular-nums">{grouped(link.conversions)}</td>
-            </tr>
+              </Td>
+              <Td kind="figure" align="right">
+                {grouped(link.people)}
+              </Td>
+              <Td align="right" className="tabular-nums">
+                {grouped(link.conversions)}
+              </Td>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </section>
   );
 }
@@ -1149,7 +1150,7 @@ function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] })
               );
             }}
           >
-            <input
+            <TextInput
               aria-label="Tag this organization"
               value={draft}
               ref={input}
@@ -1158,7 +1159,7 @@ function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] })
                 if (e.key === 'Escape') setAdding(false);
               }}
               placeholder="customer"
-              className="w-[140px] rounded-control border border-input-rule bg-ground px-2 py-[3px] text-badge text-ink outline-none focus:border-accent"
+              className="w-[140px]"
             />
           </form>
         ) : (
@@ -1365,9 +1366,8 @@ function OrganisationAliases({
           setConfirmedAlias(alias.trim());
         }}
       >
-        <label className="flex flex-col gap-2 text-base">
-          Organization to fold in
-          <input
+        <Field label="Organization to fold in">
+          <TextInput
             aria-label="Alternate organization key"
             list="alias-organisations"
             value={alias}
@@ -1381,9 +1381,8 @@ function OrganisationAliases({
               if (!removing) setConfirmedAlias(undefined);
               if (mutation.error) mutation.reset();
             }}
-            className="rounded-control border border-input-rule bg-ground p-2"
           />
-        </label>
+        </Field>
         <datalist id="alias-organisations">
           {matches.data?.pages
             .flatMap((p) => p.organisations)
@@ -1395,15 +1394,14 @@ function OrganisationAliases({
             ))}
         </datalist>
         {shapeError && (
-          <p id="alias-key-shape" role="alert" className="text-base">
+          <ErrorLine id="alias-key-shape">
             Enter a key like domain:acme.io or github:acme.
-          </p>
+          </ErrorLine>
         )}
         {matches.isError && (
-          <p role="alert">
-            Couldn't search organizations.{' '}
-            <Control onClick={() => void matches.refetch()}>Retry</Control>
-          </p>
+          <ErrorLine onRetry={() => void matches.refetch()}>
+            Couldn't search organizations.
+          </ErrorLine>
         )}
         {!confirmedAlias && (
           <Control type="submit" disabled={!alias.trim() || mutation.isPending || !sinksReady}>
@@ -1442,7 +1440,7 @@ function OrganisationAliases({
         </>
       )}
       {!sinksReady && <p className="text-fine text-muted">CRM status unavailable.</p>}
-      {mutation.error && <p role="alert">{aliasErrorMessage(mutation.error, name)}</p>}
+      {mutation.error && <ErrorLine>{aliasErrorMessage(mutation.error, name)}</ErrorLine>}
     </Overlay>
   );
 }

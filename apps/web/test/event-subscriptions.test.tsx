@@ -1,7 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
-import { API_KEYS_KEY } from '../src/api/session.js';
 import { scopeSentence } from '../src/screens/settings/connectors.js';
 import { subscriptionFilters } from '../src/screens/settings/event-subscriptions.js';
 import { mountAt } from './render.js';
@@ -184,10 +183,8 @@ it('links the workspace grant to its subscriptions alongside a gateway from the 
   expect(screen.queryByRole('heading', { name: 'Agent subscriptions' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Agent subscriptions' })).toBeNull();
   const row = await screen.findByText('Datum MCP');
-  expect(row.closest('.settings-table-row')).toContainElement(link);
-  expect(screen.getByText('Gateway: notion').closest('.settings-table-row')).not.toContainElement(
-    link,
-  );
+  expect(row.closest('tr')).toContainElement(link);
+  expect(screen.getByText('Gateway: notion').closest('tr')).not.toContainElement(link);
   await user.click(link);
   expect((await screen.findAllByText(subscription.purpose))[0]).toBeVisible();
   expect(screen.queryByText('Someone else’s workflow')).toBeNull();
@@ -231,22 +228,31 @@ it('keeps Destinations cancellation owner-only', async () => {
   expect(screen.queryByRole('button', { name: 'Cancel subscription' })).toBeNull();
 });
 
-it.each(['routing', 'destinations'])('resolves API key names safely on %s', async (section) => {
+it.each(['routing', 'destinations'])('names the API key behind an agent on %s', async (section) => {
+  const byKey = (id: string, key: string) => ({
+    ...subscription,
+    id: `sub_${id.repeat(64)}`,
+    principal: `api:${key}`,
+    clientId: `api:${key}`,
+    purpose: `Task for ${key}`,
+  });
   server.use(
     http.get('/v1/events/subscriptions', () =>
       HttpResponse.json({
-        subscriptions: [{ ...subscription, principal: 'api:key-1', clientId: 'api:key-1' }],
+        subscriptions: [byKey('a', 'key-1'), byKey('b', 'key-2'), byKey('c', 'key-gone')],
         failedDeliveries: [],
       }),
     ),
   );
-  const { queryClient } = mountAt(
-    section === 'routing' ? agentPath : '/settings?section=destinations',
-  );
-  expect((await screen.findAllByText('API key'))[0]).toBeVisible();
-  queryClient.setQueryData(API_KEYS_KEY, { keys: [{ id: 'key-1', name: 'Community digest' }] });
-  expect((await screen.findAllByText('Community digest'))[0]).toBeVisible();
-  expect(screen.queryByText(/api:key-1/)).toBeNull();
+  mountAt(section === 'routing' ? agentPath : '/settings?section=destinations');
+  const rule = async (key: string) => {
+    const titles = await screen.findAllByText(`Task for ${key}`);
+    return titles.map((node) => node.closest('summary')).find(Boolean) as HTMLElement;
+  };
+  await waitFor(async () => expect(await rule('key-1')).toHaveTextContent('zapier push'));
+  expect(await rule('key-2')).toHaveTextContent('first');
+  expect(await rule('key-gone')).toHaveTextContent('API key');
+  expect(screen.queryByText(/api:key-/)).toBeNull();
 });
 
 it('explains how to add an agent rule when none exist', async () => {

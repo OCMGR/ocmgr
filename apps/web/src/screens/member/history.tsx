@@ -4,7 +4,9 @@ import { useCanWrite } from '../../api/permissions.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { linkProvenance, percent } from '../../lib/language.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, cx, Panel, Pill } from '../../ui/primitives.js';
+import { SectionHeading } from '../../ui/SectionHeading.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 
 // ---------------------------------------------------------------------------
@@ -75,12 +77,8 @@ export function HistoryTab({
 }) {
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-nav font-semibold text-ink">History</h2>
-      {error != null && (
-        <p role="alert" className="text-base text-ink">
-          Could not read this member’s merges: {error.message}
-        </p>
-      )}
+      <SectionHeading title="History" />
+      {error != null && <ErrorLine>Could not read this member’s merges: {error.message}</ErrorLine>}
       {!pending && error == null && removed.length === 0 && open.length === 0 && (
         <p className="text-base text-muted">Nothing has been merged or undone here.</p>
       )}

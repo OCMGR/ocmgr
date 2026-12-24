@@ -36,7 +36,8 @@ export interface ResponseOptions {
   wrongCert?: boolean;
   audience?: string;
   destination?: string;
-  expired?: boolean;
+  /** How long ago the assertion's validity ended. */
+  expiredMs?: number;
   missingTimestamps?: boolean;
   sha1?: boolean;
   idpInitiated?: boolean;
@@ -62,7 +63,9 @@ export async function samlResponse(
   const nameId = opts.nameId ?? email;
   const id = `_${randomUUID()}`;
   const now = new Date().toISOString();
-  const end = new Date(Date.now() + (opts.expired ? -3600000 : 300000)).toISOString();
+  const end = new Date(
+    Date.now() + (opts.expiredMs === undefined ? 300000 : -opts.expiredMs),
+  ).toISOString();
   const responseTo = opts.idpInitiated ? '' : ` InResponseTo="${requestId}"`;
   const attributes = opts.emailAttribute
     ? `<saml:AttributeStatement><saml:Attribute Name="${escapeXml(opts.emailAttribute)}"><saml:AttributeValue>${escapeXml(email)}</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>`

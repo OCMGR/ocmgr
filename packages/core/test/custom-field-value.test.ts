@@ -31,6 +31,18 @@ describe('customFieldValueProblem', () => {
     expect(customFieldValueProblem(type, value, 'Seats')).toMatch(/^Seats is a .* — not /);
   });
 
+  it('keeps typed values within the numeric range used by segment filters', () => {
+    const whole = '9'.repeat(131_072);
+    const fraction = '1'.repeat(16_383);
+    for (const type of ['int', 'number']) {
+      expect(customFieldValueProblem(type, `-0${whole}`)).toBeUndefined();
+      expect(customFieldValueProblem(type, `${whole}0`)).toMatch(/numeric range/);
+    }
+    expect(customFieldValueProblem('number', `0.${fraction}`)).toBeUndefined();
+    expect(customFieldValueProblem('number', `0.${fraction}1`)).toMatch(/numeric range/);
+    expect(customFieldValueProblem('string', `${whole}0`)).toBeUndefined();
+  });
+
   it('is a Zod schema too', () => {
     expect(customFieldValueSchema('int').safeParse('twelve').success).toBe(false);
     expect(customFieldValueSchema('int').safeParse('12').success).toBe(true);

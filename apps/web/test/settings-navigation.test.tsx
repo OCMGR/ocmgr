@@ -61,7 +61,7 @@ describe('Settings sections', () => {
       'page',
     );
     expect(navigation().getByRole('link', { name: 'General' })).not.toHaveAttribute('aria-current');
-    expect(screen.queryByLabelText('Team email domains')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Team email domains' })).toBeNull();
     expect(navigation().queryByRole('link', { name: 'Destinations' })).toBeNull();
     const destinations = screen.getByRole('link', { name: 'Destinations' });
     expect(destinations).toHaveAttribute('href', '/destinations');
@@ -115,25 +115,40 @@ describe('Settings sections', () => {
 
   it('cancels both Workspace edits and refuses invalid reply windows', async () => {
     const { user } = mountAt('/settings');
-    const domains = await screen.findByLabelText('Team email domains');
+    const domains = await screen.findByRole('textbox', { name: 'Team email domains' });
     await waitFor(() => expect(domains).toHaveValue('lattice.dev'));
     const hours = screen.getByRole('textbox', { name: /Flag unanswered questions after/ });
     fireEvent.change(domains, { target: { value: 'example.com' } });
     fireEvent.change(hours, { target: { value: '0.5' } });
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('whole number of hours');
+    expect(hours).toHaveAccessibleDescription(/whole number of hours/);
     expect(recorded.some((r) => r.path === '/v1/settings' && r.method === 'PATCH')).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(domains).toHaveValue('lattice.dev');
     expect(hours).toHaveValue('4');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+
+    // A refusal about the domains is not the reply window's fault.
+    server.use(
+      http.patch('/v1/settings', () =>
+        HttpResponse.json(
+          { error: { code: 'USAGE', message: 'example is not a domain.' } },
+          { status: 400 },
+        ),
+      ),
+    );
+    fireEvent.change(domains, { target: { value: 'example' } });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('example is not a domain.');
+    expect(hours).not.toHaveAccessibleDescription();
   });
 });
 
 describe('Settings review regressions', () => {
   it('warns before discarding Workspace edits on section navigation', async () => {
     const { user } = mountAt('/settings');
-    const domains = await screen.findByLabelText('Team email domains');
+    const domains = await screen.findByRole('textbox', { name: 'Team email domains' });
     await waitFor(() => expect(domains).toBeEnabled());
     fireEvent.change(domains, { target: { value: 'example.com' } });
     await user.click(navigation().getByRole('link', { name: 'Access' }));
@@ -151,7 +166,7 @@ describe('Settings review regressions', () => {
     expect(
       await screen.findByText('Only a workspace owner can change these settings.'),
     ).toBeVisible();
-    expect(screen.getByLabelText('Team email domains')).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Team email domains' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: /Flag unanswered questions after/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
@@ -168,12 +183,10 @@ describe('Settings review regressions', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Stay here' }));
     expect(secret).toBeVisible();
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
-    await user.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(
-      await screen.findByText('Could not copy. Select the key and copy it manually.'),
-    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Copy API key' }));
+    expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
     expect(screen.queryByText('Copied.')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
     await user.click(navigation().getByRole('link', { name: 'Members' }));
     expect(await screen.findByRole('heading', { name: 'Members', level: 2 })).toBeVisible();
     expect(secret).not.toBeInTheDocument();

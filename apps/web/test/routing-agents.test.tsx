@@ -282,7 +282,7 @@ it('does not claim failed reads are an empty group', async () => {
     ),
   );
   mountAt(agentPath);
-  expect(await screen.findByText(/Could not load Claude routines/)).toBeVisible();
+  expect(await screen.findByText('Couldn’t load Claude routines.')).toBeVisible();
   expect(screen.queryByText(/No agent rules yet/)).toBeNull();
 });
 
@@ -429,4 +429,17 @@ it('keeps routines and subscriptions together with distinct kind labels', async 
     expect(link).toBeVisible();
   }
   expect(within(group).getAllByRole('link', { name: 'Delivery history →' })).toHaveLength(2);
+});
+
+it('lets an owner clear a subscription filter when there are no rules left', async () => {
+  server.use(
+    http.get('/v1/destinations', () => HttpResponse.json({ configured: false, destinations: [] })),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({ subscriptions: [], failedDeliveries: [] }),
+    ),
+  );
+  const { user } = mountAt(`${agentPath}&subscription=removed`);
+  expect(await screen.findByText('No subscriptions match this connection.')).toBeVisible();
+  await user.click(screen.getByRole('link', { name: 'Show all agent subscriptions' }));
+  expect(await screen.findByText(/No agent rules yet/)).toBeVisible();
 });

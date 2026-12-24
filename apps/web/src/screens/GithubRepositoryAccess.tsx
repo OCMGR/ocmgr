@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 /** Read the existing discovery contract; never change the installation or import selection. */
@@ -29,7 +30,7 @@ export function GithubRepositoryAccess({ connectionId }: { connectionId: string 
       <Control disabled={check.isPending} onClick={() => check.mutate()}>
         {check.isPending ? 'Checking…' : 'Check repository access'}
       </Control>
-      {check.error && <p role="alert">{check.error.message}</p>}
+      <ErrorLine>{check.error?.message}</ErrorLine>
       {check.data && (
         <>
           <p role="status" className="text-base">

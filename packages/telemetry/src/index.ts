@@ -19,7 +19,13 @@ export {
 import type { MetricName } from './metrics.js';
 
 export type { Attributes } from './attributes.js';
-export { applicationName, filterAttributes, SINK_KINDS, TELEMETRY_TABLES } from './attributes.js';
+export {
+  applicationName,
+  DUMP_KINDS,
+  filterAttributes,
+  SINK_KINDS,
+  TELEMETRY_TABLES,
+} from './attributes.js';
 export { METRICS, type MetricName } from './metrics.js';
 export type { StatisticsDb } from './queries.js';
 export { STATISTICS_SQL, statisticsPermission } from './queries.js';

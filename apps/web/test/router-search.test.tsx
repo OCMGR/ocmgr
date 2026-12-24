@@ -7,6 +7,7 @@
  */
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { encodeFilter } from '../src/lib/filter-url.js';
 import { mountAt } from './render.js';
 import { recorded, reset } from './server.js';
 
@@ -101,4 +102,47 @@ describe('numeric text on the routes that read text', () => {
     await waitFor(() => expect(sent('/v1/organisations')).toBeDefined());
     expect(sent('/v1/organisations')?.get('min_members')).toBe('2');
   });
+});
+
+describe('operations links', () => {
+  it('preserves a valid four-digit year below 0100 and rejects year zero', async () => {
+    const { router } = mountAt('/automations?since=0000-01-01&until=0096-02-29');
+    await waitFor(() => expect(router.state.matches.at(-1)?.fullPath).toBe('/automations'));
+    const search: Record<string, unknown> | undefined = router.state.matches.at(-1)?.search;
+    expect(search?.until).toBe('0096-02-29');
+    expect(search?.since).toBeUndefined();
+  });
+
+  it.each([
+    [
+      '/automations?since=invalid&until=2026-02-30&state=other&origin=other&workflow=[]&executor={}',
+      ['since', 'until', 'state', 'origin', 'workflow', 'executor'],
+    ],
+    [
+      '/attention?area=invalid&kind=invalid&state=invalid&preferences=no&service=[]&assignee={}',
+      ['area', 'kind', 'state', 'preferences', 'service', 'assignee'],
+    ],
+    ['/destinations/webhooks?issues=no', ['issues']],
+    ['/activity?since=2026-05-02&until=2026-05-01', ['since', 'until']],
+    ['/automations?since=2026-05-02&until=2026-05-01', ['since', 'until']],
+    ['/automations?until=9999-12-31', ['until']],
+    ['/automations?state=%5B%22failed%22%5D&workflow=%20%20', ['state', 'workflow']],
+    ['/attention?area=%5B%22sources%22%5D', ['area']],
+    ['/activity?view=%5B%22first%22%5D&tone=%5B%22positive%22%5D', ['view', 'tone']],
+  ] as const)('discards invalid filters on %s', async (link, keys) => {
+    const { router } = mountAt(link);
+    await waitFor(() => expect(router.state.matches.at(-1)?.fullPath).toBe(link.split('?')[0]));
+    const search: Record<string, unknown> | undefined = router.state.matches.at(-1)?.search;
+    for (const key of keys) expect(search?.[key]).toBeUndefined();
+  });
+});
+
+it.each([
+  ['members', encodeFilter({ field: 'organisation.members', op: 'gte', value: 3 })],
+  ['organisations', encodeFilter({ field: 'contact.company', op: 'contains', value: 'Acme' })],
+])('ignores a filter from the wrong language on /%s', async (page, filter) => {
+  mountAt(`/${page}?filter=${filter}`);
+  await waitFor(() => expect(sent(`/v1/${page}`)).toBeDefined());
+  expect(sent(`/v1/${page}`)?.has('filter')).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Save as segment' })).toBeNull();
 });

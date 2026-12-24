@@ -99,6 +99,8 @@ export interface ToolContext extends ApiKeyCapabilities {
   gateway?: { db: TenantDb };
   /** ADR 0047: hosted/stdio MCP, explore on any surface, or REST with an agent-purpose key. */
   agentChannel?: boolean;
+  /** REST admitted a paired reporter without general write scope. */
+  workflowReportOnly?: boolean;
   /**
    * The workspace's agent privacy mode, read at most once per holder: one per
    * hosted MCP or REST request and one per explore run. Never set on stdio's
@@ -131,7 +133,7 @@ export interface ToolContext extends ApiKeyCapabilities {
   feedbackNotify?(record: FeedbackRecord, workspaceId: string): Promise<boolean>;
   reportRun?(
     input: Parameters<typeof runReport>[2],
-    privacy?: { agentPseudonymous?: boolean },
+    privacy?: Parameters<typeof runReport>[3],
   ): ReturnType<typeof runReport>;
   analyticsQuery?(
     input: Parameters<typeof runQuery>[2],
@@ -306,6 +308,8 @@ export interface ToolContext extends ApiKeyCapabilities {
 export interface DirectContextOptions extends ApiKeyCapabilities {
   /** Agent channels follow workspace privacy; sessions, integration keys and ordinary CLI do not. */
   agentChannel?: boolean;
+  /** REST admitted a paired reporter without general write scope. */
+  workflowReportOnly?: boolean;
   /** Per-request mode cache; see ToolContext.agentPrivacy. */
   agentPrivacy?: AgentPrivacyCache;
   exploreAccess?: ToolContext['exploreAccess'];
@@ -474,6 +478,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
     ...(options.feedbackNotify === undefined ? {} : { feedbackNotify: options.feedbackNotify }),
     ...(options.notificationEmail ? { notificationEmail: options.notificationEmail } : {}),
     agentChannel: options.agentChannel ?? false,
+    workflowReportOnly: options.workflowReportOnly ?? false,
     ...(options.agentPrivacy === undefined ? {} : { agentPrivacy: options.agentPrivacy }),
     workspaceId: options.workspaceId,
     ...(options.enqueueInbound === undefined ? {} : { enqueueInbound: options.enqueueInbound }),

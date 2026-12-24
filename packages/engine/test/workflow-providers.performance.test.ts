@@ -193,7 +193,19 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     const page = await run((tx) => listAutomations(tx, owner, { limit: 20, state: 'failed' }));
     expect(page.runs).toHaveLength(1);
     expect(page.runs[0]).toMatchObject({ receipt: id, evidence: 'provider', executor: 'ChatGPT' });
-    const detail = await run((tx) => showRun(tx, owner, page.runs[0]?.id ?? ''));
+    const selected = page.runs[0];
+    if (!selected) throw Error('No run');
+    expect(
+      (await run((tx) => listAutomations(tx, owner, { id: selected.id, limit: 1 }))).runs,
+    ).toEqual([selected]);
+    expect(
+      (await run((tx) => listAutomations(tx, owner, { id: randomUUID(), limit: 1 }))).runs,
+    ).toHaveLength(0);
+    const other = operationsAccess({ type: 'user', id: randomUUID() }, false, true);
+    expect(
+      (await run((tx) => listAutomations(tx, other, { id: selected.id, limit: 1 }))).runs,
+    ).toHaveLength(0);
+    const detail = await run((tx) => showRun(tx, owner, selected.id));
     expect(detail.session_url).toBe('https://chatgpt.com/c/demo');
     expect(detail.updates[0]).toMatchObject({ source: 'provider', state: 'failed' });
     const out = await run((tx) =>

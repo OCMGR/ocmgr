@@ -48,17 +48,176 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 it('starts compact, distinguishes a receipt from a chat update and pages by cursor', async () => {
   const { user } = mountAt('/outbox');
-  expect(await screen.findByLabelText('Row spacing')).toHaveValue('Compact');
-  await user.click(await screen.findByRole('button', { name: /New member/ }));
+  await user.click(await screen.findByRole('button', { name: 'Filter' }));
+  expect(screen.getByLabelText('Row spacing')).toHaveValue('Compact');
+  await user.click(await screen.findByRole('row', { name: /New member/ }));
   expect(screen.getByText(/can’t see whether a task ran/)).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
   await user.click(screen.getByText(/Older deliveries/));
-  expect(await screen.findByRole('button', { name: /Pat.*ChatGPT/ })).toBeVisible();
+  expect(await screen.findByRole('row', { name: /Pat.*ChatGPT/ })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Delivery problems', pressed: false }));
-  expect(await screen.findByRole('button', { name: /Contact updated/ })).toBeVisible();
+  expect(await screen.findByRole('row', { name: /Contact updated/ })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Delivery problems', pressed: true })).toBeVisible();
   expect(screen.getByRole('button', { name: 'All deliveries', pressed: false })).toBeVisible();
-  expect(screen.queryByRole('button', { name: /New member/ })).toBeNull();
+  expect(screen.queryByRole('row', { name: /New member/ })).toBeNull();
+});
+const agentSubscription = {
+  id: `sub_${'a'.repeat(64)}`,
+  workspaceId: 'ws-1',
+  principal: 'api:key-1',
+  grantId: null,
+  clientId: 'api:key-1',
+  mine: false,
+  active: true,
+  eventName: 'member.created',
+  triggerLabel: 'A person appeared in the community for the first time.',
+  arguments: {},
+  purpose: null,
+  expiresAt: '2027-01-27T10:00:00Z',
+  createdAt: at,
+  lastDeliveryAt: null,
+  eventsLast7Days: 1,
+  highVolume: false,
+  recommended: true,
+  reporting: true,
+};
+it.each([
+  ['the name of its API key', { principal: 'api:key-1', clientId: 'api:key-1' }, 'zapier push'],
+  ['API key once the key is unknown', { principal: 'api:x', clientId: 'api:x' }, 'API key'],
+  [
+    'the host of a client whose connection is not listed',
+    { principal: 'user:u-9', clientId: 'oauth:https://agent.example/client.json' },
+    'agent.example',
+  ],
+])('names an agent by %s', async (_, identity, name) => {
+  server.use(
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({
+        subscriptions: [{ ...agentSubscription, ...identity }],
+        failedDeliveries: [],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: agentSubscription.id }] }),
+    ),
+  );
+  const { user, queryClient } = mountAt('/outbox');
+  await screen.findByRole('row', { name: new RegExp(name) });
+  // "API key" also stands in while the names load, so wait for the answer.
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await user.click(screen.getByRole('row', { name: new RegExp(name) }));
+  expect(await screen.findByRole('heading', { name })).toBeVisible();
+  expect(
+    screen.getByRole('option', { name: `${name} · ${agentSubscription.triggerLabel}` }),
+  ).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(identity.clientId);
+});
+it('tells two agents apart when their keys share a name, and never takes a logo from it', async () => {
+  // Keys as the server makes them, with a prefix that ends in an underscore.
+  const key = (start: string, name: string, revokedAt: string | null = null) => {
+    const id = `${start}-5c00-4000-8000-000000000000`;
+    const prefix = `ocmgr_live_${id.replaceAll('-', '')}_`;
+    return { id, name, prefix, scopes: ['read'], createdAt: at, createdBy: null, revokedAt };
+  };
+  const keys = [
+    key('aaaa1111', 'Claude tasks'),
+    key('bbbb2222', 'Claude tasks'),
+    key('cccc3333', 'Hermes'),
+  ];
+  const subscriptions = keys.map(({ id }, i) => ({
+    ...agentSubscription,
+    id: `sub_${String(i).repeat(64)}`,
+    principal: `api:${id}`,
+    clientId: `api:${id}`,
+  }));
+  server.use(
+    http.get('/v1/api-keys', () =>
+      // The key Hermes used before this one has no subscription here.
+      HttpResponse.json({ keys: [...keys, key('dddd4444', 'Hermes', at)] }),
+    ),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({ subscriptions, failedDeliveries: [] }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: subscriptions.map((s, i) => ({
+          ...receipt,
+          id: `r${i}`,
+          destinationId: s.id,
+          topic: ['member.created', 'member.updated', 'member.merged'][i],
+        })),
+      }),
+    ),
+  );
+  mountAt('/outbox');
+  const first = await screen.findByRole('row', { name: /New member.*Claude tasks \(aaaa1111\)/ });
+  expect(first.querySelector('img')).toBeNull();
+  expect(
+    screen.getByRole('row', { name: /Member updated.*Claude tasks \(bbbb2222\)/ }),
+  ).toBeVisible();
+  expect(screen.getByRole('row', { name: /Hermes/ })).not.toHaveTextContent('cccc3333');
+});
+it('names an agent whose key and subscription are newer than the page once deliveries are refreshed', async () => {
+  const newer = {
+    ...agentSubscription,
+    id: `sub_${'b'.repeat(64)}`,
+    principal: 'api:key-new',
+    clientId: 'api:key-new',
+  };
+  let subscribed = false;
+  server.use(
+    http.get('/v1/api-keys', () =>
+      HttpResponse.json({
+        keys: [
+          { id: 'key-1', name: 'OpenClaw' },
+          ...(subscribed ? [{ id: 'key-new', name: 'Hermes' }] : []),
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({
+        subscriptions: subscribed ? [agentSubscription, newer] : [agentSubscription],
+        failedDeliveries: [],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [agentSubscription, newer].map((s) => ({
+          ...receipt,
+          id: s.id,
+          destinationId: s.id,
+        })),
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  expect(await screen.findByRole('row', { name: /OpenClaw/ })).toBeVisible();
+  expect(screen.getByRole('row', { name: /sub_bbbb/ })).toBeVisible();
+  subscribed = true;
+  await user.click(screen.getByRole('button', { name: 'Refresh deliveries' }));
+  expect(await screen.findByRole('row', { name: /Hermes/ })).toBeVisible();
+  expect(screen.getByRole('row', { name: /OpenClaw/ })).toBeVisible();
+});
+it('does not ask for API keys when no agent uses one', async () => {
+  const keys = vi.fn(() => HttpResponse.json({ keys: [] }));
+  server.use(
+    http.get('/v1/api-keys', keys),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({
+        subscriptions: [
+          { ...agentSubscription, principal: 'user:u-9', clientId: 'oauth:https://agent.example/' },
+        ],
+        failedDeliveries: [],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: agentSubscription.id }] }),
+    ),
+  );
+  const { queryClient } = mountAt('/outbox');
+  expect(await screen.findByRole('row', { name: /agent\.example/ })).toBeVisible();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(keys).not.toHaveBeenCalled();
 });
 it('opens the destination behind a delivery receipt on its dedicated page', async () => {
   const { user, router } = mountAt('/outbox');
@@ -66,7 +225,7 @@ it('opens the destination behind a delivery receipt on its dedicated page', asyn
     'href',
     '/destinations',
   );
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   await user.click(screen.getByRole('link', { name: 'Destination settings' }));
   await waitFor(() => expect(router.state.location.pathname).toBe('/destinations'));
   expect(router.state.location.search).toEqual({ destination: 'sink:sink-1' });
@@ -76,7 +235,7 @@ it('requires explicit confirmation before retrying one sink delivery', async () 
   const retry = vi.fn(() => HttpResponse.json({ queued: true }));
   server.use(http.post('/v1/sink-deliveries/r2/retry', retry));
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   await user.click(screen.getByText('Retry delivery'));
   expect(retry).not.toHaveBeenCalled();
   await user.click(within(screen.getByRole('dialog')).getByText('Retry delivery'));
@@ -104,7 +263,7 @@ it.each([
     http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [{ ...failed, topic }] })),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Archived contacts/ }));
+  await user.click(await screen.findByRole('row', { name: /Archived contacts/ }));
   expect(!!screen.queryByText('Retry delivery')).toBe(allowed);
 });
 
@@ -144,7 +303,7 @@ it('omits receipt retry for disabled webhooks and shows the durable attempt stat
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /hooks.test/ }));
+  await user.click(await screen.findByRole('row', { name: /hooks.test/ }));
   expect(screen.queryByText('Retry delivery')).toBeNull();
   await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Pending held_published/)).toBeVisible();
@@ -159,7 +318,7 @@ it('uses phone rows and a sheet, with no retry for a member', async () => {
     removeEventListener: vi.fn(),
   }));
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   expect(screen.queryByLabelText('Row spacing')).toBeNull();
   expect(screen.getByRole('dialog', { name: 'Delivery receipt' })).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
@@ -188,13 +347,43 @@ it('surfaces a workflow failure while preserving the successful receipt and with
     ),
   );
   const { user } = mountAt('/outbox');
-  const row = await screen.findByRole('button', { name: /New member/ });
+  const row = await screen.findByRole('row', { name: /New member/ });
   expect(within(row).getByText('Workflow failed')).toBeVisible();
   expect(within(row).queryByText('Received')).toBeNull();
   await user.click(row);
   expect(await screen.findByText('Received')).toBeVisible();
   expect(screen.getByText(/View workflow issue/)).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
+});
+
+it('narrows a member’s history with one row of choices', async () => {
+  setAuth({ workflows: true });
+  const types: (string | null)[] = [];
+  server.use(
+    http.get('/v1/members/:id/timeline', ({ request }) => {
+      types.push(new URL(request.url).searchParams.get('record_type'));
+      return HttpResponse.json({ items: [], nextCursor: null });
+    }),
+    http.get('/v1/community-actions', () => HttpResponse.json({ actions: [], nextCursor: null })),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const choices = within(await screen.findByRole('group', { name: 'History type' }));
+  expect(choices.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'All',
+    'Contributions',
+    'Milestones & events',
+    'Actions',
+  ]);
+  expect(await screen.findByText('No visible contributions or actions.')).toBeVisible();
+  // Nothing below repeats the choice.
+  expect(screen.getAllByRole('button', { name: 'Milestones & events' })).toHaveLength(1);
+  await user.click(choices.getByRole('button', { name: 'Milestones & events' }));
+  expect(await screen.findByText('No milestones or events.')).toBeVisible();
+  expect(types).toEqual([null, 'member_event']);
+  await user.click(choices.getByRole('button', { name: 'Actions' }));
+  expect(await screen.findByText('No recorded actions in this view.')).toBeVisible();
+  await user.click(choices.getByRole('button', { name: 'Contributions' }));
+  expect(await screen.findByRole('link', { name: 'Activity filters' })).toBeInTheDocument();
 });
 
 it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
@@ -305,12 +494,65 @@ it('filters automation runs and opens a failed Slack execution without a member 
   const { user } = mountAt('/automations');
   await user.selectOptions(await screen.findByLabelText('Origin'), 'slack');
   await waitFor(() => expect(source).toHaveBeenCalledWith('slack'));
-  const pending = await screen.findByRole('link', { name: /Invite volunteers/ });
+  const pending = await screen.findByRole('row', { name: /Invite volunteers/ });
   expect(pending).toHaveTextContent('No final result');
   expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
+  expect(within(pending).getByText('Slack', { selector: 'td' })).toBeVisible();
   await user.click(await screen.findByRole('link', { name: /Newcomer welcome/ }));
   expect(await screen.findByText(/Step 2 result/)).toBeVisible();
   expect(screen.queryByText('View member')).toBeNull();
+});
+
+it('tells a missing run apart from one that did not load', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000105';
+  let missing = false;
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      missing
+        ? HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'No run' } }, { status: 404 })
+        : HttpResponse.json({ error: { code: 'DATABASE', message: 'Down' } }, { status: 503 }),
+    ),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load this run.');
+  missing = true;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/This run is unavailable/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('opens the run, not the issue, from a run that needs attention', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            type: 'run',
+            origin: 'datum',
+            executor: 'Hermes',
+            at,
+            name: 'Community digest',
+            state: 'waiting',
+            reason: 'approval_required',
+            attention: { id: '018f0000-0000-7000-8000-000000000104', kind: 'request' },
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  const { user, router } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: 'Review request →' }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ run: id }));
+  expect(router.state.location.pathname).toBe('/automations');
 });
 
 it('refreshes an open request by receipt ID without losing the selection or the filter', async () => {
@@ -336,7 +578,7 @@ it('refreshes an open request by receipt ID without losing the selection or the 
   );
   const { user } = mountAt('/outbox');
   await user.selectOptions(await screen.findByLabelText('Reason for attention'), 'input');
-  await user.click(await screen.findByRole('button', { name: /New member/ }));
+  await user.click(await screen.findByRole('row', { name: /New member/ }));
   await waitFor(() => expect(ids).toEqual(['r1']));
   expect(await screen.findByText(/Review request/)).toBeVisible();
   answered = true;
@@ -345,7 +587,7 @@ it('refreshes an open request by receipt ID without losing the selection or the 
   expect(screen.queryByText(/Review request/)).toBeNull();
   expect(ids).toEqual(['r1', 'r1']);
   await user.click(screen.getByLabelText('Close receipt'));
-  await waitFor(() => expect(screen.queryByRole('button', { name: /New member/ })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('row', { name: /New member/ })).toBeNull());
   expect(screen.getByLabelText('Reason for attention')).toHaveValue('input');
 });
 
@@ -427,6 +669,20 @@ it('filters automation runs and agent actions by the local dates shown in the li
   const from = new Date(2024, 2, 10).toISOString();
   const to = new Date(2024, 2, 11).toISOString();
   await waitFor(() => expect(runs).toHaveBeenCalledWith(from, to));
+  await user.click(screen.getByRole('button', { name: /More filters/ }));
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2024-03-11' } });
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(to, null));
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2024-03-09' } });
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(null, from));
+  // A typed date passes through others that would clear To. Nothing applies until the box is left.
+  const typed = screen.getByLabelText('From');
+  fireEvent.focus(typed);
+  fireEvent.keyDown(typed, { key: '2' });
+  fireEvent.change(typed, { target: { value: '9000-03-08' } });
+  expect(screen.getByLabelText('To')).toHaveValue('2024-03-09');
+  fireEvent.change(typed, { target: { value: '2024-03-08' } });
+  fireEvent.blur(typed);
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(new Date(2024, 2, 8).toISOString(), from));
   await user.click(screen.getByRole('button', { name: 'Agent actions' }));
   fireEvent.change(await screen.findByLabelText('From'), { target: { value: '2024-03-10' } });
   await waitFor(() => expect(actions).toHaveBeenCalledWith(from));
@@ -442,7 +698,7 @@ it('does not assume every held sync needs a reconnect', async () => {
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   expect(screen.getByText(/Review the destination to see why this sync is on hold/)).toBeVisible();
   expect(screen.queryByText('Next attempt')).toBeNull();
   expect(screen.queryByText('Retry delivery')).toBeNull();
@@ -476,7 +732,7 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome new members/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Welcome new members/ }));
   const open = within(screen.getByRole('complementary', { name: 'Receipt' }));
   const session = open.getByRole('link', { name: /Open this session in Claude/ });
   const page = open.getByRole('link', { name: /Open routine in Claude/ });
@@ -490,7 +746,7 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   await user.tab();
   expect(page).toHaveFocus();
 
-  await user.click(screen.getByRole('button', { name: /Sam.*Routine trig_WELCOME/ }));
+  await user.click(screen.getByRole('row', { name: /Sam.*Routine trig_WELCOME/ }));
   const failure = within(screen.getByRole('complementary', { name: 'Receipt' }));
   expect(failure.queryByRole('link', { name: /Open this session/ })).toBeNull();
   expect(failure.getByRole('link', { name: /Open routine in Claude/ })).toBeVisible();
@@ -538,16 +794,16 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Newsletter/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Newsletter/ }));
   const history = screen.getByRole('link', { name: /Open Zap history in Zapier/ });
   expect(history).toHaveAttribute('href', 'https://zapier.com/app/history');
   expect(history).toHaveAttribute('target', '_blank');
   expect(history).toHaveAttribute('rel', 'noopener noreferrer');
-  await user.click(screen.getByRole('button', { name: /Sam.*Welcome/ }));
+  await user.click(screen.getByRole('row', { name: /Sam.*Welcome/ }));
   expect(screen.queryByRole('link', { name: /in n8n|in Zapier/ })).toBeNull();
   // Neither receipt has an execution to look up.
   expect(read).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: /Ada.*Welcome/ }));
+  await user.click(screen.getByRole('row', { name: /Ada.*Welcome/ }));
   const direct = await screen.findByRole('link', { name: /Open this execution in n8n/ });
   expect(direct).toHaveAttribute('href', execution);
   expect(direct).toHaveAttribute('target', '_blank');
@@ -555,7 +811,7 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
   const view = screen.getByRole('link', { name: /View run/ });
   expect(view).toHaveAttribute('href', `/automations?run=${run}`);
   await user.click(view);
-  const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
   const original = await panel.findByRole('link', { name: /Open original run/ });
   expect(original).toHaveAttribute('href', execution);
   expect(original).toHaveAttribute('target', '_blank');
@@ -581,7 +837,7 @@ it('shows a rejected n8n execution link as text and keeps the in-app run link', 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Welcome/ }));
   const panel = within(screen.getByRole('complementary', { name: 'Receipt' }));
   expect((await panel.findByText(link)).closest('a')).toBeNull();
   expect(panel.queryByRole('link', { name: /in n8n/ })).toBeNull();
@@ -611,12 +867,16 @@ it('links a ChatGPT conversation from its receipt and automation run', async () 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
   const name = /Open conversation in ChatGPT/;
   expect(screen.getByRole('link', { name })).toHaveAttribute('href', sessionUrl);
   await user.click(screen.getByRole('link', { name: /View run/ }));
-  const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
-  expect(await panel.findByRole('link', { name })).toHaveAttribute('href', sessionUrl);
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await panel.findByRole('link', { name: /Open in ChatGPT/ })).toHaveAttribute(
+    'href',
+    sessionUrl,
+  );
+  expect(panel.getByText('javascript:alert(1)').closest('a')).toBeNull();
   expect(panel.queryByRole('link', { name: /Open original run/ })).toBeNull();
 });
 
@@ -671,7 +931,7 @@ it('keeps a bad session and a lookalike Fire URL out of receipt links and send a
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Claude routine/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Claude routine/ }));
   const panel = screen.getByRole('complementary', { name: 'Receipt' });
   expect(within(panel).getByText('Claude routine')).toBeVisible();
   expect(within(panel).getByText('Session link unavailable.')).toBeVisible();
@@ -681,4 +941,364 @@ it('keeps a bad session and a lookalike Fire URL out of receipt links and send a
     agentSendToast('Ada', 'cr_1', { sent: true, sessionUrl: 'https://claude.ai/code/session_A' })
       .action?.label,
   ).toBe('Open run');
+});
+
+it('asks an owner about a reported address, then links the run to OpenClaw', async () => {
+  const run = '00000000-0000-4000-8000-000000000001';
+  const address = 'https://gateway.example.com/openclaw';
+  const link = `${address}/automations?job=welcome&run=event%3A1`;
+  let state = 'undecided';
+  const body = () => ({
+    id: run,
+    state: 'completed',
+    sequence: 1,
+    name: 'Welcome',
+    agent: 'OpenClaw',
+    plan: [],
+    updates: [],
+    link: state === 'allowed' ? link : null,
+    link_address: { address, state },
+  });
+  const decided = vi.fn();
+  let broken = false;
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      broken
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'No.' } }, { status: 500 })
+        : HttpResponse.json(body()),
+    ),
+    http.post('/v1/workflow-runs/:id/link', async ({ request }) => {
+      const choice = (await request.json()) as { address: string; allowed: boolean };
+      decided(choice);
+      state = choice.allowed ? 'allowed' : 'declined';
+      return HttpResponse.json(body());
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: run }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  const ask = within(await screen.findByRole('region', { name: 'Allow run links' }));
+  expect(ask.getByText('Link runs to gateway.example.com/openclaw?')).toBeVisible();
+  expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
+  await user.click(ask.getByRole('button', { name: 'Allow links' }));
+  expect(await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' })).toHaveAttribute(
+    'href',
+    link,
+  );
+  expect(decided).toHaveBeenLastCalledWith({ address, allowed: true });
+  expect(screen.queryByRole('region', { name: 'Allow run links' })).toBeNull();
+
+  // The run details are where an owner reverses it.
+  await user.click(screen.getByRole('link', { name: /View run/ }));
+  const stop = await screen.findByRole('button', { name: 'Stop linking' });
+  // The saved choice shows even if the run cannot refresh after it.
+  broken = true;
+  await user.click(stop);
+  expect(await screen.findByRole('button', { name: 'Allow links' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
+  expect(decided).toHaveBeenLastCalledWith({ address, allowed: false });
+});
+
+it('asks an owner about a new address on the run page, then opens the run from its header', async () => {
+  const id = '018f0000-0000-7000-8000-000000000104';
+  const address = 'https://gateway.example.com';
+  const link = `${address}/automations?job=welcome&run=event%3A1`;
+  let allowed = false;
+  let refresh = () => {};
+  let refreshing: Promise<void> | undefined;
+  const body = () => ({
+    id,
+    state: 'completed',
+    name: 'Welcome',
+    agent: 'OpenClaw',
+    plan: [],
+    updates: [],
+    link: allowed ? link : null,
+    link_address: { address, state: allowed ? 'allowed' : 'undecided' },
+  });
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Welcome',
+            executor: 'OpenClaw',
+            state: 'completed',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', async () => {
+      await refreshing;
+      return HttpResponse.json(body());
+    }),
+    http.post('/v1/workflow-runs/:id/link', () => {
+      allowed = true;
+      refreshing = new Promise((done) => {
+        refresh = done;
+      });
+      return HttpResponse.json(body());
+    }),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(run.queryByRole('link', { name: /OpenClaw/ })).toBeNull();
+  await user.click(await run.findByRole('button', { name: 'Allow links' }));
+  // The page shows one link to the run, and a way to turn it off again.
+  expect(await run.findByRole('link', { name: /OpenClaw/ })).toHaveAttribute('href', link);
+  expect(run.queryByRole('region', { name: 'Allow run links' })).toBeNull();
+  // The first choice is still settling, so it cannot be reversed yet.
+  const stop = run.getByRole('button', { name: 'Stop linking' });
+  expect(stop).toBeDisabled();
+  refresh();
+  await waitFor(() => expect(stop).toBeEnabled());
+});
+
+it('opens a run from its receipt without asking for it again', async () => {
+  const id = '018f0000-0000-7000-8000-000000000105';
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      id,
+      state: 'completed',
+      name: 'Welcome',
+      agent: 'OpenClaw',
+      plan: [],
+      updates: [],
+      link: 'https://gateway.example.com/automations?job=welcome&run=1',
+    }),
+  );
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', read),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id }] }),
+    ),
+  );
+  const { user, queryClient } = mountAt('/outbox');
+  const row = await screen.findByRole('row', { name: /Priya/ });
+  // The app keeps a read for ten seconds. These tests otherwise keep nothing.
+  const { queries, ...rest } = queryClient.getDefaultOptions();
+  const keep = { gcTime: 60_000, staleTime: 10_000 };
+  queryClient.setDefaultOptions({ ...rest, queries: { ...queries, ...keep } });
+  await user.click(row);
+  await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' });
+  await user.click(await screen.findByRole('link', { name: /View run/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['an agent that links its runs', 'OpenClaw', receipt.destinationId],
+  ['an agent with its own session link', 'Claude', 'claude'],
+])('shows a run as its refreshed receipt does, for %s', async (_label, agent, destinationId) => {
+  const id = '018f0000-0000-7000-8000-000000000106';
+  let state = 'waiting';
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'claude', type: 'claude_routine', target: 'x', config: {} }],
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, state, name: 'Welcome', agent, plan: [], updates: [] }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [{ ...receipt, destinationId, runId: id, workflow: state }],
+      }),
+    ),
+  );
+  const { user, queryClient, router } = mountAt('/outbox');
+  await screen.findByRole('row', { name: /Priya/ });
+  // The app keeps a read for ten seconds. These tests otherwise keep nothing.
+  const { queries, ...rest } = queryClient.getDefaultOptions();
+  const keep = { gcTime: 60_000, staleTime: 10_000 };
+  queryClient.setDefaultOptions({ ...rest, queries: { ...queries, ...keep } });
+  await user.click(screen.getByRole('row', { name: /Priya/ }));
+  await user.click(await screen.findByRole('link', { name: /View run · Waiting/ }));
+  const run = await screen.findByRole('article', { name: 'Automation run' });
+  expect(await within(run).findByText('Waiting')).toBeVisible();
+  await router.navigate({ to: '/outbox' });
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  await screen.findByRole('link', { name: /View run · Waiting/ });
+
+  state = 'completed';
+  await user.click(screen.getByLabelText('Refresh deliveries'));
+  await user.click(await screen.findByRole('link', { name: /View run · Completed/ }));
+  const now = await screen.findByRole('article', { name: 'Automation run' });
+  expect(await within(now).findByText('Completed')).toBeVisible();
+});
+
+it('reads a run again when its receipt moved on while the run was loading', async () => {
+  const id = '018f0000-0000-7000-8000-000000000107';
+  const link = 'https://gateway.example.com/automations?job=welcome&run=1';
+  let state = 'waiting';
+  let answer = () => {};
+  const late = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const read = vi.fn();
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', async () => {
+      const body = { id, state, name: 'Welcome', agent: 'OpenClaw', plan: [], updates: [] };
+      read(state);
+      if (state === 'waiting') await late;
+      return HttpResponse.json({ ...body, link: body.state === 'completed' ? link : null });
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id, workflow: state }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  await waitFor(() => expect(read).toHaveBeenCalledWith('waiting'));
+  state = 'completed';
+  await user.click(screen.getByLabelText('Refresh deliveries'));
+  await screen.findByRole('link', { name: /View run · Completed/ });
+  answer();
+  expect(await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' })).toHaveAttribute(
+    'href',
+    link,
+  );
+  expect(read.mock.calls).toEqual([['waiting'], ['completed']]);
+});
+
+it('asks once when a run keeps disagreeing with its receipt', async () => {
+  const id = '018f0000-0000-7000-8000-000000000108';
+  let reads = 0;
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/workflow-runs/:id', () => {
+      reads += 1;
+      const state = reads % 2 ? 'waiting' : 'running';
+      const link = `https://gateway.example.com/automations?job=welcome&run=${reads}`;
+      return HttpResponse.json({ id, state, name: 'Welcome', plan: [], updates: [], link });
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id, workflow: 'completed' }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  const link = await screen.findByRole('link', { name: 'Open original run ↗' });
+  await waitFor(() => expect(link).toHaveAttribute('href', expect.stringMatching(/run=2$/)));
+  // Time for another read to follow the second answer, if one were asked for.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(reads).toBe(2);
+});
+
+it.each([
+  ['member.tagged', 'Member tagged'],
+  ['segment.member_entered', 'Segment member entered'],
+  ['organisation.created', 'Organization created'],
+  ['member.sent', 'Sent by hand'],
+  ['commonroom.contact', 'Common Room contact'],
+])('asks for input rather than an approval, on a run started by %s', async (trigger, started) => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000102';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'waiting',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: { id, kind: 'request' },
+            evidence: 'agent_report',
+            trigger,
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'waiting', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: /Answer needed/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Answer in n8n')).toBeVisible();
+  expect(run.queryByText(/approve|decision|review/i)).toBeNull();
+  expect(run.getByText(started)).toBeVisible();
+});
+
+it('stops asking for an answer once the run has moved on', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'completed',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'completed', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  const row = within(await screen.findByRole('row', { name: /Plan a meetup/ }));
+  expect(row.getByText('Venue')).toBeVisible();
+  expect(row.queryByText(/Answer needed/)).toBeNull();
+  await user.click(row.getByRole('link', { name: 'Plan a meetup' }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(run.queryByText('Answer in n8n')).toBeNull();
+  expect(run.queryByText('Needs input')).toBeNull();
+});
+
+it('opens and dismisses notification preferences without losing the attention filter', async () => {
+  server.use(
+    http.get('/v1/attention', () => HttpResponse.json({ items: [] })),
+    http.get('/v1/attention-notifications', () => HttpResponse.json({ settings: null })),
+  );
+  const { router, user } = mountAt('/attention?kind=issue');
+  await screen.findByRole('button', { name: 'Notifications' });
+  await router.navigate({ to: '/attention', search: { kind: 'issue', preferences: true } });
+  const dialog = await screen.findByRole('dialog', { name: 'Needs attention notifications' });
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(router.state.location.search).toMatchObject({ kind: 'issue' });
+  expect(router.state.location.search.preferences).toBeUndefined();
 });

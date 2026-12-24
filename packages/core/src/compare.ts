@@ -11,6 +11,22 @@ export function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** V8 can misread leading zeros after nine fractional digits (e.g.
+ * .06405700000 as 640ms). Give Date only the digits it can retain. */
+export function instantMillis(value: string): number {
+  return Date.parse(value.replace(/(:\d{2}\.\d{3})\d{7,}/, '$1'));
+}
+
+/** Remaining ISO fractional digits after Date.parse, in decimal sort order.
+ * Trailing zeros do not affect the instant, leading zeros do. */
+export function subMillisecondDigits(value: string): string {
+  const digits = /:\d{2}\.\d{3}(\d+)/.exec(value)?.[1];
+  if (!digits) return '';
+  let end = digits.length;
+  while (end && digits[end - 1] === '0') end--;
+  return digits.slice(0, end);
+}
+
 /**
  * Chronological ordering for two timestamps.
  *
@@ -29,14 +45,16 @@ export function compareStrings(a: string, b: string): number {
  * `09:00+05:00` by string — a cycle, and a sort over it has no answer.
  */
 export function compareInstants(a: string, b: string): number {
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
+  if (a === b) return 0;
+  const ta = instantMillis(a);
+  const tb = instantMillis(b);
   const na = Number.isNaN(ta);
   const nb = Number.isNaN(tb);
   if (na && nb) return compareStrings(a, b);
   if (na) return -1;
   if (nb) return 1;
-  return ta < tb ? -1 : ta > tb ? 1 : 0;
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  return compareStrings(subMillisecondDigits(a), subMillisecondDigits(b));
 }
 
 /** `compareStrings` lifted to arrays compared element-wise (shorter prefix first). */

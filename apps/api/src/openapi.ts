@@ -399,6 +399,11 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
     // somebody's Slack — and an OpenAPI document that said `write` would send a
     // caller to build a key that gets a 403.
     const scope = route.scope ?? (route.definition.write ? 'write' : 'read');
+    const runLinkAddress =
+      route.tool === 'list_run_link_addresses' || route.tool === 'update_run_link_address';
+    const access = runLinkAddress
+      ? `REST requires a signed-in workspace owner session. MCP refuses \`${route.tool}\`. Local operators can use \`${route.definition.cli}\`.`
+      : `Needs the \`${scope}\` scope. The same capability is \`${route.tool}\` over MCP and \`${route.definition.cli}\` at a terminal.`;
     registry.registerPath({
       method: route.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete',
       path,
@@ -408,8 +413,9 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
           ? `${route.tool}_${route.method === 'DELETE' ? 'delete' : 'by_member'}`
           : route.tool),
       summary: route.definition.title,
-      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\nNeeds the \`${scope}\` scope. The same capability is \`${route.tool}\` over MCP and \`${route.definition.cli}\` at a terminal.`,
+      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
       security:
+        runLinkAddress ||
         route.tool === 'create_api_key' ||
         route.tool === 'reconnect_agent' ||
         route.path.startsWith('/idp/')

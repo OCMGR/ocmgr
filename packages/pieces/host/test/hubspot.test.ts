@@ -53,6 +53,26 @@ describe('HubSpot field states', () => {
   const withProperties = (extra: Record<string, string | null>) => ({
     properties: { ...contact.properties, ...extra },
   });
+  it('recognises a clear after a value within one millisecond of property history', () => {
+    const updatedAt = '2026-09-11T10:00:00.000002Z';
+    const row = {
+      id: '1',
+      updatedAt,
+      properties: {},
+      propertiesWithHistory: {
+        jobtitle: [
+          { value: 'Engineer', timestamp: '2026-09-11T10:00:00.000001Z' },
+          { value: '', timestamp: updatedAt },
+        ],
+      },
+    };
+    const fact = mapHubSpotRecords(mapping, 'contact', row, ctx).crmAssertions?.[0];
+    expect(fact?.fieldStates?.title).toMatchObject({
+      state: 'CLEARED',
+      propertyUpdatedAt: updatedAt,
+    });
+    expect(fact?.sourceUpdatedAt).toBe(updatedAt);
+  });
   it('an explicit null or blank is a clear, with the property timestamp when it has one', () => {
     expect(
       stateOf({ ...withProperties({ email: null }), propertiesWithHistory: undefined }, 'email'),

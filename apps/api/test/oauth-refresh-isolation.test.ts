@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { schema } from '@ocmgr/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from './harness.js';
@@ -60,14 +60,34 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
       expect(tokens.status).toBe(200);
       return tokens.body.refresh_token as string;
     };
-    const refresh = (token: string) =>
+    const refresh = (token: string, scope?: string) =>
       client.token(server, {
         grant_type: 'refresh_token',
         refresh_token: token,
+        ...(scope ? { scope } : {}),
         resource: h.resource,
       });
     return { client, jar, email, connect, refresh };
   };
+  it('keeps only offline refresh tokens usable after browser sign-out', async () => {
+    const user = await userClient('logout');
+    const offline = await user.connect();
+    const narrowed = await user.refresh(await user.connect(), 'read');
+    expect(narrowed.status).toBe(200);
+    expect(narrowed.body.scope).toBe('read');
+    expect.assert(narrowed.body.refresh_token);
+    const out = await fetch(`${h.url}/auth/sign-out`, {
+      method: 'POST',
+      headers: { cookie: user.jar.join('; '), origin: h.url, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(out.status).toBe(200);
+    expect(await user.refresh(narrowed.body.refresh_token)).toMatchObject({
+      status: 400,
+      body: { error: 'invalid_grant' },
+    });
+    expect((await user.refresh(offline)).status).toBe(200);
+  });
   it('invalidates a replayed grant successor while a concurrent unrelated refresh survives', async () => {
     const a = await userClient('replay-a');
     const b = await userClient('replay-b');
@@ -95,6 +115,54 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
     });
     expect((await a.refresh(nextA.body.refresh_token as string)).status).toBe(400);
     expect((await b.refresh(nextB.body.refresh_token as string)).status).toBe(200);
+  });
+  it('ends a replayed grant even when the token cleanup fails', async () => {
+    const user = await userClient('cleanup-fails');
+    const initial = await user.connect();
+    const next = await user.refresh(initial);
+    expect(next.status).toBe(200);
+    const [person] = await h.t.system
+      .select()
+      .from(schema.authUser)
+      .where(eq(schema.authUser.email, user.email));
+    await h.t.system
+      .update(schema.oauthRefreshToken)
+      .set({ rotationReplayExpiresAt: new Date(0) })
+      .where(eq(schema.oauthRefreshToken.userId, person?.id as string));
+    const query = pg.Client.prototype.query;
+    let failed = 0;
+    const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+      this: pg.Client,
+      ...args: unknown[]
+    ) {
+      const [first] = args;
+      const statement = typeof first === 'string' ? first : (first as { text?: string })?.text;
+      if (statement?.startsWith('delete from "auth_oauth_access_token"')) {
+        failed++;
+        const text = 'select 1 / 0';
+        args[0] = typeof first === 'string' ? text : { ...(first as object), text };
+      }
+      return (query as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof query);
+    try {
+      // Not `user.refresh`: a failed request has no JSON body to read.
+      const { server } = await user.client.discover();
+      const replay = await fetch(server.token_endpoint, {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: user.client.clientId as string,
+          refresh_token: initial,
+          resource: h.resource,
+        }),
+      });
+      expect(replay.status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(failed).toBe(1);
+    expect(await grantIds(user.email, user.client.clientId as string)).toEqual([]);
+    expect((await user.refresh(next.body.refresh_token as string)).status).toBe(400);
   });
   it('preserves a new consent lifetime after reconnecting the same client and workspace', async () => {
     const user = await userClient('reconnected');
@@ -307,6 +375,37 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
     const tokenA = await connect(h.resource);
     const resourceB = `${h.url}/mcp/${b}`;
     const tokenB = await connect(resourceB);
+    // The MCP tokens are JWTs. A refresh family can also hold opaque access
+    // tokens, which the provider ends by client and person, not by grant.
+    const opaque = async (resource: string, legacy = false) => {
+      const [refresh] = await h.t.system
+        .select()
+        .from(schema.oauthRefreshToken)
+        .where(
+          and(
+            eq(schema.oauthRefreshToken.userId, user?.id as string),
+            sql`${schema.oauthRefreshToken.resources} @> ${JSON.stringify([resource])}::jsonb`,
+          ),
+        );
+      expect.assert(refresh);
+      const id = randomUUID();
+      await h.t.system.insert(schema.oauthAccessToken).values({
+        id,
+        token: id,
+        clientId,
+        userId: refresh.userId,
+        referenceId: legacy ? null : refresh.referenceId,
+        refreshId: refresh.id,
+        scopes: refresh.scopes,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      return id;
+    };
+    const opaqueA = await opaque(h.resource);
+    // The foreign key identifies the parent even when the access row has no grant ID.
+    const linkedA = await opaque(h.resource, true);
+    const opaqueB = await opaque(resourceB);
+    const linkedB = await opaque(resourceB, true);
     const revoked = await fetch(`${h.url}/auth/oauth/connectors/revoke`, {
       method: 'POST',
       headers: { cookie: owner.join('; '), origin: h.url, 'content-type': 'application/json' },
@@ -325,5 +424,14 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
       resource: resourceB,
     });
     expect(refreshedB.status).toBe(200);
+    const left = await h.t.system
+      .select({ id: schema.oauthAccessToken.id })
+      .from(schema.oauthAccessToken)
+      .where(eq(schema.oauthAccessToken.userId, user?.id as string));
+    const ids = left.map((row) => row.id);
+    expect(ids).toContain(opaqueB);
+    expect(ids).toContain(linkedB);
+    expect(ids).not.toContain(opaqueA);
+    expect(ids).not.toContain(linkedA);
   });
 });

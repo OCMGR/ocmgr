@@ -738,6 +738,54 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
       expect(classifyError(refused).code).toBe('USAGE');
     });
 
+    it('matches typed custom values with the whitespace accepted on write', async () => {
+      await t.db.tenant(ws, async (tx) => {
+        for (const [field, valueType, value] of [
+          ['padded_amount', 'number', ' 4.5 '],
+          ['padded_date', 'date', ' 2026-02-01 '],
+          ['padded_flag', 'boolean', '\tYES '],
+        ] as const) {
+          await setCustomField(tx, {
+            memberId: memberOf.get('ada') as string,
+            field,
+            valueType,
+            value,
+          });
+        }
+      });
+      expect(await selects({ field: 'contact.custom.padded_amount', op: 'gte', value: 4 })).toEqual(
+        ['ada'],
+      );
+      expect(
+        await selects({ field: 'contact.custom.padded_date', op: 'after', value: '2026-01-01' }),
+      ).toEqual(['ada']);
+      expect(await selects({ field: 'contact.custom.padded_flag', op: 'is', value: true })).toEqual(
+        ['ada'],
+      );
+      expect(
+        await selects({ field: 'contact.custom.padded_flag', op: 'is', value: false }),
+      ).toEqual([]);
+    });
+
+    it('skips imported numbers outside the database range when comparing a field', async () => {
+      await t.db.tenant(ws, async (tx) => {
+        const { fieldId } = await setCustomField(tx, {
+          memberId: memberOf.get('ada') as string,
+          field: 'amount',
+          valueType: 'number',
+          value: '12',
+        });
+        await tx.insert(schema.memberCustomValues).values({
+          memberId: memberOf.get('bob') as string,
+          fieldId,
+          value: '9'.repeat(131_073),
+        });
+      });
+      expect(await selects({ field: 'contact.custom.amount', op: 'gte', value: 10 })).toEqual([
+        'ada',
+      ]);
+    });
+
     it('reads a custom date that is not a date as no date, rather than failing', async () => {
       await t.db.tenant(ws, async (tx) => {
         const { fieldId } = await setCustomField(tx, {
@@ -776,7 +824,7 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
 
     it('answers presence on a boolean custom field with the presence operators', async () => {
       await t.db.tenant(ws, async (tx) => {
-        await setCustomField(tx, {
+        const { fieldId } = await setCustomField(tx, {
           memberId: memberOf.get('ada') as string,
           field: 'vip',
           name: 'VIP',
@@ -788,6 +836,12 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
           field: 'vip',
           value: 'false',
         });
+        // An import may contain a value outside the editor's yes/no vocabulary.
+        await tx.insert(schema.memberCustomValues).values({
+          memberId: memberOf.get('cleo') as string,
+          fieldId,
+          value: 'unknown',
+        });
       });
       expect(await selects({ field: 'contact.custom.VIP', op: 'is', value: true })).toEqual([
         'ada',
@@ -798,15 +852,21 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
       expect(await selects({ field: 'contact.custom.VIP', op: 'is', value: false })).toEqual([
         'bob',
       ]);
+      expect(await selects({ field: 'contact.custom.VIP', op: 'is', value: ' NO ' })).toEqual([
+        'bob',
+      ]);
+      await expect(
+        selects({ field: 'contact.custom.VIP', op: 'is', value: 'maybe' }),
+      ).rejects.toThrow(/true or false/);
       expect(await selects({ field: 'contact.custom.VIP', op: 'is_empty' })).toEqual([
         'axb',
-        'cleo',
         'dev',
         'eve',
       ]);
       expect(await selects({ field: 'contact.custom.VIP', op: 'is_not_empty' })).toEqual([
         'ada',
         'bob',
+        'cleo',
       ]);
     });
 

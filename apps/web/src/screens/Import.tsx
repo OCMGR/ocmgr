@@ -14,8 +14,10 @@ import { useConnections } from '../api/queries/connections.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { csvMappings, importCommands } from '../csv-import.js';
-import { useCopyText } from '../lib/clipboard.js';
 import { csvHeader, csvUploadBatches } from '../lib/csv-upload.js';
+import { CopyButton } from '../ui/Copy.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Panel } from '../ui/primitives.js';
 import { Page, PageHeader } from '../ui/Shell.js';
 
@@ -28,7 +30,6 @@ export function Import() {
 }
 
 function ImportForm() {
-  const copy = useCopyText();
   const selection = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const segments = useSegments();
@@ -127,7 +128,7 @@ function ImportForm() {
         <p className="text-cell text-muted md:hidden">
           Columns are matched for you. You can check them before anything is saved.
         </p>
-        {failure && <p role="alert">{failure}</p>}
+        {failure && <ErrorLine>{failure}</ErrorLine>}
         {picked && proposal && (
           <>
             <section className="flex min-w-0 flex-col gap-3">
@@ -139,10 +140,8 @@ function ImportForm() {
                   ? `Suggested mapping: ${proposal.mapping} / ${proposal.stream} · ${Math.round(proposal.confidence * 100)}% confidence`
                   : 'No confident mapping with a usable key. Choose a mapping and assign a key column.'}
               </p>
-              <label>
-                Catalogue mapping and stream
-                <select
-                  className="mt-1 block w-full min-w-0 rounded-control border border-rule bg-wash px-3 py-2"
+              <Field label="Catalogue mapping and stream">
+                <Select
                   aria-label="Catalogue mapping and stream"
                   value={proposal.mapping ? `${proposal.mapping}/${proposal.stream}` : ''}
                   onChange={(e) => {
@@ -172,8 +171,8 @@ function ImportForm() {
                       </option>
                     )),
                   )}
-                </select>
-              </label>
+                </Select>
+              </Field>
               <Panel>
                 {proposal.columns.map((column, index) => (
                   <div
@@ -188,8 +187,8 @@ function ImportForm() {
                         ? 'Operator edit'
                         : `${column.how} · ${Math.round(column.score * 100)}%`}
                     </span>
-                    <select
-                      className="max-w-full rounded-control border border-rule bg-wash px-2 py-1 text-fine"
+                    <Select
+                      className="max-w-full"
                       aria-label={`Map ${column.header}`}
                       value={column.field ?? ''}
                       disabled={!mapping}
@@ -211,32 +210,31 @@ function ImportForm() {
                           {field}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 ))}
               </Panel>
               {duplicate && (
-                <p role="alert">
+                <ErrorLine>
                   Two headers target the same column. Choose one and leave the other unmapped.
-                </p>
+                </ErrorLine>
               )}
               {!usable && (
                 <p>
                   A stable identifier column is required; activity streams also need a timestamp.
                 </p>
               )}
-              <label>
-                CSV path on the machine running Datum (terminal import only)
-                <input
+              <Field label="CSV path on the machine running Datum (terminal import only)">
+                <TextInput
                   aria-label="CSV path on the machine running Datum"
-                  className="block w-full rounded-control border border-rule px-3 py-2"
+                  className="w-full"
                   value={path}
                   onChange={(e) => {
                     setPath(e.target.value);
                     setAccepted(false);
                   }}
                 />
-              </label>
+              </Field>
               <Control
                 className="max-w-full text-left max-md:whitespace-normal md:w-max"
                 disabled={!canAccept}
@@ -264,13 +262,11 @@ function ImportForm() {
                   Replace CONNECTION_ID with the ID from create. Check verify and dry-run reports
                   before running the final ingest command.
                 </p>
-                <label className="text-base text-ink">
-                  Add to segment after terminal import
-                  <select
+                <Field label="Add to segment after terminal import">
+                  <Select
                     aria-label="Add to segment after terminal import"
                     value={segment}
                     onChange={(e) => setSegment(e.target.value)}
-                    className="mt-2 block w-full min-w-0 rounded-control border border-rule bg-ground px-2 py-1 md:ml-2 md:mt-0 md:inline-block md:w-auto"
                   >
                     <option value="">No segment</option>
                     {(segments.data?.segments ?? []).map((s) => (
@@ -278,26 +274,13 @@ function ImportForm() {
                         {s.name}
                       </option>
                     ))}
-                  </select>
-                </label>
-                {segments.isError && (
-                  <p role="alert" className="text-base text-ink">
-                    {segments.error.message}
-                  </p>
-                )}
+                  </Select>
+                </Field>
+                <ErrorLine>{segments.error?.message}</ErrorLine>
                 <pre className="overflow-x-auto rounded-panel border border-rule bg-wash px-4 py-3 font-mono text-fine text-ink">
                   {commands.join('\n')}
                 </pre>
-                <Control
-                  onClick={() =>
-                    copy(
-                      commands.join('\n'),
-                      'Copy failed. Select the commands and copy them manually.',
-                    )
-                  }
-                >
-                  Copy commands
-                </Control>
+                <CopyButton value={commands.join('\n')}>Copy commands</CopyButton>
               </section>
             )}
           </>
@@ -411,14 +394,12 @@ function BrowserImport({
     <section className="flex min-w-0 flex-col gap-3">
       <h2 className="break-words text-nav font-semibold text-ink">Import into Datum</h2>
       {uploadable.length > 0 && (
-        <label className="text-base text-ink">
-          Import into
-          <select
+        <Field label="Import into">
+          <Select
             aria-label="Import into"
             value={target}
             disabled={busy}
             onChange={(e) => setTarget(e.target.value)}
-            className="mt-2 block w-full min-w-0 rounded-control border border-rule bg-ground px-2 py-1 md:ml-2 md:mt-0 md:inline-block md:w-auto"
           >
             <option value="">A new CSV source</option>
             {uploadable.map((c) => (
@@ -426,8 +407,8 @@ function BrowserImport({
                 {c.name}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
       <Control
         className="max-w-full text-left max-md:whitespace-normal md:w-max"

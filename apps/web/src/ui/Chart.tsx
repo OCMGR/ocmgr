@@ -6,12 +6,16 @@ import {
   themedSpec,
 } from '@ocmgr/chart-theme';
 import { useEffect, useRef, useState } from 'react';
+import { ChartLoading, ChartMessage } from './ChartFrame.js';
+import { SectionHeading } from './SectionHeading.js';
+
 /** The Vega runtime is fetched only when a chart has rows to show. */
 export function Chart({
   chart,
   rows,
   title,
   definition,
+  hideHeading = false,
   loading = false,
   error,
   theme = 'light',
@@ -22,6 +26,7 @@ export function Chart({
   rows: Record<string, unknown>[];
   title: string;
   definition: string;
+  hideHeading?: boolean;
   loading?: boolean;
   error?: string;
   theme?: ChartTheme;
@@ -94,40 +99,34 @@ export function Chart({
   }, [chart, rows, theme, palette, loading, error]);
   const failed = error ?? renderError;
   return (
-    <section className="report-chart" aria-label={title} aria-busy={loading}>
-      <h3>{title}</h3>
-      {definition && <p className="report-definition">{definition}</p>}
+    <section className="flex min-w-0 flex-col gap-4" aria-label={title} aria-busy={loading}>
+      {!hideHeading && (
+        <SectionHeading
+          as="h3"
+          title={title}
+          {...(definition ? { description: definition } : {})}
+        />
+      )}
       {failed ? (
-        <div className="chart-message" role="alert">
-          <p className="report-error">{failed}</p>
-          <p>Narrow the range or review the report definition.</p>
-          {onShowSql && (
-            <button type="button" onClick={onShowSql}>
-              Show SQL
-            </button>
-          )}
-        </div>
+        <ChartMessage
+          alert
+          title={failed}
+          detail="Narrow the range or review the report definition."
+          onShowSql={onShowSql}
+        />
       ) : loading ? (
-        <div className="chart-ghost" role="img" aria-label="Loading chart">
-          <div />
-          <div />
-          <div />
-          <span />
-        </div>
+        <ChartLoading />
       ) : rows.length === 0 ? (
-        <div className="chart-message">
-          <p>No activity in this range</p>
-          <p>Nothing was recorded for these days.</p>
-        </div>
+        <ChartMessage
+          title="No activity in this range"
+          detail="Nothing was recorded for these days."
+        />
       ) : chart === null ? (
-        <div className="chart-message">
-          <p>This report is a table</p>
-          <p>Its results appear below.</p>
-        </div>
+        <ChartMessage title="This report is a table" detail="Its results appear below." />
       ) : null}
       <div
         ref={element}
-        className="chart-canvas"
+        className="min-h-[300px] w-full overflow-hidden [&_svg]:h-auto [&_svg]:max-w-full"
         hidden={Boolean(failed) || loading || rows.length === 0 || chart === null}
       />
     </section>

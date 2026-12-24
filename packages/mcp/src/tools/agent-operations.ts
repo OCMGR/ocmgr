@@ -17,14 +17,20 @@ import {
   catalogueView,
   configureReporting,
   decide,
+  decideRunLink,
   decisionInput,
   getAction,
   getAttention,
   getRequest,
   idInput,
+  linkAddressesOutput,
+  linkAddressInput,
+  linkAddressOutput,
+  linkDecisionInput,
   listActions,
   listAttention,
   listAutomations,
+  listLinkAddresses,
   memberTimeline,
   operationsAccess,
   preferencesInput,
@@ -49,6 +55,7 @@ import {
   timelineOutput,
   triage,
   triageInput,
+  updateLinkAddress,
 } from '@ocmgr/engine';
 import { z } from 'zod';
 import { ToolAccessError, type ToolContext } from '../context.js';
@@ -185,6 +192,69 @@ export const start_workflow_run = defineTool({
     );
 
     return ctx.run((tx) => startRun(tx, a, q));
+  },
+});
+// A local agent can carry the operator's identity. The reporter must not approve itself.
+function linkReviewer(ctx: ToolContext) {
+  if (ctx.agentChannel)
+    throw new ToolAccessError('FORBIDDEN', 'A signed-in workspace owner must review this address.');
+  return operationsAccess(ctx.actor, ctx.adminEnabled, ctx.surface === 'web');
+}
+export const decide_run_link = defineTool({
+  name: 'decide_run_link',
+  title: 'Allow or stop links to the address an agent reported',
+  description:
+    'Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.',
+  input: linkDecisionInput,
+  output: runOutput,
+  annotations: WRITE('Allow or stop links to the address an agent reported', true),
+  write: true,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.decide_run_link,
+  cli: 'ocmgr events run link',
+  route: 'POST /v1/workflow-runs/{id}/link',
+  handler: async (ctx, q) => {
+    const a = linkReviewer(ctx);
+
+    return ctx.run((tx) => decideRunLink(tx, a, ctx.actor, q));
+  },
+});
+export const list_run_link_addresses = defineTool({
+  name: 'list_run_link_addresses',
+  title: 'List the agent addresses an owner allowed or declined for run links',
+  description:
+    'List up to 500 run-link decisions, including addresses whose runs have expired. Allowed addresses come first, newest decisions first within each group. Only a signed-in owner or the operator at a terminal can read them.',
+  input: emptyInput,
+  output: linkAddressesOutput,
+  annotations: READ('List run link addresses'),
+  write: false,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.list_run_link_addresses,
+  cli: 'ocmgr events run addresses',
+  route: 'GET /v1/run-link-addresses',
+  handler: async (ctx) => {
+    const a = linkReviewer(ctx);
+
+    return ctx.run((tx) => listLinkAddresses(tx, a));
+  },
+});
+export const update_run_link_address = defineTool({
+  name: 'update_run_link_address',
+  title: 'Withdraw or restore run links to an agent address',
+  description:
+    'Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.',
+  input: linkAddressInput,
+  output: linkAddressOutput,
+  annotations: WRITE('Withdraw or restore run links to an agent address', true),
+  write: true,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.update_run_link_address,
+  cli: 'ocmgr events run address',
+  route: 'PATCH /v1/run-link-addresses/{id}',
+  handler: async (ctx, q) => {
+    const a = linkReviewer(ctx);
+
+    return ctx.run((tx) => updateLinkAddress(tx, a, ctx.actor, q));
   },
 });
 export const automation_callback = defineTool({
@@ -358,7 +428,7 @@ export const report_community_action = defineTool({
       ctx.surface === 'web' && !ctx.agentChannel,
     );
 
-    return ctx.run((tx) => reportAction(tx, a, q));
+    return ctx.run((tx) => reportAction(tx, a, q, ctx.workflowReportOnly));
   },
 });
 export const list_attention_items = defineTool({
@@ -528,7 +598,9 @@ export const preview_outcome = defineTool({
   route: 'POST /v1/outcomes/preview',
   handler: async (ctx, q) => {
     if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
-    return ctx.run((tx) => tracking.previewOutcome(tx, q));
+    return ctx.run((tx) =>
+      tracking.previewOutcome(tx, q, ctx.surface === 'web' && !ctx.agentChannel),
+    );
   },
 });
 export const save_outcome = defineTool({

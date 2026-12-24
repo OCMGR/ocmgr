@@ -1,0 +1,198 @@
+import type { Json200 } from '../api/client.js';
+export type Options = Json200<'list_outcomes'>;
+export type Plan = Options['plans'][number];
+export type Definition = Plan['definition'];
+export type Counts = Options['summary'][number] | Json200<'get_outcome_report'>['counts'];
+export type Option = { id: string; name: string };
+export const words = (s: string) => s.replaceAll('_', ' ');
+export const rate = (v?: Counts) =>
+  v && v.met + v.missed ? Math.round((100 * v.met) / (v.met + v.missed)) : null;
+export const duration = (hours: number) =>
+  hours === 1
+    ? '1 hour'
+    : hours === 24
+      ? '24 hours'
+      : hours % 24
+        ? `${hours} hours`
+        : `${hours / 24} days`;
+export const goals = {
+  contribution: 'Make a contribution',
+  activity: 'Record an activity',
+  segment: 'Enter a segment',
+  reply: 'Reply to another member’s question',
+  team_reply: 'Team replies in the same thread',
+};
+export const starts = {
+  first: 'First contribution',
+  activity: 'Specific activity',
+  segment: 'Enters a segment',
+  question: 'Unanswered question flagged',
+  workflow: 'Workflow starts for a member',
+};
+export function goal(d: Definition, o: Options) {
+  return (
+    (d.goal === 'segment'
+      ? `Enter ${o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment'}`
+      : d.goal === 'activity'
+        ? `Record ${d.goalActivity ? `“${words(d.goalActivity)}”` : 'an activity'}`
+        : goals[d.goal]) +
+    ' within ' +
+    duration(d.hours)
+  );
+}
+export const blank: Definition = {
+  start: 'first',
+  goal: 'contribution',
+  hours: 336,
+  audience: [],
+  match: 'all',
+  manual: false,
+  action: 'welcome',
+  once: true,
+};
+
+export const examples = [
+  [
+    'regular',
+    'Do newcomers become regulars?',
+    'First contribution → Enter the Regulars segment within 30 days',
+    'Segment entry',
+    'Newcomers to Regulars',
+  ],
+  [
+    'champion',
+    'Do champions help other members?',
+    'Enter Champions → Reply to someone else’s question within 14 days',
+    'Specific activity',
+    'Champions helping others',
+  ],
+  [
+    'welcome',
+    'Do first-time contributors come back?',
+    'First contribution → Contribute again within 14 days',
+    'Repeat contribution',
+    'First-time contributor welcomes',
+  ],
+  [
+    'question',
+    'Do unanswered questions get a team reply?',
+    'Question flagged → Team replies in the same thread within 24 hours',
+    'Team reply',
+    'Unanswered questions',
+  ],
+] as const;
+export type Template = (typeof examples)[number][0] | 'custom' | 'edit';
+export function preset(t: Template, o: Options): Definition {
+  const find = (list: Option[], label: string) =>
+    list.find((a) => a.name.toLowerCase() === label.toLowerCase())?.id;
+  const newcomers = find(o.segments, 'Newcomers'),
+    regulars = find(o.segments, 'Regulars'),
+    staff = find(o.tags, 'Staff'),
+    champions = find(o.segments, 'Champions'),
+    mentor = find(o.tags, 'Mentor'),
+    source = find(o.sources, 'Discourse');
+  const audience: Definition['audience'] = [];
+  if (t === 'regular') {
+    if (newcomers) audience.push({ type: 'segment', id: newcomers, exclude: false });
+    if (staff) audience.push({ type: 'tag', id: staff, exclude: true });
+    const follow = find(o.workflows, 'Welcome first-time contributors');
+    return {
+      ...blank,
+      goal: 'segment',
+      hours: 720,
+      audience,
+      ...(regulars ? { goalSegment: regulars } : {}),
+      ...(follow ? { follow } : {}),
+    };
+  }
+  if (t === 'champion') {
+    if (mentor) audience.push({ type: 'tag', id: mentor, exclude: false });
+    return {
+      ...blank,
+      start: 'segment',
+      goal: 'reply',
+      audience,
+      ...(champions ? { startSegment: champions } : {}),
+      ...(source ? { source } : {}),
+    };
+  }
+  if (t === 'question') return { ...blank, start: 'question', goal: 'team_reply', hours: 24 };
+  return blank;
+}
+export const label = (list: Option[], id?: string) =>
+  list.find((v) => v.id === id)?.name ?? 'Unavailable';
+export function audience(d: Definition, o: Options) {
+  return (
+    d.audience
+      .map(
+        (c) =>
+          (c.type === 'tag'
+            ? c.exclude
+              ? 'Without tag '
+              : 'Tagged '
+            : c.exclude
+              ? 'Outside '
+              : 'In ') + label(c.type === 'tag' ? o.tags : o.segments, c.id),
+      )
+      .map((v, i) => (i ? v.charAt(0).toLowerCase() + v.slice(1) : v))
+      .join(d.match === 'all' ? ' and ' : ' or ') || 'Everyone who matches'
+  );
+}
+export function startText(d: Definition, o: Options) {
+  switch (d.start) {
+    case 'first':
+      return 'First contribution';
+    case 'question':
+      return d.rule ? label(o.rules, d.rule) : starts.question;
+    case 'segment':
+      return d.startSegment ? `Enter ${label(o.segments, d.startSegment)}` : starts.segment;
+    case 'workflow':
+      return d.workflow ? `${label(o.workflows, d.workflow)} starts` : starts.workflow;
+    case 'activity':
+      return (
+        (d.startActivity ? words(d.startActivity) : starts.activity) +
+        (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
+      );
+  }
+}
+/** The start, worded to follow "within 1 hour of". Segment names are never bent to fit. */
+export function startPoint(d: Definition, o: Options) {
+  switch (d.start) {
+    case 'first':
+      return 'their first contribution';
+    case 'question':
+      return 'the alert';
+    case 'segment':
+      return `entering ${d.startSegment ? label(o.segments, d.startSegment) : 'a segment'}`;
+    case 'workflow':
+      return d.workflow ? `the start of ${label(o.workflows, d.workflow)}` : 'the workflow start';
+    case 'activity':
+      return (
+        (d.startActivity ? `“${words(d.startActivity)}”` : 'the activity') +
+        (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
+      );
+  }
+}
+export function success(d: Definition, o: Options) {
+  const verb =
+    d.goal === 'segment'
+      ? d.goalSegment
+        ? `Enter ${label(o.segments, d.goalSegment)}`
+        : 'Enter a segment'
+      : d.goal === 'activity' && d.goalActivity
+        ? words(d.goalActivity)
+        : d.goal === 'contribution' && d.start === 'first'
+          ? 'Contribute again'
+          : goals[d.goal];
+  return verb + (d.source ? ` on ${label(o.sources, d.source)}` : '');
+}
+export function question(d: Definition, o: Options) {
+  const when = ` within ${duration(d.hours)} of ${startPoint(d, o)}?`;
+  if (d.goal === 'team_reply') return `Does the team reply in the same thread${when}`;
+  const goal =
+    d.goal === 'activity' && d.goalActivity
+      ? `record “${words(d.goalActivity)}”` + (d.source ? ` on ${label(o.sources, d.source)}` : '')
+      : success(d, o).replace(/^./, (c) => c.toLowerCase());
+  return `Do members ${goal}${when}`;
+}
+export const measured = (c?: Counts) => (c ? c.met + c.missed : 0);

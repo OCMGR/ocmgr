@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { dayMonthYear } from '../../lib/language.js';
-import { cx } from '../../ui/primitives.js';
+import { ResultDot } from '../../ui/StatusDot.js';
 
 /** One padded lane shared by routines and agent-owned subscriptions. */
 export function AgentRuleRow({
@@ -52,20 +52,17 @@ export function AgentRuleRow({
           </span>
         </span>
         <span className="min-w-0">
-          <span className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className={cx(
-                'h-1.5 w-1.5 shrink-0 rounded-full',
-                attention
-                  ? 'bg-ink'
-                  : status === 'Active' || status === 'Enabled'
-                    ? 'bg-healthy'
-                    : 'bg-faint',
-              )}
-            />
+          <ResultDot
+            tone={
+              attention
+                ? 'attention'
+                : status === 'Active' || status === 'Enabled'
+                  ? 'healthy'
+                  : 'quiet'
+            }
+          >
             {status}
-          </span>
+          </ResultDot>
           <span className="mt-1 block text-fine text-muted">{kind}</span>
         </span>
         <span className="routing-last text-right text-muted">

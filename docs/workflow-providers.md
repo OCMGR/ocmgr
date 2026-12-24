@@ -24,13 +24,36 @@ For individual steps, enable tracking, pair the key and configure the agent with
 
 ### Zapier
 
-Use version 0.2.0 of the private integration in deploy/zapier. Existing searches and writes keep their existing account connection. Create the destination in Datum and copy its ID. Connect a separate account using the instance URL, destination ID and reporting token. Choose **New Datum Event**, test with its inert sample, build the Zap and publish. Turning on the Zap registers the hook and starts delivery. Turning it off removes that hook. If the Zap was deleted without disconnecting, change the reporting key on the destination to remove the stale hook and then connect a new Zap. If an owner paused the destination in Datum, they must enable it again in Datum.
+Use version 0.3.2 of the private integration in deploy/zapier. Existing searches and writes keep their existing account connection. Create the destination in Datum and copy its ID. Connect a separate account using the instance URL, destination ID and reporting token. Choose **New Datum Event**, test with its inert sample, build the Zap and publish. Turning on the Zap registers the hook and starts delivery. Turning it off removes that hook. If the Zap was deleted without disconnecting, change the reporting key on the destination to remove the stale hook and then connect a new Zap. If an owner paused the destination in Datum, they must enable it again in Datum.
 
 After each important action add **Report Workflow Progress**, mapping Delivery ID from the trigger and the step key from your plan. Add **Finish Workflow** to every final path. Use a separate member connection for ordinary contact actions. Extra actions can incur task costs. If a filter or a failed action prevents reporting, check Zap History. No automatic access to unrelated Zaps or their logs is required.
 
 ### Claude routines
 
 Keep the current fire URL, token, schedule and topic filters. In the destination detail, open Claude workflow reporting, choose a report-only key and name the steps. Save the plan, enable the reporter in Claude and paste the instructions into the routine. Use the subscription and delivery from the appended reference exactly. Open the linked session to review approval requests. The fire token cannot read progress. Check session history after an uncertain send because a second fire starts a new session.
+
+## Report a member action
+
+In Zapier 0.3.0 or later, add [**Report Community Action**](zapier.md#report-a-member-action-in-030) after the step that performs the action. It builds the request below for you. Earlier versions have no built-in step.
+
+In other workflows, send a separate `POST /v1/community-actions` with the same primary reporting credential after the member action. Use the `run_id` from the n8n claim. For other paired webhooks use the ID returned by `POST /v1/workflow-runs`.
+
+Map `member_id` to the UUID from the delivered event. If `member_ref` is wrapped in `{{datum:…}}`, use just the UUID inside. For example, replace both UUIDs below and include the run ID in the operation key.
+
+```json
+{
+  "run_id": "b1d4cf56-4c90-477d-aa6f-87da13ad4657",
+  "member_id": "10c74ebd-0ab0-4964-8518-1dc279188d36",
+  "kind": "welcome",
+  "state": "succeeded",
+  "operation_key": "welcome_b1d4cf56-4c90-477d-aa6f-87da13ad4657",
+  "update_id": "sent"
+}
+```
+
+Keep both keys stable on retry. For a later state change reuse the operation key and choose a new update ID. A report-only key receives an acknowledgement with empty history. It cannot read members or actions, link a parent action or report without its own current run. A step executor cannot report actions on behalf of the primary workflow.
+
+In Automations, open the run to check the reported action. In [Outcomes](outcomes.md), choose the same workflow and action kind to track whether a successful report came before the goal. The workflow's report alone cannot verify delivery or establish causation.
 
 ## Interfaces
 
@@ -42,6 +65,7 @@ Keep the current fire URL, token, schedule and topic filters. In the destination
 | POST /v1/workflow-runs | ocmgr events run start | start_workflow_run |
 | POST /v1/workflow-runs/{run_id}/updates | ocmgr events run report | report_workflow_progress |
 | POST /v1/automations/callback | ocmgr automations callback | automation_callback |
+| POST /v1/community-actions | ocmgr actions report | report_community_action |
 | GET /v1/automations | ocmgr automations list | list_automations |
 | GET /v1/workflow-runs/{id} | ocmgr events run show | get_workflow_run |
 

@@ -2,6 +2,7 @@ import type { TenantDb } from '@ocmgr/db';
 import { type OpsDb, queueCountSnapshot, queueInstalled, queueRunnableSnapshot } from '@ocmgr/jobs';
 import {
   applicationName,
+  DUMP_KINDS,
   type MetricName,
   metricsEnabled,
   type ObservableGauge,
@@ -442,6 +443,23 @@ export function createTelemetrySampler(
           setStorageSample(
             'datum.db.archive_failures_since_success',
             since.value === undefined ? [] : [{ value: since.value }],
+          );
+        },
+        true,
+      );
+      await attempt(
+        'dumps',
+        async () => {
+          const { rows } = await statistics<{ kind: string; age: number }>(STATISTICS_SQL.dumps);
+          const sampledAt = now();
+          const known = rows.filter((row) => (DUMP_KINDS as readonly string[]).includes(row.kind));
+          // Age on collection, and keep the last reading through failed samples:
+          // a dump that stops working must never look fresh.
+          observe('datum.db.dump.age', () =>
+            known.map((row) => ({
+              value: Math.max(0, Number(row.age) + (now() - sampledAt) / 1000),
+              attributes: { dump_kind: row.kind },
+            })),
           );
         },
         true,

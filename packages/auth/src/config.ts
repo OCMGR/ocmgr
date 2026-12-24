@@ -935,26 +935,54 @@ export function createAuth(options: CreateAuthOptions) {
      * the requested workspace's (`findConsentForRequest`, in `connectors.ts`).
      */
     database: (betterAuthOptions: Parameters<typeof adapter>[0]) =>
-      scopeRefreshFamilies(findConsentForRequest(adapter(betterAuthOptions)), async (family) => {
-        const ended = await db
-          .delete(authSchema.oauthConsent)
-          .where(
-            and(
-              eq(authSchema.oauthConsent.id, family.referenceId as string),
-              eq(authSchema.oauthConsent.clientId, family.clientId),
-              eq(authSchema.oauthConsent.userId, family.userId),
-            ),
-          )
-          .returning({ id: authSchema.oauthConsent.id });
-        // A replayed refresh token is the one sign a token may have been
-        // stolen; the connector otherwise just vanishes from Settings.
-        if (ended.length > 0)
-          options.log?.('oauth refresh token replay ended a connector grant', {
-            client_id: family.clientId,
-            user_id: family.userId,
-            grant_id: family.referenceId,
-          });
-      }),
+      scopeRefreshFamilies(
+        findConsentForRequest(adapter(betterAuthOptions)),
+        async (family) => {
+          const ended = await db
+            .delete(authSchema.oauthConsent)
+            .where(
+              and(
+                eq(authSchema.oauthConsent.id, family.referenceId),
+                eq(authSchema.oauthConsent.clientId, family.clientId),
+                eq(authSchema.oauthConsent.userId, family.userId),
+              ),
+            )
+            .returning({ id: authSchema.oauthConsent.id });
+          // A replayed refresh token is the one sign a token may have been
+          // stolen; the connector otherwise just vanishes from Settings.
+          if (ended.length > 0)
+            options.log?.('oauth refresh token replay ended a connector grant', {
+              client_id: family.clientId,
+              user_id: family.userId,
+              grant_id: family.referenceId,
+            });
+        },
+        async (family) => {
+          // The access row's copy of referenceId is nullable. Follow the actual
+          // parent before ON DELETE SET NULL clears refreshId.
+          const { oauthAccessToken: access, oauthRefreshToken: refresh } = authSchema;
+          const parents = db
+            .select({ id: refresh.id })
+            .from(refresh)
+            .where(
+              and(
+                eq(refresh.clientId, family.clientId),
+                eq(refresh.userId, family.userId),
+                eq(refresh.referenceId, family.referenceId),
+              ),
+            );
+          const result = await db
+            .delete(access)
+            .where(
+              and(
+                eq(access.clientId, family.clientId),
+                eq(access.userId, family.userId),
+                inArray(access.refreshId, parents),
+              ),
+            );
+          return result.rowCount ?? 0;
+        },
+      ),
     // No password sign-in: see the header comment.
     emailAndPassword: { enabled: false },
     // Account deletion cascades memberships and nulls API-key issuers. Keep
@@ -1067,8 +1095,18 @@ export function createAuth(options: CreateAuthOptions) {
               const requirement = await ssoRequirement(db, email);
               await magicRequirement.set(requirement);
               // Let the normal endpoint finish, including its mail callback and rate budget,
-              // but never store a usable token for an affected address.
-              if (requirement) return false;
+              // but never store a usable token for an affected address. Refusing the write
+              // would fail the request, and so tell a stranger which addresses use SSO. The
+              // row stored instead matches no link, names nobody and has already expired.
+              if (requirement)
+                return {
+                  data: {
+                    ...verification,
+                    identifier: `sso-required:${randomUUID()}`,
+                    value: '{}',
+                    expiresAt: new Date(0),
+                  },
+                };
             }
             return { data: { ...verification, value: bindAuthorizationCode(verification.value) } };
           },
@@ -1275,6 +1313,8 @@ export function createAuth(options: CreateAuthOptions) {
           allowIdpInitiated: false,
           requestTTL: 15 * 60 * 1000,
           requireTimestamps: true,
+          // The plugin's default accepts an assertion for five minutes after it expires.
+          clockSkew: 0,
           algorithms: { onDeprecated: 'reject' },
           enableSingleLogout: false,
         },
@@ -1294,7 +1334,7 @@ export function createAuth(options: CreateAuthOptions) {
               (await options.ssoDefaultRole?.(provider.organizationId)) ?? 'member',
             );
             if (role !== 'member' && role !== 'viewer') throw new APIError('FORBIDDEN');
-            // 1.7.7 types list member|admin, but its implementation stores this
+            // 1.7.31 types list member|admin, but its implementation stores this
             // string unchanged. Viewer is validated here and by our DB constraint.
             return role as 'member';
           },
@@ -1536,18 +1576,6 @@ export function createAuth(options: CreateAuthOptions) {
        * prefix of them.
        */
       jwt(jwtOptions),
-      /*
-       * The two casts in this file, and they are both the same upstream defect
-       * rather than anything about ocmgr. `@better-auth/oauth-provider`
-       * 1.7.3 declares OpenAPI parameters for `/oauth2/authorize` whose schema
-       * objects omit `items`, which `better-call` 1.4.0's `OpenAPIParameter`
-       * requires — so the plugin's `endpoints` do not satisfy
-       * `BetterAuthPlugin` structurally even though every value in them is
-       * correct. It is documentation metadata for an OpenAPI document this
-       * instance does not generate from Better Auth at all (`/openapi.json`
-       * comes from the Zod tool schemas), so nothing here depends on the shape
-       * that fails. The casts are needed while these types disagree.
-       */
       mcp({
         extensions: [
           enterpriseOAuth({
@@ -1648,7 +1676,7 @@ export function createAuth(options: CreateAuthOptions) {
           }
           return { ocmgr_grant: grant.id };
         },
-      }) as unknown as BetterAuthPlugin,
+      }),
       cimd({
         fetchClientMetadataResource:
           options.fetchClientMetadataResource ?? fetchClientMetadataResource,
@@ -1660,7 +1688,7 @@ export function createAuth(options: CreateAuthOptions) {
          * appearing there with no name.
          */
         metadataProfile: 'mcp-2026-07-28',
-      }) as unknown as BetterAuthPlugin,
+      }),
     ],
   });
 

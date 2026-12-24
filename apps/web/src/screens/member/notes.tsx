@@ -6,6 +6,9 @@ import { activeWorkspace, useSession, useWorkspaceMembers } from '../../api/sess
 import { dayMonthYear } from '../../lib/language.js';
 import { mentionLabel } from '../../lib/mention-label.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { Field, Select, Textarea } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { LoadError } from '../../ui/LoadError.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { UserAvatar } from '../../ui/UserAvatar.js';
@@ -137,29 +140,23 @@ export function MemberNotes({
             if (body.trim() && !add.isPending) add.mutate();
           }}
         >
-          <label className="flex flex-col gap-1 text-fine text-muted">
-            Add a note
-            <textarea
+          <Field label="Add a note">
+            <Textarea
               ref={composer}
               value={body}
               required
               maxLength={8192}
-              rows={3}
               disabled={add.isPending}
-              className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink"
               onChange={(e) => {
                 setBody(e.target.value);
                 setRequestId(crypto.randomUUID());
               }}
             />
-          </label>
-          <label className="flex min-w-0 flex-col gap-1 text-fine text-muted">
-            Mention a teammate
-            <select
-              aria-label="Mention a teammate"
+          </Field>
+          <Field label="Mention a teammate">
+            <Select
               disabled={add.isPending}
               value=""
-              className="w-full min-w-0 rounded-control border border-rule bg-ground px-2 py-1 text-ink"
               onChange={(event) => {
                 const person = (people.data ?? []).find(
                   (p) => (p.userId ?? p.user?.id) === event.target.value,
@@ -181,13 +178,9 @@ export function MemberNotes({
                   {mentionLabel(person)}
                 </option>
               ))}
-            </select>
-          </label>
-          {add.isError && (
-            <p role="alert" className="text-base text-ink">
-              {add.error.message}
-            </p>
-          )}
+            </Select>
+          </Field>
+          <ErrorLine>{add.error?.message}</ErrorLine>
           <Control className="self-end" type="submit" disabled={!body.trim() || add.isPending}>
             {add.isPending ? 'Saving…' : 'Save note'}
           </Control>
@@ -195,9 +188,7 @@ export function MemberNotes({
       )}
       {notes.isPending && <p className="text-base text-muted">Loading notes…</p>}
       {notes.isError && (
-        <p role="alert" className="text-base text-ink">
-          {notes.error.message}
-        </p>
+        <LoadError what="notes" reason={notes.error.message} onRetry={() => void notes.refetch()} />
       )}
       {!canWrite && entries?.length === 0 && <p className="text-cell text-muted">No notes yet.</p>}
       {entries?.map((note) => (
@@ -314,14 +305,12 @@ function NoteCard({
             save.mutate();
           }}
         >
-          <textarea
+          <Textarea
             aria-label="Edit note"
             disabled={save.isPending}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             maxLength={8192}
-            rows={3}
-            className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink"
           />
           <div className="flex justify-end gap-2">
             <Control disabled={save.isPending} onClick={() => setEditing(false)}>
@@ -338,7 +327,7 @@ function NoteCard({
         </p>
       )}
       {(save.error || remove.error) && (
-        <p role="alert">{save.error?.message ?? remove.error?.message}</p>
+        <ErrorLine>{save.error?.message ?? remove.error?.message}</ErrorLine>
       )}
       {deleting && (
         <Confirm

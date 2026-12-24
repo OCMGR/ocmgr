@@ -229,6 +229,20 @@ describe.skipIf(databaseUrl() === null)('required SSO', () => {
     }
     expect(await setRequired(true)).toMatchObject({ sessionsEnded: 0, agentConnectionsEnded: 0 });
   });
+  /** The one row an affected request may add matches no link, names nobody and has expired. */
+  const expectNoUsableToken = async (before: { id: string }[]) => {
+    const known = new Set(before.map((row) => row.id));
+    const added = (await h.auth.db.select().from(schema.authVerification)).filter(
+      (row) => !known.has(row.id),
+    );
+    expect(added).toEqual([
+      expect.objectContaining({
+        identifier: expect.stringMatching(/^sso-required:[0-9a-f-]{36}$/),
+        value: '{}',
+        expiresAt: new Date(0),
+      }),
+    ]);
+  };
   it.each(['owner', 'admin', 'member', 'viewer', 'other-owner', 'outside', 'subdomain'])(
     'policy and email substitution for %s',
     async (role) => {
@@ -253,7 +267,7 @@ describe.skipIf(databaseUrl() === null)('required SSO', () => {
       });
       if (affected) {
         expect(h.links).toHaveLength(linkCount);
-        expect(await h.auth.db.select().from(schema.authVerification)).toEqual(before);
+        await expectNoUsableToken(before);
         expect(logs.at(-1)).toContain('acme.test signs in with SSO');
         expect(logs.at(-1)).toContain('/auth/sso/start?providerId=');
       } else {
@@ -282,12 +296,12 @@ describe.skipIf(databaseUrl() === null)('required SSO', () => {
     expect(responses[0]?.status).toBe(403);
     for (const response of responses) expect(response).toEqual(responses[0]);
   });
-  it('substitutes for an unknown address with the identical response and no verification token', async () => {
+  it('substitutes for an unknown address with the identical response and no usable token', async () => {
     const before = await h.auth.db.select().from(schema.authVerification);
     expect(
       await h.call('/auth/sign-in/magic-link', { body: { email: 'unknown@acme.test' } }),
     ).toMatchObject({ status: 200, body: { status: true }, cookies: [], location: null });
-    expect(await h.auth.db.select().from(schema.authVerification)).toEqual(before);
+    await expectNoUsableToken(before);
   });
   it('refuses a link issued before the switch without creating a session cookie', async () => {
     await setRequired(false);

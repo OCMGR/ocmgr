@@ -512,9 +512,12 @@ describe('Settings → Routing', () => {
     expect(everything).toHaveTextContent('Everything → #firehose');
     const row = everything.closest<HTMLElement>('.routing-slack-grid');
     if (!row) throw new Error('Missing Slack rule row');
-    const slack = within(row).getByText('Slack');
-    expect(slack).toBeVisible();
-    expect(slack.parentElement).toHaveTextContent('Slack · Any activity');
+    const trigger = within(row).getByText(/Any activity/);
+    expect(within(trigger).getByText('Slack')).toBeVisible();
+    expect(trigger).toHaveTextContent('Slack · Any activity');
+    const destination = within(row).getByText('#firehose').parentElement;
+    if (!destination) throw new Error('Missing #firehose destination');
+    expect(await within(destination).findByText('Slack')).toBeVisible();
     expect(everything).toHaveAccessibleDescription(
       'When someone in the community does anything on Slack',
     );
@@ -572,8 +575,7 @@ describe('Settings → Routing', () => {
 
   it('asks before archiving a rule, and says what archiving keeps', async () => {
     const { user } = mountAt('/settings?section=routing');
-    const more = () =>
-      screen.findByRole('button', { name: 'More actions for New issues → #support' });
+    const more = () => screen.findByRole('button', { name: 'Actions for New issues → #support' });
     await user.click(await more());
     await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
     const confirm = await screen.findByRole('dialog', { name: 'Archive New issues → #support?' });
@@ -596,7 +598,7 @@ describe('Settings → Routing', () => {
   it('sends a test message without enabling the rule', async () => {
     const { user } = mountAt('/settings?section=routing');
     await user.click(
-      await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
+      await screen.findByRole('button', { name: 'Actions for New issues → #support' }),
     );
     await user.click(await screen.findByRole('menuitem', { name: 'Send a test message' }));
     const confirm = await screen.findByRole('dialog', { name: 'Send a sample card?' });

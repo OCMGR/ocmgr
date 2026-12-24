@@ -40,7 +40,7 @@ describe('phone admin', () => {
     expect(nav.getByRole('link', { name: 'Security' })).toHaveClass('settings-search-miss');
     await user.clear(search);
     await user.type(search, 'nothing matches');
-    expect(screen.getByRole('status')).toHaveTextContent('No settings match');
+    expect(screen.getByText(/No settings match/)).toHaveAttribute('role', 'status');
     await user.clear(search);
     await user.click(nav.getByRole('link', { name: 'Matching' }));
     await waitFor(() =>

@@ -21,6 +21,13 @@ export const TOOL_PRIVACY = {
   configure_workflow_reporting: {
     none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
   },
+  decide_run_link: { freeText: ['name', 'plan[].label'] },
+  list_run_link_addresses: {
+    none: 'Agent names, gateway addresses and decision times. No member values.',
+  },
+  update_run_link_address: {
+    none: 'Agent names, gateway addresses and decision times. No member values.',
+  },
   start_workflow_run: { freeText: ['name', 'plan[].label'] },
   automation_callback: {
     none: 'Only a bounded acknowledgement, run and hook identifiers and fixed step keys.',
@@ -37,7 +44,7 @@ export const TOOL_PRIVACY = {
       'workflows[].name',
     ],
   },
-  preview_outcome: { none: 'Aggregate counts or operational status only.' },
+  preview_outcome: { freeText: ['examples[].name'] },
   save_outcome: { freeText: ['name'] },
   get_outcome_report: {
     freeText: ['entries[].name'],
@@ -46,7 +53,9 @@ export const TOOL_PRIVACY = {
   list_signal_webhooks: { freeText: ['hooks[].name'] },
   create_signal_webhook: { freeText: ['hook.name'], refuse: [EGRESS] },
   manage_signal_webhook: { none: 'Aggregate counts or operational status only.' },
-  list_automations: { freeText: ['runs[].name', 'runs[].executor', 'runs[].step'] },
+  list_automations: {
+    freeText: ['runs[].name', 'runs[].executor', 'runs[].step', 'runs[].subject'],
+  },
   list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
   get_community_action: { members: [{ path: '', id: 'member_id' }] },
   report_community_action: { members: [{ path: '', id: 'member_id' }] },

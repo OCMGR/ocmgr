@@ -182,6 +182,14 @@ describe.skipIf(databaseUrl() === null)('piece polling for the breadth pieces', 
     },
   );
 
+  it('counts an all-forms poll as a read only once reconciliation finishes', async () => {
+    const { ws, cycle } = await webhookFixture('typeform', true);
+    await cycle();
+    const runs = await t.db.tenant(ws, (tx) => tx.select().from(schema.ingestRuns));
+    expect(runs).toHaveLength(4);
+    expect(runs.filter((r) => r.counts.partialRead === 1)).toHaveLength(3);
+  });
+
   it('moves all Typeform forms to the gateway and uses it for later discoveries without replacing unchanged tags', async () => {
     const fixture = await webhookFixture('typeform', true);
     await fixture.cycle();

@@ -838,6 +838,9 @@ describe.skipIf(databaseUrl() === null)('two-workspace isolation', () => {
         insert into issue_occurrences(item_id,episode,operation) select id,1,'attempt' from item`);
         await tx.execute(sql`insert into attention_preferences(recipient) values('user:test')`);
         await tx.execute(
+          sql`insert into agent_link_addresses(agent,address,allowed,decided_by) values('OpenClaw','https://gateway.example.com',true,'user:test')`,
+        );
+        await tx.execute(
           sql`insert into attention_signals(source,delivery,service,reason,state) values('sink','attempt','Service','failed','open')`,
         );
         await tx.execute(

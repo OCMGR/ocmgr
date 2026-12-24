@@ -246,7 +246,7 @@ it('runs a source now through the existing backfill route', async () => {
 it('offers pause through the existing connection update route', async () => {
   const { user } = mountAt('/sources');
   await user.click(await screen.findByRole('button', { name: 'Actions for Slack' }));
-  await user.click(screen.getByRole('button', { name: 'Pause' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Pause' }));
   await waitFor(() =>
     expect(
       recorded.find((r) => r.path === '/v1/connections/c1' && r.method === 'PATCH')?.body,

@@ -118,6 +118,7 @@ it('pins every Prometheus family using the real exporter', async () => {
       'datum_db_archive_failures_since_success',
       'datum_db_base_backup_age',
       'datum_db_base_backup_failed',
+      'datum_db_dump_age',
       'datum_db_restore_wal_bytes',
       'datum_db_restore_replay_projected',
       'datum_db_replication_lag',

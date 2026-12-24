@@ -1,8 +1,9 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { mountAt } from './render.js';
-import { reset, server } from './server.js';
+import { decodeFilter } from '../src/lib/filter-url.js';
+import { deferredResponse, mountAt } from './render.js';
+import { recorded, reset, server } from './server.js';
 
 function keyboardFocus(node: HTMLElement) {
   const matches = node.matches.bind(node);
@@ -111,6 +112,37 @@ it('reads exact B16 counts, stickiness and trend, and complete person strips', a
   expect(screen.queryByText('Daily history')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Visited without contributing' })).toBeNull();
 });
+it('does not save or link to the previous cohort while new filters load', async () => {
+  const everyone = deferredResponse();
+  server.use(
+    http.get('/v1/presence/summary', async ({ request }) => {
+      if (new URL(request.url).searchParams.get('includeTeam') === 'true') await everyone.promise;
+      return HttpResponse.json(summary);
+    }),
+  );
+  const { user } = mountAt('/activity?view=presence');
+  await screen.findByText('Regular Ada');
+  const save = () =>
+    within(screen.getByRole('region', { name: 'Regulars' })).getByRole('button', {
+      name: 'Save as segment',
+    });
+  const more = () =>
+    within(screen.getByRole('region', { name: 'Regulars' })).queryByRole('link', {
+      name: '+ 7 more',
+    });
+  expect(save()).toBeEnabled();
+  expect(more()).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Community' }));
+  await user.click(await screen.findByRole('menuitemradio', { name: /everyone/i }));
+  try {
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(more()).toBeNull();
+  } finally {
+    everyone.resolve();
+  }
+  await waitFor(() => expect(save()).toBeEnabled());
+  expect(more()).toBeVisible();
+});
 it('saves the returned cohort filter and links to its full list and saved segment', async () => {
   let body: unknown;
   server.use(
@@ -134,10 +166,11 @@ it('saves the returned cohort filter and links to its full list and saved segmen
   );
   const link = within(region).getByRole('link', { name: '+ 7 more' });
   expect(
-    JSON.parse(
-      new URL(link.getAttribute('href') ?? '', 'http://localhost').searchParams.get('filter') ?? '',
+    decodeFilter(
+      new URL(link.getAttribute('href') ?? '', 'http://localhost').searchParams.get('filter') ??
+        undefined,
     ),
-  ).toBe(JSON.stringify(filter));
+  ).toEqual(filter);
 });
 it('never overwrites a same-named segment with a different definition', async () => {
   server.use(
@@ -406,7 +439,12 @@ it.each([false, true])(
     await user.click(within(region).getByRole('link', { name: '+ 7 more' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/members'));
     expect(router.state.location.search.team).toBe(everyone ? true : undefined);
-    expect(router.state.location.search.filter).toBe(JSON.stringify(everyone ? allFilter : filter));
+    await waitFor(() => {
+      const table = recorded.find((r) => r.path === '/v1/members' && r.search.has('include'));
+      expect(decodeFilter(table?.search.get('filter') ?? undefined)).toEqual(
+        everyone ? allFilter : filter,
+      );
+    });
   },
 );
 it.each(['stale', 'nothing collected yet', 'paused'])(
@@ -510,4 +548,12 @@ it('counts a quiet visitor once even when they contributed in another community'
   await screen.findAllByText('Quiet Grace');
   const metric = screen.getByText('Visited without contributing').closest('div') as HTMLElement;
   await waitFor(() => expect(within(metric).getByText('1')).toBeVisible());
+});
+
+it('still opens the requested cohort from a saved Presence link with JSON in the URL', async () => {
+  mountAt(`/members?filter=${encodeURIComponent(JSON.stringify(JSON.stringify(filter)))}`);
+  await waitFor(() => {
+    const table = recorded.find((r) => r.path === '/v1/members' && r.search.has('include'));
+    expect(decodeFilter(table?.search.get('filter') ?? undefined)).toEqual(filter);
+  });
 });

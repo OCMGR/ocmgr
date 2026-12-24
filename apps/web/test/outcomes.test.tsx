@@ -1,7 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, expect, it } from 'vitest';
-import { mountAt } from './render.js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { type Definition, type Options, question } from '../src/screens/outcome-model.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
 const id = 'c477c54d-73f4-4601-8f67-28c737f23180';
@@ -18,7 +19,16 @@ const definition = {
 };
 const counts = { met: 3, missed: 7, pending: 20, incomplete: 4, excluded: 2, acted: 0, before: 0 };
 const options = {
-  plans: [{ id, name: 'Become a regular', definition, revision: 1, state: 'active' }],
+  plans: [
+    {
+      id,
+      name: 'Become a regular',
+      definition,
+      revision: 1,
+      state: 'active',
+      since: '2026-12-02T12:00:00Z',
+    },
+  ],
   summary: [{ ...counts, plan: id, current: true }],
   tags: [],
   segments: [{ id, name: 'Regulars' }],
@@ -60,13 +70,85 @@ beforeEach(() => {
     ),
   );
 });
+afterEach(() => vi.unstubAllGlobals());
+it('says when a refresh failed and keeps the last results', async () => {
+  const { user, queryClient } = mountAt('/outcomes');
+  expect(await screen.findByText('3 of 10')).toBeVisible();
+  let failing = true;
+  server.use(
+    http.get('/v1/outcomes', () =>
+      failing ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(options),
+    ),
+  );
+  void queryClient.invalidateQueries({ queryKey: ['outcomes'] });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load the latest outcomes.');
+  expect(screen.getByText('3 of 10')).toBeVisible();
+  failing = false;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
+it('keeps the audience, counts and dates in the phone lists', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const second = '5a0b2f0e-6f0a-4f53-9a51-0f6f0f6b7c11';
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [...options.plans, { ...options.plans[0], id: second, name: 'Second outcome' }],
+        summary: [
+          ...options.summary,
+          { ...counts, met: 4, missed: 6, plan: second, current: true },
+          { ...counts, met: 3, missed: 7, plan: second, current: false },
+        ],
+      }),
+    ),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        definition,
+        counts,
+        previous: counts,
+        entries: [
+          {
+            id: 'entry',
+            member: id,
+            name: 'Ada Chen',
+            state: 'met',
+            start: '2026-11-02T12:00:00Z',
+            deadline: '2026-12-02T12:00:00Z',
+            observed: '2026-11-19T12:00:00Z',
+            reason: null,
+            action: null,
+            actionAt: null,
+            timing: 'unreported',
+          },
+        ],
+        next: null,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  const row = await screen.findByRole('row', { name: /Second outcome/ });
+  expect(row).toHaveTextContent('Everyone who matches');
+  expect(row).toHaveTextContent('4 of 10');
+  expect(row).toHaveTextContent(/10 points/);
+  await user.click(within(row).getByRole('link', { name: 'Second outcome' }));
+  const entry = await screen.findByRole('row', { name: /Ada Chen/ });
+  expect(entry).toHaveTextContent(/Started .*2.* · Due .*2/);
+  expect(entry).toHaveTextContent(/Observed .*19.* · Day 18/);
+});
 it('shows the complete-window denominator and keeps open and incomplete cases visible', async () => {
   const { user } = mountAt('/outcomes');
   expect(await screen.findByText('3 of 10')).toBeVisible();
-  expect(screen.getByText(/20 pending.*4 incomplete/)).toBeVisible();
-  await user.click(screen.getByText('Explore results →'));
-  expect(await screen.findByText('incomplete 4')).toBeVisible();
-  expect(screen.getByText('pending 20')).toBeVisible();
+  expect(screen.getByRole('cell', { name: '20' })).toBeVisible();
+  expect(screen.getByRole('cell', { name: '30%' })).toBeVisible();
+  await user.click(screen.getByRole('link', { name: 'Become a regular' }));
+  expect(await screen.findByRole('button', { name: /incomplete 4/i })).toBeVisible();
+  expect(screen.getByRole('button', { name: /pending 20/i })).toBeVisible();
 });
 it('sets up a custom segment goal and previews without creating or sending', async () => {
   let body: unknown;
@@ -79,17 +161,126 @@ it('sets up a custom segment goal and previews without creating or sending', asy
   const { user } = mountAt('/outcomes');
   await screen.findByText('3 of 10');
   await user.click(screen.getByRole('button', { name: /Track an outcome/ }));
-  await user.click(screen.getByText('Start from scratch'));
+  await user.click(screen.getByRole('button', { name: 'Create a custom outcome' }));
+  expect(screen.getByRole('button', { name: 'Start tracking' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: /Start event/ }));
+  await user.click(screen.getByRole('menuitemradio', { name: /First contribution/ }));
   await user.selectOptions(screen.getByLabelText('Success'), 'segment');
   await user.selectOptions(screen.getByLabelText('Target segment'), id);
-  await user.click(screen.getByRole('button', { name: 'Preview recent matches' }));
   expect(await screen.findByText('Estimate only.')).toBeVisible();
   expect(body).toMatchObject({ definition: { goal: 'segment', goalSegment: id } });
 });
+it('keeps the signing secret available until the owner saves it or confirms leaving', async () => {
+  const created = deferredResponse();
+  server.use(
+    http.post('/v1/signal-webhooks', async () => {
+      await created.promise;
+      return HttpResponse.json({ signingSecret: 'sample-secret' });
+    }),
+  );
+  const { user, queryClient, router } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Activity');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const history = screen.getByRole('link', { name: 'Delivery history' });
+  await user.click(screen.getByRole('button', { name: 'Create webhook' }));
+  try {
+    await user.click(history);
+    expect(await screen.findByRole('dialog', { name: 'Please wait' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Stay here' }));
+  } finally {
+    created.resolve();
+  }
+  const secret = await screen.findByText('sample-secret');
+  for (const mutation of queryClient.getMutationCache().getAll()) {
+    expect(mutation.state.data).toBeUndefined();
+  }
+  await user.click(history);
+  expect(await screen.findByRole('dialog', { name: 'Keep your new credential' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stay here' }));
+  await user.click(screen.getByRole('button', { name: 'Copy secret' }));
+  expect(await navigator.clipboard.readText()).toBe('sample-secret');
+  expect(secret).toBeVisible();
+  // Switching the kind of event keeps the page, its form and the secret.
+  await user.click(screen.getByRole('button', { name: 'Needs attention' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ issues: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Analytics events' }));
+  await waitFor(() => expect(router.state.location.search.issues).toBeUndefined());
+  expect(secret).toBeVisible();
+  // The same page with other search parameters stays mounted, without the secret.
+  void router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
+  await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
+  await waitFor(() => expect(secret).not.toBeInTheDocument());
+  // They chose to leave it, so the page starts afresh rather than reporting a loss.
+  expect(screen.queryByText('Signing secret unavailable')).toBeNull();
+  await user.click(history);
+  expect(await screen.findByRole('table', { name: 'Webhook deliveries' })).toBeVisible();
+});
+
+it('says a delivery is queued again, reads it again and says why a page failed', async () => {
+  let state = 'failed';
+  const older = deferredResponse();
+  const hook = { id, name: 'Service desk', topics: [], enabled: true, tested: true, filters: {} };
+  server.use(
+    http.get('/v1/signal-webhooks', async ({ request }) => {
+      if (new URL(request.url).searchParams.has('cursor')) {
+        await older.promise;
+        return HttpResponse.json(
+          { error: { code: 'FORBIDDEN', message: 'This page has expired.' } },
+          { status: 403 },
+        );
+      }
+      return HttpResponse.json({
+        topics: [],
+        hooks: [hook],
+        deliveries: [
+          {
+            id: 'd1',
+            hook: id,
+            topic: 'activity.created',
+            state,
+            test: false,
+            created: '2026-12-22T10:00:00Z',
+          },
+        ],
+        next: 'more',
+      });
+    }),
+    http.post('/v1/signal-webhooks/manage', () => {
+      state = 'retry';
+      return HttpResponse.json({ state: 'queued' });
+    }),
+  );
+  const { user, queryClient } = mountAt('/outbox/webhooks');
+  await user.click(await screen.findByRole('button', { name: 'Next page' }));
+  try {
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  } finally {
+    older.resolve();
+  }
+  expect(await screen.findByText(/This page has expired\./)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('Delivery status'), 'failed');
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  await waitFor(() => expect(retry).toBeEnabled());
+  await user.click(retry);
+  expect(await screen.findByText('Retry queued.')).toBeVisible();
+  const table = within(screen.getByRole('table', { name: 'Webhook deliveries' }));
+  expect(await table.findByText('Retry queued')).toBeVisible();
+  // Saved rows stay after a failed refresh, but nothing is retried from them.
+  state = 'failed';
+  await queryClient.invalidateQueries({ queryKey: ['signal-hooks'] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled());
+  server.use(http.get('/v1/signal-webhooks', () => HttpResponse.json({}, { status: 500 })));
+  await queryClient.invalidateQueries({ queryKey: ['signal-hooks'] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled());
+});
+
 it('separates operational subscriptions and requires a test receipt', async () => {
   const { user } = mountAt('/destinations/webhooks');
   await screen.findByText('Service desk');
-  expect(screen.getByRole('button', { name: 'Enable' })).toBeDisabled();
+  expect(screen.getByRole('switch', { name: 'Enabled Service desk' })).toBeDisabled();
   const tabs = screen.getByRole('button', { name: 'Needs attention' });
   await user.click(tabs);
   expect(screen.getByText('attention.opened')).toBeVisible();
@@ -97,4 +288,374 @@ it('separates operational subscriptions and requires a test receipt', async () =
   expect(
     within(screen.getByRole('navigation', { name: 'Sections' })).getByText('Admin'),
   ).toBeVisible();
+});
+
+it('separates custom creation, keeps changes staged and explains exclusions', async () => {
+  const staff = 'c477c54d-73f4-4601-8f67-28c737f23181';
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({ ...options, tags: [{ id: staff, name: 'Staff' }] }),
+    ),
+    http.post('/v1/outcomes/preview', () =>
+      HttpResponse.json({
+        candidates: 5,
+        eligible: 4,
+        note: 'Preview',
+        breakdown: [
+          { reason: 'condition:0', count: 1 },
+          { reason: 'unmatched', count: 2 },
+          { reason: 'condition:9', count: 3 },
+        ],
+        examples: [{ reason: 'condition:0', name: 'Jo Green' }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  await screen.findByText('3 of 10');
+  await user.click(screen.getByRole('button', { name: /Track an outcome/ }));
+  expect(screen.getAllByText('Use example →')).toHaveLength(4);
+  await user.click(screen.getByText('Do newcomers become regulars?'));
+  expect(screen.getByLabelText('Target segment')).toHaveValue(id);
+  expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(screen.getByText('Edit audience →'));
+  expect(await screen.findByText('Jo Green')).toBeVisible();
+  expect(screen.getByText('Matches none of the conditions')).toBeVisible();
+  // A reason the builder cannot name is never presented as an inclusion.
+  expect(screen.getByText('Excluded')).toBeVisible();
+  expect(screen.queryByText('Included')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+  expect(screen.getByText(/Without tag Staff/, { selector: 'button' })).toBeVisible();
+  await user.click(screen.getByText('Edit audience →'));
+  await user.click(screen.getByText('Clear conditions'));
+  await user.click(screen.getByText('Apply audience'));
+  expect(screen.queryByText(/Without tag Staff/)).toBeNull();
+});
+it('filters the underlying report by action timing across pages', async () => {
+  const seen: string[] = [];
+  server.use(
+    http.get('/v1/outcomes/:id', ({ request }) => {
+      seen.push(new URL(request.url).search);
+      return HttpResponse.json({
+        revision: 1,
+        definition: { ...definition, follow: 'welcome' },
+        counts: { ...counts, afterReport: 2, beforeReport: 1, sameTime: 0, withoutReport: 0 },
+        previous: counts,
+        entries: [],
+        next: null,
+      });
+    }),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('link', { name: 'Become a regular' }));
+  await user.click(await screen.findByText(/Welcome breakdown/));
+  await user.click(screen.getByText('Before · 1'));
+  await screen.findByText('No entries in this selection.');
+  expect(seen.at(-1)).toContain('timing=before');
+  expect(seen.at(-1)).toContain('state=met');
+});
+
+const start = '5a0b2f0e-6f0a-4f53-9a51-0f6f0f6b7c12';
+const awkward = {
+  ...definition,
+  start: 'segment',
+  startSegment: start,
+  hours: 1,
+  audience: [{ type: 'segment', id: start, exclude: false }],
+};
+it('keeps awkward segment names as written and shows times for a short window', async () => {
+  const totals = { ...counts, met: 3, missed: 0 };
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [{ ...options.plans[0], definition: awkward }],
+        summary: [{ ...totals, plan: id, current: true }],
+        segments: [
+          { id, name: 'Came back' },
+          { id: start, name: 'Quiet for 60 days' },
+        ],
+      }),
+    ),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        definition: awkward,
+        counts: totals,
+        previous: totals,
+        entries: [
+          {
+            id: 'entry',
+            member: id,
+            name: 'Ada Chen',
+            state: 'met',
+            start: '2026-12-22T09:00:00.000Z',
+            deadline: '2026-12-22T10:00:00.000Z',
+            observed: '2026-12-22T09:35:00.000Z',
+          },
+        ],
+        next: null,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  const listed = await screen.findByRole('row', { name: /Become a regular/ });
+  expect(listed).toHaveTextContent('Enter Came back within 1 hour');
+  expect(within(listed).getByRole('cell', { name: 'In Quiet for 60 days' })).toBeVisible();
+  await user.click(within(listed).getByRole('link', { name: 'Become a regular' }));
+  expect(await screen.findByText('Enter Came back within 1 hour')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'View rules' }));
+  expect(
+    await screen.findByText('Enter Quiet for 60 days → Enter Came back within 1 hour'),
+  ).toBeVisible();
+  expect(screen.getByText(/^In Quiet for 60 days at the start/)).toBeVisible();
+  const row = within(screen.getByRole('row', { name: /Ada Chen/ }));
+  const moment = (iso: string) =>
+    new Date(iso).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  expect(row.getByText(moment('2026-12-22T09:00:00.000Z'))).toBeVisible();
+  expect(row.getByText(moment('2026-12-22T10:00:00.000Z'))).toBeVisible();
+  expect(row.getByText(`${moment('2026-12-22T09:35:00.000Z')} · 35 min`)).toBeVisible();
+});
+it('words every start and goal around names it cannot predict', () => {
+  const o = {
+    ...options,
+    segments: [
+      { id, name: 'Came back' },
+      { id: start, name: 'Quiet for 60 days' },
+    ],
+    rules: [{ id, name: 'waiting > 4h?' }],
+    workflows: [{ id: 'w', name: 'Say hi (v2)' }],
+    sources: [{ id: 's', name: 'Discourse' }],
+  } as unknown as Options;
+  const say = (d: object) => question({ ...definition, hours: 48, ...d } as Definition, o);
+  expect(say({})).toBe('Do members enter Came back within 2 days of their first contribution?');
+  expect(say({ start: 'workflow', workflow: 'w', goal: 'contribution' })).toBe(
+    'Do members make a contribution within 2 days of the start of Say hi (v2)?',
+  );
+  expect(
+    say({
+      start: 'activity',
+      startActivity: 'event_attended',
+      startSource: 's',
+      goal: 'activity',
+      goalActivity: 'issue_opened',
+    }),
+  ).toBe('Do members record “issue opened” within 2 days of “event attended” on Discourse?');
+  expect(say({ start: 'question', rule: id, goal: 'team_reply' })).toBe(
+    'Does the team reply in the same thread within 2 days of the alert?',
+  );
+});
+
+/** Four outcomes, in the order the server sends them: the last one created first. */
+const several = () => {
+  const plan = (n: number, name: string, state: string, since: string) => ({
+    ...options.plans[0],
+    id: `5a0b2f0e-6f0a-4f53-9a51-0f6f0f6b7c2${n}`,
+    name,
+    state,
+    since,
+  });
+  const plans = [
+    plan(1, 'Oldest start', 'active', '2026-10-01T12:00:00Z'),
+    plan(2, 'Newest start', 'active', '2026-12-10T12:00:00Z'),
+    plan(3, 'No results yet', 'active', '2026-11-05T12:00:00Z'),
+    plan(4, 'Set aside', 'archived', '2026-09-01T12:00:00Z'),
+  ];
+  return {
+    ...options,
+    plans,
+    summary: [
+      { ...counts, met: 8, missed: 2, plan: plans[0]?.id, current: true },
+      { ...counts, met: 6, missed: 4, plan: plans[0]?.id, current: false },
+      { ...counts, plan: plans[1]?.id, current: true },
+    ],
+  };
+};
+const names = () =>
+  screen
+    .getAllByRole('row')
+    .map((row) => within(row).queryByRole('link', { name: /start|yet|aside/i })?.textContent)
+    .filter(Boolean);
+
+it('lists every outcome newest first and sorts by success rate on request', async () => {
+  server.use(http.get('/v1/outcomes', () => HttpResponse.json(several())));
+  const { user } = mountAt('/outcomes');
+  await screen.findByText('Oldest start');
+  expect(names()).toEqual(['Newest start', 'No results yet', 'Oldest start']);
+  expect(screen.getByRole('columnheader', { name: /Started/ })).toHaveAttribute(
+    'aria-sort',
+    'descending',
+  );
+  expect(screen.getByText(/^3 outcomes · the mark on each bar/)).toBeVisible();
+  // The control is in the toolbar, so it is there when Started has no column.
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Success rate');
+  expect(names()).toEqual(['Oldest start', 'Newest start', 'No results yet']);
+  // The order survives a visit to an outcome.
+  await user.click(screen.getByRole('link', { name: 'Newest start' }));
+  await user.click(
+    within(await screen.findByRole('banner')).getByRole('link', { name: 'Outcomes' }),
+  );
+  await screen.findByText('Oldest start');
+  expect(names()[0]).toBe('Oldest start');
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Newest first');
+  expect(names()[0]).toBe('Newest start');
+});
+
+it('keeps Archived beside Paused when there are drafts, and starts a draft again', async () => {
+  const data = several();
+  data.plans = data.plans.map((p) => (p.name === 'No results yet' ? { ...p, state: 'draft' } : p));
+  server.use(http.get('/v1/outcomes', () => HttpResponse.json(data)));
+  const { user } = mountAt('/outcomes');
+  const states = await screen.findByRole('group', { name: 'Tracking state' });
+  expect(
+    within(states)
+      .getAllByRole('button')
+      .map((b) => b.textContent),
+  ).toEqual(['Tracking 2', 'Paused 0', 'Archived 1', 'Draft 1']);
+  await user.click(screen.getByRole('button', { name: 'Draft 1' }));
+  await user.click(screen.getByRole('button', { name: 'Actions for No results yet' }));
+  expect(screen.getByRole('menuitem', { name: 'Start tracking' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+});
+
+it('archives an outcome from its row, keeps it under Archived and starts it again', async () => {
+  const data = several();
+  const sent: { id: string; state: string; revision: number }[] = [];
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json(data)),
+    http.post('/v1/outcomes', async ({ request }) => {
+      const body = (await request.json()) as (typeof sent)[number];
+      sent.push(body);
+      data.plans = data.plans.map((p) => (p.id === body.id ? { ...p, state: body.state } : p));
+      return HttpResponse.json(data.plans.find((p) => p.id === body.id));
+    }),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: 'Actions for Newest start' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
+  expect(sent).toEqual([]);
+  const dialog = await screen.findByRole('dialog', { name: 'Archive “Newest start”?' });
+  await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
+  await waitFor(() => expect(names()).toEqual(['No results yet', 'Oldest start']));
+  expect(sent[0]).toMatchObject({ id: data.plans[1]?.id, revision: 1, state: 'archived' });
+
+  await user.click(screen.getByRole('button', { name: 'Archived 2' }));
+  expect(names()).toEqual(['Newest start', 'Set aside']);
+  await user.click(screen.getByRole('button', { name: 'Actions for Newest start' }));
+  expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull();
+  await user.click(screen.getByRole('menuitem', { name: 'Start tracking' }));
+  await waitFor(() => expect(names()).toEqual(['Set aside']));
+  expect(sent[1]).toMatchObject({ state: 'active' });
+});
+
+it('says why a change was refused and reads the outcomes again', async () => {
+  let reads = 0;
+  server.use(
+    http.get('/v1/outcomes', () => {
+      reads++;
+      return HttpResponse.json(several());
+    }),
+    http.post('/v1/outcomes', () =>
+      HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'Tracking changed. Refresh before saving.' } },
+        { status: 409 },
+      ),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: 'Actions for Newest start' }));
+  const before = reads;
+  await user.click(await screen.findByRole('menuitem', { name: 'Pause' }));
+  expect(await screen.findByText(/Tracking changed/)).toBeVisible();
+  await waitFor(() => expect(reads).toBeGreaterThan(before));
+});
+
+it('opens outcome results from a link with an uppercase plan ID', async () => {
+  mountAt(`/outcomes?plan=${id.toUpperCase()}`);
+  expect(await screen.findByRole('button', { name: /pending 20/i })).toBeVisible();
+});
+
+it('keeps the webhook selector, delivery filter and history link together', async () => {
+  const { user, router } = mountAt(`/outbox/webhooks?hook=${id}`);
+  const picker = await screen.findByLabelText('Webhook');
+  await waitFor(() => expect(picker).toHaveValue(id));
+  await user.selectOptions(picker, '');
+  await waitFor(() => expect(router.state.location.search.hook).toBeUndefined());
+  await user.selectOptions(picker, id);
+  await waitFor(() => expect(router.state.location.search.hook).toBe(id));
+  await router.navigate({ to: '/outbox/webhooks', search: {} });
+  await waitFor(() => expect(picker).toHaveValue(''));
+});
+
+it('selects issue events when following the setup link on the open webhook page', async () => {
+  const { router, user } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Updates');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const create = screen.getByRole('button', { name: 'Create webhook' });
+  expect(create).toBeEnabled();
+  await router.navigate({ to: '/destinations/webhooks', search: { issues: true } });
+  const issue = await screen.findByRole('checkbox', { name: 'Issue opened' });
+  expect(issue).not.toBeChecked();
+  expect(create).toBeDisabled();
+  await user.click(issue);
+  expect(create).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Analytics events' }));
+  expect(await screen.findByRole('checkbox', { name: 'Activity recorded' })).not.toBeChecked();
+  expect(router.state.location.search.issues).toBeUndefined();
+  expect(create).toBeDisabled();
+});
+
+it('keeps forecasts empty before measurement and saves a rolling definition only on request', async () => {
+  const source = 'SELECT * FROM outcome_trend($1, $2, $3)';
+  const none = { measured: 0, met: 0 };
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        revisions: [1],
+        definition,
+        counts: { ...counts, met: 0, missed: 0 },
+        previous: counts,
+        entries: [],
+        next: null,
+        trend: {
+          source,
+          rows: [],
+          forecast: [],
+          candidate: none,
+          baseline: none,
+          difference: null,
+          end: null,
+        },
+      }),
+    ),
+    http.get('/v1/reports', () => HttpResponse.json({ reports: saved ? [saved] : [] })),
+    http.post('/v1/reports', async ({ request }) => {
+      saved = { ...((await request.json()) as Record<string, unknown>), id };
+      return HttpResponse.json(saved, { status: 201 });
+    }),
+  );
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  expect(await screen.findByText('Waiting for the first completed window.')).toBeVisible();
+  expect(saved).toBeUndefined();
+  expect(screen.queryByRole('button', { name: /Sync/ })).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Pin to Home' }));
+  expect(await screen.findByRole('button', { name: 'Unpin from Home' })).toBeVisible();
+  expect(saved).toMatchObject({
+    sql: source,
+    params: { 1: id, 2: 1, 3: 60 },
+    pinned: true,
+    chart: { data: { name: 'rows' }, layer: expect.any(Array) },
+  });
+  expect(saved).not.toHaveProperty('rows');
+  expect(screen.getByRole('link', { name: /Open in Reports/ })).toHaveAttribute(
+    'href',
+    `/reports?open=${id}`,
+  );
 });

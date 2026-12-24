@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { keyboardFocus } from './member-focus.js';
@@ -19,6 +19,10 @@ it('opens manual entry and detailed filters from History and returns to History'
   await user.click(await screen.findByRole('button', { name: '+ Add activity' }));
   await user.type(screen.getByLabelText('Activity type'), 'talk');
   await user.type(screen.getByLabelText('Activity title'), 'Conference talk');
+  const date = screen.getByLabelText('Activity date');
+  fireEvent.change(date, { target: { value: '10000-01-01T12:00' } });
+  expect(screen.getByRole('button', { name: 'Add activity' })).toBeDisabled();
+  fireEvent.change(date, { target: { value: '' } });
   await user.click(screen.getByRole('button', { name: 'Add activity' }));
   await waitFor(() =>
     expect(submitted).toMatchObject({
@@ -298,4 +302,12 @@ it('uses readable compact history verbs and a documented keyboard fallback', asy
   expect(
     await screen.findByRole('dialog', { name: 'Unfamiliar very long event' }),
   ).toHaveTextContent('Unfamiliar very long event');
+});
+
+it('keeps the member activity filter usable when a date exceeds four digits', async () => {
+  mountAt('/members/mem-1?tab=activity');
+  const since = await screen.findByLabelText('Since');
+  fireEvent.change(since, { target: { value: '2026-09-01' } });
+  fireEvent.change(since, { target: { value: '10000-09-01' } });
+  expect(screen.getByLabelText('Since')).toHaveValue('2026-09-01');
 });

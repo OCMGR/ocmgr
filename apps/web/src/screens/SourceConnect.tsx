@@ -17,7 +17,7 @@ import { hasFileDiagnostics } from '../api/verification.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
 import { isShownSource } from '../lib/source-health.js';
-import { Field, inputClass, SearchInput } from '../ui/Field.js';
+import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
 import {
   CatalogueToolbar,
   IntegrationGrid,
@@ -29,12 +29,16 @@ import { OwnAppSteps, SetupCliFooter, SetupValues } from '../ui/OwnAppSteps.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import { StatusDot } from '../ui/StatusDot.js';
 import { ConnectionReadiness } from './ConnectionReadiness.js';
 import { ADD_SINK_PREFIX } from './Sinks.js';
 import { SlackExportUpload } from './SlackExportUpload.js';
 import { HumanSteps, VerifyFacts } from './SourceFacts.js';
 import { SourceWebhook } from './SourceWebhook.js';
 import './plumbing-mobile.css';
+import { Checkbox } from '../ui/Checkbox.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { formId, meetupGroup, SETUP_GUIDES, youtubeUploads } from './source-setup-guide.js';
 import { TypeformFields } from './TypeformFields.js';
 import { VerificationNotice } from './VerificationNotice.js';
@@ -213,7 +217,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
                 onSearch={setSearch}
               />
             )}
-            {catalogue.error && <p role="alert">{catalogue.error.message}</p>}
+            <ErrorLine>{catalogue.error?.message}</ErrorLine>
             {catalogue.isPending && <p className="text-muted">Loading sources…</p>}
             <IntegrationGrid single={!!kind}>
               {matches.map((item) => (
@@ -242,7 +246,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
                   className="mb-2 w-full max-md:h-search-m max-md:rounded-sheet max-md:border-0 max-md:bg-wash"
                 />
               </div>
-              {catalogue.error && <p role="alert">{catalogue.error.message}</p>}
+              <ErrorLine>{catalogue.error?.message}</ErrorLine>
               {catalogue.isPending && <p className="text-muted">Loading sources…</p>}
               {!category && !search && (
                 <h2 className="mb-2 text-section-m font-semibold">Suggested</h2>
@@ -421,11 +425,7 @@ function SetupPanel({ kind, area }: { kind: string; area: 'sources' | 'destinati
           </Link>
         )}
       </div>
-      {descriptor.error && (
-        <p role="alert" className="p-5">
-          {descriptor.error.message}
-        </p>
-      )}
+      <ErrorLine className="p-5">{descriptor.error?.message}</ErrorLine>
       {descriptor.isPending && <p className="p-5 text-muted">Loading setup…</p>}
       {descriptor.data &&
         !catalogue.isPending &&
@@ -905,7 +905,7 @@ function SetupForm({
       }
     >
       {input.kind === 'boolean' ? (
-        <select
+        <Select
           id={`setup-${input.name}`}
           value={values[input.name] === undefined ? '' : String(values[input.name])}
           required={input.required}
@@ -918,20 +918,18 @@ function SetupForm({
               return next;
             })
           }
-          className={inputClass}
         >
           <option value="">Use connector default</option>
           <option value="true">Enabled</option>
           <option value="false">Disabled</option>
-        </select>
+        </Select>
       ) : input.options ? (
-        <select
+        <Select
           id={`setup-${input.name}`}
           value={String(values[input.name] ?? '')}
           required={input.required && !id}
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className={inputClass}
         >
           <option value="">Choose…</option>
           {input.options.map((option) => (
@@ -945,9 +943,9 @@ function SetupForm({
                 : option}
             </option>
           ))}
-        </select>
+        </Select>
       ) : setup.kind === 'stackoverflow' && ['fromdate', 'pageSize'].includes(input.name) ? (
-        <input
+        <TextInput
           id={`setup-${input.name}`}
           type={input.name === 'fromdate' ? 'datetime-local' : 'number'}
           min={input.name === 'pageSize' ? 1 : '1970-01-01T00:00'}
@@ -956,19 +954,19 @@ function SetupForm({
           value={String(values[input.name] ?? '')}
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className={inputClass}
         />
       ) : input.kind === 'json' && !(setup.kind === 'stackoverflow' && input.name === 'tags') ? (
-        <textarea
+        <Textarea
+          mono
+          rows={4}
           id={`setup-${input.name}`}
           value={String(values[input.name] ?? '')}
           required={input.required && !id}
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className="min-h-20 rounded-control border border-input-rule bg-ground px-3 py-2 font-mono text-base text-ink"
         />
       ) : (
-        <input
+        <TextInput
           id={`setup-${input.name}`}
           type={input.kind === 'secret' ? 'password' : input.kind === 'url' ? 'url' : 'text'}
           autoComplete={input.kind === 'secret' ? 'new-password' : 'off'}
@@ -992,7 +990,6 @@ function SetupForm({
           }
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className={inputClass}
         />
       )}
     </Field>
@@ -1175,60 +1172,53 @@ function SetupForm({
               </a>
             )}
             {callback && (
-              <label className="flex flex-col gap-1.5 text-base">
-                App redirect URL
-                <input
-                  readOnly
-                  value={callback}
-                  onFocus={(event) => event.target.select()}
-                  className="rounded-control border border-rule bg-wash px-3 py-2 font-mono text-fine"
-                />
-              </label>
+              <Field label="App redirect URL">
+                <TextInput readOnly value={callback} onFocus={(event) => event.target.select()} />
+              </Field>
             )}
             {!guide.concise && (
-              <details className="text-base">
-                <summary className="cursor-pointer text-accent-text">Setup guide and links</summary>
-                <div className="mt-3">
+              <Disclosure title="Setup guide and links">
+                <div>
                   <HumanSteps steps={setup.humanSteps} />
                 </div>
-              </details>
+              </Disclosure>
             )}
           </>
         )}
         {zoom && (
-          <label className="flex flex-col gap-1.5 text-base">
-            <span>Zoom product</span>
-            <select
+          <Field
+            label="Zoom product"
+            hint={
+              values.product === 'events'
+                ? 'Events, sessions, registrations and attendance. Requires a Zoom Events or Webinars Plus licence.'
+                : 'Webinar registrations and attendance. Requires a Pro or higher plan with a webinar licence.'
+            }
+          >
+            <Select
               aria-label="Zoom product"
-              aria-describedby="zoom-product-description"
               value={String(values.product)}
               disabled={busy || !!id}
               onChange={(event) => setValues({ ...values, product: event.target.value })}
-              className="rounded-control border border-rule bg-ground px-3 py-2"
             >
               <option value="webinars">Webinars</option>
               <option value="events">Events</option>
-            </select>
-            <span id="zoom-product-description" className="text-fine text-muted">
-              {values.product === 'events'
-                ? 'Events, sessions, registrations and attendance. Requires a Zoom Events or Webinars Plus licence.'
-                : 'Webinar registrations and attendance. Requires a Pro or higher plan with a webinar licence.'}
-            </span>
-          </label>
+            </Select>
+          </Field>
         )}
         <Field label="Name">
-          <input
+          <TextInput
             value={name}
             required
             disabled={busy || !!id}
             onChange={(e) => setName(e.target.value)}
-            className={inputClass}
           />
         </Field>
         {typeform && (
-          <label className="flex flex-col gap-1.5 text-base">
-            Forms to import
-            <select
+          <Field
+            label="Forms to import"
+            hint="Choose once for this source. All forms includes newly accessible forms; responses stay anonymous until you choose identity fields per form in Settings. A new source has separate history, so importing forms already covered by another source can duplicate their activity."
+          >
+            <Select
               value={String(values.form_mode ?? 'single')}
               disabled={busy || !!id}
               onChange={(event) =>
@@ -1241,18 +1231,11 @@ function SetupForm({
                   form_overrides: '',
                 }))
               }
-              className="rounded-control border border-rule bg-ground px-3 py-2"
             >
               <option value="single">One form</option>
               <option value="all">All accessible forms</option>
-            </select>
-            <span className="text-fine text-muted">
-              Choose once for this source. All forms includes newly accessible forms; responses stay
-              anonymous until you choose identity fields per form in Settings. A new source has
-              separate history, so importing forms already covered by another source can duplicate
-              their activity.
-            </span>
-          </label>
+            </Select>
+          </Field>
         )}
         {typeform && !allForms && id && authorized && !advanced && (
           <TypeformFields
@@ -1267,19 +1250,16 @@ function SetupForm({
           />
         )}
         {setup.kind === 'circle' && advanced && (
-          <label className="flex gap-2 text-base">
-            <input
-              type="checkbox"
-              checked={circleCourses}
-              disabled={busy}
-              onChange={(event) => {
-                setCircleCourses(event.target.checked);
-                if (!event.target.checked)
-                  setValues((previous) => ({ ...previous, headlessAuthToken: '' }));
-              }}
-            />
-            Optional Headless access (course results or chat access check)
-          </label>
+          <Checkbox
+            label="Optional Headless access (course results or chat access check)"
+            checked={circleCourses}
+            disabled={busy}
+            onChange={(event) => {
+              setCircleCourses(event.target.checked);
+              if (!event.target.checked)
+                setValues((previous) => ({ ...previous, headlessAuthToken: '' }));
+            }}
+          />
         )}
         {inputs
           .filter(
@@ -1368,7 +1348,8 @@ function SetupForm({
             >
               {guidedOAuth ? 'Continue authorization ↗' : 'Open authorization again ↗'}
             </a>
-            <p role="status" className={cx('mt-2', authorized ? 'text-healthy' : 'text-muted')}>
+            <p role="status" className="mt-2 text-muted">
+              {authorized && <StatusDot tone="healthy" className="mr-1.5 align-middle" />}
               {authorized
                 ? 'Authorization is on file. Verify to check access.'
                 : 'Waiting for authorization in the other tab…'}
@@ -1380,9 +1361,7 @@ function SetupForm({
           // — a negative number, a source that needs attention. A setup step
           // that did not go through is this app's own failure, and those stay
           // ink (theme.css, "The colour rule").
-          <p role="alert" className="text-base text-ink">
-            {error?.message || connection.error?.message}
-          </p>
+          <ErrorLine>{error?.message || connection.error?.message}</ErrorLine>
         )}
         {!issue && verify.data && <VerifyFacts result={verify.data} />}
         {/* The current attempt above supersedes the saved check, even during a retry. */}

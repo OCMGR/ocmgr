@@ -1,8 +1,25 @@
 import { useState } from 'react';
 import { type Report, ReportTagLimitError, useSaveReport } from '../api/reports.js';
+import { Checkbox } from '../ui/Checkbox.js';
 import { SearchInput } from '../ui/Field.js';
-import { Control, FilterChip, Menu, MenuItem, Tag, TagIcon } from '../ui/primitives.js';
+import { ErrorLine } from '../ui/FormMessage.js';
+import {
+  Control,
+  cx,
+  FilterChip,
+  IconButton,
+  Menu,
+  MenuItem,
+  Tag,
+  TagIcon,
+  textLink,
+} from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
 import { useToast } from '../ui/Toast.js';
+
+/** The pane beside the report list: a report, the tag editor or the starred charts. */
+export const reportPane =
+  'flex min-w-0 grow flex-col gap-6 overflow-auto p-6 *:shrink-0 max-md:overflow-visible max-md:px-0 max-md:py-4';
 
 export type TagFilter = string | null | undefined; // null selects untagged, undefined selects all
 export type TagSelection = { kind: 'edit'; report: Report } | { kind: 'bulk'; ids: string[] };
@@ -54,17 +71,12 @@ function TagChoices({
         Shared tags
       </span>
       {visible.map(({ name, count }) => (
-        <button
-          type="button"
-          role="menuitem"
-          key={name}
-          className="flex items-center gap-2 px-3 py-[7px] text-base hover:bg-wash"
-          onClick={() => onPick(name)}
-        >
-          <TagIcon />
-          <span className="min-w-0 truncate">{name}</span>
-          <span className="ml-auto text-muted">{count}</span>
-        </button>
+        <MenuItem key={name} trailing={count} onClick={() => onPick(name)}>
+          <span className="flex min-w-0 items-center gap-2">
+            <TagIcon />
+            <span className="truncate">{name}</span>
+          </span>
+        </MenuItem>
       ))}
       {!visible.length && (
         <p className="px-3 py-2 text-base text-muted">
@@ -111,37 +123,38 @@ export function ReportTagFilter({
   );
 }
 
-export function ReportStar({ report }: { report: Report }) {
+export function ReportStar({ report, className }: { report: Report; className?: string }) {
   const save = useSaveReport();
   const toast = useToast();
   return (
-    <button
-      type="button"
+    <IconButton
+      variant="ghost"
       aria-pressed={!!report.starred}
-      aria-label={`Star ${report.name}`}
+      label={`Star ${report.name}`}
       title={report.starred ? 'Remove from your starred reports' : 'Star for yourself'}
       disabled={save.isPending}
-      className="inline-flex size-8 shrink-0 items-center justify-center rounded-control text-muted hover:bg-wash hover:text-accent aria-pressed:text-accent disabled:opacity-50 max-md:size-10"
+      className={cx('aria-pressed:text-accent max-md:size-10', className)}
       onClick={() =>
         save.mutate(
           { id: report.id, starred: !report.starred },
           { onError: (e) => toast({ tone: 'error', message: e.message }) },
         )
       }
-    >
-      <svg
-        aria-hidden="true"
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinejoin="round"
-        fill={report.starred ? 'currentColor' : 'none'}
-      >
-        <path d="M12 2.8 14.95 8.74 21.55 9.7 16.78 14.35 17.9 20.91 12 17.81 6.1 20.91 7.22 14.35 2.45 9.7 9.05 8.74Z" />
-      </svg>
-    </button>
+      icon={
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+          fill={report.starred ? 'currentColor' : 'none'}
+        >
+          <path d="M12 2.8 14.95 8.74 21.55 9.7 16.78 14.35 17.9 20.91 12 17.81 6.1 20.91 7.22 14.35 2.45 9.7 9.05 8.74Z" />
+        </svg>
+      }
+    />
   );
 }
 
@@ -210,20 +223,20 @@ export function ReportTagEditor({
     (single || reports.find((report) => report.id === rejected.reportId && targets.has(report.id)));
   const blocked = failed ?? overflow;
   return (
-    <section className="report-detail" aria-label="Organize reports">
-      <h2>
-        {single
-          ? `Edit tags for ${single.name}`
-          : count
-            ? `Add tags to ${label}`
-            : 'Select reports to tag'}
-      </h2>
-      <p className="mt-2 text-row text-muted">
-        Everyone in this workspace can use these tags to find reports.
-      </p>
+    <section className={reportPane} aria-label="Organize reports">
+      <SectionHeading
+        title={
+          single
+            ? `Edit tags for ${single.name}`
+            : count
+              ? `Add tags to ${label}`
+              : 'Select reports to tag'
+        }
+        description="Everyone in this workspace can use these tags to find reports."
+      />
       <fieldset
         disabled={pending}
-        className="raised my-6 flex min-w-0 flex-col gap-3 rounded-sheet bg-raised p-5"
+        className="raised flex min-w-0 flex-col gap-3 rounded-sheet bg-raised p-4"
       >
         {chosen.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -255,7 +268,7 @@ export function ReportTagEditor({
           <button
             type="button"
             disabled={limit}
-            className="text-left text-base font-medium break-all text-accent-text"
+            className={cx(textLink, 'text-left break-all')}
             onClick={() => toggle(input)}
           >
             + Create “{input}”
@@ -265,25 +278,23 @@ export function ReportTagEditor({
           <span>Shared tags</span>
           <span>Reports</span>
         </div>
-        <div className="max-h-[40vh] overflow-auto">
+        <div className="flex max-h-[40vh] flex-col overflow-auto">
           {options
             .filter((o) => o.name.toLowerCase().includes(key))
             .map(({ name, count }) => (
-              <label
+              <div
                 key={name}
-                className="flex cursor-pointer items-center gap-3 rounded-control px-3 py-3 text-row hover:bg-wash has-checked:bg-accent-wash"
+                className="flex items-center gap-3 rounded-control pr-3 hover:bg-wash has-checked:bg-accent-wash"
               >
-                <input
-                  type="checkbox"
-                  aria-label={name}
-                  className="size-4 shrink-0 accent-accent"
+                <Checkbox
+                  label={<span className="wrap-anywhere">{name}</span>}
+                  className="grow py-2.5 pl-3"
                   disabled={limit && !selected(name)}
                   checked={selected(name)}
                   onChange={() => toggle(name)}
                 />
-                <span className="min-w-0 break-words">{name}</span>
-                <span className="ml-auto text-base text-muted">{count}</span>
-              </label>
+                <span className="text-base text-muted tabular-nums">{count}</span>
+              </div>
             ))}
           {!options.length && !input && (
             <p className="p-3 text-base text-muted">
@@ -296,16 +307,12 @@ export function ReportTagEditor({
         )}
       </fieldset>
       {blocked && (
-        <p role="alert" className="report-error">
+        <ErrorLine>
           {rejected?.progress}
           {tagLimitMessage(blocked, selection)}
-        </p>
+        </ErrorLine>
       )}
-      {error && !rejected && (
-        <p role="alert" className="report-error">
-          {error.message}
-        </p>
-      )}
+      {error && !rejected && <ErrorLine>{error.message}</ErrorLine>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {untagged && chosen.length > 0 && (
           <span className="mr-auto text-base text-muted">
