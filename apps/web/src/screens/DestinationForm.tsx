@@ -367,7 +367,9 @@ export function DestinationForm({
         }}
       >
         <h3 className="text-cell font-semibold">
-          {existing ? 'Edit destination' : `New ${schema?.label.toLowerCase() ?? kind}`}
+          {existing
+            ? 'Edit destination'
+            : `New ${automationNames[kind] ?? schema?.label.toLowerCase() ?? kind}`}
         </h3>
         {automation && <AutomationHelp kind={kind} />}
         {types.error && <ErrorLine>{message(types.error)}</ErrorLine>}

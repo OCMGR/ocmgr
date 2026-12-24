@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import {
   checkProvider,
   createRoutine,
+  DISCOURSE_RUNS_PER_SWEEP,
   deliverRoutine,
   enableRoutine,
   fireRoutine,
   listOutbox,
+  providerSettings,
   recordEvent,
   routineRow,
   sendProvider,
@@ -95,6 +97,61 @@ it('reads n8n execution IDs whether the API returns them as strings or numbers',
       ),
     ).toBe('completed');
 });
+it('sends a Discourse event again unless the workflow confirms that it started', async () => {
+  const input = {
+    provider: 'discourse_workflows' as const,
+    config: { workflow_id: '71' },
+    secrets: { token, endpoint: 'https://forum.example.org/workflows/webhooks/one' },
+    id: 'rd_one',
+    destination: 'cr_example',
+    text: 'test',
+    topic: 'test',
+    tracking: true,
+    steps: [],
+    test: false,
+    eventId: 'test',
+  };
+  const send = (reply: () => Response) => sendProvider(input, async () => reply());
+  expect(await send(() => Response.json({ accepted: true }, { status: 202 }))).toMatchObject({
+    outcome: 'success',
+  });
+  // Discourse's own answer when its limits skip a run, and an unreadable one.
+  for (const reply of [
+    () => Response.json({ success: true }),
+    () => new Response('ok'),
+    () => new Response(null),
+  ])
+    expect(await send(reply)).toEqual({
+      outcome: 'retry',
+      code: 'not_started',
+      retryAfter: '60',
+    });
+  expect(await send(() => new Response('denied', { status: 403 }))).toMatchObject({
+    outcome: 'failed',
+    code: 'http_403',
+  });
+});
+it('accepts only a published Discourse webhook address', () => {
+  const save = (endpoint: string) =>
+    providerSettings(
+      'discourse_workflows',
+      { workflow: 'Welcome', workflow_id: '7', reporter_key: randomUUID() },
+      { token, endpoint },
+    );
+  for (const ok of [
+    'https://forum.example.org/workflows/webhooks/welcome',
+    'https://example.org/community/workflows/webhooks/a/b',
+  ])
+    expect(save(ok).secrets.endpoint).toBe(ok);
+  for (const bad of [
+    'http://forum.example.org/workflows/webhooks/welcome',
+    'https://forum.example.org/workflows/webhooks/',
+    'https://forum.example.org/workflows/webhook-test/abc/welcome',
+    'https://forum.example.org/webhook/welcome',
+    'https://forum.example.org/workflows/webhooks/welcome?token=a',
+  ])
+    expect(() => save(bad)).toThrow(/Invalid automation settings/);
+});
 it('rejects conflicting Claude IDs without repeating a fire', async () => {
   const result = await fireRoutine(
     { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_A/fire', token, text: 'test' },
@@ -119,7 +176,11 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     await t?.close();
     vi.unstubAllEnvs();
   });
-  async function setup(provider: 'n8n' | 'zapier' | 'chatgpt_workspace_agent') {
+  async function setup(
+    provider: 'n8n' | 'zapier' | 'chatgpt_workspace_agent' | 'discourse_workflows',
+    events = 1,
+  ) {
+    const numbered = provider === 'n8n' || provider === 'discourse_workflows';
     const ws = await seedDeliveryWorkspace(t);
     const run: TenantRunner = (fn) => t.db.tenant(ws, fn);
     const key = randomUUID();
@@ -141,7 +202,7 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
               : {
                   reporter_key: key,
                   steps: 'Welcome',
-                  ...(provider === 'n8n' ? { workflow_id: '71' } : {}),
+                  ...(numbered ? { workflow_id: '71' } : {}),
                 }),
           },
           credentials:
@@ -149,7 +210,9 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
               ? { token, endpoint: url, read_key: 'n8n-read' }
               : provider === 'zapier'
                 ? {}
-                : { token },
+                : provider === 'discourse_workflows'
+                  ? { token, endpoint: 'https://forum.example.org/workflows/webhooks/one' }
+                  : { token },
         },
         actor,
       ),
@@ -163,12 +226,13 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
         action: 'subscribe',
         hook_url: 'https://hooks.zapier.com/hooks/standard/123/registered/',
       });
-    await run((tx) =>
-      recordEvent(tx, {
-        topic: 'member.created',
-        data: { member_id: randomUUID(), sources: ['github'], profile: { name: 'Sample' } },
-      }),
-    );
+    for (let i = 0; i < events; i++)
+      await run((tx) =>
+        recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: { name: 'Sample' } },
+        }),
+      );
     const [row] = await run((tx) => sweepRoutines(tx));
     expect(row).toBeDefined();
     return { ws, run, call, subscription, id: row?.id ?? '', key };
@@ -227,12 +291,12 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       issueKind: 'issue',
     });
   });
-  for (const provider of ['n8n', 'zapier'] as const)
+  for (const provider of ['n8n', 'zapier', 'discourse_workflows'] as const)
     it(`${provider} binds before HTTP response and ignores duplicate triggers`, async () => {
       const { call, run, id, key } = await setup(provider);
       const ref = {
         delivery: id,
-        ...(provider === 'n8n' ? { workflow_id: '71', execution_id: '1847' } : {}),
+        ...(provider === 'zapier' ? {} : { workflow_id: '71', execution_id: '1847' }),
       };
       let claimed = false;
       await deliverRoutine(run, id, {
@@ -241,7 +305,7 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
           expect(body.id).toBe(id);
           const first = await call({ ...ref, action: 'claim' });
           claimed = first.proceed === true;
-          return Response.json({ ok: true });
+          return Response.json({ accepted: true });
         },
       });
       expect(claimed).toBe(true);
@@ -257,9 +321,13 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       };
       const answer = await call(report);
       expect(await call(report)).toEqual(answer);
-      if (provider === 'n8n') {
+      if (provider !== 'zapier') {
         const detail = await run((tx) => showRun(tx, owner, answer.run_id ?? ''));
-        expect(detail.link).toBe('https://flows.example.org/workflow/71/executions/1847');
+        expect(detail.link).toBe(
+          provider === 'n8n'
+            ? 'https://flows.example.org/workflow/71/executions/1847'
+            : 'https://forum.example.org/admin/plugins/discourse-workflows/workflows/71/executions/1847',
+        );
       }
       expect((await run((tx) => summariseAttention(tx, owner))).requests).toBe(1);
       await expect(call({ ...report, state: 'failed' })).rejects.toThrow();
@@ -333,6 +401,14 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     const second = await call({ ...ref, execution_id: '181', action: 'claim', delivery: other.id });
     expect(second.proceed).toBe(true);
     expect(second.run_id).not.toEqual(first.run_id);
+  });
+  it('releases a burst to Discourse below the limit where it drops runs', async () => {
+    const { run } = await setup('discourse_workflows', DISCOURSE_RUNS_PER_SWEEP + 2);
+    const due = await run((tx) => sweepRoutines(tx));
+    expect(due).toHaveLength(DISCOURSE_RUNS_PER_SWEEP);
+    for (const row of due)
+      await deliverRoutine(run, row.id, { fetch: async () => Response.json({ accepted: true }) });
+    expect(await run((tx) => sweepRoutines(tx))).toHaveLength(2);
   });
   it('neither creates nor sends n8n deliveries while workflows are off', async () => {
     const { run, id, ws } = await setup('n8n');

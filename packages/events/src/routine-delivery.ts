@@ -45,6 +45,13 @@ export const ROUTINE_SCAN_PAGE = 500;
  */
 export const ROUTINE_FIRES_PER_HOUR = 30;
 /**
+ * Discourse starts at most 10 runs of a workflow a minute by default, and 20
+ * across the forum, then drops the rest. The sweep runs every minute, so a
+ * burst is released at half that limit. That leaves room for the error run a
+ * failure starts in the same workflow.
+ */
+export const DISCOURSE_RUNS_PER_SWEEP = 5;
+/**
  * A queued notice that has not been sent a day after it was queued is
  * skipped as `backlog_expired`, like routing's `held_too_long`: a run about a
  * day-old event is rarely what the owner wanted, and a topic busier than the
@@ -217,7 +224,10 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
         ${capped ? sql`and ${capped}` : sql``}
     )
     select id from ranked
-    where provider<>'claude_routine' or position <= ${ROUTINE_FIRES_PER_HOUR} - fired
+    where case provider
+      when 'claude_routine' then position <= ${ROUTINE_FIRES_PER_HOUR} - fired
+      when 'discourse_workflows' then position <= ${DISCOURSE_RUNS_PER_SWEEP}
+      else true end
     order by next_attempt_at, id
     limit 500`);
   return due.rows.map((row) => ({ id: row.id }));
@@ -331,9 +341,12 @@ export async function deliverRoutine(
     }
     const provider = destination.provider;
     if (!isAutomation(provider) && provider !== 'claude_routine') return skip('invalid_url');
-    // n8n and Zapier must claim each delivery through the callback, which is refused
+    // n8n, Zapier and Discourse must claim each delivery through the callback, which is refused
     // while workflows are off. Sending anyway would only start runs that fail and retry.
-    if ((provider === 'n8n' || provider === 'zapier') && process.env.OCMGR_WORKFLOWS === 'off')
+    if (
+      ['n8n', 'zapier', 'discourse_workflows'].includes(provider) &&
+      process.env.OCMGR_WORKFLOWS === 'off'
+    )
       return skip('workflows_off');
     if (!row.test && provider === 'claude_routine')
       text += await routineReportContext(tx, destination.id, row.eventId, id);

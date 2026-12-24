@@ -22,6 +22,23 @@ For individual steps, enable tracking, pair the key and configure the agent with
 4. Replace the intentional Stop and Error node with your real action before going live. Use the original webhook body, for example `$('Datum webhook').first().json.body.member_ref`. Return one result, and route handled failures explicitly. The claim node stops duplicate deliveries before this action. When changing webhook URLs, supply a new secret and re-enter the optional read key. Datum discards credentials for the previous endpoint. For more steps copy the reporting node, use step_1, step_2 and so on in label order, choose a stable checkpoint_id for each transition and set final only on the last. Report any skipped steps.
 5. Publish both workflows. Exercise a harmless test first. The test branch verifies the reporting connection and does not continue to the action. The error handler ignores failures before a successful claim. Keep the first two node names unchanged. If an n8n instance is reset and reuses execution numbers, pair a new Datum destination to keep delayed reports separate. Optional execution checks require a key limited to execution:read on the same origin. Do not supply an unrestricted API key. Datum looks up the bound execution with includeData=false.
 
+### Discourse Workflows
+
+Discourse Workflows is in beta and off by default. A Discourse admin turns it on in Admin → Upcoming changes. Datum starts the workflow and follows it. It cannot list the other workflows in the forum.
+
+1. Download [the template](../deploy/discourse/datum-workflow.json) from Settings, so that it already includes your Datum address. In Discourse, open Admin → Plugins → Workflows, create a workflow and import the file.
+2. Open the Datum webhook node and change the path to a unique one. Create a Header Auth credential with the name X-Datum-Secret and a long random value. Select it in the node.
+3. Create a Bearer Token credential with the report-only key. Select it in the three nodes that call Datum.
+4. In Datum, enter the workflow name, the number from the workflow's page address, one step such as “Welcome member”, the production webhook URL and the same secret.
+5. Replace the red code step with your action. It stops the run on purpose until you do. Read the event from the webhook node, for example `={{ $('Datum webhook').item.json.body.member_ref }}`. For more steps, copy Report completed step, use step_1, step_2 and so on in label order, and set final only on the last.
+6. Publish the workflow. Then use Send test in Datum. The test checks both credentials and stops before your action.
+
+The same workflow reports failures through its Failed run trigger, so no second workflow is needed. If you choose a separate error workflow in the settings, Discourse uses that one instead and Datum does not hear about failures.
+
+Keep the reply node and the one-second wait. Discourse runs everything before the wait inside the web request, and the wait moves your action to the background.
+
+Discourse starts at most 10 runs a minute for one workflow and 20 a minute for the whole forum. Above that it drops the run but still answers 200. Datum sends at most five deliveries a minute to each Discourse destination. It counts a delivery as sent only when the reply is `{"accepted":true}`, and tries again otherwise. A large batch therefore takes longer. Discourse deletes run history after 30 days by default, and the link from Datum stops working then.
+
 ### Zapier
 
 Use version 0.3.2 of the private integration in deploy/zapier. Existing searches and writes keep their existing account connection. Create the destination in Datum and copy its ID. Connect a separate account using the instance URL, destination ID and reporting token. Choose **New Datum Event**, test with its inert sample, build the Zap and publish. Turning on the Zap registers the hook and starts delivery. Turning it off removes that hook. If the Zap was deleted without disconnecting, change the reporting key on the destination to remove the stale hook and then connect a new Zap. If an owner paused the destination in Datum, they must enable it again in Datum.
@@ -36,7 +53,7 @@ Keep the current fire URL, token, schedule and topic filters. In the destination
 
 In Zapier 0.3.0 or later, add [**Report Community Action**](zapier.md#report-a-member-action-in-030) after the step that performs the action. It builds the request below for you. Earlier versions have no built-in step.
 
-In other workflows, send a separate `POST /v1/community-actions` with the same primary reporting credential after the member action. Use the `run_id` from the n8n claim. For other paired webhooks use the ID returned by `POST /v1/workflow-runs`.
+In other workflows, send a separate `POST /v1/community-actions` with the same primary reporting credential after the member action. Use the `run_id` from the n8n or Discourse claim. For other paired webhooks use the ID returned by `POST /v1/workflow-runs`.
 
 Map `member_id` to the UUID from the delivered event. If `member_ref` is wrapped in `{{datum:…}}`, use just the UUID inside. For example, replace both UUIDs below and include the run ID in the operation key.
 
@@ -69,9 +86,9 @@ In Automations, open the run to check the reported action. In [Outcomes](outcome
 | GET /v1/automations | ocmgr automations list | list_automations |
 | GET /v1/workflow-runs/{id} | ocmgr events run show | get_workflow_run |
 
-Use --input with JSON and --json on automation commands. The new destination types are chatgpt_workspace_agent, n8n and zapier. Use a protected local file or Settings for secrets. Credential fields never belong in chat. To inspect a connected integration use an owner session or trusted local operator. The reporter receives acknowledgements only.
+Use --input with JSON and --json on automation commands. The new destination types are chatgpt_workspace_agent, n8n, zapier and discourse_workflows. Use a protected local file or Settings for secrets. Credential fields never belong in chat. To inspect a connected integration use an owner session or trusted local operator. The reporter receives acknowledgements only.
 
-The callback takes an action and subscription. Verify checks the pairing. Subscribe and unsubscribe manage one Zap hook. Claim takes the delivery and, for n8n, workflow_id and execution_id. Only proceed=true permits effects. Checkpoint takes a stable checkpoint_id, state, optional step and reason, and final. The n8n error handler looks up its original execution. An owner may request refresh for a scheduled provider check. Never send member details, raw errors or messages in reports.
+The callback takes an action and subscription. Verify checks the pairing. Subscribe and unsubscribe manage one Zap hook. Claim takes the delivery and, for n8n and Discourse, workflow_id and execution_id. Only proceed=true permits effects. Checkpoint takes a stable checkpoint_id, state, optional step and reason, and final. The n8n error handler looks up its original execution. An owner may request refresh for a scheduled provider check. Never send member details, raw errors or messages in reports.
 
 ## Interpret a run
 

@@ -1,0 +1,307 @@
+{
+  "name": "Datum: track a community workflow",
+  "nodes": [
+    {
+      "id": "datum-1",
+      "type": "trigger:webhook",
+      "typeVersion": "1.0",
+      "name": "Datum webhook",
+      "parameters": {
+        "http_method": "POST",
+        "path": "datum-community-event",
+        "authentication": "header_auth",
+        "response_mode": "response_node"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-2",
+      "type": "action:http_request",
+      "typeVersion": "1.0",
+      "name": "Check or claim delivery",
+      "parameters": {
+        "method": "POST",
+        "url": "https://datum.example.org/v1/automations/callback",
+        "authentication": "bearer_token",
+        "content_type": "json",
+        "body_json": "={{ JSON.stringify($('Datum webhook').item.json.body.test ? {action:'verify',subscription:$('Datum webhook').item.json.body.subscription} : {action:'claim',subscription:$('Datum webhook').item.json.body.subscription,delivery:$('Datum webhook').item.json.body.id,workflow_id:String($execution.workflow_id),execution_id:String($execution.id)}) }}"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 240,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-3",
+      "type": "action:respond_to_webhook",
+      "typeVersion": "1.0",
+      "name": "Acknowledge delivery",
+      "parameters": {
+        "response_type": "json",
+        "status_code": "202",
+        "response_body": "{\"accepted\":true}"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 480,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-4",
+      "type": "condition:if",
+      "typeVersion": "1.0",
+      "name": "First delivery only",
+      "parameters": {
+        "combinator": "and",
+        "conditions": [
+          {
+            "id": "first",
+            "leftValue": "={{ $('Check or claim delivery').item.json.proceed === true }}",
+            "rightValue": "",
+            "operator": {
+              "type": "boolean",
+              "operation": "true",
+              "singleValue": true
+            }
+          }
+        ]
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 720,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-5",
+      "type": "flow:wait",
+      "typeVersion": "1.0",
+      "name": "Continue in the background",
+      "parameters": {
+        "resume": "time_interval",
+        "wait_amount": 1,
+        "wait_unit": "seconds"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 960,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-6",
+      "type": "action:code",
+      "typeVersion": "1.0",
+      "name": "Replace with your community action",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "code": "throw new Error('Replace this step with your community action before publishing.');"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 1200,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-7",
+      "type": "action:http_request",
+      "typeVersion": "1.0",
+      "name": "Report completed step",
+      "parameters": {
+        "method": "POST",
+        "url": "https://datum.example.org/v1/automations/callback",
+        "authentication": "bearer_token",
+        "content_type": "json",
+        "body_json": "={{ JSON.stringify({action:'checkpoint',subscription:$('Datum webhook').item.json.body.subscription,delivery:$('Datum webhook').item.json.body.id,workflow_id:String($execution.workflow_id),execution_id:String($execution.id),checkpoint_id:'step_1_done',step:'step_1',state:'completed',final:true}) }}"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 1440,
+        "y": 0
+      }
+    },
+    {
+      "id": "datum-8",
+      "type": "trigger:error",
+      "typeVersion": "1.0",
+      "name": "Failed run",
+      "parameters": {},
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 0,
+        "y": 360
+      }
+    },
+    {
+      "id": "datum-9",
+      "type": "condition:if",
+      "typeVersion": "1.0",
+      "name": "Failed after the claim",
+      "parameters": {
+        "combinator": "and",
+        "conditions": [
+          {
+            "id": "claimed",
+            "leftValue": "={{ !!$json.execution.id && $json.trigger?.body?.test === false && !['Datum webhook','Check or claim delivery'].includes($json.execution.lastNodeExecuted) }}",
+            "rightValue": "",
+            "operator": {
+              "type": "boolean",
+              "operation": "true",
+              "singleValue": true
+            }
+          }
+        ]
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 240,
+        "y": 360
+      }
+    },
+    {
+      "id": "datum-10",
+      "type": "action:http_request",
+      "typeVersion": "1.0",
+      "name": "Report failure",
+      "parameters": {
+        "method": "POST",
+        "url": "https://datum.example.org/v1/automations/callback",
+        "authentication": "bearer_token",
+        "content_type": "json",
+        "body_json": "={{ JSON.stringify({action:'checkpoint',subscription:$json.trigger.body.subscription,delivery:$json.trigger.body.id,workflow_id:String($json.workflow.id),execution_id:String($json.execution.id),checkpoint_id:'execution_failed',state:'failed',reason:'unknown',final:true}) }}"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 480,
+        "y": 360
+      }
+    },
+    {
+      "id": "datum-11",
+      "type": "flow:sticky_note",
+      "typeVersion": "1.0",
+      "name": "Setup",
+      "parameters": {
+        "content": "Before you publish:\n1. Datum webhook: change the path, then choose a Header Auth credential named X-Datum-Secret.\n2. The three Datum requests: choose one Bearer Token credential that holds your Workflow reports only key.\n3. Replace the red code step with your action.\nFor more steps, copy Report completed step, use step_1, step_2 and so on, and set final only on the last.",
+        "width": 440,
+        "height": 260,
+        "color": "green"
+      },
+      "credentials": {},
+      "webhookId": null,
+      "position": {
+        "x": 0,
+        "y": -320
+      }
+    }
+  ],
+  "connections": {
+    "Datum webhook": {
+      "main": [
+        [
+          {
+            "node": "Check or claim delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check or claim delivery": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge delivery": {
+      "main": [
+        [
+          {
+            "node": "First delivery only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First delivery only": {
+      "main": [
+        [
+          {
+            "node": "Continue in the background",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Continue in the background": {
+      "main": [
+        [
+          {
+            "node": "Replace with your community action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replace with your community action": {
+      "main": [
+        [
+          {
+            "node": "Report completed step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failed run": {
+      "main": [
+        [
+          {
+            "node": "Failed after the claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failed after the claim": {
+      "main": [
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  }
+}

@@ -11611,7 +11611,15 @@ export interface operations {
           enabled: boolean;
           plan: {
             /** @enum {string} */
-            agent?: 'Hermes' | 'OpenClaw' | 'Claude' | 'Other' | 'ChatGPT' | 'Zapier' | 'n8n';
+            agent?:
+              | 'Hermes'
+              | 'OpenClaw'
+              | 'Claude'
+              | 'Other'
+              | 'ChatGPT'
+              | 'Zapier'
+              | 'n8n'
+              | 'Discourse';
             /** Format: uuid */
             webhook_key?: string;
             allow_trace_links?: boolean;
@@ -30674,6 +30682,7 @@ export interface operations {
                 | 'chatgpt_workspace_agent'
                 | 'n8n'
                 | 'zapier'
+                | 'discourse_workflows'
                 | 'webhook'
                 | 'aws_sqs'
                 | 'rabbitmq'
@@ -31205,6 +31214,7 @@ export interface operations {
             | 'chatgpt_workspace_agent'
             | 'n8n'
             | 'zapier'
+            | 'discourse_workflows'
             | 'webhook'
             | 'aws_sqs'
             | 'rabbitmq'

@@ -407,16 +407,18 @@ function Deliveries({
           }
         : d.type === 'chatgpt_workspace_agent'
           ? { name: 'ChatGPT', purpose: d.config.workflow, icon: logo(openaiLogo) }
-          : d.type === 'n8n' || d.type === 'zapier'
+          : d.type === 'n8n' || d.type === 'zapier' || d.type === 'discourse_workflows'
             ? {
-                name: d.type === 'n8n' ? 'n8n' : 'Zapier',
+                name: d.type === 'n8n' ? 'n8n' : d.type === 'zapier' ? 'Zapier' : 'Discourse',
                 purpose: d.config.workflow,
                 // Zapier publishes no address for a single run, so its history is the closest page.
-                // An n8n execution opens at the address an admin gave the destination, the
+                // An n8n or Discourse execution opens at the address an admin gave the destination, the
                 // same link as "Open original run". A reporting run cannot change that address.
                 ...(d.type === 'n8n'
                   ? { runLabel: 'Open this execution in n8n ↗' }
-                  : { page: { href: zapHistory, label: 'Open Zap history in Zapier ↗' } }),
+                  : d.type === 'discourse_workflows'
+                    ? { runLabel: 'Open this execution in Discourse ↗' }
+                    : { page: { href: zapHistory, label: 'Open Zap history in Zapier ↗' } }),
                 icon: <DestinationsIcon />,
               }
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },

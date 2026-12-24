@@ -756,6 +756,32 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   expect(document.body.textContent).not.toContain(fire);
 });
 
+it('links a Discourse receipt to its execution', async () => {
+  setAuth({ workflows: true });
+  const runId = '00000000-0000-4000-8000-000000000003';
+  const link =
+    'https://forum.example.com/admin/plugins/discourse-workflows/workflows/5/executions/12';
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'd', type: 'discourse_workflows', config: { workflow: 'Welcome' } }],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: 'd', runId }] }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id: runId, state: 'completed', link }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya.*Welcome/ }));
+  expect(
+    await screen.findByRole('link', { name: /Open this execution in Discourse/ }),
+  ).toHaveAttribute('href', link);
+});
+
 it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap history', async () => {
   setAuth({ workflows: true });
   const run = '00000000-0000-4000-8000-000000000001';

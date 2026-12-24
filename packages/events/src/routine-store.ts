@@ -158,6 +158,17 @@ export async function sealAutomation(tx: TenantTx, id: string, secrets: Record<s
     Buffer.from(JSON.stringify(secrets)),
   );
 }
+/** The page for one execution, when the address is one a saved plan may link to. */
+function runLink(provider: AutomationProvider, host: string, endpoint = '', workflow = '') {
+  if (!['n8n', 'discourse_workflows'].includes(provider)) return {};
+  const url = new URL(endpoint);
+  if (!/^[a-z0-9.-]+$/.test(host) || url.port) return {};
+  if (provider === 'n8n') return { link: `https://${host}/workflow/${workflow}/executions/{id}` };
+  const folder = url.pathname.slice(0, url.pathname.indexOf('/workflows/webhooks/'));
+  return {
+    link: `https://${host}${folder}/admin/plugins/discourse-workflows/workflows/${workflow}/executions/{id}`,
+  };
+}
 async function saveAutomation(
   tx: TenantTx,
   provider: AutomationProvider,
@@ -168,7 +179,7 @@ async function saveAutomation(
   if (provider !== 'chatgpt_workspace_agent' && process.env.OCMGR_WORKFLOWS === 'off')
     throw new DestinationConfigError(
       'Workflow reporting is off on this instance.',
-      'n8n and Zapier destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
+      'n8n, Zapier and Discourse destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
     );
   const id = row?.id ?? `cr_${randomUUID()}`;
   const old = row ? await automationSecrets(tx, row) : {};
@@ -176,11 +187,17 @@ async function saveAutomation(
   if (provider === 'chatgpt_workspace_agent' && fields.reporter_key === '')
     delete fields.reporter_key;
   const merged = { ...old, ...input.credentials };
-  if (provider === 'n8n' && row && merged.endpoint !== old.endpoint) {
+  if (
+    (provider === 'n8n' || provider === 'discourse_workflows') &&
+    row &&
+    merged.endpoint !== old.endpoint
+  ) {
     if (!input.credentials?.token)
       throw new DestinationConfigError(
         'Enter the webhook secret again.',
-        'Changing the URL requires a new secret. Supply a new execution key to continue checking runs.',
+        provider === 'n8n'
+          ? 'Changing the URL requires a new secret. Supply a new execution key to continue checking runs.'
+          : 'Changing the URL requires a new secret.',
       );
     delete merged.read_key;
     if (input.credentials.read_key) merged.read_key = input.credentials.read_key;
@@ -269,19 +286,15 @@ async function saveAutomation(
     enabled: provider !== 'chatgpt_workspace_agent' || config.track === 'true',
     plan: {
       name: config.workflow,
-      ...(provider === 'n8n' &&
-      /^[a-z0-9.-]+$/.test(values.url) &&
-      !new URL(secrets.endpoint ?? '').port
-        ? {
-            link: `https://${values.url}/workflow/${config.workflow_id}/executions/{id}`,
-          }
-        : {}),
+      ...runLink(provider, values.url, secrets.endpoint, config.workflow_id),
       agent:
         provider === 'chatgpt_workspace_agent'
           ? 'ChatGPT'
           : provider === 'zapier'
             ? 'Zapier'
-            : 'n8n',
+            : provider === 'discourse_workflows'
+              ? 'Discourse'
+              : 'n8n',
       steps,
       ...(key ? { webhook_key: key } : {}),
     },

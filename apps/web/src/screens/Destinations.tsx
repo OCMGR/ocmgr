@@ -671,7 +671,12 @@ function DestinationPage({
                 <Control disabled={busy} onClick={() => setEditing(true)}>
                   Edit
                 </Control>
-                {['claude_routine', 'chatgpt_workspace_agent', 'n8n'].includes(d.type) && (
+                {[
+                  'claude_routine',
+                  'chatgpt_workspace_agent',
+                  'n8n',
+                  'discourse_workflows',
+                ].includes(d.type) && (
                   <>
                     <Control
                       disabled={busy || d.disabledAt !== null}
@@ -705,7 +710,7 @@ function DestinationPage({
                       </RoutineHelp>
                     ) : (
                       <span className="text-fine text-muted">
-                        {d.type === 'n8n'
+                        {d.type === 'n8n' || d.type === 'discourse_workflows'
                           ? 'This calls the live webhook. Check that test events stop before your actions.'
                           : 'Starts a labelled ChatGPT run and may use credits.'}
                       </span>

@@ -16934,7 +16934,8 @@
                           "Other",
                           "ChatGPT",
                           "Zapier",
-                          "n8n"
+                          "n8n",
+                          "Discourse"
                         ]
                       },
                       "webhook_key": {
@@ -69575,6 +69576,7 @@
                               "chatgpt_workspace_agent",
                               "n8n",
                               "zapier",
+                              "discourse_workflows",
                               "webhook",
                               "aws_sqs",
                               "rabbitmq",
@@ -70524,6 +70526,7 @@
                       "chatgpt_workspace_agent",
                       "n8n",
                       "zapier",
+                      "discourse_workflows",
                       "webhook",
                       "aws_sqs",
                       "rabbitmq",

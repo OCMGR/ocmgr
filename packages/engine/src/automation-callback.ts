@@ -67,7 +67,7 @@ export async function automationCallback(
   );
   if (
     (route.archivedAt && q.action !== 'unsubscribe') ||
-    !['zapier', 'n8n', 'chatgpt_workspace_agent'].includes(route.provider)
+    !['zapier', 'n8n', 'discourse_workflows', 'chatgpt_workspace_agent'].includes(route.provider)
   )
     return unavailable();
   if (q.action === 'refresh') {
@@ -185,7 +185,7 @@ export async function automationCallback(
         .limit(1);
       if (prior)
         return conflict(
-          'This execution number is already bound. After an n8n reset, pair a new destination.',
+          'This execution number is already bound. If the workflow tool was reset, pair a new destination.',
         );
     }
     await tx
