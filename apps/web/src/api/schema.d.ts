@@ -31921,6 +31921,8 @@ export interface operations {
               manual: boolean;
               /** Format: date-time */
               nextAttemptAt: string | null;
+              /** @description True when the manual retry window for this automation delivery has closed. */
+              retryExpired?: boolean;
               memberRef?: string;
               memberLabel?: string;
               memberResolvable?: string[];

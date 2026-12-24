@@ -7,8 +7,11 @@ import type { z } from 'zod';
 import {
   AUTOMATION_TYPES,
   type AutomationProvider,
+  CLAIM_DAYS,
   isAutomation,
+  MANUAL_RETRY_DAYS,
   providerSettings,
+  requiresClaim,
 } from './automation-providers.js';
 import {
   ROUTINE_TOPICS,
@@ -183,7 +186,7 @@ async function saveAutomation(
   actor: Actor,
   row?: typeof destinations.$inferSelect,
 ) {
-  if (provider !== 'chatgpt_workspace_agent' && process.env.OCMGR_WORKFLOWS === 'off')
+  if (requiresClaim(provider) && process.env.OCMGR_WORKFLOWS === 'off')
     throw new DestinationConfigError(
       'Workflow reporting is off on this instance.',
       'n8n, Zapier and Discourse destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
@@ -454,6 +457,10 @@ export function routineFailureReason(code: string | null, provider = 'claude_rou
 }
 function automationFailureReason(code: string, provider: AutomationProvider) {
   const name = AUTOMATION_TYPES.find((type) => type.type === provider)?.label ?? 'the automation';
+  if (code === 'route_changed')
+    return 'The destination changed after an attempt. Check the previous workflow for a run before retrying.';
+  if (code === 'claim_expired')
+    return `The workflow can no longer claim this delivery. Claims expire after ${CLAIM_DAYS} days.`;
   if (code === 'not_started')
     return 'Discourse answered, but the workflow did not confirm that it started. Check that it is published, that its Datum steps succeed, and that Discourse is within its limits: 10 runs a minute for one workflow and 20 for the forum.';
   if (code === 'http_401' || code === 'http_403')
@@ -558,8 +565,16 @@ export async function routineAttempt(
   if (!row) throw new DestinationError(404, true);
   return attemptView(row, (await providersOf(tx, [row])).get(row.destinationId));
 }
+// Only the most recent send to a new route can claim or report against this receipt.
+export function claimId(destination: string, delivery: string) {
+  return sql`(select transport_id from workflow_dispatches where tenant='routine'
+    and destination_id=${destination} and (replay_transport_id=${delivery}
+      or (replay_transport_id is null and transport_id=${delivery})))`;
+}
+
 export async function retryRoutine(tx: TenantTx, id: string, eventId: string, actor: Actor) {
-  const destination = await routineRow(tx, id);
+  await lockWorkspace(tx, 'shared');
+  const destination = await routineRow(tx, id, { lockForUpdate: true });
   // A member or organisation sent by hand carries a note that is never
   // stored, so the sweeper could only resend half of it. Sending it again is
   // the caller's to decide.
@@ -576,21 +591,42 @@ export async function retryRoutine(tx: TenantTx, id: string, eventId: string, ac
   if (destination.disabledAt)
     throw new DestinationConfigError('Destination is disabled.', 'Enable it before retrying.');
   const [row] = await tx
-    .update(deliveries)
-    .set({ status: 'pending', nextAttemptAt: new Date(), finishedAt: null, manual: true })
+    .select({
+      id: deliveries.id,
+      routeVersion: deliveries.routeVersion,
+      expired: sql<boolean>`${deliveries.createdAt} <= now() - make_interval(days => ${MANUAL_RETRY_DAYS})`,
+    })
+    .from(deliveries)
     .where(
       and(
         eq(deliveries.destinationId, id),
         eq(deliveries.eventId, eventId),
         eq(deliveries.status, 'failed'),
+        sql`${deliveries.consumedAt} is null`,
       ),
     )
-    .returning({ id: deliveries.id });
+    .for('update');
   if (!row)
     throw new DestinationConfigError(
       'Only a failed routine delivery can be retried.',
       'Successful, skipped and pending deliveries cannot be retried.',
     );
+  if (requiresClaim(destination.provider) && row.expired)
+    throw new DestinationConfigError(
+      `This delivery is too old to retry. Retry within ${MANUAL_RETRY_DAYS} days of queuing.`,
+      `The workflow must claim the delivery within ${CLAIM_DAYS} days.`,
+    );
+  await tx
+    .update(deliveries)
+    .set({
+      status: 'pending',
+      nextAttemptAt: new Date(),
+      finishedAt: null,
+      manual: true,
+      // Bind once at send after an edit. Otherwise a late claim can still settle this attempt.
+      routeVersion: row.routeVersion === destination.routeVersion ? row.routeVersion : null,
+    })
+    .where(eq(deliveries.id, row.id));
   await audit(tx, actor, 'destination.delivery_retried', { destinationId: id, eventId });
   return { success: true };
 }

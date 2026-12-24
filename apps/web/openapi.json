@@ -72998,6 +72998,10 @@
                             ],
                             "format": "date-time"
                           },
+                          "retryExpired": {
+                            "type": "boolean",
+                            "description": "True when the manual retry window for this automation delivery has closed."
+                          },
                           "memberRef": {
                             "type": "string",
                             "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
