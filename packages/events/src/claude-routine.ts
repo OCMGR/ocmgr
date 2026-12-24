@@ -210,6 +210,36 @@ export function routineMemberText(
     .join('\n');
 }
 
+export const ROUTINE_OUTCOME_CONTEXT_LINE =
+  'Fetch the person with Datum get_member (member_id above; ask for fields only if you need them) and their recent activity with list_activity. An outcome started this, not an event: there is no event_id to pass on writes.';
+/** The text for one member who qualified for an outcome that starts this workflow. */
+export function routineOutcomeText(
+  entry: { memberId: string; activityId?: string | null },
+  includePersonalData: boolean,
+  instructions = '',
+  memberName?: string,
+  pseudonymous = false,
+) {
+  const name =
+    includePersonalData && typeof memberName === 'string'
+      ? textPrefix(safeText(memberName), 160)
+      : undefined;
+  return [
+    instructions ? safeText(RoutineInstructions.parse(instructions)) : undefined,
+    'A community member qualified for an outcome that starts this workflow.',
+    pseudonymous
+      ? `Who: ${memberLabel(entry.memberId)} (${memberRef(entry.memberId)})`
+      : name
+        ? `Who: ${name}`
+        : undefined,
+    `member_id: ${entry.memberId}`,
+    entry.activityId ? `activity_id: ${entry.activityId}` : undefined,
+    ROUTINE_OUTCOME_CONTEXT_LINE,
+  ]
+    .filter((v) => v !== undefined)
+    .join('\n');
+}
+
 /**
  * The activity a member send led with: its id, kind, title and link. Titles
  * and metadata only, never message text (ADR 0007) — the caller hands over

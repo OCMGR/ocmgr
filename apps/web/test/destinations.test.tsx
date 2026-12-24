@@ -111,6 +111,41 @@ it('offers native n8n setup without Outpost and downloads inactive templates wit
   expect(screen.getByRole('button', { name: 'Create destination' })).toBeDisabled();
 });
 
+it('offers Discourse Workflows with one template that also reports failures', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: false, hosted: false, destinations: [] }),
+    ),
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        configured: false,
+        webhooksOnly: true,
+        types: [
+          {
+            type: 'discourse_workflows',
+            label: 'Discourse Workflows',
+            configFields: [],
+            credentialFields: [],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () => HttpResponse.json({ events: [] })),
+  );
+  const { user } = mountAt('/destinations');
+  await user.click(await screen.findByRole('button', { name: 'Add destination' }));
+  await user.click(await screen.findByRole('button', { name: 'Discourse Workflows' }));
+  const link = await screen.findByRole('link', { name: /Download Discourse template/ });
+  expect(screen.queryByRole('link', { name: /Download error workflow/ })).toBeNull();
+  const href = link.getAttribute('href') ?? '';
+  const json = decodeURIComponent(href.slice(href.indexOf(',') + 1));
+  expect(json).toContain(`${window.location.origin}/v1/automations/callback`);
+  expect(json).not.toContain('datum.example.org');
+  expect(json).not.toContain('ocmgr_live_');
+  const types = JSON.parse(json).nodes.map((node: { type: string }) => node.type);
+  expect(types).toEqual(expect.arrayContaining(['trigger:webhook', 'trigger:error']));
+});
+
 it('opens a filtered destination grid from Sources and starts the selected mapping', async () => {
   const { user, router } = mountAt('/sources');
   await user.click(await screen.findByRole('link', { name: 'Destinations' }));
@@ -1010,6 +1045,53 @@ it('sets up a Claude routine with filters, volume advice and write-only credenti
     ),
   ).not.toContain('TEST-ROUTINE-TOKEN');
   await waitFor(() => expect(screen.queryByLabelText('Token * · write-only')).toBeNull());
+});
+
+it('saves an existing automation with no event triggers', async () => {
+  const existing = {
+    ...destination,
+    id: 'cr_edit',
+    type: 'n8n',
+    topics: [],
+    config: { workflow: 'Hello' },
+  };
+  let received: unknown;
+  server.use(
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        types: [
+          {
+            type: 'n8n',
+            label: 'n8n',
+            credentialFields: [],
+            configFields: [
+              {
+                key: 'workflow',
+                label: 'Workflow',
+                type: 'text',
+                required: true,
+                sensitive: false,
+              },
+            ],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () => HttpResponse.json({ events: [] })),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.get('/v1/destinations/cr_edit', () => HttpResponse.json(existing)),
+    http.patch('/v1/destinations/cr_edit', async ({ request }) => {
+      received = await request.json();
+      return HttpResponse.json({ destination: existing });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations&destination=cr_edit');
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  await user.type(await screen.findByDisplayValue('Hello'), ' again');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(received).toMatchObject({ topics: [], config: { workflow: 'Hello again' } }),
+  );
 });
 
 it('keeps the stored token when an owner types then clears it while editing instructions', async () => {

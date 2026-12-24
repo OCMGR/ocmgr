@@ -20,6 +20,37 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.4.0] - 2026-12-24
+
+### Breaking changes
+
+- **Fix incorrect segment matches, invalid dates and crashes on custom activity names** ([#164](https://github.com/OCMGR/ocmgr/pull/164))
+
+  Review saved filters and integrations that use free-form strings for yes/no fields. Replace unrecognized filter values with `true` or `false`. Earlier versions treated any unrecognized value as false. Use a valid calendar day for date filters that previously rolled into the next month. Affected saved filters can be marked broken until edited.
+
+  If a workflow relied on unknown imported flags counting as false, map those values explicitly before importing. Numeric and date fields with surrounding whitespace can now match, so check membership before relying on affected segments for routing.
+
+### Added
+
+- Say in the Zapier step's refusal message that the destination must be on ([#161](https://github.com/OCMGR/ocmgr/pull/161))
+- Report how long ago the nightly and hourly database dumps last worked ([#162](https://github.com/OCMGR/ocmgr/pull/162))
+- Show Outcomes as a list, newest first, with archiving from each row ([#166](https://github.com/OCMGR/ocmgr/pull/166))
+- Speed up presence summaries, member and organisation lists, and outbound event claims ([#167](https://github.com/OCMGR/ocmgr/pull/167))
+- Speed up Datum startup, Network, Automations and issue processing ([#168](https://github.com/OCMGR/ocmgr/pull/168))
+- Start Discourse Workflows from Datum and follow each run ([#172](https://github.com/OCMGR/ocmgr/pull/172))
+- Compare groups in Outcomes, with a workflow for each group ([#173](https://github.com/OCMGR/ocmgr/pull/173))
+
+### Changed
+
+- Leave Needs attention notes in place when a member is erased ([#169](https://github.com/OCMGR/ocmgr/pull/169))
+
+### Fixed
+
+- Count an outcome as missed only after its sources are read to the end ([#163](https://github.com/OCMGR/ocmgr/pull/163))
+- **Breaking:** Fix incorrect segment matches, invalid dates and crashes on custom activity names ([#164](https://github.com/OCMGR/ocmgr/pull/164))
+- Show saved segment dates accurately and preserve blank text in reports with date parameters ([#165](https://github.com/OCMGR/ocmgr/pull/165))
+- Preserve routing filters and link attribution, and fix check-in times and backup selection ([#171](https://github.com/OCMGR/ocmgr/pull/171))
+
 ## [0.3.6] - 2026-12-23
 
 ### Added
@@ -273,6 +304,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.4.0]: https://github.com/OCMGR/ocmgr/compare/v0.3.6...v0.4.0
 [0.3.6]: https://github.com/OCMGR/ocmgr/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/OCMGR/ocmgr/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/OCMGR/ocmgr/compare/v0.3.3...v0.3.4

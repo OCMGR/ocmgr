@@ -6767,7 +6767,7 @@
           },
           {
             "name": "test",
-            "description": "Start one labelled Claude routine test run",
+            "description": "Send one labelled test to an automation destination, such as a Claude routine or a workflow",
             "arguments": [
               {
                 "name": "<id>",

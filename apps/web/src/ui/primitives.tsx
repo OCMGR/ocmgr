@@ -293,6 +293,10 @@ export const NetworkIcon = () =>
     ].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="3" />),
   );
 export const RoutingIcon = () => icon('M4 12h9M10 5h7l4 4-4 4M10 19h7l4-4-4-4', 15);
+/** An outcome that follows everyone over time. */
+export const TrendIcon = () => icon('M3 17l6-6 4 4 8-8M15 7h6v6', 16);
+/** An outcome that compares groups: one start, then two ways. */
+export const SplitIcon = () => icon('M3 12h5l6-7h7M8 12l6 7h7M18 2l3 3-3 3M18 16l3 3-3 3', 16);
 export const SourcesIcon = () => icon('M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5', 15);
 export const DestinationsIcon = () => icon('M12 16V4m-4 4 4-4 4 4M4 16v5h16v-5', 15);
 export const HistoryIcon = () => icon('M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2', 15);

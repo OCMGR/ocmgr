@@ -4,6 +4,24 @@ export type Plan = Options['plans'][number];
 export type Definition = Plan['definition'];
 export type Counts = Options['summary'][number] | Json200<'get_outcome_report'>['counts'];
 export type Option = { id: string; name: string };
+export type Test = NonNullable<Json200<'get_outcome_report'>['test']>;
+export const letter = (i: number) => 'ABCD'.charAt(i);
+export const isTest = (d: Definition) => (d.groups?.length ?? 0) > 1;
+/** Only these starts can put a person in a group. */
+export const canCompare = (d: Definition) => ['first', 'activity', 'segment'].includes(d.start);
+export const groupName = (g: { name: string | null; workflow: string | null }) =>
+  g.name ?? (g.workflow ? 'Unavailable workflow' : 'No action');
+/** A rough length of time: "12 days", "6 weeks", "3 months". */
+export function span(days: number) {
+  const say = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  return days < 21
+    ? say(days, 'day')
+    : days < 60
+      ? say(Math.round(days / 7), 'week')
+      : days < 730
+        ? say(Math.round(days / 30.4), 'month')
+        : say(Math.round(days / 365), 'year');
+}
 export const words = (s: string) => s.replaceAll('_', ' ');
 export const rate = (v?: Counts) =>
   v && v.met + v.missed ? Math.round((100 * v.met) / (v.met + v.missed)) : null;
@@ -193,6 +211,11 @@ export function question(d: Definition, o: Options) {
     d.goal === 'activity' && d.goalActivity
       ? `record “${words(d.goalActivity)}”` + (d.source ? ` on ${label(o.sources, d.source)}` : '')
       : success(d, o).replace(/^./, (c) => c.toLowerCase());
-  return `Do members ${goal}${when}`;
+  if (!d.groups || !isTest(d)) return `Do members ${goal}${when}`;
+  const actions = d.groups.filter((g) => g.workflow);
+  const one = actions.length === 1 && o.starts.find((s) => s.id === actions[0]?.workflow);
+  return one
+    ? `Does “${one.name}” help members ${goal}${when}`
+    : `Which action helps members ${goal}${when}`;
 }
 export const measured = (c?: Counts) => (c ? c.met + c.missed : 0);

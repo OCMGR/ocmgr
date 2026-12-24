@@ -171,6 +171,7 @@ export function DestinationForm({
   const [selected, setSelected] = useState<string[]>(
     existing?.topics ?? (native ? [] : ['member.created', 'activity.created']),
   );
+  const needsTopic = !routine && !(automation && existing) && !selected.length;
   const selection = {
     topics: (selected.includes('*')
       ? '*'
@@ -309,7 +310,7 @@ export function DestinationForm({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (busy || !schema || (!routine && !selected.length) || urlProblem !== null) return;
+          if (busy || !schema || needsTopic || urlProblem !== null) return;
           setBusy(true);
           setError(null);
           const nonEmptyCredentials = Object.fromEntries(
@@ -367,7 +368,9 @@ export function DestinationForm({
         }}
       >
         <h3 className="text-cell font-semibold">
-          {existing ? 'Edit destination' : `New ${schema?.label.toLowerCase() ?? kind}`}
+          {existing
+            ? 'Edit destination'
+            : `New ${automationNames[kind] ?? schema?.label.toLowerCase() ?? kind}`}
         </h3>
         {automation && <AutomationHelp kind={kind} />}
         {types.error && <ErrorLine>{message(types.error)}</ErrorLine>}
@@ -502,13 +505,7 @@ export function DestinationForm({
           <Control
             type="submit"
             variant="accent"
-            disabled={
-              busy ||
-              !schema ||
-              (!routine && !selected.length) ||
-              !topics.data ||
-              urlProblem !== null
-            }
+            disabled={busy || !schema || needsTopic || !topics.data || urlProblem !== null}
           >
             {busy
               ? 'Saving…'

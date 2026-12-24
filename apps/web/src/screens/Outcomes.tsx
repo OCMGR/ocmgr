@@ -5,6 +5,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { Callout } from '../ui/Callout.js';
 import { Card } from '../ui/Card.js';
+import { Confirm } from '../ui/Confirm.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -27,16 +28,22 @@ import {
   Th,
 } from '../ui/Table.js';
 import { Toolbar } from '../ui/Toolbar.js';
+import { useWidth } from '../ui/useWidth.js';
 import { Builder, Chooser, textLink } from './OutcomeBuilder.js';
 import { Change, OutcomeList, type OutcomeSort, useOutcomeActions } from './OutcomeList.js';
+import { TestResults } from './OutcomeTest.js';
 import { OutcomeActions, OutcomeTrend } from './OutcomeTrend.js';
 import {
   audience,
   type Counts,
+  type Definition,
   duration,
   goal,
   goals,
+  groupName,
+  isTest,
   label,
+  letter,
   measured,
   type Options,
   type Plan,
@@ -116,7 +123,17 @@ export function Outcomes() {
         (!target || p.definition.goal === target) &&
         (!groupId || p.definition.audience.some((a) => a.id === groupId && !a.exclude)),
     ) ?? [];
-  const { menu, dialog } = useOutcomeActions();
+  const { menu, dialog, save, archive } = useOutcomeActions();
+  const test = o?.tests.find((t) => t.plan === selected?.id);
+  // Settings are fixed once somebody joins a test, so it is ended instead.
+  const ending =
+    !selected || !test?.joined
+      ? undefined
+      : test.status === 'collecting' && selected.state === 'active'
+        ? 'paused'
+        : selected.state === 'archived'
+          ? 'active'
+          : 'archived';
   const go = (id?: string) => {
     edit(undefined);
     void navigate({ to: '/outcomes', search: { ...search, ...(id ? { plan: id } : {}) } });
@@ -173,13 +190,30 @@ export function Outcomes() {
             <Control onClick={() => edit(undefined)}>Cancel</Control>
           ) : owner ? (
             <>
-              <Control
-                variant={selected ? 'outline' : 'accent'}
-                onClick={() => edit(selected ? 'edit' : 'choose')}
-              >
-                {selected ? 'Edit tracking' : 'Track an outcome'}
-              </Control>
-              {selected && menu(selected)}
+              {selected && ending ? (
+                <Control
+                  disabled={save.isPending}
+                  onClick={() =>
+                    ending === 'archived'
+                      ? archive(selected)
+                      : save.mutate({ plan: selected, state: ending })
+                  }
+                >
+                  {ending === 'paused'
+                    ? 'Stop test'
+                    : ending === 'archived'
+                      ? 'Archive'
+                      : 'Start test again'}
+                </Control>
+              ) : (
+                <Control
+                  variant={selected ? 'outline' : 'accent'}
+                  onClick={() => edit(selected ? 'edit' : 'choose')}
+                >
+                  {selected ? 'Edit tracking' : 'Track an outcome'}
+                </Control>
+              )}
+              {selected && menu(selected, ending)}
             </>
           ) : null
         }
@@ -234,6 +268,7 @@ export function Outcomes() {
             p={selected}
             options={o}
             days={days}
+            owner={owner}
           />
         ) : (
           o && (
@@ -390,21 +425,35 @@ const tones: Record<string, DotTone> = {
   missed: 'attention',
   pending: 'waiting',
 };
+/** Delivery of the workflow a group started, until the workflow reports for itself. */
+const runs: Record<string, string> = {
+  pending: 'Queued',
+  sending: 'Queued',
+  success: 'Started',
+  failed: 'Didn’t start',
+  skipped: 'Didn’t start',
+};
 function Results({
   p,
   days,
   options: o,
   period,
+  owner,
 }: {
   p: Plan;
+  owner: boolean;
   days: number;
   options: Options;
   period: ReactNode;
 }) {
   const [revision, setRevision] = useState(p.revision);
   const [filter, setFilter] = useState<
-    'met' | 'pending' | 'missed' | 'incomplete' | 'excluded' | 'measured'
+    'met' | 'pending' | 'missed' | 'incomplete' | 'excluded' | 'measured' | 'waiting' | 'left'
   >();
+  const [groupIndex, pickGroup] = useState<number>();
+  const [ending, end] = useState(false);
+  const { save } = useOutcomeActions();
+  const [box, width] = useWidth();
   const [timing, select] = useState<'before' | 'after' | 'unreported' | 'reported' | 'same'>();
   const [cursor, page] = useState<string>();
   const [rules, view] = useState(false),
@@ -417,7 +466,16 @@ function Results({
     days,
     revision,
     ...(member ? { member } : {}),
-    ...(filter === 'measured' ? { measured: 'yes' as const } : filter ? { state: filter } : {}),
+    ...(filter === 'measured'
+      ? { measured: 'yes' as const }
+      : filter === 'waiting'
+        ? { measured: 'waiting' as const }
+        : filter === 'left'
+          ? { measured: 'no' as const }
+          : filter
+            ? { state: filter }
+            : {}),
+    ...(groupIndex === undefined ? {} : { group: groupIndex }),
     ...(timing ? { timing } : {}),
   };
   const fetchPage = async (cursor: string | undefined, signal: AbortSignal, limit = 40) =>
@@ -441,7 +499,9 @@ function Results({
     busy(true);
     fail(false);
     try {
-      const parts = ['Member,Start,Deadline,Action,Reported,Observed,Result,Timing,Reason\r\n'];
+      const parts = [
+        `Member,Start,Deadline,Action,Reported,Observed,Result,Timing,Reason${test ? ',Group,Workflow' : ''}\r\n`,
+      ];
       let next: string | undefined;
       do {
         const result = await fetchPage(next, ctrl.signal, 100);
@@ -457,6 +517,7 @@ function Results({
               e.state,
               e.timing,
               e.reason,
+              ...(test ? [e.group === null ? null : letter(e.group), e.workflow] : []),
             ]
               .map((v) => `"${(v ?? '').replace(/^(\s*[=+@-])/, "'$1").replaceAll('"', '""')}"`)
               .join(',')}\r\n`,
@@ -476,6 +537,7 @@ function Results({
     }
   }
   const result = r.data,
+    test = result?.test ?? undefined,
     d = result?.definition ?? p.definition,
     c = result?.counts;
   const follow = !!d.follow || d.start === 'question',
@@ -490,43 +552,57 @@ function Results({
     select(when);
   };
   const every = c ? measured(c) + c.pending + c.incomplete : 0;
+  const left = test ? test.leftOut.already + test.leftOut.merged + test.leftOut.unmeasured : 0;
   const startTitle = startText(d, o),
     successTitle = success(d, o);
   const when = d.hours > shortWindow ? date : moment;
-  const columns = phone ? 2 : 6;
+  const wide = width > 1000,
+    roomy = width > 760;
+  const columns = phone ? 2 : test ? 5 + Number(roomy) + Number(wide) : 6;
+  const version = p.revision > 1 && (
+    <Select
+      label="Version"
+      className="w-[110px]"
+      value={revision}
+      onChange={(e) => {
+        choose(undefined);
+        pickGroup(undefined);
+        setRevision(+e.target.value);
+      }}
+    >
+      {(result?.revisions ?? [revision]).map((v) => (
+        <option key={v} value={v}>
+          Version {v}
+        </option>
+      ))}
+    </Select>
+  );
+  // A winner can be used for everyone once, from the version that found it.
+  const winner = test?.winner == null ? undefined : test.groups[test.winner];
+  const usable = owner && winner && revision === p.revision;
+  const everyone = (): Definition => {
+    const { groups: _groups, change: _change, people: _people, ...rest } = p.definition;
+    return winner?.workflow ? { ...rest, groups: [{ workflow: winner.workflow }] } : rest;
+  };
   return (
     <>
-      <DetailHero
-        as={phone ? 'h1' : 'h2'}
-        name={phone ? p.name : goal(d, o)}
-        meta={phone ? goal(d, o) : undefined}
-        end={
-          <>
-            {period}
-            {p.revision > 1 && (
-              <Select
-                label="Version"
-                className="w-[110px]"
-                value={revision}
-                onChange={(e) => {
-                  choose(undefined);
-                  setRevision(+e.target.value);
-                }}
-              >
-                {(result?.revisions ?? [revision]).map((v) => (
-                  <option key={v} value={v}>
-                    Version {v}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <Control aria-expanded={rules} onClick={() => view(!rules)}>
-              View rules
-            </Control>
-            {result?.trend && <OutcomeActions plan={p} days={days} result={result} />}
-          </>
-        }
-      />
+      {!isTest(d) && (
+        <DetailHero
+          as={phone ? 'h1' : 'h2'}
+          name={phone ? p.name : goal(d, o)}
+          meta={phone ? goal(d, o) : undefined}
+          end={
+            <>
+              {period}
+              {version}
+              <Control aria-expanded={rules} onClick={() => view(!rules)}>
+                View rules
+              </Control>
+              {result?.trend && <OutcomeActions plan={p} days={days} result={result} />}
+            </>
+          }
+        />
+      )}
 
       {error && (
         <ErrorLine className="px-4 pt-4 md:px-6">
@@ -537,6 +613,59 @@ function Results({
       {r.isPending && <p className="px-4 py-6 text-base text-muted md:px-6">Loading results…</p>}
       {result && c && (
         <>
+          {test && (
+            <TestResults
+              test={test}
+              state={revision === p.revision ? p.state : 'archived'}
+              definition={d}
+              options={o}
+              phone={phone}
+              version={version}
+              rules={
+                <button
+                  type="button"
+                  className={textLink}
+                  aria-expanded={rules}
+                  onClick={() => view(!rules)}
+                >
+                  View rules
+                </button>
+              }
+              action={
+                usable && (
+                  <span className="flex flex-col gap-1.5 md:items-end">
+                    <Control variant="accent" onClick={() => end(true)}>
+                      {winner.workflow ? 'Use it for everyone' : 'Track everyone'}
+                    </Control>
+                    <span className="text-fine text-muted">Ends the test and keeps tracking</span>
+                  </span>
+                )
+              }
+            />
+          )}
+          {ending && winner && (
+            <Confirm
+              title={
+                winner.workflow
+                  ? `Use “${groupName(winner)}” for everyone?`
+                  : 'End the test and track everyone?'
+              }
+              action={winner.workflow ? 'Use it for everyone' : 'Track everyone'}
+              busy={save.isPending}
+              onClose={() => end(false)}
+              onConfirm={() =>
+                save.mutate(
+                  { plan: p, state: 'active', definition: everyone() },
+                  { onSettled: () => end(false) },
+                )
+              }
+            >
+              {winner.workflow
+                ? 'Datum starts this workflow for each new person who qualifies, but not again for people who already had it.'
+                : 'Datum stops starting the other workflows from this outcome.'}{' '}
+              The test’s results stay in version {revision}.
+            </Confirm>
+          )}
           {rules && (
             <Card
               className="mx-4 mt-4 md:mx-6"
@@ -557,7 +686,7 @@ function Results({
               </p>
             </Card>
           )}
-          {result.trend ? (
+          {test ? null : result.trend ? (
             <OutcomeTrend result={result} days={days} />
           ) : (
             <div className="p-6">
@@ -627,24 +756,43 @@ function Results({
                     <option value="reported">Reported, goal not observed</option>
                   </Select>
                 )}
-                <Select
-                  label="Result"
-                  className="w-[140px]"
-                  value={filter ?? ''}
-                  onChange={(e) => {
-                    reset();
-                    setFilter((e.target.value || undefined) as typeof filter);
-                  }}
-                >
-                  <option value="">All results</option>
-                  {(
-                    ['measured', 'met', 'missed', 'pending', 'incomplete', 'excluded'] as const
-                  ).map((k) => (
-                    <option key={k} value={k}>
-                      {capital(k)} ({k === 'measured' ? measured(c) : c[k]})
-                    </option>
-                  ))}
-                </Select>
+                {test ? (
+                  <Select
+                    label="Group"
+                    className="w-[180px]"
+                    value={groupIndex ?? ''}
+                    onChange={(e) => {
+                      reset();
+                      pickGroup(e.target.value ? Number(e.target.value) : undefined);
+                    }}
+                  >
+                    <option value="">All groups</option>
+                    {test.groups.map((g, i) => (
+                      <option key={letter(i)} value={i}>
+                        {letter(i)} · {groupName(g)}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Select
+                    label="Result"
+                    className="w-[140px]"
+                    value={filter ?? ''}
+                    onChange={(e) => {
+                      reset();
+                      setFilter((e.target.value || undefined) as typeof filter);
+                    }}
+                  >
+                    <option value="">All results</option>
+                    {(
+                      ['measured', 'met', 'missed', 'pending', 'incomplete', 'excluded'] as const
+                    ).map((k) => (
+                      <option key={k} value={k}>
+                        {capital(k)} ({k === 'measured' ? measured(c) : c[k]})
+                      </option>
+                    ))}
+                  </Select>
+                )}
               </>
             }
           >
@@ -658,148 +806,183 @@ function Results({
                 reset();
                 setFilter(v === 'all' ? undefined : v);
               }}
-              options={[
-                { value: 'all', label: `All ${every + c.excluded}` },
-                { value: 'measured', label: `Measured ${measured(c)}` },
-                { value: 'pending', label: `Pending ${c.pending}` },
-                { value: 'incomplete', label: `Incomplete ${c.incomplete}` },
-              ]}
+              options={
+                test
+                  ? [
+                      {
+                        value: 'all',
+                        label: `All ${(test.measured + test.waiting + left).toLocaleString()}`,
+                      },
+                      { value: 'measured', label: `Finished ${test.measured.toLocaleString()}` },
+                      { value: 'waiting', label: `Waiting ${test.waiting.toLocaleString()}` },
+                      { value: 'left', label: `Left out ${left.toLocaleString()}` },
+                    ]
+                  : [
+                      { value: 'all', label: `All ${every + c.excluded}` },
+                      { value: 'measured', label: `Measured ${measured(c)}` },
+                      { value: 'pending', label: `Pending ${c.pending}` },
+                      { value: 'incomplete', label: `Incomplete ${c.incomplete}` },
+                    ]
+              }
             />
           </Toolbar>
-          <Table label="People" className={phoneGutter}>
-            <TableHead>
-              <Th>Member</Th>
-              {!phone && (
-                <>
-                  <Th width="w-[15%]" title={startTitle}>
-                    Started
+          <div ref={box} className="contain-inline-size">
+            <Table label="People" className={phoneGutter}>
+              <TableHead>
+                <Th>Member</Th>
+                {!phone && (
+                  <>
+                    {test && <Th width="w-[20%]">Group</Th>}
+                    {(!test || roomy) && (
+                      <Th width={test ? 'w-[11%]' : 'w-[15%]'} title={startTitle}>
+                        Started
+                      </Th>
+                    )}
+                    {(!test || wide) && (
+                      <Th width={test ? 'w-[12%]' : 'w-[15%]'}>
+                        {test ? 'Workflow' : follow ? action : 'Deadline'}
+                      </Th>
+                    )}
+                    <Th width="w-[18%]" title={successTitle}>
+                      Goal met
+                    </Th>
+                  </>
+                )}
+                <Th width={test ? 'w-[140px]' : 'w-[170px]'}>Result</Th>
+                {!phone && (
+                  <Th width="w-[104px]">
+                    <span className="sr-only">Details</span>
                   </Th>
-                  <Th width="w-[15%]">{follow ? action : 'Deadline'}</Th>
-                  <Th width="w-[18%]" title={successTitle}>
-                    Goal met
-                  </Th>
-                </>
-              )}
-              <Th width="w-[170px]">Result</Th>
-              {!phone && (
-                <Th width="w-[104px]">
-                  <span className="sr-only">Details</span>
-                </Th>
-              )}
-            </TableHead>
-            <TableBody>
-              {!result.entries.length && (
-                <tr>
-                  <td colSpan={columns} className="px-4 py-6 text-base text-muted md:px-6">
-                    No entries in this selection.
-                  </td>
-                </tr>
-              )}
-              {result.entries.map((e) => {
-                const shown = open === e.id;
-                const followed = follow
-                  ? e.action
-                    ? `Reported ${words(e.action)}`
-                    : 'No report'
-                  : when(e.deadline);
-                const observed =
-                  e.observed && `${when(e.observed)} · ${elapsed(e.start, e.observed, d.hours)}`;
-                const outcome = (
-                  <span className="flex">
-                    <ResultDot tone={tones[e.state] ?? 'quiet'}>{resultLabel(e, follow)}</ResultDot>
-                  </span>
-                );
-                const more = (
-                  <Control
-                    variant="ghost"
-                    aria-expanded={shown}
-                    aria-label={`Details for ${e.name || 'this member'}`}
-                    onClick={() => toggle(shown ? undefined : e.id)}
-                  >
-                    Details
-                  </Control>
-                );
-                return (
-                  <Fragment key={e.id}>
-                    <TableRow density={phone ? 'row' : 'compact'}>
-                      <Td kind="anchor" className="max-md:py-2.5">
-                        <CellAnchor
-                          secondary={
-                            phone ? (
-                              <>
-                                <span className="block truncate">
-                                  Started {when(e.start)} · {follow ? followed : `Due ${followed}`}
-                                </span>
-                                {observed && (
-                                  <span className="block truncate">Observed {observed}</span>
-                                )}
-                              </>
-                            ) : undefined
-                          }
-                        >
-                          <Link
-                            className="hover:underline"
-                            to="/members/$id"
-                            params={{ id: e.member }}
+                )}
+              </TableHead>
+              <TableBody>
+                {!result.entries.length && (
+                  <tr>
+                    <td colSpan={columns} className="px-4 py-6 text-base text-muted md:px-6">
+                      No entries in this selection.
+                    </td>
+                  </tr>
+                )}
+                {result.entries.map((e) => {
+                  const shown = open === e.id;
+                  const followed = follow
+                    ? e.action
+                      ? `Reported ${words(e.action)}`
+                      : 'No report'
+                    : when(e.deadline);
+                  const observed =
+                    e.observed && `${when(e.observed)} · ${elapsed(e.start, e.observed, d.hours)}`;
+                  const group =
+                    e.group === null
+                      ? '—'
+                      : `${letter(e.group)} · ${groupName(test?.groups[e.group] ?? { name: null, workflow: null })}`;
+                  const ran = e.action ? capital(words(e.action)) : (runs[e.workflow ?? ''] ?? '—');
+                  const outcome = (
+                    <span className="flex">
+                      <ResultDot tone={e.merged ? 'quiet' : (tones[e.state] ?? 'quiet')}>
+                        {e.merged ? 'Merged' : resultLabel(e, follow)}
+                      </ResultDot>
+                    </span>
+                  );
+                  const more = (
+                    <Control
+                      variant="ghost"
+                      aria-expanded={shown}
+                      aria-label={`Details for ${e.name || 'this member'}`}
+                      onClick={() => toggle(shown ? undefined : e.id)}
+                    >
+                      Details
+                    </Control>
+                  );
+                  return (
+                    <Fragment key={e.id}>
+                      <TableRow density={phone ? 'row' : 'compact'}>
+                        <Td kind="anchor" className="max-md:py-2.5">
+                          <CellAnchor
+                            secondary={
+                              phone ? (
+                                <>
+                                  {test && <span className="block truncate">{group}</span>}
+                                  <span className="block truncate">
+                                    Started {when(e.start)} ·{' '}
+                                    {follow ? followed : `Due ${followed}`}
+                                  </span>
+                                  {observed && (
+                                    <span className="block truncate">Observed {observed}</span>
+                                  )}
+                                </>
+                              ) : undefined
+                            }
                           >
-                            {e.name || `Member ${e.member.slice(0, 8)}`}
-                          </Link>
-                        </CellAnchor>
-                      </Td>
-                      {!phone && (
-                        <>
-                          <Td kind="meta">{when(e.start)}</Td>
-                          <Td kind="meta">{followed}</Td>
-                          <Td kind="meta">{observed || '—'}</Td>
-                        </>
-                      )}
-                      <Td>
-                        {phone ? (
-                          <button
-                            type="button"
-                            aria-expanded={shown}
-                            onClick={() => toggle(shown ? undefined : e.id)}
-                          >
-                            {outcome}
-                          </button>
-                        ) : (
-                          outcome
+                            <Link
+                              className="hover:underline"
+                              to="/members/$id"
+                              params={{ id: e.member }}
+                            >
+                              {e.name || `Member ${e.member.slice(0, 8)}`}
+                            </Link>
+                          </CellAnchor>
+                        </Td>
+                        {!phone && (
+                          <>
+                            {test && <Td>{group}</Td>}
+                            {(!test || roomy) && <Td kind="meta">{when(e.start)}</Td>}
+                            {(!test || wide) && <Td kind="meta">{test ? ran : followed}</Td>}
+                            <Td kind="meta">{observed || '—'}</Td>
+                          </>
                         )}
-                      </Td>
-                      {!phone && <Td align="right">{more}</Td>}
-                    </TableRow>
-                    {shown && (
-                      <tr className="border-b border-rule bg-panel">
-                        <td colSpan={columns} className="px-4 py-3 text-base text-muted md:px-6">
-                          Started {time(e.start)} · Due {time(e.deadline)}
-                          {e.actionAt && ` · Reported ${time(e.actionAt)}`}
-                          {e.observed && ` · Observed ${time(e.observed)}`}
-                          {e.reason && <p>{e.reason}</p>}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </TableBody>
-            <TableFooter
-              colSpan={columns}
-              action={
-                (cursor || result.next) && (
-                  <span className="flex shrink-0 items-center gap-2">
-                    {cursor && <Control onClick={() => page(undefined)}>First page</Control>}
-                    {result.next && (
-                      <Control onClick={() => page(result.next ?? undefined)}>Next →</Control>
-                    )}
-                  </span>
-                )
-              }
-            >
-              <Control onClick={() => (exporting ? progress.current?.abort() : void download())}>
-                {exporting ? 'Cancel export' : 'Export CSV'}
-              </Control>
-            </TableFooter>
-          </Table>
+                        <Td>
+                          {phone ? (
+                            <button
+                              type="button"
+                              aria-expanded={shown}
+                              onClick={() => toggle(shown ? undefined : e.id)}
+                            >
+                              {outcome}
+                            </button>
+                          ) : (
+                            outcome
+                          )}
+                        </Td>
+                        {!phone && <Td align="right">{more}</Td>}
+                      </TableRow>
+                      {shown && (
+                        <tr className="border-b border-rule bg-panel">
+                          <td colSpan={columns} className="px-4 py-3 text-base text-muted md:px-6">
+                            Started {time(e.start)} · Due {time(e.deadline)}
+                            {e.actionAt && ` · Reported ${time(e.actionAt)}`}
+                            {e.observed && ` · Observed ${time(e.observed)}`}
+                            {test && e.workflow && ` · Workflow ${ran.toLowerCase()}`}
+                            {e.merged && (
+                              <p>Left out because this person’s accounts were merged.</p>
+                            )}
+                            {e.reason && <p>{e.reason}</p>}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </TableBody>
+              <TableFooter
+                colSpan={columns}
+                action={
+                  (cursor || result.next) && (
+                    <span className="flex shrink-0 items-center gap-2">
+                      {cursor && <Control onClick={() => page(undefined)}>First page</Control>}
+                      {result.next && (
+                        <Control onClick={() => page(result.next ?? undefined)}>Next →</Control>
+                      )}
+                    </span>
+                  )
+                }
+              >
+                <Control onClick={() => (exporting ? progress.current?.abort() : void download())}>
+                  {exporting ? 'Cancel export' : 'Export CSV'}
+                </Control>
+              </TableFooter>
+            </Table>
+          </div>
         </>
       )}
     </>

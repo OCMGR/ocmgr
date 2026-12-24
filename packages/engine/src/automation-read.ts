@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { RequestRefusedError } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
-import { fillDeliveryMemberNames } from '@ocmgr/events';
+import {
+  fillDeliveryMemberNames,
+  OUTCOME_STARTED_TRIGGER,
+  ROUTINE_OUTCOME_EVENT_PREFIX,
+} from '@ocmgr/events';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { attentionVisibility } from './attention.js';
@@ -158,7 +162,7 @@ export async function listAutomations(
  (select case when p.event_key not like '%.commonroom' then e.topic else case e.topic when 'member.created' then 'commonroom.contact' when 'organisation.created' then 'commonroom.organization' when 'activity.created' then 'commonroom.activity' end end
  from outbound_events e where e.redacted_at is null and e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}([.]commonroom)?$' then split_part(p.event_key,'.',1)::uuid end),
  case when ms.id is null then null when ms.member_id is null then 'organisation.sent' else 'member.sent' end,
- case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' end) as trigger,
+ case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' when starts_with(p.event_key,${ROUTINE_OUTCOME_EVENT_PREFIX}) then ${OUTCOME_STARTED_TRIGGER} end) as trigger,
  ${
    showNames
      ? sql`coalesce(p.direct,
@@ -169,7 +173,7 @@ export async function listAutomations(
  (select jsonb_build_object('id',id,'kind',kind) from attention_items where ${attentionVisibility(a)} and closed_at is null and id in (select item_id from issue_occurrences o where o.dispatch_id=p.dispatch and o.run_id=p.id and o.state='open') order by created_at desc limit 1) attention,
  (select s.detail->'steps'->-1->>'reason' from workflow_steps s where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) reason,
  case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
- case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) end step
+ case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n','Discourse') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) end step
  from page p
  left join agent_member_sends ms on ms.id=p.event_uuid and ms.subscription_id=p.destination_id
  order by p.stamp desc,p.type desc,p.id desc`)

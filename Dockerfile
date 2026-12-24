@@ -95,6 +95,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 
 COPY tsconfig.base.json tsconfig.json ./
 COPY apps ./apps
+COPY deploy/discourse ./deploy/discourse
 COPY deploy/n8n ./deploy/n8n
 COPY fixtures ./fixtures
 COPY packages ./packages

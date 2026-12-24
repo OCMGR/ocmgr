@@ -28,7 +28,9 @@ const title = z
   .max(80)
   .regex(/^[\p{L}\p{N} _-]+$/u);
 const plan = z.strictObject({
-  agent: z.enum(['Hermes', 'OpenClaw', 'Claude', 'Other', 'ChatGPT', 'Zapier', 'n8n']).optional(),
+  agent: z
+    .enum(['Hermes', 'OpenClaw', 'Claude', 'Other', 'ChatGPT', 'Zapier', 'n8n', 'Discourse'])
+    .optional(),
   webhook_key: z.uuid().optional(),
   allow_trace_links: z.boolean().optional(),
   executor: z

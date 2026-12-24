@@ -8,6 +8,7 @@ export const DestinationKind = z.enum([
   'chatgpt_workspace_agent',
   'n8n',
   'zapier',
+  'discourse_workflows',
   'webhook',
   'aws_sqs',
   'rabbitmq',
@@ -40,6 +41,7 @@ export const BOUNDARY_DESTINATION_KINDS: readonly z.infer<typeof DestinationKind
   'chatgpt_workspace_agent',
   'n8n',
   'zapier',
+  'discourse_workflows',
   'webhook',
   'hookdeck',
   'rabbitmq',
@@ -69,7 +71,7 @@ const DestinationFields = z.strictObject({
     'Delivery transport; list_destination_types gives supported types and their fields.',
   ),
   topics: DestinationTopics.describe(
-    'Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only.',
+    'Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic.',
   ),
   config: z
     .record(z.string(), z.union([z.string(), z.record(z.string(), z.string())]))
@@ -105,8 +107,9 @@ export const DestinationCreateInput = DestinationFields.refine(
   { path: ['topics'], message: 'Choose at least one topic for this destination type.' },
 ).refine(
   (input) =>
-    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier'].includes(input.type) ||
-    input.filters === undefined,
+    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier', 'discourse_workflows'].includes(
+      input.type,
+    ) || input.filters === undefined,
   {
     path: ['filters'],
     message: 'filters is supported only for automation destinations.',

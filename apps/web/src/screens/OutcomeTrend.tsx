@@ -51,8 +51,10 @@ export function OutcomeActions({
   const create = useMutation({
     mutationFn: async (pinned: boolean) => {
       const privatePlan =
+        plan.definition.groups ||
         plan.definition.follow ||
         plan.definition.start === 'workflow' ||
+        result.definition.groups ||
         result.definition.follow ||
         result.definition.start === 'workflow';
       const title = privatePlan ? 'Restricted outcome' : plan.name;

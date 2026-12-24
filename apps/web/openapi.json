@@ -13670,7 +13670,7 @@
       "get": {
         "operationId": "list_outcomes",
         "summary": "List outcome plans and available tracking options",
-        "description": "List outcome plans and available tracking options\n\nNeeds the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.",
+        "description": "List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.\n\nNeeds the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -13866,6 +13866,36 @@
                               "once": {
                                 "type": "boolean",
                                 "default": true
+                              },
+                              "groups": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "workflow": {
+                                      "type": "string",
+                                      "maxLength": 160,
+                                      "pattern": "^cr_",
+                                      "description": "A destination ID from `starts` in list_outcomes. Leave out for no action."
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                "minItems": 1,
+                                "maxItems": 4,
+                                "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone."
+                              },
+                              "change": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 90,
+                                "description": "Groups only: the smallest change worth finding, in percentage points."
+                              },
+                              "people": {
+                                "type": "integer",
+                                "minimum": 20,
+                                "maximum": 1000000,
+                                "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`."
                               }
                             },
                             "required": [
@@ -14008,6 +14038,231 @@
                         ]
                       }
                     },
+                    "starts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "provider"
+                        ]
+                      },
+                      "description": "Workflows Datum can start for a group."
+                    },
+                    "tests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "collecting",
+                              "winner",
+                              "no_difference"
+                            ]
+                          },
+                          "winner": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "description": "Position in `groups`, once a group beats every other."
+                          },
+                          "people": {
+                            "type": "number"
+                          },
+                          "joined": {
+                            "type": "number"
+                          },
+                          "finished": {
+                            "type": "number",
+                            "description": "People the verdict reads: the first `people` to finish."
+                          },
+                          "measured": {
+                            "type": "number",
+                            "description": "Everyone who has finished, even after the verdict."
+                          },
+                          "waiting": {
+                            "type": "number"
+                          },
+                          "leftOut": {
+                            "type": "object",
+                            "properties": {
+                              "already": {
+                                "type": "number"
+                              },
+                              "merged": {
+                                "type": "number"
+                              },
+                              "unmeasured": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "already",
+                              "merged",
+                              "unmeasured"
+                            ]
+                          },
+                          "started": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "ended": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "When the last person in the verdict finished."
+                          },
+                          "expected": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "When the answer is likely, at the current pace."
+                          },
+                          "groups": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "workflow": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "joined": {
+                                  "type": "number"
+                                },
+                                "finished": {
+                                  "type": "number"
+                                },
+                                "met": {
+                                  "type": "number"
+                                },
+                                "waiting": {
+                                  "type": "number"
+                                },
+                                "reached": {
+                                  "type": "number",
+                                  "description": "People whose workflow run was delivered."
+                                },
+                                "failed": {
+                                  "type": "number"
+                                },
+                                "rate": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "likely": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "lower": {
+                                      "type": "number"
+                                    },
+                                    "upper": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "lower",
+                                    "upper"
+                                  ]
+                                },
+                                "difference": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "lower": {
+                                      "type": "number"
+                                    },
+                                    "upper": {
+                                      "type": "number"
+                                    },
+                                    "estimate": {
+                                      "type": "number"
+                                    },
+                                    "clear": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "lower",
+                                    "upper",
+                                    "estimate",
+                                    "clear"
+                                  ],
+                                  "description": "Against the first group. `clear` stays false until the test is done."
+                                }
+                              },
+                              "required": [
+                                "workflow",
+                                "name",
+                                "joined",
+                                "finished",
+                                "met",
+                                "waiting",
+                                "reached",
+                                "failed",
+                                "rate",
+                                "likely",
+                                "difference"
+                              ]
+                            }
+                          },
+                          "plan": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "winner",
+                          "people",
+                          "joined",
+                          "finished",
+                          "measured",
+                          "waiting",
+                          "leftOut",
+                          "started",
+                          "ended",
+                          "expected",
+                          "groups",
+                          "plan"
+                        ]
+                      },
+                      "description": "Results of each outcome that compares groups, for its current version."
+                    },
                     "activities": {
                       "type": "array",
                       "items": {
@@ -14052,6 +14307,8 @@
                     "tags",
                     "rules",
                     "workflows",
+                    "starts",
+                    "tests",
                     "activities",
                     "sources"
                   ]
@@ -14097,7 +14354,7 @@
       "post": {
         "operationId": "save_outcome",
         "summary": "Save an outcome plan for future matches",
-        "description": "Save an outcome plan for future matches\n\nNeeds the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.",
+        "description": "Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.\n\nNeeds the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -14265,6 +14522,36 @@
                       "once": {
                         "type": "boolean",
                         "default": true
+                      },
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "workflow": {
+                              "type": "string",
+                              "maxLength": 160,
+                              "pattern": "^cr_",
+                              "description": "A destination ID from `starts` in list_outcomes. Leave out for no action."
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone."
+                      },
+                      "change": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 90,
+                        "description": "Groups only: the smallest change worth finding, in percentage points."
+                      },
+                      "people": {
+                        "type": "integer",
+                        "minimum": 20,
+                        "maximum": 1000000,
+                        "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`."
                       }
                     },
                     "required": [
@@ -14454,6 +14741,36 @@
                         "once": {
                           "type": "boolean",
                           "default": true
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "workflow": {
+                                "type": "string",
+                                "maxLength": 160,
+                                "pattern": "^cr_",
+                                "description": "A destination ID from `starts` in list_outcomes. Leave out for no action."
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "minItems": 1,
+                          "maxItems": 4,
+                          "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone."
+                        },
+                        "change": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 90,
+                          "description": "Groups only: the smallest change worth finding, in percentage points."
+                        },
+                        "people": {
+                          "type": "integer",
+                          "minimum": 20,
+                          "maximum": 1000000,
+                          "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`."
                         }
                       },
                       "required": [
@@ -14525,7 +14842,7 @@
       "post": {
         "operationId": "preview_outcome",
         "summary": "Estimate matches without enrolling members or sending messages",
-        "description": "Estimate matches without enrolling members or sending messages\n\nNeeds the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.",
+        "description": "Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.\n\nNeeds the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -14667,6 +14984,36 @@
                       "once": {
                         "type": "boolean",
                         "default": true
+                      },
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "workflow": {
+                              "type": "string",
+                              "maxLength": 160,
+                              "pattern": "^cr_",
+                              "description": "A destination ID from `starts` in list_outcomes. Leave out for no action."
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone."
+                      },
+                      "change": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 90,
+                        "description": "Groups only: the smallest change worth finding, in percentage points."
+                      },
+                      "people": {
+                        "type": "integer",
+                        "minimum": 20,
+                        "maximum": 1000000,
+                        "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`."
                       }
                     },
                     "required": [
@@ -14756,6 +15103,83 @@
                     },
                     "note": {
                       "type": "string"
+                    },
+                    "forecast": {
+                      "type": "object",
+                      "properties": {
+                        "baseline": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "description": "Share of recent people who reached the goal. Null without enough history."
+                        },
+                        "monthly": {
+                          "type": "number",
+                          "description": "People who qualify in 30 days."
+                        },
+                        "sizes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "change": {
+                                "type": "number",
+                                "description": "Smallest change to look for, in percentage points."
+                              },
+                              "people": {
+                                "type": "number",
+                                "description": "People to measure across every group. Save this as `people`."
+                              },
+                              "joinDays": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "days": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "description": "Days until an answer, or null when nobody qualifies."
+                              }
+                            },
+                            "required": [
+                              "change",
+                              "people",
+                              "joinDays",
+                              "days"
+                            ]
+                          }
+                        },
+                        "clashes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "workflow": {
+                                "type": "string"
+                              },
+                              "topic": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "workflow",
+                              "topic"
+                            ]
+                          },
+                          "description": "Workflows whose own events would start them for every group."
+                        }
+                      },
+                      "required": [
+                        "baseline",
+                        "monthly",
+                        "sizes",
+                        "clashes"
+                      ],
+                      "description": "Only when comparing groups."
                     }
                   },
                   "required": [
@@ -14813,7 +15237,7 @@
       "get": {
         "operationId": "get_outcome_report",
         "summary": "Review outcome evidence, pending cases and prior results",
-        "description": "Review outcome evidence, pending cases and prior results\n\nNeeds the `read` scope. The same capability is `get_outcome_report` over MCP and `ocmgr outcomes report` at a terminal.",
+        "description": "Review outcome evidence, pending cases and prior results. `test` holds the result of comparing groups: wait for its status to leave collecting before you name a winner.\n\nNeeds the `read` scope. The same capability is `get_outcome_report` over MCP and `ocmgr outcomes report` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -14882,11 +15306,28 @@
             "schema": {
               "type": "string",
               "enum": [
-                "yes"
-              ]
+                "yes",
+                "waiting",
+                "no"
+              ],
+              "description": "yes: met or missed. waiting: no result yet. no: left out of the result."
             },
             "required": false,
+            "description": "yes: met or missed. waiting: no result yet. no: left out of the result.",
             "name": "measured",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Position in `groups`, from 0."
+            },
+            "required": false,
+            "description": "Position in `groups`, from 0.",
+            "name": "group",
             "in": "query"
           },
           {
@@ -15082,6 +15523,36 @@
                         "once": {
                           "type": "boolean",
                           "default": true
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "workflow": {
+                                "type": "string",
+                                "maxLength": 160,
+                                "pattern": "^cr_",
+                                "description": "A destination ID from `starts` in list_outcomes. Leave out for no action."
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "minItems": 1,
+                          "maxItems": 4,
+                          "description": "Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone."
+                        },
+                        "change": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 90,
+                          "description": "Groups only: the smallest change worth finding, in percentage points."
+                        },
+                        "people": {
+                          "type": "integer",
+                          "minimum": 20,
+                          "maximum": 1000000,
+                          "description": "Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`."
                         }
                       },
                       "required": [
@@ -15407,6 +15878,23 @@
                           "timing": {
                             "type": "string"
                           },
+                          "group": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "workflow": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Delivery of the workflow this outcome started: pending, sending, success, failed or skipped."
+                          },
+                          "merged": {
+                            "type": "boolean",
+                            "description": "Left out of a test because accounts were merged."
+                          },
                           "memberRef": {
                             "type": "string",
                             "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
@@ -15432,9 +15920,209 @@
                           "observed",
                           "action",
                           "actionAt",
-                          "timing"
+                          "timing",
+                          "group",
+                          "workflow",
+                          "merged"
                         ]
                       }
+                    },
+                    "test": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "collecting",
+                            "winner",
+                            "no_difference"
+                          ]
+                        },
+                        "winner": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "description": "Position in `groups`, once a group beats every other."
+                        },
+                        "people": {
+                          "type": "number"
+                        },
+                        "joined": {
+                          "type": "number"
+                        },
+                        "finished": {
+                          "type": "number",
+                          "description": "People the verdict reads: the first `people` to finish."
+                        },
+                        "measured": {
+                          "type": "number",
+                          "description": "Everyone who has finished, even after the verdict."
+                        },
+                        "waiting": {
+                          "type": "number"
+                        },
+                        "leftOut": {
+                          "type": "object",
+                          "properties": {
+                            "already": {
+                              "type": "number"
+                            },
+                            "merged": {
+                              "type": "number"
+                            },
+                            "unmeasured": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "already",
+                            "merged",
+                            "unmeasured"
+                          ]
+                        },
+                        "started": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ended": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "When the last person in the verdict finished."
+                        },
+                        "expected": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "When the answer is likely, at the current pace."
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "workflow": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "joined": {
+                                "type": "number"
+                              },
+                              "finished": {
+                                "type": "number"
+                              },
+                              "met": {
+                                "type": "number"
+                              },
+                              "waiting": {
+                                "type": "number"
+                              },
+                              "reached": {
+                                "type": "number",
+                                "description": "People whose workflow run was delivered."
+                              },
+                              "failed": {
+                                "type": "number"
+                              },
+                              "rate": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "likely": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "lower": {
+                                    "type": "number"
+                                  },
+                                  "upper": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "lower",
+                                  "upper"
+                                ]
+                              },
+                              "difference": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "lower": {
+                                    "type": "number"
+                                  },
+                                  "upper": {
+                                    "type": "number"
+                                  },
+                                  "estimate": {
+                                    "type": "number"
+                                  },
+                                  "clear": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "lower",
+                                  "upper",
+                                  "estimate",
+                                  "clear"
+                                ],
+                                "description": "Against the first group. `clear` stays false until the test is done."
+                              }
+                            },
+                            "required": [
+                              "workflow",
+                              "name",
+                              "joined",
+                              "finished",
+                              "met",
+                              "waiting",
+                              "reached",
+                              "failed",
+                              "rate",
+                              "likely",
+                              "difference"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "winner",
+                        "people",
+                        "joined",
+                        "finished",
+                        "measured",
+                        "waiting",
+                        "leftOut",
+                        "started",
+                        "ended",
+                        "expected",
+                        "groups"
+                      ],
+                      "description": "Results when the outcome compares groups, for its whole life."
                     },
                     "next": {
                       "type": [
@@ -15451,6 +16139,7 @@
                     "previous",
                     "trend",
                     "entries",
+                    "test",
                     "next"
                   ]
                 }
@@ -16934,7 +17623,8 @@
                           "Other",
                           "ChatGPT",
                           "Zapier",
-                          "n8n"
+                          "n8n",
+                          "Discourse"
                         ]
                       },
                       "webhook_key": {
@@ -69003,7 +69693,7 @@
       "post": {
         "operationId": "send_destination_test",
         "summary": "Send a destination test",
-        "description": "Queue one clearly labelled test run at a Claude routine destination. It consumes Claude plan usage. Admin scope required. Inspect delivery attempts for the session link.\n\nNeeds the `admin` scope. The same capability is `send_destination_test` over MCP and `ocmgr events destination test` at a terminal.",
+        "description": "Queue one clearly labelled test at an automation destination. An n8n or Discourse workflow checks its connection. A Claude routine or ChatGPT agent starts a run and consumes plan usage. Admin scope required. Inspect delivery attempts for the result.\n\nNeeds the `admin` scope. The same capability is `send_destination_test` over MCP and `ocmgr events destination test` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -69062,7 +69752,7 @@
                   "properties": {
                     "eventId": {
                       "type": "string",
-                      "description": "Test delivery identity; inspect its attempt for the session URL."
+                      "description": "Test delivery identity; inspect its attempt for the result."
                     }
                   },
                   "required": [
@@ -69575,6 +70265,7 @@
                               "chatgpt_workspace_agent",
                               "n8n",
                               "zapier",
+                              "discourse_workflows",
                               "webhook",
                               "aws_sqs",
                               "rabbitmq",
@@ -69731,7 +70422,7 @@
                     },
                     "webhooksOnly": {
                       "type": "boolean",
-                      "description": "Whether this instance offers only the transports its delivery egress boundary covers: webhook, Claude routine, Hookdeck and RabbitMQ. It follows the operator switch OCMGR_QUEUE_DESTINATIONS (by default, every queue transport is offered unless private-network egress is denied); when true, only those transports are listed and accepted on every surface."
+                      "description": "Whether this instance offers only the transports its delivery egress boundary covers: webhook, Claude routine and the other automations, Hookdeck and RabbitMQ. It follows the operator switch OCMGR_QUEUE_DESTINATIONS (by default, every queue transport is offered unless private-network egress is denied); when true, only those transports are listed and accepted on every surface."
                     }
                   },
                   "required": [
@@ -70122,7 +70813,7 @@
                         }
                       }
                     ],
-                    "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only."
+                    "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic."
                   },
                   "config": {
                     "type": "object",
@@ -70524,6 +71215,7 @@
                       "chatgpt_workspace_agent",
                       "n8n",
                       "zapier",
+                      "discourse_workflows",
                       "webhook",
                       "aws_sqs",
                       "rabbitmq",
@@ -70581,7 +71273,7 @@
                         }
                       }
                     ],
-                    "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only."
+                    "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic."
                   },
                   "config": {
                     "type": "object",
