@@ -243,7 +243,7 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
     )
     select id, case when position > allowed then clears_in end as start_after from ranked
     where allowed is null or position <= greatest(allowed, next_batch)
-    order by next_attempt_at, id
+    order by start_after nulls first, next_attempt_at, id
     limit 500`);
   return due.rows.map((row) => ({
     id: row.id,
