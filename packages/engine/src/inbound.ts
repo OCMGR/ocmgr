@@ -95,7 +95,7 @@ import { credentialBearingInspectionBody } from './inbound-inspection.js';
 import { identityJobGroup, inboundJobSubject, memberJobGroup } from './inbound-job-group.js';
 import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
-import { ingest, type ReceiptIngestResult, threadRefOf, withoutNul } from './ingest.js';
+import { ingest, type ReceiptIngestResult, threadRefOf } from './ingest.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
 import { parseInstantBound } from './instant.js';
@@ -114,6 +114,7 @@ import { durableRunCounts, finishIngestRun, PARTIAL_READ } from './runs.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
 import { trimmedTextSql } from './trim-sql.js';
+import { storableText, unstorableText, withoutNul } from './without-nul.js';
 
 const e = schema.inboundEvents;
 
@@ -467,24 +468,13 @@ export function inboundHeaders(headers: Record<string, string>): Record<string, 
       .filter(([k]) => allowed.has(k ?? '')),
   );
 }
-/**
- * The code points PostgreSQL jsonb cannot hold: NUL, and a surrogate that is
- * not half of a pair.
- *
- * Tested against the *decoded* value rather than against `JSON.stringify`'s
- * output. A string spelling the six characters of a u0000 escape — a code
- * sample, a regex, an escaped log line — stringifies to a doubled backslash.
- * Matching that text would unnecessarily store a valid delivery as raw bytes
- * and withhold its jsonb inspection.
+/*
+ * `unstorableText` is asked of the *decoded* value rather than of
+ * `JSON.stringify`'s output. A string spelling the six characters of a u0000
+ * escape — a code sample, a regex, an escaped log line — stringifies to a
+ * doubled backslash. Matching that text would unnecessarily store a valid
+ * delivery as raw bytes and withhold its jsonb inspection.
  */
-const NUL = String.fromCharCode(0);
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
-const LONE_SURROGATES = new RegExp(LONE_SURROGATE.source, 'g');
-export const unstorableText = (value: string): boolean =>
-  value.includes(NUL) || LONE_SURROGATE.test(value);
-/** Text jsonb and a text column can hold: NUL removed, a lone surrogate as U+FFFD. */
-export const storableText = (value: string): string =>
-  value.replaceAll(NUL, '').replace(LONE_SURROGATES, '\ufffd');
 /**
  * Iterative rather than recursive: the input is bounded at 1 MiB but its
  * *nesting* is not, and a megabyte of `[` would be a stack overflow in the one

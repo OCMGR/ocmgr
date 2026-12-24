@@ -25,9 +25,10 @@ export const webhookInput = z
       .url({ protocol: /^https$/ })
       .max(2048)
       .refine((s) => {
-        const u = new URL(s);
-        return !(u.username || u.password || u.hash);
-      }),
+        // Refinements still run on a string `z.url()` has refused.
+        const u = URL.parse(s);
+        return u !== null && !(u.username || u.password || u.hash);
+      }, 'Use an https:// address without credentials or a fragment.'),
     topics,
     filters: filters.default({}),
   })

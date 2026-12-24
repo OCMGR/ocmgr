@@ -319,3 +319,12 @@ it('propagates audit write failures instead of reporting an unaudited mutation a
   await expect(f.service().add(config)).rejects.toThrow('audit unavailable');
   expect(f.authDb.insert).toHaveBeenCalled();
 });
+
+it.each(['idp.example.com', '', 'http://idp.example.com', 'https://idp.example.com?a=1'])(
+  'refuses the issuer %j as input to correct',
+  async (value) => {
+    await expect(discoverTrustedIssuer(value, discovery())).rejects.toMatchObject({
+      code: 'USAGE',
+    });
+  },
+);

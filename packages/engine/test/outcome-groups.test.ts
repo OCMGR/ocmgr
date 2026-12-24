@@ -696,6 +696,11 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         definition: outcomeDefinition.parse({ start: 'first', goal: 'contribution', hours: 24 }),
       });
       expect(plain.forecast).toBeUndefined();
+      // A starting source is free text, as the goal's is: an unknown one matches nobody.
+      const elsewhere = await previewOutcome(tx, {
+        definition: outcomeDefinition.parse({ ...spec, startSource: 'not-a-source' }),
+      });
+      expect(elsewhere.eligible).toBe(0);
     });
   });
 

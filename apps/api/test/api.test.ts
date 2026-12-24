@@ -715,8 +715,11 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
       const { error } = (await res.json()) as { error: { code: string; message: string } };
       expect(error).toMatchObject({ code: 'USAGE', message: expect.stringContaining('NUL') });
     }
-    const write = await h.request('/v1/tags', { method: 'POST', body: { name: 'a\u0000b' } });
-    expect(write.status).toBe(400);
+    for (const name of ['a\u0000b', 'a\ud800b']) {
+      const write = await h.request('/v1/segments', { method: 'POST', body: { name } });
+      expect(write.status).toBe(400);
+      expect(await write.json()).toMatchObject({ error: { code: 'USAGE' } });
+    }
   });
 
   it('a limit that is not a number is a USAGE envelope, not a clamp', async () => {

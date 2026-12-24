@@ -97,8 +97,11 @@ const hook = (path: RegExp) =>
     .url({ protocol: /^https$/ })
     .max(2048)
     .refine((s) => {
-      const u = new URL(s);
-      return !u.username && !u.password && !u.hash && !u.search && path.test(u.pathname);
+      // Refinements still run on a string `z.url()` has refused.
+      const u = URL.parse(s);
+      return (
+        u !== null && !u.username && !u.password && !u.hash && !u.search && path.test(u.pathname)
+      );
     });
 const credentials = {
   chatgpt_workspace_agent: z.strictObject({ token: RoutineToken }),

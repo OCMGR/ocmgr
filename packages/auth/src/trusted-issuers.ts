@@ -31,7 +31,7 @@ const publicHttpsUrl = z
     return !!url && !url.hash && oidcEndpointAllowed(value);
   }, 'Use a public HTTPS URL without credentials or a fragment.');
 const issuerUrl = publicHttpsUrl.refine(
-  (value) => !new URL(value).search,
+  (value) => !URL.parse(value)?.search,
   'Issuer URLs cannot contain a query.',
 );
 const issuers = schema.authTrustedIssuer;
