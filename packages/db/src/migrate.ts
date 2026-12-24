@@ -16,17 +16,25 @@ export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.m
  * runs inside the migration's own transaction, before its first statement, so
  * the two commit or roll back together, and a crash between them repeats both.
  * A merged migration's SQL is never edited (a self-hoster may already have
- * applied it); any additional guard belongs here instead. It
- * must be idempotent, and it may not be registered for a `-- ocmgr:no-transaction`
- * migration, which has no transaction to share: the runner refuses that.
+ * applied it); any additional guard belongs here instead. Returning 'skip'
+ * records the migration as applied without running it, for one whose effect was
+ * withdrawn after it shipped. It must be idempotent, and it may not be
+ * registered for a `-- ocmgr:no-transaction` migration, which has no
+ * transaction to share: the runner refuses that.
  * `migration-runner.test.ts` checks every key names a merged, transactional
  * migration with the tag written beside it.
  */
 export const MIGRATION_PRECONDITIONS: ReadonlyMap<
   number,
-  { tag: string; run: (client: PoolClient) => Promise<void> }
+  { tag: string; run: (client: PoolClient) => Promise<undefined | 'skip'> }
 > = new Map([
   [1790541524431, { tag: '0129_analytics_months_from_days', run: populateDailyActivity }],
+  // 0385 made each erasure clear every Needs attention note in the workspace,
+  // and 0386 cleared the notes from before past ones. Erasure now leaves notes
+  // in place, so an install that has not run them never does: with 0385 alone,
+  // an erasure before 0387 commits would still clear them.
+  [1798026476580, { tag: '0385_attention_note_erasure', run: async () => 'skip' }],
+  [1798028133910, { tag: '0386_attention_note_repair', run: async () => 'skip' }],
 ]);
 
 /**
@@ -39,7 +47,7 @@ export const MIGRATION_PRECONDITIONS: ReadonlyMap<
  * as its owner, under the analytics advisory lock. A populated rollup, or an
  * install without one, is left exactly as it is.
  */
-async function populateDailyActivity(client: PoolClient): Promise<void> {
+async function populateDailyActivity(client: PoolClient): Promise<undefined> {
   const { rows } = await client.query<{ populated: boolean }>(
     `select relispopulated as populated from pg_class
       where oid = to_regclass('analytics_private.daily_activity')`,
@@ -216,9 +224,9 @@ export async function runMigrations(pool: Pool, migrationsFolder?: string): Prom
         try {
           if (!online) await client.query(`set local lock_timeout = '${DDL_LOCK_TIMEOUT_MS}ms'`);
           step = 'precondition';
-          await precondition?.run(client);
+          const skip = (await precondition?.run(client)) === 'skip';
           // Breakpoints separate statements; they do not opt out of transactions.
-          for (const [index, statement] of migration.sql.entries()) {
+          for (const [index, statement] of (skip ? [] : migration.sql).entries()) {
             if (!statement.trim()) continue;
             step = `statement ${index + 1}`;
             if (JOB_INDEX_MARKER.test(statement)) {

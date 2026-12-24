@@ -36,7 +36,7 @@ export const RedactMemberResponse = z.object({
       alreadyErased: z
         .boolean()
         .describe(
-          'The erasure is already recorded. Confirming runs it again: it finishes any cleanup and downstream notice an interrupted run left. It also clears every Needs attention note again, including notes added since. It erases nothing else.',
+          'The erasure is already recorded. Confirming runs it again: it finishes any cleanup and downstream notice an interrupted run left, and erases nothing more.',
         ),
       ownIdentities: z.number().int().nonnegative(),
       twinIdentities: z.number().int().nonnegative(),
@@ -61,7 +61,7 @@ export const redact_member = defineTool({
   privacy: TOOL_PRIVACY.redact_member,
   title: 'Preview or permanently erase a member',
   description:
-    'Admin-only erasure. First call with confirm false (the default) to preview the canonical member, affected account/member counts and scopeVersion. Only after explicit owner approval, call with that exact member_id, scope_version, confirm true and a non-personal reason. Erasure permanently clears personal values and payloads, including attributed history and duplicate source accounts, while retaining structural IDs and audit records. It also clears the text of every Needs attention note in the workspace, because a note does not record whom it is about. Sinks that hold a copy receive erasure or dissolution deliveries, including disabled and archived sinks; disabled event destinations receive nothing. A changed scope is refused; preview again. A member merged away is refused with the id it merged into; confirm with the memberId the preview returns. A preview with alreadyErased true returns its own scopeVersion, and confirming it finishes an erasure that was interrupted (keys, labels and the downstream notice). This is not an unmerge, and it cannot be undone. It does not delete records at the original source.',
+    'Admin-only erasure. First call with confirm false (the default) to preview the canonical member, affected account/member counts and scopeVersion. Only after explicit owner approval, call with that exact member_id, scope_version, confirm true and a non-personal reason. Erasure permanently clears personal values and payloads, including attributed history and duplicate source accounts, while retaining structural IDs and audit records. Sinks that hold a copy receive erasure or dissolution deliveries, including disabled and archived sinks; disabled event destinations receive nothing. A changed scope is refused; preview again. A member merged away is refused with the id it merged into; confirm with the memberId the preview returns. A preview with alreadyErased true returns its own scopeVersion, and confirming it finishes an erasure that was interrupted (keys, labels and the downstream notice). This is not an unmerge, and it cannot be undone. It does not delete records at the original source.',
   input: RedactMemberRequest,
   output: RedactMemberResponse,
   annotations: {

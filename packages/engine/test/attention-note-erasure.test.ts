@@ -10,13 +10,7 @@ import {
 } from '../../db/test/harness.js';
 import { recordEvent } from '../../events/src/log.js';
 import { pruneOperations } from '../src/attention-job.js';
-import {
-  getAttention,
-  openAttention,
-  operationsAccess,
-  redactMember,
-  triage,
-} from '../src/index.js';
+import { openAttention, operationsAccess, redactMember, triage } from '../src/index.js';
 
 const owner = operationsAccess({ type: 'user', id: 'ana' }, true, true);
 const note = 'Ada Lovelace (ada@example.com) says this delivery was hers';
@@ -27,6 +21,15 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
     t = await freshDatabase();
   });
   afterAll(async () => t?.close());
+
+  const cause = (source: 'workflow' | 'sink') => ({
+    source,
+    key: 'failed',
+    service: 'Welcome',
+    reason: 'failed',
+    principal: 'workspace',
+    client: '',
+  });
 
   async function fixture(source: 'workflow' | 'sink') {
     const ws = await seedWorkspace(t.system);
@@ -42,14 +45,7 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
         values (gen_random_uuid(), ${ws}, 'des_hook', ${event.id}, ${`tr_${event.id}`}) returning id`);
       const item = await openAttention(
         tx,
-        {
-          source,
-          key: 'failed',
-          service: 'Welcome',
-          reason: 'failed',
-          principal: 'workspace',
-          client: '',
-        },
+        cause(source),
         source === 'workflow'
           ? { operation: 'run', dispatchId: rows[0]?.id ?? '' }
           : { operation: 'sink:delivery:1', deliveryId: 'delivery' },
@@ -74,13 +70,19 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
       )
     ).rows.map((r) => r.comment);
 
-  it('clears a note while the member’s workflow dispatch still exists', async () => {
+  it('clears a note on an item of the member’s own workflow history, also when the item stays', async () => {
     const f = await fixture('workflow');
+    // An unrelated occurrence keeps the item, so the note cannot go with it.
+    await t.db.tenant(f.ws, (tx) => openAttention(tx, cause('workflow'), { operation: 'other' }));
     await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-    expect(await notes(f.ws)).toEqual([]);
+    const { rows } = await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`select i.id, i.state, a.comment from attention_items i
+        join attention_activity a on a.item_id = i.id where a.action = 'comment'`),
+    );
+    expect(rows).toEqual([{ id: f.item, state: 'open', comment: null }]);
   });
 
-  it('clears a note after the member’s workflow dispatch expired', async () => {
+  it('leaves a note once that workflow history has expired', async () => {
     const f = await fixture('workflow');
     await t.superuser.query(
       `update workflow_dispatches set created_at = now() - interval '15 days' where workspace_id = $1`,
@@ -88,70 +90,14 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
     );
     await pruneOperations(t.db);
     await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-    expect(await notes(f.ws)).toEqual([]);
-  });
-
-  it('clears a note on an item that never had a workflow dispatch, and keeps the history', async () => {
-    const f = await fixture('sink');
-    const elsewhere = await fixture('sink');
-    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-    expect(await notes(f.ws)).toEqual([]);
-    const detail = await t.db.tenant(f.ws, (tx) => getAttention(tx, owner, f.item));
-    expect(detail.item.state).toBe('open');
-    expect(detail.activity.map((a) => [a.actor, a.action, a.comment])).toEqual([
-      ['user:ana', 'comment', null],
-      ['system', 'opened', null],
-    ]);
-    // Another workspace's notes are not this erasure's to clear.
-    expect(await notes(elsewhere.ws)).toEqual([note]);
-  });
-
-  // The erasure preview tells whoever repeats an erasure that this happens.
-  it('clears notes added since when an erasure is repeated', async () => {
-    const f = await fixture('sink');
-    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-    await t.db.tenant(f.ws, async (tx) => {
-      const { item } = await getAttention(tx, owner, f.item);
-      await triage(tx, owner, {
-        id: item.id,
-        version: item.version,
-        key: 'since',
-        action: 'comment',
-        comment: note,
-      });
-    });
     expect(await notes(f.ws)).toEqual([note]);
-    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-    expect(await notes(f.ws)).toEqual([]);
   });
 
-  it('waits for a note being written, then clears it', async () => {
+  it('leaves a note on any other item, also when the erasure is repeated', async () => {
     const f = await fixture('sink');
-    let erasing: Promise<unknown> | undefined;
-    await t.db.tenant(f.ws, async (tx) => {
-      const { item } = await getAttention(tx, owner, f.item);
-      await triage(tx, owner, {
-        id: item.id,
-        version: item.version,
-        key: 'late',
-        action: 'comment',
-        comment: note,
-      });
-      erasing = redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-      // Without the fence the erasure would finish here, having missed the note.
-      const waiting = expect.poll(
-        async () =>
-          (
-            await t.superuser.query(
-              `select 1 from pg_locks where locktype = 'advisory' and not granted
-                and database = (select oid from pg_database where datname = current_database())`,
-            )
-          ).rowCount,
-        { timeout: 5000 },
-      );
-      await waiting.toBeGreaterThan(0);
-    });
-    await erasing;
-    expect(await notes(f.ws)).toEqual([]);
+    for (let run = 0; run < 2; run++) {
+      await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
+      expect(await notes(f.ws)).toEqual([note]);
+    }
   });
 });
