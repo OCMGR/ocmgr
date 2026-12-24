@@ -33,7 +33,7 @@ import {
   toBuilderRoot,
   toFilter,
 } from '../lib/segment-filter.js';
-import { shortAgo } from '../lib/since.js';
+import { monthYear, shortAgo } from '../lib/since.js';
 import { BulkBar } from '../ui/BulkBar.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -102,15 +102,6 @@ const SORTS: { value: OrganisationSort; label: string }[] = [
   { value: 'name', label: 'Name, A–Z' },
 ];
 const SKELETON_ROWS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-export const monthYear = (value?: string) =>
-  value
-    ? new Date(value).toLocaleDateString('en-GB', {
-        month: 'short',
-        year: 'numeric',
-        timeZone: 'UTC',
-      })
-    : '—';
-
 function companyCount(n: number) {
   return `${grouped(n)} ${n === 1 ? 'company' : 'companies'}`;
 }

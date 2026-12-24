@@ -22,7 +22,6 @@ import {
   useSearch,
 } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { connectionStartHref } from '../api/browser-session.js';
 import { ApiError, api, type Connection, type Json200, unwrap } from '../api/client.js';
 import { useConnections } from '../api/queries.js';
 import type { operations } from '../api/schema.js';
@@ -38,7 +37,8 @@ import {
 } from '../api/sources.js';
 import { verifyConnection } from '../api/verification.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
-import { ago, dayKey } from '../lib/since.js';
+import { ago, dayKey, localDayMonth, localHourMinute } from '../lib/since.js';
+import { kindOf, reconnectHref } from '../lib/source-catalogue.js';
 import {
   isCompletedCsv,
   isDestinationConnection,
@@ -112,16 +112,6 @@ const DESTINATION_CONNECTION_PATH = '/destinations/connections/$id';
 const pathFor = (connection: Pick<Connection, 'direction'>) =>
   isDestinationConnection(connection) ? DESTINATION_CONNECTION_PATH : SOURCE_PATH;
 
-const kindOf = (c: Connection) => c.connector ?? c.kind;
-
-/** Where a reconnect starts: OAuth sources and GitHub (whose App install is a redirect). */
-export function reconnectHref(c: Connection): string | undefined {
-  if (c.health?.fix?.action === 'replace_token') return undefined;
-  const kind = kindOf(c);
-  if (c.authKind !== 'oauth2' && kind !== 'github') return undefined;
-  return connectionStartHref(kind, c.id);
-}
-
 /**
  * The latest call of a keyed mutation for one connection, from whichever
  * screen made it. The Sources row menu verifies and then navigates here;
@@ -142,11 +132,9 @@ function useLatest<T>(
 /** "Today 13:00", "Yesterday 09:30", "17 Sep 10:00": short enough for the run row's time lane. */
 function when(iso: string): string {
   const at = new Date(iso);
-  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const time = localHourMinute(at);
   const day = dayKey(iso);
-  return day === 'Today' || day === 'Yesterday'
-    ? `${day} ${time}`
-    : `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
+  return day === 'Today' || day === 'Yesterday' ? `${day} ${time}` : `${localDayMonth(at)} ${time}`;
 }
 
 function duration(from: string, to: string | undefined): string {
@@ -2198,10 +2186,7 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
         <div className="flex min-w-0 items-center justify-between gap-3 md:contents">
           <ResultDot tone={tone}>{label}</ResultDot>
           <time className="shrink-0 text-fine text-muted md:hidden" dateTime={run.startedAt}>
-            {new Date(run.startedAt).toLocaleTimeString('en-GB', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
+            {localHourMinute(new Date(run.startedAt))}
           </time>
         </div>
         {'counts' in run && error && (

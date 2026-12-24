@@ -1,4 +1,5 @@
 import { createDb, schema } from '@ocmgr/db';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -14,6 +15,39 @@ import { measurePool } from './measure-pool.js';
 describe.skipIf(databaseUrl() === null)('network admission and full-graph scores', () => {
   let t: TestDatabase;
   let ws: string;
+  interface Plan {
+    'Shared Hit Blocks': number;
+    'Shared Read Blocks': number;
+    'CTE Name'?: string;
+    'Actual Loops': number;
+    'Rows Removed by Join Filter'?: number;
+    Plans?: Plan[];
+  }
+  async function explainSnapshot(workspace: string, measured: ReturnType<typeof measurePool>) {
+    const query = measured.statements.find((s) => s.text.startsWith('with scopes as'));
+    if (!query) throw new Error('missing network snapshot');
+    const client = await t.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('set local role ocmgr_app');
+      await client.query("select set_config('app.workspace_id',$1,true)", [workspace]);
+      if (measured.statements.some((s) => s.text.includes("set_config('enable_nestloop','off'")))
+        await client.query(
+          "select set_config('enable_nestloop','off',true), set_config('jit','off',true)",
+        );
+      const result = await client.query(
+        `explain (analyze, buffers, format json) ${query.text}`,
+        query.values,
+      );
+      return result.rows[0]['QUERY PLAN'][0].Plan as Plan;
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+  }
+  function nodes(plan: Plan): Plan[] {
+    return [plan, ...(plan.Plans ?? []).flatMap(nodes)];
+  }
   beforeAll(async () => {
     t = await freshDatabase();
     for (const table of ['identities', 'activity_events', 'activity_contexts']) {
@@ -44,7 +78,7 @@ describe.skipIf(databaseUrl() === null)('network admission and full-graph scores
           identityId: identity.id,
           externalId: `root:${index}`,
           type: 'comment',
-          payload: { networkVisibility: 'public' },
+          payload: { networkVisibility: 'public', index },
           occurredAt: new Date('2026-10-25T00:00:00Z'),
         },
         ...(index < 1000
@@ -54,7 +88,7 @@ describe.skipIf(databaseUrl() === null)('network admission and full-graph scores
                 identityId: identity.id,
                 externalId: `reply:${index}`,
                 type: 'comment',
-                payload: { networkVisibility: 'public' },
+                payload: { networkVisibility: 'public', index },
                 occurredAt: new Date(
                   index === 999 ? '2026-10-26T00:00:00Z' : '2026-10-25T00:00:00Z',
                 ),
@@ -145,6 +179,16 @@ describe.skipIf(databaseUrl() === null)('network admission and full-graph scores
     expect(
       measured.statements.some((s) => s.text.includes("set_config('enable_nestloop','off'")),
     ).toBe(false);
+    if (process.env.DATABASE_PERFORMANCE_BENCHMARK === '1') {
+      // A nested loop over the other 999 replies for each row discards
+      // nearly a million pairs even though this graph is a simple chain.
+      const plan = await explainSnapshot(ws, measured);
+      const discarded = nodes(plan).reduce(
+        (n, node) => n + (node['Rows Removed by Join Filter'] ?? 0) * node['Actual Loops'],
+        0,
+      );
+      expect(discarded).toBeLessThan(100_000);
+    }
   });
   it.runIf(process.env.DATABASE_PERFORMANCE_BENCHMARK === '1')(
     'measures the dense admitted boundary',
@@ -224,28 +268,56 @@ describe.skipIf(databaseUrl() === null)('network admission and full-graph scores
       expect(graph.totalEdges).toBe(10000);
       expect(graph.bridges.status).toBe('exact');
       expect(elapsed).toBeLessThan(5000);
-      const query = measured.statements.find((s) => s.text.startsWith('with scopes as'));
-      if (!query) throw new Error('missing network snapshot statement');
-      const client = await t.pool.connect();
-      try {
-        await client.query('begin');
-        await client.query('set local role ocmgr_app');
-        await client.query("select set_config('app.workspace_id',$1,true)", [denseWs]);
-        await client.query(
-          "select set_config('enable_nestloop','off',true), set_config('jit','off',true)",
-        );
-        const result = await client.query(
-          `explain (analyze, buffers, format json) ${query.text}`,
-          query.values,
-        );
-        const plan = result.rows[0]['QUERY PLAN'][0].Plan;
-        const blocks = plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
-        console.log(`network dense snapshot: ${blocks} shared blocks`);
-        expect(blocks).toBeLessThan(100_000);
-      } finally {
-        await client.query('rollback');
-        client.release();
-      }
+      const plan = await explainSnapshot(denseWs, measured);
+      const blocks = plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
+      console.log(`network dense snapshot: ${blocks} shared blocks`);
+      expect(blocks).toBeLessThan(100_000);
+    },
+  );
+  it.runIf(process.env.DATABASE_PERFORMANCE_BENCHMARK === '1')(
+    'computes coverage once for a workspace with many connections',
+    async () => {
+      const workspace = await seedWorkspace(t.system);
+      await t.db.tenant(workspace, async (tx) => {
+        const connection = await seedConnection(tx);
+        await tx.execute(sql`insert into connections(kind,name)
+          select 'github','Empty '||n from generate_series(1,99)n`);
+        await tx.execute(sql`with person as (
+            insert into members(id) values(gen_random_uuid()) returning id
+          ), account as (
+            insert into identities(connection_id,source_kind,external_id,member_id)
+            select ${connection},'github','author',id from person returning id
+          )
+          insert into activity_events(connection_id,external_id,identity_id,type,payload,ref,occurred_at)
+          select ${connection},n::text,id,'comment','{"networkVisibility":"public"}','https://forum.example.org/public/comments/thread/4352/'||n,'2026-10-25'
+          from account cross join generate_series(1,20000)n`);
+      });
+      const measured = measurePool(t.pool);
+      const db = createDb(measured.pool);
+      const graph = await db.tenant(workspace, (tx) =>
+        communityNetwork(tx, {
+          since: '2026-10-01T00:00:00Z',
+          until: '2026-10-26T00:00:00Z',
+          includeTeam: true,
+        }),
+      );
+
+      expect(graph.coverage.activities).toBe(20000);
+      expect(graph.sources.filter((s) => s.activities === 0)).toHaveLength(99);
+      expect(graph.sources.find((s) => s.activities)).toMatchObject({
+        activities: 20000,
+        withContext: 0,
+        responses: 0,
+        unresolved: 0,
+      });
+      // A snapshot never returns provider URLs. Including them in the
+      // materialized window can spill even this modest fixture to disk.
+      const snapshot = measured.statements.find((s) => s.text.startsWith('with scopes as'));
+      expect(snapshot?.text).not.toContain('a.ref');
+      const plan = await explainSnapshot(workspace, measured);
+      const scans = nodes(plan).filter((n) => n['CTE Name'] === 'selected');
+      expect(scans.length).toBeGreaterThan(0);
+      for (const scan of scans) expect(scan['Actual Loops']).toBeLessThanOrEqual(1);
     },
   );
 });

@@ -18,14 +18,14 @@ import { useCanWrite } from '../api/permissions.js';
 import { useSegments } from '../api/segments.js';
 import { webHref } from '../lib/href.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
-import { useCopy } from '../ui/Copy.js';
+import { useCopy, useShareLink } from '../ui/Copy.js';
 import { Select, Textarea } from '../ui/Field.js';
 import { Control, CopyIcon } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { LinkDialog } from './LinkDialog.js';
-import { ChannelChip, Monogram, QrDialog, QrPanel, useShareLink } from './Links.js';
+import { ChannelChip, Monogram, QrDialog, QrPanel } from './Links.js';
 
 export function LinkDetail() {
   const { id } = useParams({ from: '/links/$id' });

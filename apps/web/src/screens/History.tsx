@@ -15,12 +15,14 @@ import type { AuditRow } from '../api/client.js';
 import { type AuditFilter, useAudit, useUnmerge } from '../api/queries.js';
 import { useSession } from '../api/session.js';
 import { dayMonthYear } from '../lib/language.js';
-import { dayKey } from '../lib/since.js';
+import { dayKey, localFormatter } from '../lib/since.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
 import { Page, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { MemberLink } from './Member.js';
 import { ConfirmDialog } from './member/confirmation.js';
+
+const timeOfDay = localFormatter('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 const ACTIONS = [
   { label: 'Everything', value: undefined },
@@ -312,12 +314,7 @@ function Row({
         </span>
         <span className="text-base text-muted md:hidden">
           {isMerge && event.accounts?.length ? `${event.accounts.length} accounts · ` : ''}
-          <time dateTime={event.createdAt}>
-            {new Date(event.createdAt).toLocaleTimeString('en-GB', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          </time>
+          <time dateTime={event.createdAt}>{timeOfDay(new Date(event.createdAt))}</time>
         </span>
         {chain && chain !== event.actor.clientName && (
           <span className="text-fine text-muted">Delegated through {chain}</span>

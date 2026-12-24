@@ -38,23 +38,6 @@ import { useToast } from '../ui/Toast.js';
 import { LinksEmpty } from './empty-states.js';
 import { LinkDialog } from './LinkDialog.js';
 
-/** Native share when available; copying remains available in every browser. */
-export function useShareLink() {
-  const copy = useCopy();
-  return async (url: string, title: string) => {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title, url });
-        return;
-      } catch (error) {
-        if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')
-          return;
-      }
-    }
-    await copy(url);
-  };
-}
-
 export function Links() {
   // A fresh cache hit can show this view before the first fetch after mount.
   const [wasFirstRun, setWasFirstRun] = useState(false);

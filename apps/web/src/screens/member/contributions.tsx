@@ -5,17 +5,18 @@ import type { Member } from '../../api/client.js';
 import { api, unwrap } from '../../api/client.js';
 import { type SourceKind, useActivityFeed, useDeliveriesFor } from '../../api/queries.js';
 import { useSession } from '../../api/session.js';
+import { eventVerb } from '../../lib/activity-types.js';
 import { docsUrl } from '../../lib/docs.js';
 import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
 import { deliveryLabel } from '../../lib/messaging.js';
+import { localDayMonth, localFormatter, localHourMinute, monthYear } from '../../lib/since.js';
 import { ViaTag } from '../../ui/LinkVia.js';
 import { Segmented } from '../../ui/LogTable.js';
 import { cx } from '../../ui/primitives.js';
 import { usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { Actions, MemberHistory } from '../Actions.js';
-import { eventVerb } from '../Activity.js';
 import { Glance } from './glance.js';
 import { LinkClicks } from './link-clicks.js';
 import { AddActivity } from './manual-activity.js';
@@ -50,17 +51,9 @@ const HISTORY_VERBS: Record<string, string> = {
 /** A source names its own types, so one can also be a name every object inherits. */
 export const historyVerb = (type: string): string =>
   Object.hasOwn(HISTORY_VERBS, type) ? (HISTORY_VERBS[type] as string) : eventVerb(type);
-export const shortDate = (value: string) =>
-  new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-/** The viewer's own clock, as in the "All" history that shares these rows' filter. */
-const localDay = (value: string) =>
-  new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-const localTime = (value: string) =>
-  new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-const localMonth = (value: string) =>
-  new Date(value).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-export const monthYear = (value: string) =>
-  new Date(value).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const utcDay = localFormatter('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+export const shortDate = (value: string) => utcDay(new Date(value));
+const localMonth = localFormatter('en-GB', { month: 'long', year: 'numeric' });
 /**
  * Rows per page of history. Twenty-five fills the column beside the context
  * rail on an ordinary profile.
@@ -91,7 +84,7 @@ export function Contributions({
   const deliveries = useDeliveriesFor(shown.map((e) => e.id));
   const groups = new Map<string, typeof shown>();
   for (const event of shown) {
-    const month = localMonth(event.occurredAt);
+    const month = localMonth(new Date(event.occurredAt));
     groups.set(month, [...(groups.get(month) ?? []), event]);
   }
   const sourceKinds = [...new Set(member.identities.map((i) => i.source))];
@@ -296,8 +289,10 @@ export function Contributions({
                       className="text-right font-mono text-fine text-muted"
                       dateTime={event.occurredAt}
                     >
-                      {localDay(event.occurredAt)}{' '}
-                      <span className="max-md:block">{localTime(event.occurredAt)}</span>
+                      {localDayMonth(new Date(event.occurredAt))}{' '}
+                      <span className="max-md:block">
+                        {localHourMinute(new Date(event.occurredAt))}
+                      </span>
                     </time>
                   </div>
                 );

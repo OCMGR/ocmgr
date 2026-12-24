@@ -17,6 +17,17 @@ describe('network display layout', () => {
     expect(networkLayout([], []).size).toBe(0);
     expect(networkLayout(['a'], []).get('a')).toMatchObject({ x: 400, y: 240 });
   });
+  it('ignores edges whose other endpoint is outside the display', () => {
+    const ids = ['a', 'b', 'c'];
+    const edge = { source: 'a', target: 'b' };
+    expect(
+      networkLayout(ids, [
+        edge,
+        { source: 'b', target: 'hidden' },
+        { source: 'hidden', target: 'c' },
+      ]),
+    ).toEqual(networkLayout(ids, [edge]));
+  });
   it('scales a small graph up while capping magnification', () => {
     const pair = [...networkLayout(['a', 'b'], [{ source: 'a', target: 'b' }]).values()];
     const span = Math.abs((pair[0]?.x ?? 0) - (pair[1]?.x ?? 0));

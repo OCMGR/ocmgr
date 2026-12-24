@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { type SourceKind, useActivityFeed, useStats } from '../../api/queries.js';
+import { eventVerb, typeOptions, workspaceSources } from '../../lib/activity-types.js';
 import { activityHref, displayUrl } from '../../lib/href.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
 import { localMidnight } from '../../lib/since.js';
@@ -9,7 +10,6 @@ import { ViaTag } from '../../ui/LinkVia.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { Control, cx, FilterChip, Lane, Menu, MenuItem, Panel } from '../../ui/primitives.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
-import { eventVerb, typeOptions, workspaceSources } from '../Activity.js';
 import { AddActivity } from './manual-activity.js';
 
 export function ActivityTab({ memberId }: { memberId: string }) {

@@ -160,7 +160,7 @@ describe.skipIf(databaseUrl() === null)('network review regressions', () => {
       await f.add('reply', 'A', 'root');
       expect((await f.graph()).totalEdges).toBe(1);
       // Seed retained rows directly to exercise reader-side validation.
-      for (const visibility of [undefined, 'private', 'restricted', 'direct']) {
+      for (const visibility of [undefined, 'private', 'restricted', 'direct', ['public']]) {
         await t.superuser.query(
           'update activity_events set payload = $1::jsonb where connection_id = $2 and external_id = $3',
           [
