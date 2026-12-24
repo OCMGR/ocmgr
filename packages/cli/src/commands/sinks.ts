@@ -448,7 +448,9 @@ export function registerSinks(program: Command): void {
 
   sink
     .command('retry <deliveryId>')
-    .description('Retry a failed delivery or a skipped Amplitude erasure refused with HTTP 400')
+    .description(
+      'Retry a failed delivery or a legacy Amplitude erasure skipped with “Amplitude request refused (400)”',
+    )
     .action(
       withOutput(async (out, opts: GlobalOptions, deliveryId: string) => {
         const ws = requireWorkspace(opts.workspace);
@@ -503,7 +505,7 @@ export function registerSinks(program: Command): void {
 
   sink
     .command('deliveries')
-    .description('What the sinks wrote, and what they could not — with the vendor’s reason')
+    .description('List sink deliveries, outcomes and safe failure reasons')
     .option('--sink <id>', 'Only this sink’s deliveries')
     .option('--member <id>', 'Everything written about one person')
     .option('--organisation <id>', 'Everything written about one derived organisation')
@@ -511,7 +513,7 @@ export function registerSinks(program: Command): void {
     .option('--requested-erasures', 'Only sent analytics erasures with a vendor request receipt')
     .option(
       '--held-erasures',
-      'Only erasures awaiting admin confirmation, a Segment Public API token, a vendor repair or a reconnect',
+      'Only erasures held for admin confirmation, a Segment Public API token, vendor rejection, local repair or reconnect',
     )
     .option(
       '--since <iso>',

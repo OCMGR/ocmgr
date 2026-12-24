@@ -239,7 +239,15 @@ export async function amplitudeIdentify(
     identification: JSON.stringify(items),
   }).toString();
   if (items.length > (groups ? 1024 : 100) || Buffer.byteLength(body) >= 1_000_000) {
-    if (items.length === 1) return [failure(413)];
+    if (items.length === 1)
+      return [
+        {
+          status: 'skipped',
+          code: 413,
+          localIssue: 'size',
+          reason: 'Amplitude request refused (413)',
+        },
+      ];
     const mid = Math.ceil(items.length / 2);
     return splitRequest(items, mid, (part) => amplitudeIdentify(ctx, part, groups));
   }
@@ -260,7 +268,15 @@ export async function amplitudeDelete(
 ): Promise<SinkOutcome> {
   const accepted = new Set(previous?.userIds ?? []);
   const remaining = [...new Set(userIds)].filter((id) => !accepted.has(id));
-  if (!remaining.length) return previous ? { status: 'ok', response: previous } : failure(400);
+  if (!remaining.length)
+    return previous
+      ? { status: 'ok', response: previous }
+      : {
+          status: 'skipped',
+          code: 400,
+          nothingToErase: true,
+          reason: 'No analytics IDs to erase',
+        };
   const chunk = remaining.slice(0, 100);
   const result = await request(
     ctx,

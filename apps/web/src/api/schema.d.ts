@@ -5669,7 +5669,7 @@ export interface paths {
     };
     /**
      * List sink deliveries
-     * @description What each sink actually wrote, and what it could not. One row per (sink, event) — that pair is unique, which is what makes a replayed event, a re-enqueued job and two workers racing converge on one upsert — carrying the subject it was about (a member, or a derived organisation), the action that ran, the record’s id over there, the attempt count and the vendor’s own reason for anything that did not go. This is the first call when somebody says the CRM is stale: a wall of `skipped` is a mapping or an account that is wrong and will stay wrong, which is a different problem from an empty list.
+     * @description List deliveries by sink, subject, status or time. Each row shows the action, destination ID, attempt count and a safe reason for any failure. Use held_erasures:true for pending cleanup that needs attention. Rejected redactions and dissolutions, including 400, 422 and batch errors, retry without spending attempts unless the adapter confirms nothing remains to erase.
      *
      *     Needs the `read` scope. The same capability is `list_sink_deliveries` over MCP and `ocmgr sink deliveries` at a terminal.
      */
@@ -5715,7 +5715,7 @@ export interface paths {
     put?: never;
     /**
      * Retry a failed sink delivery
-     * @description Put one `failed` delivery back in the queue with its attempts reset, once whatever failed it is fixed. Nothing else re-queues a failed delivery, and a backfill skips erased members, so this is the only way back for an erasure that spent its six attempts (for example on a connection waiting to be reauthorised, before such deliveries were held). The next sweep delivers it through every check a fresh delivery passes. It writes to somebody else’s system again, so it is admin and audited. A skipped Amplitude erasure with the recorded HTTP 400 refusal can also be retried.
+     * @description Put one `failed` delivery back in the queue with its attempts reset, once whatever failed it is fixed. Nothing else re-queues a failed delivery, and a backfill skips erased members, so this is the only way back for an erasure that spent its six attempts (for example on a connection waiting to be reauthorised, before such deliveries were held). The next sweep delivers it through every check a fresh delivery passes. It writes to somebody else’s system again, so it is admin and audited. The only retryable skip is a legacy Amplitude redact with exactly `Amplitude request refused (400)`. New rejections stay pending.
      *
      *     Needs the `admin` scope. The same capability is `retry_sink_delivery` over MCP and `ocmgr sink retry` at a terminal.
      */
@@ -5737,7 +5737,7 @@ export interface paths {
     put?: never;
     /**
      * Resolve a held sink erasure
-     * @description Admin decision on a held erasure. action: close (default) sends no vendor deletion and stops retries, with the reason audited. action: confirm_vendor_deletion releases an analytics erasure awaiting_admin_confirmation for email/custom-field keys (every non-member_id key); member_id erasures run automatically. First preview with confirm:false; only after explicit owner approval send confirm:true with a non-personal reason. Confirming asks the selected vendor (Amplitude, Segment, Mixpanel or PostHog) to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending. Review delivery.deletion.confirmation.userIds. Both actions are admin-only, audited and idempotent. list_sink_deliveries with held_erasures:true lists these holds, missing Segment Public API tokens, vendor refusals and reconnect holds. Confirmation queues the existing deletion path; requested receipts do not claim completed erasure.
+     * @description Admin decision on a held erasure. action: close (default) sends no vendor deletion and stops retries, with the reason audited. action: confirm_vendor_deletion releases an analytics erasure awaiting_admin_confirmation for email/custom-field keys (every non-member_id key); member_id erasures run automatically. First preview with confirm:false; only after explicit owner approval send confirm:true with a non-personal reason. Confirming asks the selected vendor (Amplitude, Segment, Mixpanel or PostHog) to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending. Review delivery.deletion.confirmation.userIds. Both actions are admin-only, audited and idempotent. list_sink_deliveries with held_erasures:true lists these holds, missing Segment Public API tokens, vendor rejections, local repair and reconnect holds. Confirmation queues the existing deletion path; requested receipts do not claim completed erasure.
      *
      *     Needs the `admin` scope. The same capability is `close_sink_erasure` over MCP and `ocmgr sink close-erasure` at a terminal.
      */
@@ -26531,15 +26531,15 @@ export interface operations {
               enabled: number;
               /** @description Deliveries decided on and not yet written to the far side. */
               pending: number;
-              /** @description Deliveries the far side refused in a way another attempt cannot fix. A wall of these is a configuration mistake, not an outage. */
+              /** @description Skipped deliveries include rejected ordinary writes, superseded writes and erasures closed by an owner. */
               skipped: number;
               /** @description Deliveries that spent every attempt. */
               failed: number;
               /** @description How old the oldest undelivered change is. This is what distinguishes a worker chewing through a backfill from nothing having reached the CRM since Tuesday. */
               oldestPendingSeconds: number | null;
-              /** @description Deliveries held for reconnect, vendor repair, a missing Segment Public API token or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion. */
+              /** @description Deliveries held for reconnect, vendor rejection, local repair, a missing Segment Public API token or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion. */
               heldForReconnect: {
-                /** @description Deliveries held for a reconnect, a vendor refusal, a missing Segment Public API token or analytics erasure confirmation. */
+                /** @description Deliveries held for a reconnect, a vendor rejection, local repair, a missing Segment Public API token or analytics erasure confirmation. */
                 total: number;
                 /** @description Of those, redact, merge and dissolve deliveries: erasure and correction owed to somebody else’s system, waiting on repair or admin confirmation. */
                 erasures: number;
@@ -32547,7 +32547,7 @@ export interface operations {
                * @description When the key property was last proved to exist. Null means it never has been.
                */
               verifiedAt: string | null;
-              /** @description The most recent failure, in the vendor’s own words. */
+              /** @description The most recent failure, with a safe reason. */
               lastError?: string;
               /** @description The filtered keyset walk: started, where it is, and whether it finished. */
               backfill: {
@@ -32785,7 +32785,7 @@ export interface operations {
              * @description When the key property was last proved to exist. Null means it never has been.
              */
             verifiedAt: string | null;
-            /** @description The most recent failure, in the vendor’s own words. */
+            /** @description The most recent failure, with a safe reason. */
             lastError?: string;
             /** @description The filtered keyset walk: started, where it is, and whether it finished. */
             backfill: {
@@ -32894,7 +32894,7 @@ export interface operations {
              * @description When the key property was last proved to exist. Null means it never has been.
              */
             verifiedAt: string | null;
-            /** @description The most recent failure, in the vendor’s own words. */
+            /** @description The most recent failure, with a safe reason. */
             lastError?: string;
             /** @description The filtered keyset walk: started, where it is, and whether it finished. */
             backfill: {
@@ -33124,7 +33124,7 @@ export interface operations {
              * @description When the key property was last proved to exist. Null means it never has been.
              */
             verifiedAt: string | null;
-            /** @description The most recent failure, in the vendor’s own words. */
+            /** @description The most recent failure, with a safe reason. */
             lastError?: string;
             /** @description The filtered keyset walk: started, where it is, and whether it finished. */
             backfill: {
@@ -33416,7 +33416,7 @@ export interface operations {
              */
             status: 'sent' | 'noop' | 'skipped' | 'retry_after' | 'failed';
             farId?: string;
-            /** @description Why it did not, in the vendor’s own words. */
+            /** @description A safe reason for an unsuccessful delivery. */
             reason?: string;
             /** @description Exactly what was sent, so somebody can read it before enabling the sink. This is the answer to "what leaves?" that does not require a database. */
             properties?: {
@@ -33553,7 +33553,7 @@ export interface operations {
         status?: 'pending' | 'sent' | 'skipped' | 'failed';
         /** @description Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion. */
         requested_erasures?: boolean;
-        /** @description Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect. */
+        /** @description Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor rejection (including 400 or 422), local repair or a reconnect. */
         held_erasures?: boolean;
         /** @description How many to return, 1–200. Defaults to 25. */
         limit?: number | null;
@@ -33620,7 +33620,7 @@ export interface operations {
                */
               action: 'upsert' | 'redact' | 'merge' | 'dissolve';
               /**
-               * @description `skipped` is the one to read first: the far side refused in a way another attempt cannot fix — a property that does not exist, a payload the vendor will not take — and `lastError` carries its reason. `failed` spent every attempt.
+               * @description Rejected erasures stay `pending` without spending attempts. `skipped` includes superseded writes, confirmed absence and owner closure. Check `lastError` for the reason. `failed` spent every attempt.
                * @enum {string}
                */
               status: 'pending' | 'sent' | 'skipped' | 'failed';
@@ -33861,7 +33861,7 @@ export interface operations {
              */
             action: 'upsert' | 'redact' | 'merge' | 'dissolve';
             /**
-             * @description `skipped` is the one to read first: the far side refused in a way another attempt cannot fix — a property that does not exist, a payload the vendor will not take — and `lastError` carries its reason. `failed` spent every attempt.
+             * @description Rejected erasures stay `pending` without spending attempts. `skipped` includes superseded writes, confirmed absence and owner closure. Check `lastError` for the reason. `failed` spent every attempt.
              * @enum {string}
              */
             status: 'pending' | 'sent' | 'skipped' | 'failed';
@@ -33989,7 +33989,7 @@ export interface operations {
                */
               action: 'upsert' | 'redact' | 'merge' | 'dissolve';
               /**
-               * @description `skipped` is the one to read first: the far side refused in a way another attempt cannot fix — a property that does not exist, a payload the vendor will not take — and `lastError` carries its reason. `failed` spent every attempt.
+               * @description Rejected erasures stay `pending` without spending attempts. `skipped` includes superseded writes, confirmed absence and owner closure. Check `lastError` for the reason. `failed` spent every attempt.
                * @enum {string}
                */
               status: 'pending' | 'sent' | 'skipped' | 'failed';

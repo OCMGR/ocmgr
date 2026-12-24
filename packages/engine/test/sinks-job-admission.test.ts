@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { PieceCapacity } from '../../pieces/host/src/capacity.js';
 import { HELD_UNTIL_ACTIVE } from '../src/connection-activation.js';
 import { previewSinkDelivery } from '../src/sinks/delivery.js';
+import { erasureRefusal, isTimedErasureHold } from '../src/sinks/shared.js';
 import { deliverSink, type SinkRuntime } from '../src/sinks.js';
 import {
   gatedSinkDeliveryDb,
@@ -742,3 +743,46 @@ it('paces every row when job expiry cancels a warehouse call admitted after a lo
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('logs the full daily hold and leaves the wakeup to the sweep', async () => {
+  const f = fixture(1);
+  const log = vi.fn();
+  const enqueue = vi.fn();
+  vi.mocked(deliverSink).mockResolvedValue({
+    status: 'retry_after',
+    seconds: 86400,
+    sweepWakes: true,
+  });
+  await run(f.payloads, { ...f.ctx, log, enqueue });
+  expect(log).toHaveBeenCalledWith(
+    'sink: waiting before the next attempt',
+    expect.objectContaining({ seconds: 86400 }),
+  );
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
+it.each([400, 422, 404, 410, Number.NaN, 123456789])(
+  'sanitizes refusal %s and leaves its full wait to the sweep',
+  (code) => {
+    const hold = erasureRefusal(
+      { status: 'skipped', code, reason: 'SQL error: private@example.org 123456789' },
+      false,
+    );
+    expect(hold.seconds).toBe(86400);
+    expect(hold.reason).not.toMatch(/SQL|private|123456789|NaN/);
+    expect(isTimedErasureHold(hold.reason)).toBe(true);
+    const row = {
+      status: 'pending',
+      lastError: hold.reason,
+      leasedUntil: null,
+      nextAttemptAt: new Date(86400000),
+    };
+    expect(previewSinkDelivery(row, new Date(0))).toEqual({
+      wait: 86400,
+      reason: 'not_due',
+      sweepWakes: true,
+    });
+    expect(previewSinkDelivery({ ...row, nextAttemptAt: null }, new Date(0))).toBeUndefined();
+    expect(previewSinkDelivery(row, row.nextAttemptAt)).toBeUndefined();
+  },
+);

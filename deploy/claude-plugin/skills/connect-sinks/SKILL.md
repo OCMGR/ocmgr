@@ -284,9 +284,9 @@ $CF jobs status --json
 `--organisation <id>` is the organisation half of `--member`: everything ever
 written about one company, including the dissolution.
 
-**Check**: `skipped` is the vendor refusing in a way another attempt cannot fix
-— a property that does not exist, a payload it will not take — with a safe
-status and reviewed vendor error code on `lastError`. Provider prose is withheld
+Check `lastError` on skipped writes for configuration problems, superseded
+deliveries, confirmed absence or owner closure. Check `--held-erasures`
+separately for rejected redactions and dissolutions. Provider prose is withheld
 because it can echo personal data. Use the code to diagnose the configuration,
 then `sink verify` again. If there are no
 skips, read `sinks.pending` and `sinks.oldestPendingSeconds` in `jobs status`:
@@ -338,9 +338,16 @@ next sweep (a minute, on a pieces worker). Do this first for any `redact` or
 `dissolve`: those are erasures owed to the people in somebody else's CRM.
 
 **A held erasure** may await admin confirmation for analytics email/custom-field
-keys (see below), a reconnect, a missing Segment Public API token or a vendor
-repair. A missing token or credential refusal retries hourly without spending
-an attempt. Fix the credential first. Close one only when the owner
+keys, a reconnect, a missing Segment Public API token, local repair or a vendor
+accepting cleanup. A vendor rejection, including HTTP 400, 422 or a HubSpot
+batch error, stays pending without spending an attempt. A missing token,
+credential refusal or known destination repair retries hourly. Other rejections
+retry daily. A 404 or 410 alone does not prove the record is gone.
+After repairing the destination or mapping, run `$CF sink verify <sinkId> --json`.
+Success makes vendor and local repair holds due for the next sweep. They stay
+listed until retried. Later writes for that subject wait, including a company
+derived again after dissolution.
+Other subjects can proceed. Close one only when the owner
 says a repair is impossible, because closing erases nothing: tell them the record
 may remain at the destination and must be removed there by hand.
 

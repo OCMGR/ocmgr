@@ -301,10 +301,12 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     expect(await t.db.tenant(f.ws, sinkCounts)).toMatchObject({
       heldForReconnect: { total: 1, erasures: 1 },
     });
+    const beforeVerify = await f.read();
     expect(await verifySink(t.db, f.ws, f.sink.id, f.runtime)).toMatchObject({
       ok: true,
       message: expect.stringContaining('Without a Public API token'),
     });
+    expect(await f.read()).toEqual(beforeVerify);
     expect(await f.deliver()).toEqual({ ...tokenHold, reason: 'not_due' });
     await identify({ ...f, ...(await member(f.ws, f.connection.id)) });
     expect(f.calls.map((c) => c.path)).toEqual(['/v1/batch', '/v1/batch']);
@@ -324,6 +326,27 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
       path: '/regulations',
       body: { subjectIds: [f.memberId] },
     });
+  });
+
+  it('wakes a stale missing-token hold after verifying with the Public API token', async () => {
+    const f = await pendingErasure(false, true);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({
+          lastError: SEGMENT_NO_DELETION_TOKEN,
+          nextAttemptAt: new Date(f.now().getTime() + 3600_000),
+        })
+        .where(eq(schema.sinkDeliveries.id, f.id)),
+    );
+    expect((await verifySink(t.db, f.ws, f.sink.id, f.runtime)).ok).toBe(true);
+    expect(f.calls.at(-1)).toEqual({ path: '/regulations', body: {} });
+    expect(await f.read()).toMatchObject({
+      nextAttemptAt: null,
+      lastError: SEGMENT_NO_DELETION_TOKEN,
+    });
+    expect(await f.deliver()).toMatchObject({ status: 'sent' });
+    expect((await f.read())?.lastError).toBeNull();
   });
 
   it('keeps the confirmed email IDs while waiting for a token without asking twice', async () => {

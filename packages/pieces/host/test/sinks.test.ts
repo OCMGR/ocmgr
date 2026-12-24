@@ -411,6 +411,29 @@ describe('what each action shape sends', () => {
     pieceStore: {},
   } as unknown as ConnectorContext<PieceConfig>;
 
+  it('distinguishes an oversized Snowflake cleanup request from a lost response', async () => {
+    const sink = sinkMappingById('snowflake');
+    const action = sink.sink.actions.redact;
+    if (!action) throw new Error('Missing Snowflake redact');
+    const snowflake = {
+      ...ctx,
+      config: { ...ctx.config, account: 'test', warehouse: 'WH', role: 'TEST' },
+      credentials: { programmaticAccessToken: 'test' },
+    };
+    const send = (stage: 'prepare' | 'decode') =>
+      invokeSinkAction(snowflake, {
+        sink,
+        piece: pieceMapping('piece:snowflake'),
+        action,
+        tokens: { key: 'm1', fields: { member_id: 'm1' } },
+        runtime: {
+          invoke: async () => ({ ok: false, error: 'too_large', snowflake: { stage } }),
+        },
+      });
+    expect(await send('prepare')).toMatchObject({ status: 'skipped', localIssue: 'size' });
+    await expect(send('decode')).rejects.toThrow('too_large');
+  });
+
   it.each(['postgres', 'snowflake'])(
     'requires individual affected-row evidence for %s',
     async (id) => {

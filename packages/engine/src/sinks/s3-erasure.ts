@@ -92,6 +92,7 @@ export async function scrubS3History(
       status: 'skipped',
       repairable: true,
       code: 409,
+      localIssue: 's3_history',
       reason:
         'Review historical S3 objects for this shared member ID. The original erasure predates membership window tracking.',
     };

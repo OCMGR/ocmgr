@@ -83,7 +83,10 @@ export function analyticsFailure(
     };
   return { status: 'skipped', code: status, reason: `${vendor} request refused (${status})` };
 }
-export const invalid = (vendor: string): SinkOutcome => ({
+export const invalid = (vendor: string, localIssue?: 'size' | 'validation'): SinkOutcome => ({
+  // A per-record refusal can arrive in an HTTP 200 batch. Its synthetic
+  // code below is not the HTTP status.
+  ...(localIssue ? { localIssue } : { issue: 'unconfirmed_record' as const }),
   status: 'skipped',
   code: 400,
   reason: `${vendor} record failed local validation`,
@@ -115,11 +118,15 @@ export async function sendAnalyticsItems(input: {
   if (bad.some(Boolean)) {
     const good = await sendAnalyticsItems({ ...input, items: items.filter((_, i) => !bad[i]) });
     let next = 0;
-    return items.map((_, i) => (bad[i] ? invalid(vendor) : (good[next++] as SinkOutcome)));
+    return items.map((item, i) =>
+      bad[i]
+        ? invalid(vendor, item.valid === false ? 'validation' : 'size')
+        : (good[next++] as SinkOutcome),
+    );
   }
   const body = input.body(items);
   const split = async () => {
-    if (items.length === 1) return [invalid(vendor)];
+    if (items.length === 1) return [invalid(vendor, 'size')];
     const mid = Math.min(input.maxItems, Math.ceil(items.length / 2));
     const first = await sendAnalyticsItems({ ...input, items: items.slice(0, mid) });
     const hold = first.find(

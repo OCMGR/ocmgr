@@ -1,21 +1,37 @@
 /**
- * Every mapping's redact or dissolve, refused by its vendor. A refusal that a
- * credential or permission change could fix stays owed; "no such record" means
+ * Every mapping's redact or dissolve, refused by its vendor. A refusal
+ * stays owed. Only an established "no such record" means
  * the erasure is already satisfied and stays final (ADR 0016).
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { createWorker, type JobDefinition } from '@ocmgr/jobs';
-import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
+import {
+  createPieceConnector,
+  pieceMapping,
+  sheetHeader,
+  sinkMappingById,
+  UnknownSinkMappingError,
+} from '@ocmgr/pieces-host';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { amplitudeConnector } from '../../connectors/registry/src/amplitude.js';
+import {
+  mixpanelConnector,
+  posthogAnalyticsConnector,
+  segmentConnector,
+} from '../../connectors/registry/src/analytics.js';
+import { bigqueryConnector } from '../../connectors/registry/src/bigquery.js';
 import {
   databaseUrl,
   freshDatabase,
+  seedIdentity,
   seedWorkspace,
+  seedWorkspaceWithPersonalData,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { fakeSheets, SPREADSHEET } from '../../pieces/host/test/sheets-fake.js';
 import { connectionActivated } from '../src/connection-activation.js';
 import { createConnection } from '../src/connections.js';
 import { recordMemberRedacted } from '../src/events-hooks.js';
@@ -38,7 +54,6 @@ import {
 import { sinkJobs } from '../src/sinks-jobs.js';
 import { withProperties } from './hubspot-properties.js';
 
-const SPREADSHEET = 'a'.repeat(44);
 const VENDORS = {
   hubspot: {
     kind: 'piece:hubspot',
@@ -71,6 +86,49 @@ const VENDORS = {
     config: { database: 'COMMUNITY', account: 'myorg-account1', warehouse: 'WH' },
   },
 } as const;
+const NATIVE = {
+  amplitude: {
+    connector: amplitudeConnector,
+    kind: 'amplitude',
+    config: { connector: 'amplitude' },
+    credentials: { apiKey: 'test-api-key', secretKey: 'test-secret-key' },
+  },
+  segment: {
+    connector: segmentConnector,
+    kind: 'segment',
+    config: { connector: 'segment' },
+    credentials: { writeKey: 'test-write-key', publicApiToken: 'test-public-token' },
+  },
+  mixpanel: {
+    connector: mixpanelConnector,
+    kind: 'mixpanel',
+    config: { connector: 'mixpanel' },
+    credentials: { projectToken: 'test-project', gdprToken: 'test-gdpr' },
+  },
+  posthog: {
+    connector: posthogAnalyticsConnector,
+    kind: 'posthog-analytics',
+    config: { connector: 'posthog-analytics', projectId: '123' },
+    credentials: { projectApiKey: 'test-project', personalApiKey: 'test-personal' },
+  },
+  bigquery: {
+    connector: bigqueryConnector,
+    kind: 'bigquery',
+    config: { projectId: 'test-project', dataset: 'community', location: 'EU' },
+    get credentials() {
+      return {
+        serviceAccountJson: JSON.stringify({
+          type: 'service_account',
+          client_email: 'warehouse@example.com',
+          private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
+            type: 'pkcs8',
+            format: 'pem',
+          }),
+        }),
+      };
+    },
+  },
+};
 type Vendor = keyof typeof VENDORS;
 
 const MAPPINGS: { mapping: string; vendor: Vendor; subject: 'member' | 'organisation' }[] = [
@@ -99,29 +157,56 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
     vi.unstubAllEnvs();
   });
 
-  async function fixture(mapping: string, vendor: Vendor, subject: 'member' | 'organisation') {
-    const ws = await seedWorkspace(t.system);
-    const { kind, credentials, config } = VENDORS[vendor];
-    const connector = createPieceConnector(pieceMapping(kind), {}) as unknown as Connector;
+  async function fixture(
+    mapping: string,
+    vendor: Vendor | keyof typeof NATIVE,
+    subject: 'member' | 'organisation',
+  ) {
+    const ws =
+      subject === 'organisation'
+        ? await seedWorkspaceWithPersonalData(t.system)
+        : await seedWorkspace(t.system);
+    const spec = { ...VENDORS, ...NATIVE }[vendor];
+    const { kind, credentials, config } = spec;
+    const connector = ('connector' in spec
+      ? spec.connector
+      : createPieceConnector(pieceMapping(kind), {})) as unknown as Connector;
     const connection = await t.db.tenant(ws, (tx) =>
       createConnection(
         tx,
         {
           kind,
-          config: { connector: kind, ...config },
+          config: 'connector' in spec ? config : { connector: kind, ...config },
           credentials,
         },
         connector,
       ),
     );
     const row = await t.db.tenant(ws, async (tx) => {
-      const sink = await createSink(tx, { name: 'Refused', mapping, connectionId: connection.id });
+      const sink = await createSink(tx, {
+        name: 'Refused',
+        mapping,
+        connectionId: connection.id,
+        ...(sinkMappingById(mapping).sink.kind === 'analytics'
+          ? { config: { user_key: 'member_id' } }
+          : {}),
+      });
       await tx
         .update(schema.sinks)
         .set({ enabled: true, verifiedAt: new Date() })
         .where(eq(schema.sinks.id, sink.id));
       if (subject === 'member') {
         const [member] = await tx.insert(schema.members).values({}).returning();
+        if (sink.kind === 'analytics' && member)
+          await tx.insert(schema.sinkDeliveries).values({
+            sinkId: sink.id,
+            eventId: randomUUID(),
+            memberId: member.id,
+            action: 'upsert',
+            status: 'sent',
+            attempts: 1,
+            farId: member.id,
+          });
         const [delivery] = await tx
           .insert(schema.sinkDeliveries)
           .values({
@@ -140,6 +225,7 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
           kind: 'email_domain',
           name: 'Acme',
           domain: 'acme.test',
+          memberCount: 3,
         })
         .returning();
       const [delivery] = await tx
@@ -168,7 +254,37 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
         invoke: (async (_mapping: unknown, invocation: unknown) =>
           typeof outcome === 'function' ? outcome(invocation) : outcome) as never,
       });
-    return { ws, connection, row, read, deliver };
+    const upsert = async (same = false) =>
+      t.db.tenant(ws, async (tx) => {
+        const values = { sinkId: row.sinkId, eventId: randomUUID(), action: 'upsert' };
+        if (subject === 'organisation' && sinkMappingById(mapping).subject === 'organisation') {
+          const organisationId = same ? row.organisationId : randomUUID();
+          if (!same)
+            await tx.insert(schema.organisations).values({
+              id: organisationId as string,
+              key: 'domain:other.test',
+              kind: 'email_domain',
+              name: 'Other',
+              domain: 'other.test',
+              memberCount: 3,
+            });
+          const [other] = await tx
+            .insert(schema.sinkDeliveries)
+            .values({ ...values, subjectKind: 'organisation', organisationId })
+            .returning();
+          if (!other) throw new Error('missing organisation delivery');
+          return other.id;
+        }
+        const { memberId } = await seedIdentity(tx, connection.id);
+        await tx.insert(schema.memberProfiles).values({ memberId, attrs: { name: 'Other' } });
+        const [other] = await tx
+          .insert(schema.sinkDeliveries)
+          .values({ ...values, memberId })
+          .returning();
+        if (!other) throw new Error('missing member delivery');
+        return other.id;
+      });
+    return { ws, connection, row, read, deliver, upsert, connector };
   }
   const http = (status: number, vendorCodes?: string[]) => ({
     ok: false as const,
@@ -176,6 +292,23 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
     httpStatus: status,
     ...(vendorCodes ? { vendorCodes } : {}),
   });
+  const hubspotCheck = (mapping: string) => ({
+    ok: true,
+    store: {},
+    result: {
+      status: 200,
+      body: withProperties(mapping, {
+        name: sinkMappingById(mapping).sink.key_property,
+        type: 'string',
+        hasUniqueValue: true,
+      }),
+    },
+  });
+  const verifyHubspot = (f: Awaited<ReturnType<typeof fixture>>, mapping = 'hubspot') =>
+    verifySink(t.db, f.ws, f.row.sinkId, {
+      connectorFor: () => f.connector,
+      invoke: (async () => hubspotCheck(mapping)) as never,
+    });
 
   describe.each(MAPPINGS)('$mapping', ({ mapping, vendor, subject }) => {
     it.each([401, 403])('holds it on a %s, with no attempt spent', async (status) => {
@@ -198,25 +331,324 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
       });
     });
 
-    // A Google 404 cannot tell a deleted spreadsheet from one the grant cannot
-    // reach, and a Snowflake 404 is no record of ours: both stay owed.
-    // S3 writes to a missing bucket fail for every key, including the tombstone.
-    const heldOn404 = vendor === 'sheets' || vendor === 'snowflake' || vendor === 's3';
-    it(`${heldOn404 ? 'holds' : 'ends'} it on a 404`, async () => {
+    // None of these calls proves absence. Salesforce also fails its describe.
+    it.each([404, 410])('holds an unproven %s', async (status) => {
       const f = await fixture(mapping, vendor, subject);
-      const outcome = await f.deliver(http(404));
-      if (heldOn404) {
-        expect(outcome).toMatchObject({ status: 'retry_after' });
-        expect(await f.read()).toMatchObject({ status: 'pending', attempts: 0 });
-      } else if (vendor === 'salesforce') {
-        // The describe that follows the 404 could not find the key field either.
-        expect(outcome).toMatchObject({ status: 'retry_after', seconds: 3600 });
-        expect(await f.read()).toMatchObject({ status: 'pending', attempts: 0 });
-      } else {
-        expect(outcome).toMatchObject({ status: 'skipped' });
-        expect(await f.read()).toMatchObject({ status: 'skipped', attempts: 1 });
-      }
+      expect(await f.deliver(http(status))).toMatchObject({
+        status: 'retry_after',
+        sweepWakes: true,
+        ...(vendor === 'salesforce' && status === 404 ? { seconds: 3600 } : {}),
+      });
+      expect(await f.read()).toMatchObject({ status: 'pending', attempts: 0 });
     });
+  });
+
+  const nativeMappings = (Object.keys(NATIVE) as (keyof typeof NATIVE)[]).flatMap((vendor) => [
+    { vendor, mapping: vendor, subject: 'member' as const },
+    {
+      vendor,
+      mapping: vendor === 'bigquery' ? 'bigquery-organisations' : vendor,
+      subject: 'organisation' as const,
+    },
+  ]);
+  const ok = {
+    ok: true,
+    store: {},
+    result: { status: 200, body: { results: [{ id: '123' }], FirstName: null, id: '123' } },
+  };
+  const privateText = 'private@example.org';
+  describe.each([...MAPPINGS, ...nativeMappings])(
+    '$mapping $subject',
+    ({ mapping, vendor, subject }) => {
+      it.each([400, 422])(
+        'holds %s without blocking another subject and lets the owner close it',
+        async (status) => {
+          const f = await fixture(mapping, vendor, subject);
+          const body = { message: privateText, error: { message: privateText }, id: f.row.id };
+          const refusal: SinkRuntime = {
+            connectorFor: () => f.connector,
+            invoke: (async () =>
+              vendor === 'sheets'
+                ? http(status)
+                : { ok: true, store: {}, result: { status, body } }) as never,
+            analyticsFetch: async () => Response.json(body, { status }),
+            bigqueryFetch: async (url) =>
+              String(url).includes('oauth2')
+                ? Response.json({ access_token: 'test', token_type: 'Bearer', expires_in: 3600 })
+                : Response.json(body, { status }),
+          };
+          const result = await deliverSink(t.db, f.ws, f.row.id, refusal);
+          expect(result).toMatchObject({ status: 'retry_after', sweepWakes: true });
+          const held = await f.read();
+          expect(held).toMatchObject({
+            attempts: 0,
+            leasedUntil: null,
+            status: 'pending',
+            lastError: expect.stringMatching(/^The vendor refused this erasure/),
+          });
+          expect(held.lastError).toContain(String(status));
+          expect(held.lastError).not.toContain(privateText);
+          expect(held.lastError).not.toContain(f.row.id);
+          expect(held.nextAttemptAt?.getTime()).toBe(
+            held.updatedAt.getTime() +
+              (result.status === 'retry_after' ? result.seconds : 0) * 1000,
+          );
+          const list = () =>
+            t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }));
+          expect((await list()).deliveries.map((d) => d.id)).toEqual([f.row.id]);
+          expect((await t.db.tenant(f.ws, (tx) => sinkCounts(tx))).heldForReconnect).toMatchObject({
+            total: 1,
+            erasures: 1,
+          });
+          const other = await f.upsert();
+          const success: SinkRuntime = {
+            connectorFor: () => f.connector,
+            invoke: (vendor === 'sheets'
+              ? fakeSheets({
+                  [subject === 'member' ? 'ocmgr_members' : 'ocmgr_organisations']: [
+                    sheetHeader(sinkMappingById(mapping)),
+                  ],
+                }).runtime.invoke
+              : async () => ok) as never,
+            analyticsFetch: async () => Response.json({ status: 1 }),
+            bigqueryFetch: async (url) =>
+              Response.json(
+                String(url).includes('oauth2')
+                  ? { access_token: 'test', token_type: 'Bearer', expires_in: 3600 }
+                  : { status: { state: 'DONE' } },
+              ),
+          };
+          expect(await deliverSink(t.db, f.ws, other, success)).toMatchObject({ status: 'sent' });
+          await t.db.tenant(f.ws, (tx) =>
+            closeHeldSinkErasure(tx, f.row.id, {
+              actor: { type: 'user', id: 'owner' },
+              confirm: true,
+              reason: 'TICKET-4',
+            }),
+          );
+          expect(await f.read()).toMatchObject({
+            status: 'skipped',
+            lastError: SINK_ERASURE_CLOSED_ERROR,
+          });
+          expect((await list()).total).toBe(0);
+        },
+      );
+    },
+  );
+
+  it.each(['amplitude', 'segment', 'mixpanel', 'posthog', 'bigquery'] as const)(
+    'a %s credential refusal holds only cleanup',
+    async (vendor) => {
+      const f = await fixture(vendor, vendor, 'member');
+      const reject = async () => Response.json({ message: privateText }, { status: 401 });
+      expect(
+        await deliverSink(t.db, f.ws, f.row.id, {
+          connectorFor: () => f.connector,
+          analyticsFetch: reject,
+          bigqueryFetch: reject,
+        }),
+      ).toMatchObject({ status: 'retry_after', seconds: 3600, sweepWakes: true });
+      expect(await f.read()).toMatchObject({
+        attempts: 0,
+        lastError: SINK_REFUSED_ERASURE_CREDENTIALS_ERROR,
+      });
+      const [sink] = await t.db.tenant(f.ws, (tx) =>
+        tx.select().from(schema.sinks).where(eq(schema.sinks.id, f.row.sinkId)),
+      );
+      expect(sink?.verifiedAt).toBeInstanceOf(Date);
+    },
+  );
+
+  it('keeps a re-derived company behind its dissolve until the daily retry succeeds', async () => {
+    const f = await fixture('hubspot-companies', 'hubspot', 'organisation');
+    expect(await f.deliver(http(422))).toMatchObject({
+      status: 'retry_after',
+      seconds: 86400,
+      sweepWakes: true,
+    });
+    const held = await f.read();
+    const later = await f.upsert(true);
+    const invoke = vi.fn(async () => ok);
+    const runtime = { connectorFor: () => f.connector, invoke: invoke as never };
+    expect(await deliverSink(t.db, f.ws, later, runtime)).toMatchObject({
+      status: 'retry_after',
+      reason: 'ahead_waiting',
+      sweepWakes: true,
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(
+      await deliverSink(t.db, f.ws, f.row.id, {
+        ...runtime,
+        now: () => held.nextAttemptAt as Date,
+      }),
+    ).toMatchObject({ status: 'sent' });
+    expect(await f.read()).toMatchObject({ status: 'sent', attempts: 1, lastError: null });
+    expect(await deliverSink(t.db, f.ws, later, runtime)).toMatchObject({ status: 'sent' });
+  });
+
+  it('only a passing verify wakes a daily dissolve, on that sink and for cleanup alone', async () => {
+    const f = await fixture('hubspot-companies', 'hubspot', 'organisation');
+    await f.deliver(http(422));
+    const held = await f.read();
+    const upsert = await f.upsert();
+    const other = await t.db.tenant(f.ws, async (tx) => {
+      const sink = await createSink(tx, {
+        name: 'Contacts',
+        mapping: 'hubspot',
+        connectionId: f.connection.id,
+      });
+      const { memberId } = await seedIdentity(tx, f.connection.id);
+      const wait = { lastError: held.lastError, nextAttemptAt: held.nextAttemptAt };
+      // Even matching text on an ordinary write must not qualify it.
+      await tx.update(schema.sinkDeliveries).set(wait).where(eq(schema.sinkDeliveries.id, upsert));
+      const [row] = await tx
+        .insert(schema.sinkDeliveries)
+        .values({
+          sinkId: sink.id,
+          eventId: randomUUID(),
+          memberId,
+          action: 'redact',
+          ...wait,
+        })
+        .returning();
+      if (!row) throw new Error('Missing contact delivery');
+      return row;
+    });
+    expect(
+      await verifySink(t.db, f.ws, f.row.sinkId, {
+        connectorFor: () => f.connector,
+        invoke: (async () => http(403)) as never,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(await f.read()).toEqual(held);
+    expect(await f.deliver(ok)).toMatchObject({ reason: 'not_due', sweepWakes: true });
+    expect(await verifyHubspot(f, 'hubspot-companies')).toMatchObject({ ok: true });
+    expect(await f.read()).toEqual({ ...held, nextAttemptAt: null });
+    for (const id of [upsert, other.id]) {
+      const [untouched] = await t.db.tenant(f.ws, (tx) =>
+        tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
+      );
+      expect(untouched?.nextAttemptAt).toEqual(held.nextAttemptAt);
+    }
+    expect(await f.deliver(ok)).toMatchObject({ status: 'sent' });
+    expect(await f.read()).toMatchObject({ status: 'sent', attempts: 1, lastError: null });
+  });
+
+  it('reserves sweep space for fresh work when verify wakes more than 200 refusals', async () => {
+    const f = await fixture('hubspot', 'hubspot', 'member');
+    await f.deliver(http(400));
+    const held = await f.read();
+    await t.db.tenant(f.ws, async (tx) => {
+      const members = await tx
+        .insert(schema.members)
+        .values(Array.from({ length: 205 }, () => ({ id: randomUUID() })))
+        .returning({ id: schema.members.id });
+      await tx.insert(schema.sinkDeliveries).values(
+        members.map((m) => ({
+          memberId: m.id,
+          eventId: randomUUID(),
+          sinkId: f.row.sinkId,
+          action: 'redact',
+          lastError: held.lastError,
+          nextAttemptAt: held.nextAttemptAt,
+        })),
+      );
+    });
+    const fresh = await f.upsert();
+    expect(await verifyHubspot(f)).toMatchObject({ ok: true });
+    const released = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select({ nextAttemptAt: schema.sinkDeliveries.nextAttemptAt })
+        .from(schema.sinkDeliveries)
+        .where(eq(schema.sinkDeliveries.action, 'redact')),
+    );
+    expect(released).toHaveLength(206);
+    expect(released.every((row) => row.nextAttemptAt === null)).toBe(true);
+    // Old enough for recovery, well before the original daily due time.
+    const page = await t.db.tenant(f.ws, (tx) =>
+      recoverSinkDeliveries(tx, 200, new Date(Date.now() + 60_000)),
+    );
+    expect(page).toHaveLength(21);
+    expect(page[0]?.id).toBe(fresh);
+    expect(page[1]?.id).toBe(f.row.id);
+    expect(
+      (await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }))).total,
+    ).toBe(206);
+    expect((await t.db.tenant(f.ws, sinkCounts)).heldForReconnect).toMatchObject({
+      total: 206,
+      erasures: 206,
+    });
+    expect(await f.deliver(ok)).toMatchObject({ status: 'sent' });
+    expect((await t.db.tenant(f.ws, sinkCounts)).heldForReconnect.erasures).toBe(205);
+  });
+
+  it('retries the longest-due refusals first, after any a repair released', async () => {
+    const f = await fixture('hubspot', 'hubspot', 'member');
+    await f.deliver(http(400));
+    const held = await f.read();
+    const due = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+    const [overdue, released] = await t.db.tenant(f.ws, async (tx) => {
+      // The original row is the lowest sequence and the most recently due.
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ nextAttemptAt: due(1) })
+        .where(eq(schema.sinkDeliveries.id, f.row.id));
+      const ids: string[] = [];
+      for (const nextAttemptAt of [due(90), null]) {
+        const [member] = await tx
+          .insert(schema.members)
+          .values({ id: randomUUID() })
+          .returning({ id: schema.members.id });
+        const [row] = await tx
+          .insert(schema.sinkDeliveries)
+          .values({
+            memberId: member?.id as string,
+            eventId: randomUUID(),
+            sinkId: f.row.sinkId,
+            action: 'redact',
+            lastError: held.lastError,
+            nextAttemptAt,
+          })
+          .returning({ id: schema.sinkDeliveries.id });
+        ids.push(row?.id as string);
+      }
+      return ids;
+    });
+    const page = await t.db.tenant(f.ws, (tx) =>
+      recoverSinkDeliveries(tx, 200, new Date(Date.now() + 60_000)),
+    );
+    expect(page.map((row) => row.id)).toEqual([released, overdue, f.row.id]);
+  });
+
+  it('holds a missing cleanup mapping and keeps it closable after verify wakes it', async () => {
+    const f = await fixture('hubspot', 'hubspot', 'member');
+    const result = await deliverSink(t.db, f.ws, f.row.id, {
+      connectorFor: () => f.connector,
+      catalogue: () => {
+        throw new UnknownSinkMappingError(privateText, []);
+      },
+    });
+    expect(result).toMatchObject({ status: 'retry_after', seconds: 86400, sweepWakes: true });
+    expect(await f.read()).toMatchObject({
+      attempts: 0,
+      lastError: 'Erasure needs local repair. Restore the sink mapping. Retried daily.',
+    });
+    const held = await f.read();
+    expect(await verifyHubspot(f)).toMatchObject({ ok: true });
+    expect(await f.read()).toEqual({ ...held, nextAttemptAt: null });
+    expect(
+      (await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }))).total,
+    ).toBe(1);
+    expect(
+      await t.db.tenant(f.ws, (tx) =>
+        closeHeldSinkErasure(tx, f.row.id, {
+          actor: { type: 'user', id: 'owner' },
+          confirm: true,
+          reason: 'TICKET-5',
+        }),
+      ),
+    ).toMatchObject({ status: 'closed' });
+    expect(await f.deliver(ok)).toMatchObject({ status: 'noop' });
   });
 
   const answers = (fields: unknown[]) => (invocation: { propsValue: { url: { url: string } } }) =>
@@ -267,28 +699,41 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
   });
 
   it.each(['INSUFFICIENT_ACCESS_OR_READONLY', 'INVALID_FIELD_FOR_INSERT_UPDATE'])(
-    'holds a Salesforce 400 carrying %s, and not one that does not',
+    'distinguishes a Salesforce permission refusal %s from a request rejection',
     async (code) => {
       const f = await fixture('salesforce', 'salesforce', 'member');
       await expect(f.deliver(http(400, [code]))).resolves.toMatchObject({ status: 'retry_after' });
       expect((await f.read()).lastError).toBe(SINK_REFUSED_ERASURE_CREDENTIALS_ERROR);
       const other = await fixture('salesforce', 'salesforce', 'member');
       await expect(other.deliver(http(400, ['REQUIRED_FIELD_MISSING']))).resolves.toMatchObject({
-        status: 'skipped',
+        status: 'retry_after',
+        seconds: 86400,
+        sweepWakes: true,
       });
     },
   );
 
-  it('leaves a HubSpot batch rejection final', async () => {
-    const f = await fixture('hubspot', 'hubspot', 'member');
+  it.each(['hubspot', 'hubspot-companies'])('holds a %s batch rejection', async (mapping) => {
+    const f = await fixture(mapping, 'hubspot', mapping === 'hubspot' ? 'member' : 'organisation');
     await expect(
       f.deliver({
         ok: true,
-        result: { status: 207, body: { numErrors: 1, errors: [{ category: 'VALIDATION_ERROR' }] } },
+        result: {
+          status: 207,
+          body: {
+            numErrors: 1,
+            errors: [{ category: 'VALIDATION_ERROR', message: 'private@example.org' }],
+          },
+        },
         store: {},
       }),
-    ).resolves.toMatchObject({ status: 'skipped' });
-    expect(await f.read()).toMatchObject({ status: 'skipped' });
+    ).resolves.toMatchObject({ status: 'retry_after', seconds: 86400, sweepWakes: true });
+    expect(await f.read()).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+      lastError: expect.stringContaining('207'),
+    });
+    expect((await f.read()).lastError).not.toContain('private@example.org');
   });
 
   it.each([
@@ -637,18 +1082,7 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
           };
           await t.db.tenant(f.ws, (tx) => connectionActivated(tx, f.connection.id));
         } else {
-          outcome = {
-            ok: true,
-            store: {},
-            result: {
-              status: 200,
-              body: withProperties('hubspot', {
-                name: 'ocmgr_member_id',
-                type: 'string',
-                hasUniqueValue: true,
-              }),
-            },
-          };
+          outcome = hubspotCheck('hubspot');
           await expect(verifySink(t.db, f.ws, f.row.sinkId, runtime)).resolves.toMatchObject({
             ok: true,
           });
@@ -658,13 +1092,17 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
             store: {},
           };
         }
-        expect(await f.read()).toMatchObject({ nextAttemptAt: null, lastError: null });
+        expect(await f.read()).toMatchObject({
+          nextAttemptAt: null,
+          lastError: release === 'verify' ? SINK_REFUSED_ERASURE_CREDENTIALS_ERROR : null,
+        });
 
         await worker.enqueue(jobs.retry, { workspaceId: f.ws });
         await vi.waitFor(async () => expect((await f.read()).status).toBe('sent'), {
           timeout: 30_000,
           interval: 200,
         });
+        expect((await f.read()).lastError).toBeNull();
       } finally {
         await worker.stop();
       }

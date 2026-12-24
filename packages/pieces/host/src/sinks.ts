@@ -7,11 +7,9 @@
  * the same subprocess, bounded environment and discarded stdout as ingestion.
  * This file interprets the answer:
  *
- * **A 4xx is a skip, not a failure.** A property the account does not have, a
- * payload the vendor refuses, a record we may not touch: retrying proves the
- * same bytes are still the wrong shape six times over an hour and buries the
- * reason under a timeout. The delivery row keeps a safe status and reviewed vendor code and
- * stops. A 429 or a 5xx is a `retry`, with the wait the vendor asked for.
+ * A rejected request normally returns `skipped`. For redact and dissolve
+ * the engine holds that outcome unless the adapter proves absence. A 429
+ * or 5xx returns `retry` with the requested wait.
  *
  * The credential never appears in an outcome. `callPiece` already refuses to
  * forward a piece's stderr, and the reasons this file produces are built from
@@ -115,15 +113,28 @@ export type SinkOutcome =
       omittedFields?: string[];
     }
   /**
-   * Final: the mapping or the account is wrong and another attempt will not help.
-   * `repairable` says an owed erasure or dissolution waits for the account to be
-   * repaired instead of ending here.
+   * Normally final. For cleanup only the adapter can establish absence.
+   * A repairable refusal warrants an earlier retry.
    */
   | {
       status: 'skipped';
       reason: string;
       code: number;
       repairable?: true;
+      nothingToErase?: true;
+      localIssue?: 'size' | 'validation' | 's3_history';
+      /** Fixed diagnoses for adapter checks whose synthetic status is ambiguous. */
+      issue?:
+        | 'batch'
+        | 'unconfirmed_record'
+        | 'key_field'
+        | 'record_id'
+        | 'sheet_header'
+        | 'sheet_ids'
+        | 'sheet_limit'
+        | 'sheet_metadata'
+        | 'sheet_tab'
+        | 'job_failed';
       /** An explicit HubSpot HTTP 400 validation refusal, never an ambiguous batch result. */
       hubspotValidationError?: true;
       /** Adapter proof that this atomic statement failed without a write. */
@@ -149,6 +160,8 @@ export type SinkOutcome =
       amplitudeThrottle?: 'user' | 'project';
       analyticsThrottle?: 'user' | 'project' | 'privacy';
       credentialRefused?: true;
+      /** A privacy response explicitly left some of this chunk unaccepted. */
+      deletionIncomplete?: true;
       retryAfterExact?: true;
       deletionReceipt?: AnalyticsDeletion;
       /** Adapter proof that this atomic statement failed without a write. */
@@ -251,6 +264,7 @@ async function salesforceKeyFieldProblem(
     status: 'skipped',
     code: 404,
     repairable: true,
+    issue: 'key_field',
     reason:
       '404: Salesforce found no record, and its key field is missing or not a unique External ID. Restore the field, then run sink verify.',
   };
@@ -285,7 +299,7 @@ export async function invokeSinkAction(
     input.sink.sink.piece === '@activepieces/piece-salesforce' &&
     input.action === input.sink.sink.actions.redact
   )
-    return (await salesforceKeyFieldProblem(ctx, input)) ?? outcome;
+    return (await salesforceKeyFieldProblem(ctx, input)) ?? { ...outcome, nothingToErase: true };
   return outcome;
 }
 
@@ -406,12 +420,21 @@ async function runSinkAction(
       attempt: input.runtime?.analyticsAttempt ?? 1,
     };
     if (input.action.path === '/verify') return adapter.verify(analyticsCtx);
-    if (input.action === input.sink.sink.actions.redact)
+    if (input.action === input.sink.sink.actions.redact) {
+      // Only an explicitly empty list establishes absence.
+      if (!Array.isArray(fields.user_ids))
+        return {
+          status: 'skipped',
+          code: 400,
+          localIssue: 'validation',
+          reason: 'Missing analytics deletion list',
+        };
       return adapter.requestDeletion(
         analyticsCtx,
-        Array.isArray(fields.user_ids) ? (fields.user_ids as string[]) : [],
+        fields.user_ids as string[],
         AnalyticsDeletionReceipt.optional().parse(fields.deletion),
       );
+    }
     const write: AnalyticsWrite =
       input.action === input.sink.sink.actions.merge
         ? {
@@ -559,6 +582,7 @@ async function runSinkAction(
           return {
             status: 'skipped',
             code: 422,
+            issue: 'record_id',
             reason: '422: Salesforce record lookup returned no usable ID',
           };
         const updated = await invokeSinkAction(ctx, {
@@ -645,6 +669,21 @@ async function runSinkAction(
       };
     }
     const snowflake = pieceFailureDetails(err)?.snowflake;
+    // A size error while reading a piece response can follow a write. Only
+    // Snowflake's prepare stage proves this was the unsent request.
+    if (
+      err instanceof PieceInvocationError &&
+      err.failure === 'too_large' &&
+      snowflake?.stage === 'prepare' &&
+      (input.action === input.sink.sink.actions.redact ||
+        input.action === input.sink.sink.actions.dissolve)
+    )
+      return {
+        status: 'skipped',
+        code: 413,
+        localIssue: 'size',
+        reason: 'Snowflake cleanup exceeds the request size limit',
+      };
     const diagnosticReason = snowflakeFailureReason(snowflake);
     const diagnostic = snowflake
       ? {
@@ -720,6 +759,7 @@ async function runSinkAction(
     return {
       status: 'skipped',
       code: 400,
+      issue: 'batch',
       reason: `${sinkReason(400, result.body)} (batch response)`,
     };
   }

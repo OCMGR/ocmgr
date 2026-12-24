@@ -633,6 +633,29 @@ describe('analytics deletion and read-only verification', () => {
     },
   );
 
+  it.each(['amplitude', 'segment', 'mixpanel', 'posthog'])(
+    '%s proves absence only for an empty ID list, never a rejected privacy endpoint',
+    async (id) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const ctx = context(fetch);
+      if (id !== 'posthog') ctx.config = { region: 'us' };
+      Object.assign(ctx.credentials, { apiKey: 'test', secretKey: 'test' });
+      const adapter = analyticsAdapter(id);
+      expect(await adapter.requestDeletion(ctx, [])).toMatchObject({
+        status: 'skipped',
+        nothingToErase: true,
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      for (const status of [400, 404, 410, 422]) {
+        fetch.mockResolvedValueOnce(Response.json({ message: 'private@example.org' }, { status }));
+        const result = await adapter.requestDeletion(ctx, ['private-id']);
+        expect(result).toMatchObject({ status: 'skipped', code: status });
+        expect(result).not.toHaveProperty('nothingToErase');
+        expect(JSON.stringify(result)).not.toContain('private');
+      }
+    },
+  );
+
   it('holds Segment deletion without a Public API token', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const writeOnly = {
