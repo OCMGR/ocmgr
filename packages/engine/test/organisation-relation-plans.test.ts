@@ -343,6 +343,38 @@ describe.skipIf(databaseUrl() === null)(
       });
     });
 
+    it('leaves people outside every organisation out of the full list', async () => {
+      const ws = await seed();
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`delete from organisation_members where organisation_id not in
+          (select id from organisations where name='Selected')`);
+        await tx.execute(sql`update organisations set member_count=0 where name<>'Selected'`);
+      });
+      await t.superuser.query(tables.map((x) => `analyze ${x}`).join(';'));
+      await t.db.tenant(ws, async (tx) => {
+        const capture = vi.spyOn(tx, 'execute');
+        const page = await listOrganisations(tx, { sort: 'members', limit: 25 });
+        const query = capture.mock.calls.find(([q]) =>
+          text(q).includes('as active_members_prev_90d'),
+        )?.[0];
+        capture.mockRestore();
+        expect(page.total).toBe(size);
+        expect(page.organisations.filter((o) => o.activeMembers90d === 1)).toHaveLength(10);
+        if (!query || typeof query === 'string') throw Error('Missing page activity');
+        if (benchmark) {
+          const plan = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
+            sql`explain(analyze,buffers,format json) ${query.getSQL()}`,
+          );
+          const root = plan.rows[0]?.['QUERY PLAN'][0]?.Plan;
+          if (!root) throw Error('Missing page plan');
+          const nodes = (p: Plan): Plan[] => [p, ...(p.Plans ?? []).flatMap(nodes)];
+          // The other 790 people have activity but no organisation to show it on.
+          const grouped = nodes(root).find((p) => p['Subplan Name'] === 'CTE contributions');
+          expect(grouped?.['Actual Rows']).toBe(10);
+        }
+      });
+    });
+
     it.each([0, 1])('keeps normal settings for a genuine %i-row tenant', async (count) => {
       await t.superuser.query(tables.map((x) => `analyze ${x}`).join(';'));
       const ws = await seed(count);

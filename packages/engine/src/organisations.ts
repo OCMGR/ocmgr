@@ -1164,11 +1164,12 @@ function withOrganisationActivity(
   const byOrganisation = scope === 'accounts' || scope === 'single';
   const group = byOrganisation ? sql`om.organisation_id, i.member_id` : sql`i.member_id`;
   const window = sql`a.occurred_at >= now() - interval '180 days' and a.occurred_at < now()`;
-  const selectedPeople =
-    scope === 'selection'
-      ? sql`and m.id in (select sm.member_id from organisation_members sm
-        join selected so on so.id = sm.organisation_id)`
-      : sql``;
+  // Most of a community can belong to no organisation. Read activity only for
+  // people who can appear in the result, on the full list too.
+  const selectedPeople = byOrganisation
+    ? sql``
+    : sql`and m.id in (select sm.member_id from organisation_members sm
+        ${scope === 'selection' ? sql`join selected so on so.id = sm.organisation_id` : sql``})`;
   const people = byOrganisation
     ? sql`from selected o join organisation_members om on om.organisation_id = o.id
       join members m on m.id = om.member_id`
