@@ -3,7 +3,6 @@ import type { Stats } from '../api/client.js';
 import { activityBounds, applyLocationFloor, nearLongitude } from '../lib/pulse.js';
 // Natural Earth public-domain boundaries. No external tile requests or device coordinates.
 import worldUrl from '../lib/world.json?url';
-import { Disclosure } from './Disclosure.js';
 
 type Location = NonNullable<Stats['pulse']>['locations'][number];
 type Ring = [number, number][];
@@ -96,11 +95,11 @@ export function ActivityMap({ locations }: { locations: readonly Location[] }) {
        * into their country's dot or leaves them off (see `https://ocmgr.com/docs/activity/presence-imports`).
        */}
       {mapped.length > 0 && (
-        <Disclosure title="View locations and member counts" inset={false} className="pt-1">
-          <ul
-            className="max-h-48 space-y-1 overflow-auto pt-1 pl-5 text-fine text-muted"
-            aria-label="Mapped locations"
-          >
+        <details className="pt-2 text-fine text-muted">
+          <summary className="cursor-pointer text-accent-text">
+            View locations and member counts
+          </summary>
+          <ul className="mt-2 max-h-48 space-y-1 overflow-auto" aria-label="Mapped locations">
             {mapped.map((place) => (
               <li key={place.key}>
                 {place.label}: {place.members} active {place.members === 1 ? 'member' : 'members'}
@@ -108,7 +107,7 @@ export function ActivityMap({ locations }: { locations: readonly Location[] }) {
               </li>
             ))}
           </ul>
-        </Disclosure>
+        </details>
       )}
     </div>
   );

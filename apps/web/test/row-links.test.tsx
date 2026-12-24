@@ -1,8 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
-import { Table, TableBody, TableRow, Td } from '../src/ui/Table.js';
-import { useRowLinks } from '../src/ui/useRowLinks.js';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
 import { reset } from './server.js';
 
@@ -139,36 +136,4 @@ it('opens a source from anywhere on its row, through the name’s own link', asy
   await user.click(row.cells[2] as HTMLTableCellElement);
   await waitFor(() => expect(router.state.location.pathname).toBe('/sources/c2'));
   expect(await screen.findByRole('heading', { name: 'GitHub', level: 1 })).toBeVisible();
-});
-
-it('opens a row whose link is a button, from anywhere in the row and from the keyboard', async () => {
-  const open = vi.fn();
-  function Rows() {
-    const ref = useRowLinks();
-    return (
-      <Table label="Deliveries" ref={ref}>
-        <TableBody>
-          {['First', 'Second'].map((name) => (
-            <TableRow key={name}>
-              <Td kind="anchor">
-                <button type="button" data-row-link onClick={() => open(name)}>
-                  {name}
-                </button>
-              </Td>
-              <Td>Received</Td>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    );
-  }
-  const user = userEvent.setup();
-  render(<Rows />);
-  await user.click(screen.getAllByText('Received')[1] as HTMLElement);
-  expect(open.mock.calls).toEqual([['Second']]);
-  await user.click(screen.getByRole('button', { name: 'First' }));
-  expect(open.mock.calls).toEqual([['Second'], ['First']]);
-  screen.getByRole('button', { name: 'First' }).focus();
-  await user.keyboard('{ArrowDown}');
-  expect(screen.getByRole('button', { name: 'Second' })).toHaveFocus();
 });

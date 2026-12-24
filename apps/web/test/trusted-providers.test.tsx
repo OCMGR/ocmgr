@@ -225,10 +225,17 @@ describe('trusted identity providers', () => {
     server.use(http.get('/v1/sso/domains', () => HttpResponse.json({ domains: [] })));
     mountAt('/settings?section=security');
     const empty = await screen.findByText('No trusted identity providers yet.');
-    expect(empty).toHaveClass('text-base', 'text-muted');
+    expect(empty).toHaveClass(
+      'rounded-sheet',
+      'border',
+      'border-rule',
+      'p-4',
+      'text-fine',
+      'text-muted',
+    );
     const add = screen.getByRole('button', { name: 'Add provider' });
-    expect(add.closest('section')).toBe(
-      screen.getByRole('heading', { name: 'Trusted identity providers' }).closest('section'),
+    expect(add.parentElement).toContainElement(
+      screen.getByRole('heading', { name: 'Trusted identity providers' }),
     );
     expect(empty).not.toContainElement(add);
     expect(screen.getByRole('button', { name: 'Add provider' })).not.toHaveClass('bg-accent');
@@ -246,7 +253,7 @@ describe('trusted identity providers', () => {
     expect(sheet.getByRole('radio', { name: /Same as your single sign-on/ })).toBeChecked();
     expect(await sheet.findByText('Public, reachable')).toBeVisible();
     expect(posts).toEqual([{ fromSso: true, allowedGrants: ['jwt_bearer'], dry_run: true }]);
-    expect(sheet.getByText(okta.jwksUri).closest('dd')).toHaveTextContent('pinned');
+    expect(sheet.getByTitle(okta.jwksUri)).toHaveTextContent('pinned');
     expect(sheet.queryByText('Keys')).toBeNull();
     expect(sheet.getByLabelText('Tokens must be addressed to')).toHaveValue('https://datum.test');
     expect(sheet.getByRole('switch', { name: 'Enable now' })).toBeChecked();
@@ -465,7 +472,7 @@ describe('trusted identity providers', () => {
     fireEvent.change(sheet.getByLabelText('Issuer URL'), { target: { value: other.issuer } });
     await sheet.findByText('Public, reachable');
     slow.resolve();
-    expect(sheet.getByText(`${other.issuer}/keys`)).toBeVisible();
-    expect(sheet.queryByText(okta.jwksUri)).toBeNull();
+    expect(sheet.getByTitle(`${other.issuer}/keys`)).toBeVisible();
+    expect(sheet.queryByTitle(okta.jwksUri)).toBeNull();
   });
 });

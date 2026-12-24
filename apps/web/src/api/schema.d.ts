@@ -1389,72 +1389,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/v1/workflow-runs/{id}/link': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Allow or stop links to the address an agent reported
-     * @description Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.
-     *
-     *     Needs the `admin` scope. The same capability is `decide_run_link` over MCP and `ocmgr events run link` at a terminal.
-     */
-    post: operations['decide_run_link'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/v1/run-link-addresses': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * List the agent addresses an owner allowed or declined for run links
-     * @description List up to 500 run-link decisions, including addresses whose runs have expired. Allowed addresses come first, newest decisions first within each group. Only a signed-in owner or the operator at a terminal can read them.
-     *
-     *     REST requires a signed-in workspace owner session. MCP refuses `list_run_link_addresses`. Local operators can use `ocmgr events run addresses`.
-     */
-    get: operations['list_run_link_addresses'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/v1/run-link-addresses/{id}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    /**
-     * Withdraw or restore run links to an agent address
-     * @description Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.
-     *
-     *     REST requires a signed-in workspace owner session. MCP refuses `update_run_link_address`. Local operators can use `ocmgr events run address`.
-     */
-    patch: operations['update_run_link_address'];
-    trace?: never;
-  };
   '/v1/automations/callback': {
     parameters: {
       query?: never;
@@ -10889,14 +10823,6 @@ export interface operations {
         };
         content: {
           'application/json': {
-            breakdown?: {
-              reason: string;
-              count: number;
-            }[];
-            examples?: {
-              reason: string;
-              name: string;
-            }[];
             candidates: number | null;
             eligible: number | null;
             note: string;
@@ -10924,8 +10850,6 @@ export interface operations {
         days?: number | null;
         revision?: number | null;
         member?: string;
-        timing?: 'after' | 'before' | 'same' | 'unreported' | 'reported';
-        measured?: 'yes';
         state?: 'met' | 'missed' | 'incomplete' | 'pending' | 'excluded';
         cursor?: string;
         limit?: number | null;
@@ -11001,10 +10925,6 @@ export interface operations {
               excluded: number;
               acted: number;
               before: number;
-              afterReport: number;
-              beforeReport: number;
-              sameTime: number;
-              withoutReport: number;
             };
             previous: {
               met: number;
@@ -11014,49 +10934,6 @@ export interface operations {
               excluded: number;
               acted: number;
               before: number;
-              afterReport: number;
-              beforeReport: number;
-              sameTime: number;
-              withoutReport: number;
-            };
-            trend: {
-              /** @description For create_report use this exact built-in source as sql, the supplied chart, and params 1 = plan UUID, 2 = revision, 3 = rolling days. */
-              source: string;
-              chart: {
-                [key: string]: unknown;
-              };
-              rows: {
-                met: number;
-                measured: number;
-                deadline: string;
-                /** @enum {string} */
-                series: 'Candidate' | 'Baseline' | 'Forecast';
-                rate: number;
-                lower: number | null;
-                upper: number | null;
-                current: boolean;
-              }[];
-              candidate: {
-                met: number;
-                measured: number;
-              };
-              baseline: {
-                met: number;
-                measured: number;
-              };
-              difference: {
-                lower: number;
-                upper: number;
-                estimate: number;
-              } | null;
-              forecast: {
-                lower: number;
-                upper: number;
-                measured: number;
-              }[];
-              end: string | null;
-              /** @description Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck. */
-              settling: number;
             };
             entries: {
               id: string;
@@ -11069,7 +10946,6 @@ export interface operations {
               observed: string | null;
               action: string | null;
               actionAt: string | null;
-              timing: string;
               memberRef?: string;
               memberLabel?: string;
               memberResolvable?: string[];
@@ -11685,18 +11561,6 @@ export interface operations {
            * @enum {string}
            */
           reporting_host?: 'Hermes' | 'OpenClaw';
-          /** @description For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address. */
-          host_run?:
-            | {
-                address: string;
-                job: string;
-                run: string;
-              }
-            | {
-                address: string;
-                session: string;
-              }
-            | null;
           update?: {
             update_id: string;
             sequence: number;
@@ -11743,13 +11607,6 @@ export interface operations {
             sequence: number;
             name: string;
             link: string | null;
-            agent?: string;
-            /** @description Owners only. The reported address behind this run link and the decision on it. */
-            link_address?: {
-              address: string;
-              /** @enum {string} */
-              state: 'undecided' | 'allowed' | 'declined';
-            };
             receipt_id?: string;
             session_url?: string;
             plan: {
@@ -11801,217 +11658,6 @@ export interface operations {
                   | 'unknown';
               }[];
             }[];
-          };
-        };
-      };
-      400: components['responses']['Error400'];
-      401: components['responses']['Error401'];
-      402: components['responses']['Error402'];
-      403: components['responses']['Error403'];
-      404: components['responses']['Error404'];
-      408: components['responses']['Error408'];
-      409: components['responses']['Error409'];
-      413: components['responses']['Error413'];
-      429: components['responses']['Error429'];
-      500: components['responses']['Error500'];
-      501: components['responses']['Error501'];
-      502: components['responses']['Error502'];
-      503: components['responses']['Error503'];
-    };
-  };
-  decide_run_link: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': {
-          /** @description The address shown on this run. It must match exactly. */
-          address: string;
-          allowed: boolean;
-        };
-      };
-    };
-    responses: {
-      /** @description Allow or stop links to the address an agent reported */
-      200: {
-        headers: {
-          /** @description Requests allowed per rate-limit window. */
-          'X-RateLimit-Limit'?: number;
-          /** @description Requests remaining in the current window. */
-          'X-RateLimit-Remaining'?: number;
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': {
-            /** Format: uuid */
-            id: string;
-            state: string;
-            sequence: number;
-            name: string;
-            link: string | null;
-            agent?: string;
-            /** @description Owners only. The reported address behind this run link and the decision on it. */
-            link_address?: {
-              address: string;
-              /** @enum {string} */
-              state: 'undecided' | 'allowed' | 'declined';
-            };
-            receipt_id?: string;
-            session_url?: string;
-            plan: {
-              key: string;
-              label: string;
-              /** @default false */
-              optional: boolean;
-            }[];
-            /** Format: uuid */
-            handoff_id?: string;
-            actions?: {
-              /** Format: uuid */
-              id: string;
-              kind: string;
-              state: string;
-              evidence: string;
-              at: string;
-              receipts: string[];
-            }[];
-            more_actions?: boolean;
-            executions?: {
-              /** Format: uuid */
-              id: string;
-              state: string;
-              at: string;
-              latest: boolean;
-            }[];
-            updates: {
-              source: string;
-              duration?: number;
-              tool?: string;
-              sequence: number;
-              at: string;
-              state: string;
-              steps: {
-                key: string;
-                /** @default 1 */
-                attempt: number;
-                /** @enum {string} */
-                state: 'running' | 'waiting' | 'failed' | 'completed' | 'skipped';
-                /** @enum {string} */
-                reason?:
-                  | 'approval_required'
-                  | 'input_required'
-                  | 'connection'
-                  | 'rejected'
-                  | 'timeout'
-                  | 'blocked'
-                  | 'unknown';
-              }[];
-            }[];
-          };
-        };
-      };
-      400: components['responses']['Error400'];
-      401: components['responses']['Error401'];
-      402: components['responses']['Error402'];
-      403: components['responses']['Error403'];
-      404: components['responses']['Error404'];
-      408: components['responses']['Error408'];
-      409: components['responses']['Error409'];
-      413: components['responses']['Error413'];
-      429: components['responses']['Error429'];
-      500: components['responses']['Error500'];
-      501: components['responses']['Error501'];
-      502: components['responses']['Error502'];
-      503: components['responses']['Error503'];
-    };
-  };
-  list_run_link_addresses: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description List the agent addresses an owner allowed or declined for run links */
-      200: {
-        headers: {
-          /** @description Requests allowed per rate-limit window. */
-          'X-RateLimit-Limit'?: number;
-          /** @description Requests remaining in the current window. */
-          'X-RateLimit-Remaining'?: number;
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': {
-            addresses: {
-              /** Format: uuid */
-              id: string;
-              agent: string;
-              address: string;
-              allowed: boolean;
-              /** Format: date-time */
-              decided_at: string;
-            }[];
-          };
-        };
-      };
-      400: components['responses']['Error400'];
-      401: components['responses']['Error401'];
-      402: components['responses']['Error402'];
-      403: components['responses']['Error403'];
-      404: components['responses']['Error404'];
-      408: components['responses']['Error408'];
-      409: components['responses']['Error409'];
-      429: components['responses']['Error429'];
-      500: components['responses']['Error500'];
-      501: components['responses']['Error501'];
-      502: components['responses']['Error502'];
-      503: components['responses']['Error503'];
-    };
-  };
-  update_run_link_address: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': {
-          allowed: boolean;
-        };
-      };
-    };
-    responses: {
-      /** @description Withdraw or restore run links to an agent address */
-      200: {
-        headers: {
-          /** @description Requests allowed per rate-limit window. */
-          'X-RateLimit-Limit'?: number;
-          /** @description Requests remaining in the current window. */
-          'X-RateLimit-Remaining'?: number;
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': {
-            /** Format: uuid */
-            id: string;
-            agent: string;
-            address: string;
-            allowed: boolean;
-            /** Format: date-time */
-            decided_at: string;
           };
         };
       };
@@ -12161,13 +11807,6 @@ export interface operations {
             sequence: number;
             name: string;
             link: string | null;
-            agent?: string;
-            /** @description Owners only. The reported address behind this run link and the decision on it. */
-            link_address?: {
-              address: string;
-              /** @enum {string} */
-              state: 'undecided' | 'allowed' | 'declined';
-            };
             receipt_id?: string;
             session_url?: string;
             plan: {
@@ -12265,13 +11904,6 @@ export interface operations {
             sequence: number;
             name: string;
             link: string | null;
-            agent?: string;
-            /** @description Owners only. The reported address behind this run link and the decision on it. */
-            link_address?: {
-              address: string;
-              /** @enum {string} */
-              state: 'undecided' | 'allowed' | 'declined';
-            };
             receipt_id?: string;
             session_url?: string;
             plan: {
@@ -12441,7 +12073,6 @@ export interface operations {
     parameters: {
       query?: {
         limit?: number | null;
-        id?: string;
         cursor?: string;
         origin?: 'datum' | 'slack';
         state?:
@@ -12499,16 +12130,6 @@ export interface operations {
               evidence: 'agent_report' | 'delivery' | 'provider';
               revision: number | null;
               step: string | null;
-              subject: string | null;
-              trigger: string | null;
-              delivery: string | null;
-              received_at: string | null;
-              reason: string | null;
-              attention: {
-                /** Format: uuid */
-                id: string;
-                kind: string;
-              } | null;
               receipt: string | null;
               session_url: string | null;
             }[];
@@ -15320,30 +14941,6 @@ export interface operations {
             truncated: boolean;
             duration_ms: number;
             sql: string;
-            /** @description Matched counts, 95% difference interval and projected final rates for a saved outcome trend. Rates and bounds are fractions. */
-            outcome?: {
-              candidate: {
-                met: number;
-                measured: number;
-              };
-              baseline: {
-                met: number;
-                measured: number;
-              };
-              difference: {
-                lower: number;
-                upper: number;
-                estimate: number;
-              } | null;
-              forecast: {
-                lower: number;
-                upper: number;
-                measured: number;
-              }[];
-              end: string | null;
-              /** @description Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck. */
-              settling: number;
-            };
             report: {
               /** Format: uuid */
               id: string;

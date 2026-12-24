@@ -1,21 +1,7 @@
-diff --git a/dist/state.d.mts b/dist/state.d.mts
-index 539ffb6..9be82ca 100644
---- a/dist/state.d.mts
-+++ b/dist/state.d.mts
-@@ -21,6 +21,8 @@ declare const stateDataSchema: z.ZodObject<{
- export type StateData = z.infer<typeof stateDataSchema>;
- export declare function generateGenericState(c: GenericEndpointContext, stateData: StateData, settings?: {
-   cookieName: string;
-+  /** Lifetime in milliseconds; omitted preserves the OAuth defaults. */
-+  ttl?: number;
- }): Promise<{
-   state: string;
-   codeVerifier: string;
 diff --git a/dist/state.mjs b/dist/state.mjs
-index f04916b..c50c958 100644
 --- a/dist/state.mjs
 +++ b/dist/state.mjs
-@@ -65,16 +65,16 @@ async function generateGenericState(c, stateData, settings) {
+@@ -65,17 +65,18 @@
  			key: derivePurposeKey(c.context.secretConfig, "oauth-state-cookie"),
  			data: JSON.stringify(payload)
  		});
@@ -30,8 +16,22 @@ index f04916b..c50c958 100644
 -	const stateCookie = c.context.createAuthCookie(settings?.cookieName ?? "state", { maxAge: 300 });
 +	const stateCookie = c.context.createAuthCookie(settings?.cookieName ?? "state", { maxAge: settings?.ttl === undefined ? 300 : Math.ceil(settings.ttl / 1e3) });
  	await c.setSignedCookie(stateCookie.name, state, c.context.secret, stateCookie.attributes);
--	const expiresAt = new Date(Date.now() + 6e5);
-+	const expiresAt = new Date(Date.now() + (settings?.ttl ?? 6e5));
+ 	const expiresAt = /* @__PURE__ */ new Date();
+-	expiresAt.setMinutes(expiresAt.getMinutes() + 10);
++	if (settings?.ttl === undefined) expiresAt.setMinutes(expiresAt.getMinutes() + 10);
++	else expiresAt.setTime(Date.now() + settings.ttl);
  	if (!await c.context.internalAdapter.createVerificationValue({
  		value: JSON.stringify({
  			...stateData,
+diff --git a/dist/state.d.mts b/dist/state.d.mts
+--- a/dist/state.d.mts
++++ b/dist/state.d.mts
+@@ -21,6 +21,8 @@
+ type StateData = z.infer<typeof stateDataSchema>;
+ declare function generateGenericState(c: GenericEndpointContext, stateData: StateData, settings?: {
+   cookieName: string;
++  /** Lifetime in milliseconds; omitted preserves the OAuth defaults. */
++  ttl?: number;
+ }): Promise<{
+   state: string;
+   codeVerifier: string;

@@ -107,11 +107,6 @@ export const workflowRuns = pgTable(
     state: str('state').default('running'),
     sequence: integer('sequence').notNull().default(0),
     externalId: text('external_id'),
-    // Where the agent host says this run can be opened. Never a link by itself:
-    // an owner's agent_link_addresses decision is what turns it into one.
-    hostRun: jsonb('host_run').$type<
-      { address: string; job: string; run: string } | { address: string; session: string }
-    >(),
     updatedAt: writeStamp('updated_at'),
   },
   (t) => [
@@ -124,19 +119,6 @@ export const workflowRuns = pgTable(
     }).onDelete('cascade'),
     uniqueIndex('workflow_execution').on(t.workspaceId, t.dispatchId, t.executionKey),
   ],
-);
-/** An owner's decision on linking runs to one agent host's reported address. */
-export const agentLinkAddresses = pgTable(
-  'agent_link_addresses',
-  {
-    ...base(),
-    agent: str('agent'),
-    address: str('address'),
-    allowed: boolean('allowed').notNull(),
-    decidedBy: str('decided_by'),
-    decidedAt: writeStamp('decided_at'),
-  },
-  (t) => [tenantPolicy(), uniqueIndex('agent_link_address').on(t.workspaceId, t.agent, t.address)],
 );
 export const workflowSteps = pgTable(
   'workflow_steps',
@@ -207,11 +189,6 @@ export const communityActionEvidence = pgTable(
     source: str('source'),
     evidenceKey: str('evidence_key'),
     state: str('state'),
-    // The member the action was about when this evidence was written, as the
-    // engine resolved it (merges and old handovers followed, erased members
-    // left null). Its signal names this member, never the subject's stored id.
-    // Erasure clears it with the member (migration 0383).
-    memberId: uuid('member_id'),
   },
   (t) => [
     tenantPolicy(),
@@ -224,7 +201,6 @@ export const communityActionEvidence = pgTable(
       .on(t.workspaceId, t.evidenceKey)
       .where(sql`source='crm_queue'`),
     uniqueIndex('action_evidence_key').on(t.workspaceId, t.actionId, t.source, t.evidenceKey),
-    index('action_evidence_member').on(t.workspaceId, t.memberId).where(sql`member_id is not null`),
   ],
 );
 // One row owns issue lifecycle. For requests it is a projection of the source decision.

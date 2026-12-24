@@ -6,12 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { METRIC_NAMES } from '../src/analytics.js';
-import {
-  AnalyticsQueryError,
-  boundQuery,
-  validateBindings,
-  validateQuery,
-} from '../src/analytics-guard.js';
+import { AnalyticsQueryError, boundQuery, validateQuery } from '../src/analytics-guard.js';
 import { validateChart } from '../src/charts.js';
 import { DEFAULT_REPORTS } from '../src/default-reports.js';
 
@@ -411,21 +406,6 @@ it.each(METRIC_NAMES)('parses the shipped %s recipe', (name) =>
 it.each(DEFAULT_REPORTS)('$key SQL and chart pass the closed validators', (report) => {
   expect(() => boundQuery(report.sql, report.params, { allowArraySelect: true })).not.toThrow();
   expect(() => validateChart(report.chart)).not.toThrow();
-});
-
-it('only clears direct date parameters for saved reports and leaves the input intact', () => {
-  const sql = `select cast(($1) as timestamp(3) with time zone) as first,
-    ($2)::"date" as second, lower($3)::date as third,
-    $4::text as "$4::date", '$4::timestamp' as example /* $4::date */`;
-  const params = { 1: '', 2: '', 3: '', 4: '' };
-  expect(validateBindings(sql, params, { blankDatesAsNull: true }).params).toEqual({
-    1: null,
-    2: null,
-    3: '',
-    4: '',
-  });
-  expect(validateBindings(sql, params).params).toEqual({ 1: '', 2: '', 3: '', 4: '' });
-  expect(params).toEqual({ 1: '', 2: '', 3: '', 4: '' });
 });
 
 it('allows calendar series under the existing analyst cost, time and row budgets', () => {

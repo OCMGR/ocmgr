@@ -1,7 +1,7 @@
 import { POSTHOG_CLIENT_PATH, posthogClientMetadata } from '@ocmgr/connector-oauth';
 import { maskEmailsIn } from '@ocmgr/core';
 import { agentPrivacyMode } from '@ocmgr/engine';
-import { errorClasses, reconcileMcpSubscriptions } from '@ocmgr/events';
+import { reconcileMcpSubscriptions } from '@ocmgr/events';
 import { activeTraceId, recordHttpRequest, withSpan } from '@ocmgr/telemetry';
 import { githubRecoveryMiddleware, githubRecoveryNotifier } from './github-recovery.js';
 import { isIngressPath, recordIngressRefusal, webhookIngress } from './rate-limit.js';
@@ -501,16 +501,11 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
   // queue_failing is reported, while a stuck or unreadable queue still returns 503.
   const deepSnapshot = async (c: Context<ApiEnv>) => {
     const startedAt = Date.now();
-    const logOutpost = (error: string) =>
-      options.requestLog?.('healthz outpost failing', { req_id: c.get('requestId'), error });
     const [database, outpost, queue] = await Promise.all([
       healthCheck(() => options.db.keyResolution((tx) => tx.execute(sql`select 1`))),
       healthCheck(async (signal) => {
         const client = options.eventsClient?.() ?? null;
-        // A deadline aborts the call too; that is logged once, below, as a timeout.
-        return client?.health(signal, (error) => {
-          if (!signal.aborted) logOutpost(error);
-        });
+        return client ? client.health(signal) : undefined;
       }),
       healthCheck(async () => options.queueHealth?.()),
     ]);
@@ -533,10 +528,6 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
                 : String(result.reason),
         });
     }
-    if (outpost.status === 'rejected')
-      logOutpost(
-        outpost.reason instanceof HealthCheckTimeout ? 'timed out' : errorClasses(outpost.reason),
-      );
     if (database.status === 'rejected')
       return c.json({ status: 'error', database: 'unreachable', version: VERSION }, 503);
     const queueFailed =

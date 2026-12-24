@@ -3,10 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useScreenRequest } from '../api/screen-request.js';
 import { verifyConnection } from '../api/verification.js';
-import { Checkbox } from '../ui/Checkbox.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -143,12 +139,10 @@ export function CircleChatCheck({
     }
   }, [config, dirty, save.isPending]);
   return (
-    <Disclosure
-      title="Selected chat space"
-      meta="Optional"
-      inset={false}
-      className="rounded-sheet border border-rule px-4 py-2.5"
-    >
+    <details className="rounded-control border border-rule p-4">
+      <summary className="cursor-pointer text-base font-semibold">
+        Selected chat space (optional)
+      </summary>
       <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <form
         className="mt-3 flex flex-col items-start gap-3"
@@ -161,67 +155,83 @@ export function CircleChatCheck({
           Check one community chat space, then optionally import its message metadata. Private
           inboxes and message text are excluded.
         </p>
-        <Checkbox
-          label="Select a community chat space"
-          checked={enabled}
-          disabled={save.isPending}
-          onChange={(event) => {
-            setEnabled(event.target.checked);
-            if (!event.target.checked) {
-              setToken('');
-              setCollect(false);
-            }
-          }}
-        />
+        <label className="flex gap-2 text-base">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={save.isPending}
+            onChange={(event) => {
+              setEnabled(event.target.checked);
+              if (!event.target.checked) {
+                setToken('');
+                setCollect(false);
+              }
+            }}
+          />
+          Select a community chat space
+        </label>
         {enabled && (
           <>
-            <Field label="Headless Auth token for chat check" className="w-full">
-              <TextInput
+            <label className="w-full text-base">
+              Headless Auth token for chat check
+              <input
                 type="password"
                 autoComplete="off"
                 value={token}
                 disabled={save.isPending}
                 onChange={(event) => setToken(event.target.value)}
                 placeholder="Leave empty to use the saved Headless token"
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Field label="Fixed admin member ID" className="w-full">
-              <TextInput
+            </label>
+            <label className="w-full text-base">
+              Fixed admin member ID
+              <input
                 value={member}
                 inputMode="numeric"
                 disabled={save.isPending || Boolean(saved.member)}
                 onChange={(event) => setMember(event.target.value)}
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Field label="Chat space ID" className="w-full">
-              <TextInput
+            </label>
+            <label className="w-full text-base">
+              Chat space ID
+              <input
                 value={space}
                 inputMode="numeric"
                 disabled={save.isPending}
                 onChange={(event) => setSpace(event.target.value)}
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Field label="Chat room UUID" className="w-full">
-              <TextInput
+            </label>
+            <label className="w-full text-base">
+              Chat room UUID
+              <input
                 value={room}
                 disabled={save.isPending}
                 onChange={(event) => setRoom(event.target.value)}
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Field label="Chat thread ID (optional)" className="w-full">
-              <TextInput
+            </label>
+            <label className="w-full text-base">
+              Chat thread ID (optional)
+              <input
                 value={thread}
                 inputMode="numeric"
                 disabled={save.isPending}
                 onChange={(event) => setThread(event.target.value)}
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Checkbox
-              label="Import message metadata from this space"
-              checked={collect}
-              disabled={save.isPending}
-              onChange={(event) => setCollect(event.target.checked)}
-            />
+            </label>
+            <label className="flex gap-2 text-base">
+              <input
+                type="checkbox"
+                checked={collect}
+                disabled={save.isPending}
+                onChange={(event) => setCollect(event.target.checked)}
+              />
+              Import message metadata from this space
+            </label>
             <p className="text-fine text-muted">
               Collection runs during imports and enabled daily reconciliation. Thread reply coverage
               may be partial.
@@ -241,11 +251,11 @@ export function CircleChatCheck({
                 : 'Check chat access'
               : 'Remove chat access check'}
         </Control>
-        <ErrorLine>{save.error?.message}</ErrorLine>
+        {save.error && <p role="alert">{save.error.message}</p>}
         {save.data && (
           <p role={save.data.verificationFailed ? 'alert' : 'status'}>{save.data.message}</p>
         )}
       </form>
-    </Disclosure>
+    </details>
   );
 }

@@ -1,11 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { ErrorLine } from '../ui/FormMessage.js';
-import { LogCell, LogRow, LogTable, Segmented } from '../ui/LogTable.js';
+import { LogCell, LogRow, LogTable, ResultDot, Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
-import { ResultDot } from '../ui/StatusDot.js';
 
 // Matches INBOUND_RETENTION_DAYS in the engine.
 const RETENTION_DAYS = 14;
@@ -70,16 +68,10 @@ export function SourceIntake({
     }
   }
   const rows = log.data?.pages.flatMap((p) => p.events) ?? [];
-  /*
-   * A replay that is still running is kept, so closing the delivery and opening
-   * it again can't send it twice. Its answer shows on the delivery it is about.
-   */
-  const select = (id: string | undefined) => {
-    setSelected(id);
-    if (!replay.isPending) replay.reset();
+  const close = () => {
+    setSelected(undefined);
+    replay.reset();
   };
-  const close = () => select(undefined);
-  const answered = replay.variables === event?.id;
   return (
     <section className="flex flex-col gap-3" aria-label="Intake log">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -97,7 +89,7 @@ export function SourceIntake({
         />
         <span className="text-fine text-muted">Kept for {RETENTION_DAYS} days</span>
       </div>
-      <ErrorLine>{log.error?.message}</ErrorLine>
+      {log.error && <p role="alert">{log.error.message}</p>}
       <LogTable
         label="Deliveries received"
         columns={[
@@ -153,7 +145,10 @@ export function SourceIntake({
               <button
                 type="button"
                 className="max-w-full truncate text-left hover:underline"
-                onClick={() => select(row.id)}
+                onClick={() => {
+                  setSelected(row.id);
+                  replay.reset();
+                }}
                 aria-label={`Inspect event ${row.id}`}
               >
                 {row.eventType ?? row.providerEventId}
@@ -176,8 +171,8 @@ export function SourceIntake({
           title={event?.eventType ?? event?.providerEventId ?? 'Delivery'}
           onClose={close}
         >
-          <ErrorLine>{detail.error?.message}</ErrorLine>
-          {mismatch && <ErrorLine>This delivery belongs to another source.</ErrorLine>}
+          {detail.error && <p role="alert">{detail.error.message}</p>}
+          {mismatch && <p role="alert">This delivery belongs to another source.</p>}
           {!mismatch && !event && !detail.error && (
             <p className="text-base text-muted">Loading delivery…</p>
           )}
@@ -201,12 +196,12 @@ export function SourceIntake({
                   Replay
                 </Control>
               </div>
-              {answered && replay.data && (
+              {replay.data && (
                 <p role="status" className="break-all text-fine">
                   Replay queued · {replay.data.inbound_event_id}
                 </p>
               )}
-              <ErrorLine>{answered && replay.error?.message}</ErrorLine>
+              {replay.error && <p role="alert">{replay.error.message}</p>}
               <div className="flex flex-col gap-2">
                 <h3 className="text-section font-semibold text-ink">What arrived</h3>
                 {event.payloadVisible ? (

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { subscriptionConnector, useEventSubscriptions } from '../../api/event-subscriptions.js';
 import type { Connector } from '../../api/session.js';
 import claudeLogo from '../../assets/agents/claude.svg';
@@ -8,13 +8,7 @@ import openaiLogo from '../../assets/agents/openai.svg';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { CopyButton } from '../../ui/Copy.js';
-import { LoadError } from '../../ui/LoadError.js';
-import { ChevronDown, Control, Panel, Tag } from '../../ui/primitives.js';
-import { SettingsSection } from '../../ui/SettingsSection.js';
-import { ResultDot } from '../../ui/StatusDot.js';
-import { Table, TableBody, TableHead, TableMessage, TableRow, Td, Th } from '../../ui/Table.js';
-import { useWidth } from '../../ui/useWidth.js';
+import { ChevronDown, Control, Panel } from '../../ui/primitives.js';
 import { connectionSubject } from './connection-confirm.js';
 import { idpLabel } from './idp-label.js';
 import { message } from './shared.js';
@@ -104,8 +98,6 @@ function enterpriseMeta(enterprise: NonNullable<Connector['enterprise']>, mine: 
 export function Connectors() {
   const subscriptions = useEventSubscriptions();
   const [agent, setAgent] = useState<string>('Claude');
-  const [box, width] = useWidth();
-  const narrow = width < 640;
   const {
     workspace,
     connectors,
@@ -121,21 +113,27 @@ export function Connectors() {
   } = useAgentSettings();
 
   return (
-    <SettingsSection
-      wide
-      title="Agents & connectors"
-      description="Agents act as the person who connected them."
-      action={
+    <section className="flex flex-col gap-5 border-t border-rule pt-7">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-section font-semibold text-ink">Agents &amp; connectors</h3>
+          <p className="text-base leading-5 text-muted">
+            Agents act as the person who connected them.
+          </p>
+        </div>
         <Control aria-expanded={connecting} onClick={() => setConnecting(!connecting)}>
           {connecting ? 'Close' : 'Connect an agent'}
           <span className="disclosure text-muted">
             <ChevronDown />
           </span>
         </Control>
-      }
-    >
+      </div>
+
       {rows.some((row) => row.enterprise) && (
-        <p className="text-fine text-muted">
+        <p
+          className="min-w-0 truncate text-fine text-muted"
+          title="Agents marked “Via …” sign in through your identity provider. Manage it in Security → Trusted identity providers."
+        >
           Agents marked “Via …” sign in through your identity provider.{' '}
           <Link
             to="/settings"
@@ -147,15 +145,11 @@ export function Connectors() {
         </p>
       )}
       {url === undefined ? (
-        connectors.isError ? (
-          <LoadError
-            what="agents and connectors"
-            reason="Check that sign-in is configured."
-            onRetry={() => void connectors.refetch()}
-          />
-        ) : (
-          <p className="text-base text-muted">Loading…</p>
-        )
+        <p className="text-base text-muted">
+          {connectors.isError
+            ? 'Could not load agents and connectors. Check that sign-in is configured and try again.'
+            : 'Loading…'}
+        </p>
       ) : (
         <>
           {connecting && (
@@ -177,28 +171,48 @@ export function Connectors() {
                   <code className="min-w-0 grow overflow-x-auto font-mono text-fine break-all text-ink">
                     {url}
                   </code>
-                  <CopyButton
-                    value={
-                      agent === 'Claude Code'
-                        ? `claude mcp add --transport http ocmgr ${url}`
-                        : agent === 'Cursor'
-                          ? JSON.stringify({ mcpServers: { ocmgr: { url } } }, null, 2)
-                          : url
-                    }
+                  <Control
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          agent === 'Claude Code'
+                            ? `claude mcp add --transport http ocmgr ${url}`
+                            : agent === 'Cursor'
+                              ? JSON.stringify({ mcpServers: { ocmgr: { url } } }, null, 2)
+                              : url,
+                        );
+                        toast({ message: 'Copied.' });
+                      } catch {
+                        toast({
+                          message: 'Could not copy. Select the URL and copy it manually.',
+                          tone: 'error',
+                        });
+                      }
+                    }}
                   >
                     {agent === 'Claude Code'
                       ? 'Copy command'
                       : agent === 'Cursor'
                         ? 'Copy configuration'
                         : 'Copy URL'}
-                  </CopyButton>
-                  <CopyButton
-                    what="Setup prompt"
-                    failed="Could not copy the setup prompt. Try again."
-                    value={`Help me connect ${agent} to my Datum workspace. The MCP server URL is ${url}. Walk me through adding it to ${agent} and signing in, then confirm the connection by reading my workspace statistics.`}
+                  </Control>
+                  <Control
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          `Help me connect ${agent} to my Datum workspace. The MCP server URL is ${url}. Walk me through adding it to ${agent} and signing in, then confirm the connection by reading my workspace statistics.`,
+                        );
+                        toast({ message: 'Setup prompt copied.' });
+                      } catch {
+                        toast({
+                          message: 'Could not copy the setup prompt. Try again.',
+                          tone: 'error',
+                        });
+                      }
+                    }}
                   >
                     Copy setup prompt
-                  </CopyButton>
+                  </Control>
                 </div>
               </Panel>
               <p className="text-fine text-muted">
@@ -218,99 +232,152 @@ export function Connectors() {
               </p>
             </div>
           )}
-          <div ref={box} className="contain-inline-size">
-            <Table framed label="Agents and connectors">
-              <TableHead>
-                <Th>Agent</Th>
-                {!narrow && (
-                  <>
-                    <Th width="w-[188px]">Connected by</Th>
-                    <Th width="w-[132px]">Access</Th>
-                  </>
-                )}
-                <Th width="w-[132px]">
-                  <span className="sr-only">Actions</span>
-                </Th>
-              </TableHead>
-              {rows.length === 0 ? (
-                <TableMessage colSpan={narrow ? 2 : 4}>
-                  Nothing yet. {workspace?.role === 'owner' ? 'Anybody' : 'You or an owner'} can
-                  connect one using “Connect an agent”.
-                </TableMessage>
-              ) : (
-                <TableBody>
-                  {rows.map((connector) => {
-                    const count =
-                      subscriptions.data?.subscriptions.filter(
-                        (subscription) =>
-                          subscription.active &&
-                          subscriptionConnector(subscription, rows) === connector,
-                      ).length ?? 0;
-                    const by = connector.enterprise?.personName || connector.email;
-                    const access = <Access connector={connector} subscriptions={count} />;
-                    return (
-                      <TableRow key={connector.grantId}>
-                        <Td kind="anchor" className="py-2.5">
-                          <ConnectorName connector={connector}>
-                            {narrow && (
-                              <>
-                                <span className="block whitespace-normal wrap-anywhere">
-                                  Connected by {by}
-                                </span>
-                                <span className="mt-1.5 block">{access}</span>
-                              </>
-                            )}
-                          </ConnectorName>
-                        </Td>
-                        {!narrow && (
-                          <>
-                            <Td kind="meta" title={by}>
-                              {by}
-                            </Td>
-                            <Td wrap title={`Can ${scopeSentence(connector.scopes)}`}>
-                              {access}
-                            </Td>
-                          </>
-                        )}
-                        <Td align="right">
-                          {connector.enterprise?.disconnectedAt && connector.mine && (
-                            <Control
-                              disabled={reconnect.isPending}
-                              onClick={() =>
-                                reconnect.mutate(
-                                  { client_id: connector.clientId, grant_id: connector.grantId },
-                                  {
-                                    onSuccess: () =>
-                                      toast({
-                                        message:
-                                          'Agent reconnected. A new identity assertion can mint access.',
-                                      }),
-                                    onError: (error) =>
-                                      toast({ message: message(error), tone: 'error' }),
-                                  },
-                                )
-                              }
-                            >
-                              Reconnect
-                            </Control>
-                          )}
-                          {!connector.enterprise?.disconnectedAt &&
-                            (connector.mine || workspace?.role === 'owner') && (
-                              <Control
-                                disabled={revoke.isPending}
-                                onClick={() => setDisconnecting(connector)}
-                              >
-                                Disconnect
-                              </Control>
-                            )}
-                        </Td>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              )}
-            </Table>
-          </div>
+          <Panel className="overflow-hidden">
+            <div className="settings-table-row settings-table-head hidden bg-panel text-fine text-muted md:grid">
+              <span>Agent</span>
+              <span>Connected by</span>
+              <span>Access</span>
+              <span />
+            </div>
+            {rows.length === 0 && (
+              <p className="px-4 py-3 text-base text-muted">
+                Nothing yet. {workspace?.role === 'owner' ? 'Anybody' : 'You or an owner'} can
+                connect one using “Connect an agent”.
+              </p>
+            )}
+            {rows.map((connector) => {
+              const count =
+                subscriptions.data?.subscriptions.filter(
+                  (subscription) =>
+                    subscription.active && subscriptionConnector(subscription, rows) === connector,
+                ).length ?? 0;
+              return (
+                <div
+                  key={connector.grantId}
+                  className="settings-table-row border-rule border-b last:border-b-0"
+                >
+                  {/*
+                   * The domain first for a client that earned one, exactly as
+                   * the consent page does. A self-registered client can call
+                   * itself anything, and a list where the two look alike is a
+                   * list that launders the difference.
+                   */}
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-row font-medium text-ink">
+                        {connector.enterprise
+                          ? connector.name
+                          : (domainOf(connector) ?? connector.name)}
+                      </span>
+                      {connector.enterprise && (
+                        <span className="shrink-0 rounded-chip bg-wash px-[7px] py-[2px] text-badge whitespace-nowrap text-ink">
+                          Via {idpLabel(connector.enterprise.issuer)}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className="text-fine text-muted"
+                      title={
+                        connector.enterprise
+                          ? 'Authorized through this workspace’s trusted identity provider.'
+                          : connector.kind === 'cimd'
+                            ? `Identified by a metadata document served at ${connector.clientId}, so its name is one somebody had to control that domain to claim.`
+                            : 'Registered itself and chose its own name. Nothing has checked that it belongs to whoever it says it does.'
+                      }
+                    >
+                      {connector.enterprise
+                        ? enterpriseMeta(connector.enterprise, connector.mine)
+                        : connector.kind === 'cimd'
+                          ? `verified · calls itself ${connector.name}`
+                          : 'self-registered name'}
+                    </span>
+                    {/*
+                     * Visible, not a tooltip: Claude.ai holds one grant per
+                     * connector from the same client URL, and a phone cannot
+                     * hover to tell them apart.
+                     */}
+                    <span className="text-fine text-muted">{grantReach(connector)}</span>
+                    <span className="text-fine text-muted">
+                      Allowed {dayMonthYear(connector.authorisedAt)}
+                      {connector.lastRenewedAt === null
+                        ? ''
+                        : ` · renewed ${dayMonthYear(connector.lastRenewedAt)}`}
+                    </span>
+                  </span>
+                  <span
+                    className="text-fine leading-[18px] text-muted"
+                    title={`Allowed ${dayMonthYear(connector.authorisedAt)}${connector.lastRenewedAt === null ? '' : ` · renewed ${dayMonthYear(connector.lastRenewedAt)}`}`}
+                  >
+                    {connector.enterprise?.personName || connector.email}
+                  </span>
+                  <span
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-fine"
+                    title={`Can ${scopeSentence(connector.scopes)}`}
+                  >
+                    {connector.enterprise?.disconnectedAt || connector.enterprise?.revokedAt ? (
+                      // A state is a word and a dot (DESIGN.md rule 10), not an access chip.
+                      <span className="flex items-center gap-[7px] whitespace-nowrap text-cell text-ink">
+                        <span aria-hidden className="size-[7px] rounded-full bg-faint" />
+                        {connector.enterprise.disconnectedAt ? 'Disconnected' : 'Revoked'}
+                      </span>
+                    ) : (
+                      <span className="rounded-chip bg-wash px-[7px] py-[2px] text-badge whitespace-nowrap">
+                        {connector.scopes.includes('admin')
+                          ? 'Admin'
+                          : connector.scopes.includes('write')
+                            ? 'Read and write'
+                            : 'Read'}
+                      </span>
+                    )}
+                    {count > 0 && (
+                      <Link
+                        to="/settings"
+                        search={{
+                          section: 'routing',
+                          agent: `oauth:${connector.clientId}`,
+                          grant: connector.grantId,
+                          subscriber: `user:${connector.userId}`,
+                        }}
+                        className="whitespace-nowrap text-accent-text hover:underline"
+                      >
+                        {count} {count === 1 ? 'subscription' : 'subscriptions'} →
+                      </Link>
+                    )}
+                  </span>
+                  {connector.enterprise?.disconnectedAt && connector.mine && (
+                    <Control
+                      disabled={reconnect.isPending}
+                      onClick={() =>
+                        reconnect.mutate(
+                          { client_id: connector.clientId, grant_id: connector.grantId },
+                          {
+                            onSuccess: () =>
+                              toast({
+                                message:
+                                  'Agent reconnected. A new identity assertion can mint access.',
+                              }),
+                            onError: (error) => toast({ message: message(error) }),
+                          },
+                        )
+                      }
+                    >
+                      Reconnect
+                    </Control>
+                  )}
+                  {!connector.enterprise?.disconnectedAt &&
+                    (connector.mine || workspace?.role === 'owner') && (
+                      <Control
+                        className="justify-self-end"
+                        disabled={revoke.isPending}
+                        onClick={() => setDisconnecting(connector)}
+                      >
+                        Disconnect
+                      </Control>
+                    )}
+                </div>
+              );
+            })}
+          </Panel>
         </>
       )}
       {disconnecting !== null && (
@@ -334,7 +401,7 @@ export function Connectors() {
                 },
                 onError: (err) => {
                   setDisconnecting(null);
-                  toast({ message: message(err), tone: 'error' });
+                  toast({ message: message(err) });
                 },
               },
             )
@@ -349,99 +416,6 @@ export function Connectors() {
             : 'Reconnecting requires approval.'}
         </Confirm>
       )}
-    </SettingsSection>
-  );
-}
-
-/**
- * The agent, what vouches for its name and what it reaches. The domain comes
- * first for a client that earned one, exactly as the consent page does: a
- * self-registered client can call itself anything, and a list where the two
- * look alike launders the difference.
- */
-function ConnectorName({ connector, children }: { connector: Connector; children: ReactNode }) {
-  const { enterprise } = connector;
-  const name = enterprise ? connector.name : (domainOf(connector) ?? connector.name);
-  const trust = enterprise
-    ? enterpriseMeta(enterprise, connector.mine)
-    : connector.kind === 'cimd'
-      ? `verified · calls itself ${connector.name}`
-      : 'self-registered name';
-  return (
-    <span className="flex min-w-0 flex-col gap-0.5">
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="truncate" title={name}>
-          {name}
-        </span>
-        {enterprise && (
-          <span className="shrink-0 font-normal">
-            <Tag>Via {idpLabel(enterprise.issuer)}</Tag>
-          </span>
-        )}
-      </span>
-      <span className="text-fine font-normal text-muted">
-        <span
-          className="block truncate"
-          title={
-            enterprise
-              ? 'Authorized through this workspace’s trusted identity provider.'
-              : connector.kind === 'cimd'
-                ? `Identified by a metadata document served at ${connector.clientId}, so its name is one somebody had to control that domain to claim.`
-                : 'Registered itself and chose its own name. Nothing has checked that it belongs to whoever it says it does.'
-          }
-        >
-          {trust}
-        </span>
-        {/*
-         * Visible, not a tooltip: Claude.ai holds one grant per connector from
-         * the same client URL, and a phone cannot hover to tell them apart.
-         */}
-        <span className="block whitespace-normal wrap-anywhere">{grantReach(connector)}</span>
-        <span className="block whitespace-normal">
-          Allowed {dayMonthYear(connector.authorisedAt)}
-          {connector.lastRenewedAt === null
-            ? ''
-            : ` · renewed ${dayMonthYear(connector.lastRenewedAt)}`}
-        </span>
-        {children}
-      </span>
-    </span>
-  );
-}
-
-function Access({ connector, subscriptions }: { connector: Connector; subscriptions: number }) {
-  const stopped = connector.enterprise?.disconnectedAt || connector.enterprise?.revokedAt;
-  return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-fine">
-      {stopped ? (
-        // A state is a word and a dot (DESIGN.md rule 10), not an access chip.
-        <ResultDot tone="quiet">
-          {connector.enterprise?.disconnectedAt ? 'Disconnected' : 'Revoked'}
-        </ResultDot>
-      ) : (
-        <Tag>
-          {connector.scopes.includes('admin')
-            ? 'Admin'
-            : connector.scopes.includes('write')
-              ? 'Read and write'
-              : 'Read'}
-        </Tag>
-      )}
-      {subscriptions > 0 && (
-        <Link
-          to="/settings"
-          search={{
-            section: 'routing',
-            agent: `oauth:${connector.clientId}`,
-            grant: connector.grantId,
-            subscriber: `user:${connector.userId}`,
-          }}
-          className="whitespace-nowrap text-accent-text hover:underline"
-        >
-          {subscriptions.toLocaleString()} {subscriptions === 1 ? 'subscription' : 'subscriptions'}{' '}
-          →
-        </Link>
-      )}
-    </span>
+    </section>
   );
 }

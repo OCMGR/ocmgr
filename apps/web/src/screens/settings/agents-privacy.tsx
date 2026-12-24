@@ -21,28 +21,16 @@ import { useApiKeys, useWorkspaceMembers } from '../../api/session.js';
 import { chipLabel } from '../../lib/gateway-fields.js';
 import { isShownSource } from '../../lib/source-health.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { Select } from '../../ui/Field.js';
-import { LoadError } from '../../ui/LoadError.js';
-import { Control, cx, More, Tag } from '../../ui/primitives.js';
-import { RadioCard } from '../../ui/RadioCard.js';
+import { Control, cx, More, Panel, Tag } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
-import { SettingsSection } from '../../ui/SettingsSection.js';
-import { ResultDot, StatusDot } from '../../ui/StatusDot.js';
-import {
-  CellAnchor,
-  GroupHead,
-  Table,
-  TableBody,
-  TableFooter,
-  TableHead,
-  TableRow,
-  Td,
-  Th,
-} from '../../ui/Table.js';
-import { Tile } from '../../ui/Tile.js';
 import { useToast } from '../../ui/Toast.js';
-import { useWidth } from '../../ui/useWidth.js';
-import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
+import {
+  GatewayTile,
+  gatewayStatus,
+  gatewayType,
+  needsSignIn,
+  useStartSignIn,
+} from './gateway-helpers.js';
 import { GatewaySheet } from './gateway-sheet.js';
 import { message } from './shared.js';
 
@@ -82,7 +70,7 @@ export function AgentsPrivacy({
   if (search.privacy_view === 'disclosures')
     return <Disclosures isOwner={isOwner} workspaceId={workspaceId} />;
   return (
-    <section className="flex flex-col gap-7">
+    <section className="flex flex-col gap-10">
       <SettingsHeading
         title="Agents & privacy"
         description="Choose what agents see, and which real values Datum may pass on."
@@ -122,40 +110,59 @@ function PrivacyMode({ isOwner }: { isOwner: boolean }) {
     );
   const disabled = !isOwner || save.isPending || current === undefined;
   return (
-    <SettingsSection
-      wide
-      title="Privacy mode"
-      description="Applies to every agent channel: MCP, act, events, routines and agent API keys."
-      action={<span className="text-fine text-muted max-md:hidden">What an agent sees</span>}
-    >
+    <div className="flex flex-col gap-3">
+      <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-base font-semibold text-ink">Privacy mode</h3>
+          <p className="text-fine text-muted">
+            Applies to every agent channel: MCP, act, events, routines and agent API keys.
+          </p>
+        </div>
+        <span className="hidden shrink-0 text-fine text-muted md:inline">What an agent sees</span>
+      </div>
       {settings.isError && (
-        <LoadError
-          what="the privacy mode"
-          reason={message(settings.error)}
-          onRetry={() => void settings.refetch()}
-        />
+        <p role="alert" className="text-base text-ink">
+          Could not read settings. {message(settings.error)}
+        </p>
       )}
       <fieldset
         aria-label="Privacy mode"
-        disabled={disabled}
         className="m-0 flex flex-col gap-2 border-0 p-0"
+        disabled={disabled}
       >
-        {MODES.map((m) => (
-          <RadioCard
-            key={m.mode}
-            name="agent-privacy"
-            value={m.mode}
-            title={m.label}
-            description={m.what}
-            example={m.example}
-            checked={current === m.mode}
-            onChange={() => {
-              if (current === undefined || current === m.mode) return;
-              if (RANK[m.mode] < RANK[current]) setConfirm(m.mode);
-              else choose(m.mode);
-            }}
-          />
-        ))}
+        {MODES.map((m) => {
+          const selected = current === m.mode;
+          return (
+            <label
+              key={m.mode}
+              className={cx(
+                'flex items-center gap-3 rounded-panel border px-4 py-3',
+                selected ? 'border-accent' : 'border-rule',
+                disabled ? 'cursor-default' : 'cursor-pointer hover:bg-panel',
+              )}
+            >
+              <input
+                type="radio"
+                name="agent-privacy"
+                value={m.mode}
+                checked={selected}
+                onChange={() => {
+                  if (current === undefined || current === m.mode) return;
+                  if (RANK[m.mode] < RANK[current]) setConfirm(m.mode);
+                  else choose(m.mode);
+                }}
+                className="size-4 shrink-0 accent-[var(--color-accent)]"
+              />
+              <span className="flex min-w-0 grow flex-col gap-0.5">
+                <span className="text-row font-semibold text-ink">{m.label}</span>
+                <span className="text-fine text-muted">{m.what}</span>
+              </span>
+              <span className="hidden w-[180px] shrink-0 truncate font-mono text-fine text-ink md:block">
+                {m.example}
+              </span>
+            </label>
+          );
+        })}
       </fieldset>
       <p className="text-fine text-muted">
         {isOwner ? '' : 'Only an owner can change the mode. '}
@@ -182,7 +189,7 @@ function PrivacyMode({ isOwner }: { isOwner: boolean }) {
             : 'Agents will see names again. Email addresses stay masked.'}
         </Confirm>
       )}
-    </SettingsSection>
+    </div>
   );
 }
 
@@ -217,8 +224,6 @@ function Gateways({ isOwner }: { isOwner: boolean }) {
   const navigate = useNavigate({ from: '/settings' });
   const toast = useToast();
   const names = useCustomNames();
-  const [box, width] = useWidth();
-  const narrow = width < 660;
   const signIn = useStartSignIn();
   const connections = useConnections();
   const custom = useCustomFields(isOwner);
@@ -266,122 +271,115 @@ function Gateways({ isOwner }: { isOwner: boolean }) {
     search.gateway === undefined ? undefined : list.find((g) => g.id === search.gateway);
 
   return (
-    <SettingsSection
-      wide
-      title="Gateways"
-      description="Tools agents call through Datum. Real values go only to the fields you allow."
-      action={
-        isOwner && list.length > 0 ? (
-          <Control onClick={() => open('new')}>Add gateway</Control>
-        ) : undefined
-      }
-    >
-      {gateways.isError && (
-        <LoadError
-          what={gateways.data ? 'the latest gateways' : 'gateways'}
-          reason={message(gateways.error)}
-          onRetry={() => void gateways.refetch()}
-        />
-      )}
+    <div className="flex flex-col gap-3">
+      <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-base font-semibold text-ink">Gateways</h3>
+          <p className="text-fine text-muted">
+            Tools agents call through Datum. Real values go only to the fields you allow.
+          </p>
+        </div>
+        {isOwner && list.length > 0 && (
+          <Control variant="accent" onClick={() => open('new')}>
+            + Add gateway
+          </Control>
+        )}
+      </div>
       {!isOwner ? (
         <p className="text-base text-muted">Only an owner can see or change gateways.</p>
       ) : gateways.isPending ? (
         <p className="text-base text-muted">Reading gateways…</p>
-      ) : !gateways.data ? null : list.length === 0 ? (
+      ) : gateways.isError ? (
+        <p role="alert" className="text-base text-ink">
+          Could not read gateways. {message(gateways.error)}
+        </p>
+      ) : list.length === 0 ? (
         <GatewaysEmpty onAdd={() => open('new')} />
       ) : (
-        <div ref={box} className="contain-inline-size">
-          <Table framed label="Gateways">
-            <TableHead>
-              <Th>Gateway</Th>
-              {!narrow && (
-                <>
-                  <Th width="w-[204px]">Fields allowed</Th>
-                  <Th width="w-[196px]">Status</Th>
-                </>
-              )}
-              <Th width="w-[84px]">
-                <span className="sr-only">Actions</span>
-              </Th>
-            </TableHead>
-            <TableBody>
-              {list.map((g) => {
-                const status = gatewayStatus(g);
-                const fields = (g.policy.fields ?? []).map((f) => chipLabel(f, names));
-                const state = (
-                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <ResultDot tone={status.dot}>{status.word}</ResultDot>
-                    {needsSignIn(g) && (
+        <Panel className="overflow-hidden">
+          <div className="gateway-row settings-table-head hidden bg-panel text-fine text-muted md:grid">
+            <span>Gateway</span>
+            <span>Type</span>
+            <span>Fields allowed</span>
+            <span>Status</span>
+            <span />
+          </div>
+          {list.map((g, index) => {
+            const status = gatewayStatus(g);
+            const fields = g.policy.fields ?? [];
+            return (
+              <div
+                key={g.id}
+                className={cx('gateway-row', index < list.length - 1 && 'border-b border-rule')}
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <GatewayTile name={g.display_name} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <button
+                      type="button"
+                      className="truncate text-left text-row font-medium text-ink hover:underline"
+                      onClick={() => open(g.id)}
+                    >
+                      {g.display_name}
+                    </button>
+                    <span
+                      className="truncate font-mono text-fine text-muted"
+                      title={g.gateway_url ?? undefined}
+                    >
+                      {shortGatewayUrl(g.gateway_url)}
+                    </span>
+                  </span>
+                </span>
+                <span className="hidden truncate text-base text-ink md:block">
+                  {gatewayType(g)}
+                </span>
+                <span className="hidden min-w-0 items-center gap-1.5 md:flex">
+                  {fields.length === 0 ? (
+                    <span className="text-fine text-muted">None</span>
+                  ) : (
+                    <>
+                      {fields.slice(0, 2).map((f) => (
+                        <Tag key={f}>{chipLabel(f, names)}</Tag>
+                      ))}
+                      <More
+                        count={fields.length - 2}
+                        names={fields.slice(2).map((f) => chipLabel(f, names))}
+                      />
+                    </>
+                  )}
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-base whitespace-nowrap text-ink">
+                  <span
+                    aria-hidden="true"
+                    className={cx('size-1.5 shrink-0 rounded-full', status.dot)}
+                  />
+                  {status.word}
+                  {needsSignIn(g) && (
+                    <>
+                      <span className="text-muted">·</span>
                       <button
                         type="button"
                         disabled={signIn.pending}
-                        className="text-fine text-accent-text hover:underline"
+                        className="text-accent-text hover:underline"
                         onClick={() => signIn.start(g.id)}
                       >
                         Connect
                       </button>
-                    )}
-                  </span>
-                );
-                return (
-                  <TableRow key={g.id}>
-                    <Td kind="anchor" className="py-2">
-                      <CellAnchor
-                        lead={<Tile name={g.display_name} />}
-                        secondary={
-                          <span title={g.gateway_url ?? undefined}>
-                            {gatewayType(g)}
-                            {g.gateway_url !== null && (
-                              <>
-                                {' · '}
-                                <span className="font-mono">{shortGatewayUrl(g.gateway_url)}</span>
-                              </>
-                            )}
-                          </span>
-                        }
-                        fold={
-                          narrow && [
-                            fields.length === 0 ? 'No fields allowed' : fields.join(', '),
-                            state,
-                          ]
-                        }
-                      >
-                        <button
-                          type="button"
-                          title={g.display_name}
-                          className={cx(
-                            'max-w-full text-left hover:underline',
-                            !narrow && 'truncate',
-                          )}
-                          onClick={() => open(g.id)}
-                        >
-                          {g.display_name}
-                        </button>
-                      </CellAnchor>
-                    </Td>
-                    {!narrow && (
-                      <>
-                        <Td wrap>
-                          <Fields labels={fields} />
-                        </Td>
-                        <Td wrap>{state}</Td>
-                      </>
-                    )}
-                    <Td align="right">
-                      <Control
-                        variant="ghost"
-                        aria-label={`Open ${g.display_name}`}
-                        onClick={() => open(g.id)}
-                      >
-                        Open
-                      </Control>
-                    </Td>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Open ${g.display_name}`}
+                  onClick={() => open(g.id)}
+                  className="hidden size-control place-items-center justify-self-end rounded-control text-muted hover:bg-wash hover:text-ink md:grid"
+                >
+                  ⋯
+                </button>
+              </div>
+            );
+          })}
+        </Panel>
       )}
       {isOwner && search.gateway !== undefined && (search.gateway === 'new' || selected) && (
         <GatewaySheet
@@ -392,20 +390,7 @@ function Gateways({ isOwner }: { isOwner: boolean }) {
           onCreated={(g) => open(g.id)}
         />
       )}
-    </SettingsSection>
-  );
-}
-
-/** What may be sent: two chips, then how many more. */
-function Fields({ labels }: { labels: readonly string[] }) {
-  if (labels.length === 0) return <span className="text-fine text-muted">None</span>;
-  return (
-    <span className="flex flex-wrap items-center gap-1.5">
-      {labels.slice(0, 2).map((label) => (
-        <Tag key={label}>{label}</Tag>
-      ))}
-      <More count={labels.length - 2} names={labels.slice(2)} />
-    </span>
+    </div>
   );
 }
 
@@ -418,7 +403,7 @@ function GatewaysEmpty({ onAdd }: { onAdd: () => void }) {
         </span>
         <span className="text-muted">→</span>
         <span className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-ground px-2.5 py-1 text-fine text-ink">
-          <StatusDot tone="healthy" />
+          <span className="size-1.5 rounded-full bg-healthy" />
           Email, only if allowed
         </span>
       </div>
@@ -429,7 +414,7 @@ function GatewaysEmpty({ onAdd }: { onAdd: () => void }) {
         </p>
       </div>
       <Control variant="accent" onClick={onAdd}>
-        Add gateway
+        + Add gateway
       </Control>
     </div>
   );
@@ -502,122 +487,56 @@ function dayHeading(iso: string, now = new Date()): string {
   return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
-type DisclosureItem = {
+function DisclosureRow({
+  resolution,
+  time,
+  gateway,
+  who,
+  names,
+  last,
+}: {
   resolution: Resolution;
   time: string;
   gateway: string;
   who: string;
-};
-
-/** The log of values sent, in groups by day or as one short list. */
-function DisclosureTable({
-  label,
-  groups,
-  names,
-  footer,
-}: {
-  label: string;
-  groups: readonly { key: string; heading?: string; items: readonly DisclosureItem[] }[];
   names: ReadonlyMap<string, string>;
-  footer?: { text: string; action: ReactNode };
+  last: boolean;
 }) {
-  const [box, width] = useWidth();
-  // The fields and the person go under the gateway before its name is cut.
-  const narrow = width < 700;
-  const columns = narrow ? 2 : 5;
-  return (
-    <div ref={box} className="contain-inline-size">
-      <Table framed label={label}>
-        <TableHead>
-          <Th>Gateway and tool</Th>
-          {!narrow && <Th width="w-[188px]">Fields</Th>}
-          {!narrow && (
-            <>
-              <Th width="w-[108px]">Members</Th>
-              <Th width="w-[176px]">Who</Th>
-            </>
-          )}
-          <Th width={narrow ? 'w-[104px]' : 'w-[120px]'} align="right">
-            Time
-          </Th>
-        </TableHead>
-        {groups.map((group) => (
-          <TableBody key={group.key}>
-            {group.heading !== undefined && (
-              <GroupHead
-                colSpan={columns}
-                label={group.heading}
-                count={group.items.length.toLocaleString()}
-              />
-            )}
-            {group.items.map(({ resolution, time, gateway, who }) => {
-              const fields = resolutionFields(resolution).map((f) => chipLabel(f, names));
-              return (
-                <TableRow key={resolution.id}>
-                  <Td kind="anchor" className="py-2">
-                    <CellAnchor
-                      secondary={<span className="font-mono">{resolution.tool}</span>}
-                      fold={
-                        narrow && [
-                          fields.join(', '),
-                          <Reached key="reached" resolution={resolution} />,
-                          who,
-                        ]
-                      }
-                    >
-                      {gateway}
-                    </CellAnchor>
-                  </Td>
-                  {!narrow && (
-                    <Td wrap>
-                      <Fields labels={fields} />
-                    </Td>
-                  )}
-                  {!narrow && (
-                    <>
-                      <Td wrap>
-                        <Reached resolution={resolution} />
-                      </Td>
-                      <Td title={who}>{who}</Td>
-                    </>
-                  )}
-                  <Td kind="meta" align="right">
-                    {time}
-                  </Td>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        ))}
-        {footer && (
-          <TableFooter colSpan={columns} action={footer.action}>
-            {footer.text}
-          </TableFooter>
-        )}
-      </Table>
-    </div>
-  );
-}
-
-function Reached({ resolution }: { resolution: Resolution }) {
+  const fields = resolutionFields(resolution);
   const count = resolution.members.length;
   const unknown = resolution.ephemeral.length;
   return (
-    <span className="text-muted">
-      {(count > 0 || unknown === 0) && (
-        <>
-          <span className="font-semibold text-ink tabular-nums">{count.toLocaleString()}</span>{' '}
-          {count === 1 ? 'member' : 'members'}
-        </>
-      )}
-      {count > 0 && unknown > 0 && ' · '}
-      {unknown > 0 && (
-        <>
-          <span className="font-semibold text-ink tabular-nums">{unknown.toLocaleString()}</span>{' '}
-          unknown
-        </>
-      )}
-    </span>
+    <div className={cx('disclosure-row', !last && 'border-b border-rule')}>
+      <span className="font-mono text-fine text-muted whitespace-nowrap">{time}</span>
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className="truncate text-row font-medium text-ink">{gateway}</span>
+        <span className="truncate font-mono text-fine text-muted">{resolution.tool}</span>
+      </span>
+      <span className="hidden min-w-0 items-center gap-1.5 md:flex">
+        {fields.slice(0, 2).map((f) => (
+          <Tag key={f}>{chipLabel(f, names)}</Tag>
+        ))}
+        <More count={fields.length - 2} names={fields.slice(2).map((f) => chipLabel(f, names))} />
+      </span>
+      <span className="text-base whitespace-nowrap text-muted">
+        {(count > 0 || unknown === 0) && (
+          <>
+            <span className="font-semibold text-ink tabular-nums">{count.toLocaleString()}</span>{' '}
+            {count === 1 ? 'member' : 'members'}
+          </>
+        )}
+        {count > 0 && unknown > 0 && ' · '}
+        {unknown > 0 && (
+          <>
+            <span className="font-semibold text-ink tabular-nums">{unknown.toLocaleString()}</span>{' '}
+            unknown
+          </>
+        )}
+      </span>
+      <span className="hidden truncate text-base text-ink md:block" title={who}>
+        {who}
+      </span>
+    </div>
   );
 }
 
@@ -635,51 +554,47 @@ function RecentDisclosures({
   const gatewayNames = new Map((gateways.data?.servers ?? []).map((g) => [g.id, g.display_name]));
   const rows = resolutions.data?.pages[0]?.resolutions ?? [];
   return (
-    <SettingsSection
-      wide
-      title="Recent disclosures"
-      description={
-        rows.length === 0 && resolutions.isSuccess
-          ? 'No gateway calls have sent real values.'
-          : 'Gateway calls that sent real values. Datum logs the fields, never the values.'
-      }
-      action={
-        rows.length > 0 ? (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-base font-semibold text-ink">Recent disclosures</h3>
+          <p className="text-fine text-muted">
+            {rows.length === 0 && resolutions.isSuccess
+              ? 'No gateway calls have sent real values.'
+              : 'Gateway calls that sent real values. Datum logs the fields, never the values.'}
+          </p>
+        </div>
+        {rows.length > 0 && (
           <Link
             to="/settings"
             search={{ section: 'agents', privacy_view: 'disclosures' }}
-            className="text-cell font-medium hover:underline"
+            className="shrink-0 text-cell font-medium hover:underline"
           >
             View all →
           </Link>
-        ) : undefined
-      }
-    >
+        )}
+      </div>
       {resolutions.isError && (
-        <LoadError
-          what={rows.length ? 'the latest disclosures' : 'disclosures'}
-          reason={message(resolutions.error)}
-          onRetry={() => void resolutions.refetch()}
-        />
+        <p role="alert" className="text-base text-ink">
+          Could not read disclosures. {message(resolutions.error)}
+        </p>
       )}
       {rows.length > 0 && (
-        <DisclosureTable
-          label="Recent disclosures"
-          names={names}
-          groups={[
-            {
-              key: 'recent',
-              items: rows.map((r) => ({
-                resolution: r,
-                time: shortTime(r.time),
-                gateway: gatewayNames.get(r.server) ?? 'Gateway',
-                who: who(r),
-              })),
-            },
-          ]}
-        />
+        <Panel className="overflow-hidden">
+          {rows.map((r, i) => (
+            <DisclosureRow
+              key={r.id}
+              resolution={r}
+              time={shortTime(r.time)}
+              gateway={gatewayNames.get(r.server) ?? 'Gateway'}
+              who={who(r)}
+              names={names}
+              last={i === rows.length - 1}
+            />
+          ))}
+        </Panel>
       )}
-    </SettingsSection>
+    </div>
   );
 }
 
@@ -741,11 +656,11 @@ function Disclosures({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {isOwner && (
-          <Select
-            label="Gateway"
+          <select
+            aria-label="Gateway"
             value={server}
             onChange={(e) => setServer(e.target.value)}
-            className="w-[200px] max-w-full"
+            className="h-control w-[200px] max-w-full rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink"
           >
             <option value="">All gateways</option>
             {(gateways.data?.servers ?? []).map((g) => (
@@ -753,65 +668,90 @@ function Disclosures({
                 {g.display_name}
               </option>
             ))}
-          </Select>
+          </select>
         )}
-        <Select
-          label="Period"
+        <select
+          aria-label="Period"
           value={period}
           onChange={(e) => setPeriod(e.target.value as typeof period)}
-          className="w-[160px] max-w-full"
+          className="h-control w-[160px] max-w-full rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink"
         >
           {PERIODS.map((p) => (
             <option key={p.value} value={p.value}>
               {p.label}
             </option>
           ))}
-        </Select>
+        </select>
       </div>
       {resolutions.isError && (
-        <LoadError
-          what={rows.length ? 'more disclosures' : 'disclosures'}
-          reason={message(resolutions.error)}
-          onRetry={() =>
-            void (resolutions.isFetchNextPageError
-              ? resolutions.fetchNextPage()
-              : resolutions.refetch())
-          }
-        />
+        <p role="alert" className="text-base text-ink">
+          Could not read disclosures. {message(resolutions.error)}
+        </p>
       )}
       {resolutions.isPending ? (
         <p className="text-base text-muted">Reading disclosures…</p>
       ) : rows.length === 0 ? (
-        resolutions.isSuccess && (
-          <p className="text-base text-muted">Nothing sent in this period.</p>
-        )
+        <p className="text-base text-muted">Nothing sent in this period.</p>
       ) : (
-        <DisclosureTable
-          label="Disclosures"
-          names={names}
-          groups={groups.map((group) => ({
-            key: group.day,
-            heading: group.heading,
-            items: group.rows.map((r) => ({
-              resolution: r,
-              time: clock(new Date(r.time)),
-              gateway: gatewayNames.get(r.server) ?? 'Gateway',
-              who: who(r),
-            })),
-          }))}
-          footer={{
-            text: `${rows.length.toLocaleString()} ${rows.length === 1 ? 'call' : 'calls'}${resolutions.hasNextPage ? ' so far' : ''}`,
-            action: resolutions.hasNextPage && (
+        <Panel className="overflow-hidden">
+          <div className="disclosure-row settings-table-head hidden bg-panel text-fine text-muted md:grid">
+            <span>Time</span>
+            <span>Gateway and tool</span>
+            <span>Fields</span>
+            <span>Members</span>
+            <span>Who</span>
+          </div>
+          {groups.map((group) => (
+            <Group key={group.day} heading={group.heading} count={group.rows.length}>
+              {group.rows.map((r, i) => (
+                <DisclosureRow
+                  key={r.id}
+                  resolution={r}
+                  time={clock(new Date(r.time))}
+                  gateway={gatewayNames.get(r.server) ?? 'Gateway'}
+                  who={who(r)}
+                  names={names}
+                  last={i === group.rows.length - 1}
+                />
+              ))}
+            </Group>
+          ))}
+          <div className="flex h-footer items-center justify-between border-t border-rule bg-panel px-4 text-fine text-muted">
+            <span>
+              {rows.length.toLocaleString()} {rows.length === 1 ? 'call' : 'calls'}
+              {resolutions.hasNextPage ? ' so far' : ''}
+            </span>
+            {resolutions.hasNextPage && (
               <Control
                 disabled={resolutions.isFetchingNextPage}
                 onClick={() => resolutions.fetchNextPage()}
               >
                 {resolutions.isFetchingNextPage ? 'Loading…' : 'Load more'}
               </Control>
-            ),
-          }}
-        />
+            )}
+          </div>
+        </Panel>
       )}
     </section>
+  );
+}
+
+function Group({
+  heading,
+  count,
+  children,
+}: {
+  heading: string;
+  count: number;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <div className="flex h-thead items-center gap-1.5 border-b border-rule bg-panel px-4">
+        <span className="text-base font-semibold text-ink">{heading}</span>
+        <span className="text-fine text-muted">· {count}</span>
+      </div>
+      {children}
+    </div>
   );
 }

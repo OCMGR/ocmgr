@@ -5,7 +5,7 @@ import { ssoSignInUrl } from '../src/api/auth.js';
 import type { SsoDomain, SsoProvider, SsoProviderInput } from '../src/api/sso.js';
 import { settingsSections } from '../src/lib/settings.js';
 import { keyboardFocus } from './member-focus.js';
-import { deferredResponse, mountAt, watchMutations } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { recorded, server, setAuth } from './server.js';
 
 const domain = (name = 'acme.test', verified = true): SsoDomain => ({
@@ -105,9 +105,7 @@ describe('Security settings', () => {
     const add = screen.getByRole('button', { name: 'Add domain' });
     expect(add).toHaveClass('border', 'border-rule');
     expect(add).not.toHaveClass('bg-accent');
-    expect(add.closest('section')).toBe(
-      screen.getByRole('heading', { name: 'Domains' }).closest('section'),
-    );
+    expect(add.parentElement).toContainElement(screen.getByRole('heading', { name: 'Domains' }));
     expect(screen.queryByText(/Require SSO/)).toBeNull();
   });
   it.each(['member', 'viewer'] as const)(
@@ -132,6 +130,11 @@ describe('Security settings', () => {
     expect(remove).toBeDisabled();
     const explanation = remove.closest<HTMLElement>('[tabindex="0"]');
     if (!explanation) throw new Error('Missing keyboard target for the disabled domain action.');
+    expect(explanation.parentElement).toHaveClass(
+      'opacity-0',
+      'group-hover:opacity-100',
+      'focus-within:opacity-100',
+    );
     keyboardFocus(explanation);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Remove the SSO provider first.');
     expect(explanation).toHaveAccessibleDescription('Remove the SSO provider first.');
@@ -166,7 +169,7 @@ describe('Security settings', () => {
     );
     const { user } = mountAt('/settings?section=security');
     const check = await screen.findByRole('button', { name: /Check now/ });
-    expect(check.parentElement).toHaveTextContent(/Waiting for DNS\s*View record\s*Check now/);
+    expect(check.parentElement).toHaveTextContent(/Waiting for DNS\s*· View record\s*· Check now/);
     await user.click(check);
     await waitFor(() => expect(started).toBe(true));
     expect(check).toBeDisabled();
@@ -231,8 +234,7 @@ describe('Security settings', () => {
     const { saves } = mockSecurity([domain(), domain('other.test')]);
     const popup = { opener: window, location: { href: '' }, close: vi.fn() };
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
-    const { user, queryClient } = mountAt('/settings?section=security');
-    const seen = watchMutations(queryClient);
+    const { user } = mountAt('/settings?section=security');
     await user.click(await screen.findByRole('button', { name: 'Set up SSO' }));
     const sheet = within(screen.getByRole('dialog', { name: 'Set up single sign-on' }));
     expect(sheet.getByRole('radio', { name: /SAML/ })).toBeEnabled();
@@ -253,7 +255,6 @@ describe('Security settings', () => {
       clientSecret: 'private-secret',
       enabled: false,
     });
-    expect(seen()).not.toContain('private-secret');
     await user.click(sheet.getByRole('button', { name: 'Test sign-in' }));
     expect(await sheet.findByRole('status')).toHaveTextContent('Discovery checked');
     expect(popup.location.href).toContain('/auth/sso/start?providerId=sso-1');
@@ -317,7 +318,7 @@ describe('Security settings', () => {
       );
       expect(screen.getByText(new RegExp(detail))).toBeVisible();
       expect(screen.getAllByText(new RegExp(field)).length).toBeGreaterThan(0);
-      await user.click(screen.getByRole('button', { name: 'Copy sign-in start URL' }));
+      await user.click(screen.getByRole('button', { name: 'Copy sign-in start url' }));
       expect(await navigator.clipboard.readText()).toBe(
         'https://ocmgr.test/auth/sso/start?providerId=sso-1',
       );
@@ -547,7 +548,7 @@ describe('SAML setup sheet', () => {
       displayName: 'Acme Login',
     });
     expect(screen.getByRole('alert')).toHaveTextContent('fewer than 30 days');
-    await user.click(screen.getByRole('button', { name: 'Copy entity ID' }));
+    await user.click(screen.getByRole('button', { name: 'Copy entity id' }));
     expect(await navigator.clipboard.readText()).toBe(samlProvider.saml?.entityId);
     await user.click(screen.getByRole('button', { name: 'Refresh metadata' }));
     await waitFor(() => expect(saves.at(-1)).toMatchObject({ refreshMetadata: true }));
@@ -571,7 +572,7 @@ describe('SAML setup sheet', () => {
     await user.click(await screen.findByRole('button', { name: 'Set up SSO' }));
     await user.click(screen.getByRole('radio', { name: /SAML/ }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
-    await user.click(screen.getByRole('button', { name: 'Metadata XML' }));
+    await user.click(screen.getByRole('button', { name: 'Paste XML instead' }));
     await user.type(screen.getByLabelText('IdP metadata XML'), '<EntityDescriptor/>');
     await user.click(screen.getByRole('button', { name: 'Save connection' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('expired');

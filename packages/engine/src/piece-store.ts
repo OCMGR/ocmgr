@@ -9,23 +9,6 @@ import { withoutErasedSlackActors } from './slack-actor-cache.js';
 export const PIECE_RATE_LIMIT_MESSAGE =
   'Provider rate limit reached. Polling will resume automatically.';
 
-/** Where a poll keeps the warning of a walk that committed without failing. */
-export const PIECE_WALK_WARNING_KEY = 'ocmgr:walkWarning';
-
-/**
- * Whether `last_error` records a poll that failed. Waiting for a local slot or a
- * provider's limit says nothing about the source, and a walk can leave a warning
- * on a poll that succeeded.
- */
-export function pieceSourceFailed(lastError: string | null, walkWarning: unknown): boolean {
-  return (
-    lastError !== null &&
-    lastError !== PIECE_BUSY_MESSAGE &&
-    lastError !== PIECE_RATE_LIMIT_MESSAGE &&
-    lastError !== walkWarning
-  );
-}
-
 /** A successful repair can wake a failed poll. Respect a provider's cooldown. */
 export async function wakeFailedPiece(tx: TenantTx, connectionId: string) {
   const states = schema.pieceStates;

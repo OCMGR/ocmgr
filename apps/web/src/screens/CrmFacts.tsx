@@ -2,7 +2,6 @@ import { QueryClient, useInfiniteQuery, useQueryClient } from '@tanstack/react-q
 import { type ReactNode, useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { safeHref } from '../lib/href.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Lane } from '../ui/primitives.js';
 import { MemberHubSpot } from './member/hubspot.js';
 
@@ -98,7 +97,7 @@ export function CrmFacts(props: CrmFactsProps) {
         more={query.hasNextPage}
         status={
           <>
-            {sheet && props.revealError && <ErrorLine>{props.revealError}</ErrorLine>}
+            {sheet && props.revealError && <p role="alert">{props.revealError}</p>}
             {(query.isFetching || (holding && unmasked.isFetching)) && (
               <p role="status">Loading source facts…</p>
             )}
@@ -195,7 +194,7 @@ export function CrmFacts(props: CrmFactsProps) {
           </p>
         )}
         {query.isFetching && <p>Loading source facts…</p>}
-        <ErrorLine>{query.error?.message}</ErrorLine>
+        {query.error && <p role="alert">{query.error.message}</p>}
         {records.map((r) => (
           <article key={r.id} className="my-3 border-t border-rule pt-3">
             <strong>

@@ -78,9 +78,6 @@
       "rect": {
         "cornerRadius": 2
       },
-      "rule": {
-        "color": "#111111"
-      },
       "text": {
         "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         "fontSize": 12,
@@ -165,9 +162,6 @@
       "rect": {
         "cornerRadius": 2
       },
-      "rule": {
-        "color": "#111111"
-      },
       "text": {
         "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         "fontSize": 12,
@@ -251,9 +245,6 @@
       },
       "rect": {
         "cornerRadius": 2
-      },
-      "rule": {
-        "color": "#111111"
       },
       "text": {
         "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
@@ -341,9 +332,6 @@
       "rect": {
         "cornerRadius": 2
       },
-      "rule": {
-        "color": "#EDEDED"
-      },
       "text": {
         "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         "fontSize": 12,
@@ -428,9 +416,6 @@
       "rect": {
         "cornerRadius": 2
       },
-      "rule": {
-        "color": "#EDEDED"
-      },
       "text": {
         "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         "fontSize": 12,
@@ -514,9 +499,6 @@
       },
       "rect": {
         "cornerRadius": 2
-      },
-      "rule": {
-        "color": "#EDEDED"
       },
       "text": {
         "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",

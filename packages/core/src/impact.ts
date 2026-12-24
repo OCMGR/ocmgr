@@ -100,9 +100,5 @@ export const IMPACT_SOURCE_WEIGHTS: Readonly<
 
 /** The weight of one event, as the engine's SQL computes it. */
 export function impactWeightOf(source: SourceKind | string, type: string): number {
-  const overrides = Object.hasOwn(IMPACT_SOURCE_WEIGHTS, source)
-    ? IMPACT_SOURCE_WEIGHTS[source as SourceKind]
-    : undefined;
-  const weight = overrides?.[type] ?? IMPACT_WEIGHTS[type];
-  return typeof weight === 'number' ? weight : 0;
+  return IMPACT_SOURCE_WEIGHTS[source as SourceKind]?.[type] ?? IMPACT_WEIGHTS[type] ?? 0;
 }

@@ -105,7 +105,7 @@ export function clip(value: string, max: number): string {
 }
 
 /**
- * Clip assembled mrkdwn without cutting a link or escaped character in half.
+ * Clip assembled mrkdwn without cutting a link in half.
  *
  * A naive slice can leave a `<` with no `>`, which Slack renders as the rest of
  * the message disappearing into a broken link. Anything from the last unclosed
@@ -116,9 +116,6 @@ export function clipMrkdwn(text: string, max: number = MAX_BLOCK_TEXT): string {
   let cut = textPrefix(text, max - 1);
   const open = cut.lastIndexOf('<');
   if (open !== -1 && cut.indexOf('>', open) === -1) cut = cut.slice(0, open);
-  // Only text outside completed links uses escapeMrkdwn. A URL may contain a raw &.
-  const amp = cut.lastIndexOf('&');
-  if (amp > cut.lastIndexOf('>') && cut.indexOf(';', amp) === -1) cut = cut.slice(0, amp);
   return `${cut}…`;
 }
 
@@ -205,8 +202,7 @@ const VERBS: Readonly<Record<string, string>> = {
 };
 
 export function verbFor(type: string): string {
-  const verb = VERBS[type];
-  return typeof verb === 'string' ? verb : type.replaceAll('_', ' ');
+  return VERBS[type] ?? type.replaceAll('_', ' ');
 }
 
 /** Slack renders `<!date^…>` in the reader's own timezone; everyone sees local time. */

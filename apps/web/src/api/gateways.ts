@@ -5,7 +5,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
 import type { operations } from './schema.js';
-import { useSecretRequest } from './secret-request.js';
 
 export type GatewayList = Json200<'list_gateway_servers'>;
 export type Gateway = GatewayList['servers'][number];
@@ -33,27 +32,26 @@ export function useGateways(enabled: boolean) {
   });
 }
 
-/** The body can hold the upstream client secret, here and in an update. */
 export function useCreateGateway() {
   const client = useQueryClient();
-  return useSecretRequest<GatewayCreate, Gateway>(
-    async (body) => unwrap(await api.POST('/v1/gateway-servers', { body })),
-    { onSettled: () => client.invalidateQueries({ queryKey: GATEWAYS }) },
-  );
+  return useMutation<Gateway, Error, GatewayCreate>({
+    mutationFn: async (body) => unwrap(await api.POST('/v1/gateway-servers', { body })),
+    onSettled: () => client.invalidateQueries({ queryKey: GATEWAYS }),
+  });
 }
 
 export function useUpdateGateway(id: string) {
   const client = useQueryClient();
-  return useSecretRequest<GatewayUpdate, Gateway>(
-    async (body) =>
+  return useMutation<Gateway, Error, GatewayUpdate>({
+    mutationFn: async (body) =>
       unwrap(
         await api.PATCH('/v1/gateway-servers/{id}', {
           params: { path: { id } },
           body,
         }),
       ),
-    { onSettled: () => client.invalidateQueries({ queryKey: GATEWAYS }) },
-  );
+    onSettled: () => client.invalidateQueries({ queryKey: GATEWAYS }),
+  });
 }
 
 export function useSetGatewayPolicy(id: string) {

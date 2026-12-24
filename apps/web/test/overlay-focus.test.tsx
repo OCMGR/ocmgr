@@ -161,7 +161,7 @@ it.each([false, true])(
     trigger.focus();
     await user.keyboard('{Enter}');
     if (nested) await user.keyboard('{Enter}');
-    const item = screen.getByRole('menuitem', { name: 'Name' });
+    const item = screen.getByRole('menuitemradio', { name: 'Name' });
     expect(item).toHaveFocus();
     fireEvent.keyDown(item, { key: 'k', metaKey: true });
     expect(screen.queryByRole('menu')).toBeNull();

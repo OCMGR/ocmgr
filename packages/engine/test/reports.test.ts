@@ -234,22 +234,6 @@ describe.skipIf(databaseUrl() === null)('saved reports', () => {
     );
     expect(updated.params).toEqual({ 1: null, 2: 'x' });
   });
-  it('recognizes date casts in the query tree and ignores cast-like text', async () => {
-    const sql = `select cast($1 as date) is null as fallback,
-      ($2)::timestamp is null as missing, $3::text as label, '$3::date' as example`;
-    const params = { 1: '', 2: '', 3: '' };
-    const report = await t.db.tenant(ws, (tx) =>
-      createReport(tx, { name: 'Dates', sql, params }, actor),
-    );
-    expect(report.params).toEqual({ 1: null, 2: null, 3: '' });
-    expect((await runReport(t.db, ws, { id: report.id, params })).rows).toEqual([
-      { fallback: true, missing: true, label: '', example: '$3::date' },
-    ]);
-    const updated = await t.db.tenant(ws, (tx) =>
-      updateReport(tx, { id: report.id, params }, actor),
-    );
-    expect(updated.params).toEqual(report.params);
-  });
   it('rejects unsafe SQL at save and partial-update time', async () => {
     await expect(
       t.db.tenant(ws, (tx) => createReport(tx, { name: 'Bad', sql: 'select pg_sleep(1)' }, actor)),

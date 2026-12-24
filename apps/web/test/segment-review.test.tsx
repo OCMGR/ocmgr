@@ -189,7 +189,7 @@ describe('PR 99 segment review regressions', () => {
       trigger.focus();
       await user.keyboard('{ArrowDown}');
       const menu = screen.getByRole('menu');
-      const items = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+      const items = within(menu).getAllByRole(kind === 'row status' ? 'menuitemradio' : 'menuitem');
       expect(items[0]).toHaveFocus();
       await user.keyboard('{End}');
       expect(items.at(-1)).toHaveFocus();
@@ -225,12 +225,12 @@ describe('PR 99 segment review regressions', () => {
     const trigger = screen.getByRole('button', { name: 'Set status' });
     trigger.focus();
     await user.keyboard('{Enter}');
-    expect(screen.getByRole('menuitem', { name: 'Contacted' })).toHaveFocus();
+    expect(screen.getByRole('menuitemradio', { name: 'Contacted' })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(trigger).toHaveFocus();
     await user.keyboard('{Enter}');
     try {
-      await user.click(screen.getByRole('menuitem', { name: 'Blocked' }));
+      await user.click(screen.getByRole('menuitemradio', { name: 'Blocked' }));
       expect(screen.queryByRole('menu')).toBeNull();
       expect(trigger).toHaveFocus();
     } finally {

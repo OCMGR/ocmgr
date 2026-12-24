@@ -61,7 +61,7 @@ describe('the motion rule', () => {
           /\bduration-(?:\d+|\[)|\bdelay-\d|\bease-(?:in\b|linear|\[)|transition(?:-duration)?:\s*[^;'"]*\d+ms/,
         );
         expect(text, `${where} invents a keyframe animation`).not.toMatch(
-          /\banimate-(?!pulse\b|none\b)[a-z]/,
+          /\banimate-(?!pulse\b)[a-z]/,
         );
       }
     }

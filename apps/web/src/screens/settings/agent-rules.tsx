@@ -8,11 +8,8 @@ import { useDestinations } from '../../api/queries.js';
 import claudeLogo from '../../assets/agents/claude.svg';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear } from '../../lib/language.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
-import { LoadError } from '../../ui/LoadError.js';
-import { Control } from '../../ui/primitives.js';
+import { Control, cx } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
-import { ResultDot } from '../../ui/StatusDot.js';
 import { DestinationForm } from '../DestinationForm.js';
 import { AgentRuleHeadings, AgentRuleRow, agentTrigger } from './agent-rule-row.js';
 import {
@@ -25,13 +22,7 @@ import { message } from './shared.js';
 type Routine = Destinations['destinations'][number];
 
 /** Rules describe the reaction. Outbox shows delivery history. */
-export function AgentRules({
-  owner,
-  header,
-}: {
-  owner: boolean;
-  header: (action: ReactNode) => ReactNode;
-}) {
+export function AgentRules({ owner, navigation }: { owner: boolean; navigation: ReactNode }) {
   const destinations = useDestinations();
   const search = useSearch({ from: '/settings' });
   const subscriptions = useEventSubscriptions();
@@ -49,10 +40,7 @@ export function AgentRules({
     void cache.invalidateQueries({ queryKey: ['destinations'] });
     void cache.invalidateQueries({ queryKey: ['destination'] });
   };
-  // Keep the subscription filter and its reset link even after the last result disappears.
-  const filtered = search.agent || search.grant || search.subscription || search.subscriber;
   const empty =
-    !filtered &&
     destinations.isSuccess &&
     subscriptions.isSuccess &&
     routines.length === 0 &&
@@ -63,31 +51,35 @@ export function AgentRules({
         subscriptions.data.subscriptions.filter((s) => s.active).length
       : undefined;
   return (
-    <section aria-label="Agent rules" className="plumbing-settings-page flex flex-col gap-6">
-      {header(
-        owner && (
-          <Control
-            variant="accent"
-            className="shrink-0 max-md:rounded-full"
-            disabled={editing !== null}
-            onClick={() => setEditing('new')}
-          >
+    <section aria-label="Agent rules" className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-section font-semibold">Routing</h2>
+        {owner && (
+          <Control variant="accent" disabled={editing !== null} onClick={() => setEditing('new')}>
             Add Claude routine
           </Control>
-        ),
-      )}
-      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
-        {activeCount === undefined ? (
-          <span className="text-muted">—</span>
-        ) : (
-          <ResultDot tone={activeCount > 0 ? 'healthy' : 'quiet'}>{activeCount} active</ResultDot>
         )}
+      </div>
+      {navigation}
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
+        <span className="flex items-center gap-2 text-muted">
+          {activeCount !== undefined && (
+            <span
+              aria-hidden="true"
+              className={cx(
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                activeCount > 0 ? 'bg-healthy' : 'bg-faint',
+              )}
+            />
+          )}
+          {activeCount === undefined ? '—' : `${activeCount} active`}
+        </span>
         <Link to="/settings" search={{ section: 'access' }} className="text-accent-text">
           Manage connections →
         </Link>
       </div>
       {empty && (
-        <p className="rounded-sheet border border-rule p-4 text-base text-muted">
+        <p className="text-base text-muted">
           No agent rules yet.{' '}
           {owner ? 'Add a Claude routine, or ask' : 'Ask an owner to add a Claude routine, or ask'}{' '}
           ChatGPT to watch for something, such as when someone joins Champions.
@@ -95,7 +87,10 @@ export function AgentRules({
       )}
       {destinations.isPending && <p className="text-base text-muted">Loading Claude routines…</p>}
       {destinations.isError && (
-        <LoadError what="Claude routines" onRetry={() => void destinations.refetch()} />
+        <p role="alert">
+          Could not load Claude routines.{' '}
+          <Control onClick={() => void destinations.refetch()}>Try again</Control>
+        </p>
       )}
       {owner && editing === 'new' && (
         <DestinationForm type="claude_routine" onClose={() => setEditing(null)} onSaved={saved} />
@@ -112,28 +107,26 @@ export function AgentRules({
           </Link>
         </p>
       )}
-      {!empty && (
-        <div className="routing-list rounded-sheet border border-rule">
-          <AgentRuleHeadings />
-          {!search.agent &&
-            !search.grant &&
-            routines.map((routine) => (
-              <RoutineRule
-                key={routine.id}
-                routine={routine}
-                owner={owner}
-                labels={labels}
-                triggers={triggers.data?.events ?? []}
-                editing={editing === routine.id}
-                editorOpen={editing !== null}
-                onEdit={() => setEditing(routine.id)}
-                onClose={() => setEditing(null)}
-                onSaved={saved}
-              />
-            ))}
-          <EventSubscriptions owner={owner} embedded />
-        </div>
-      )}
+      <div className="routing-list">
+        <AgentRuleHeadings />
+        {!search.agent &&
+          !search.grant &&
+          routines.map((routine) => (
+            <RoutineRule
+              key={routine.id}
+              routine={routine}
+              owner={owner}
+              labels={labels}
+              triggers={triggers.data?.events ?? []}
+              editing={editing === routine.id}
+              editorOpen={editing !== null}
+              onEdit={() => setEditing(routine.id)}
+              onClose={() => setEditing(null)}
+              onSaved={saved}
+            />
+          ))}
+        <EventSubscriptions owner={owner} embedded />
+      </div>
       <div className="flex flex-wrap justify-between gap-3 text-fine">
         <span className="text-muted">Add or change subscriptions in your agent.</span>
         <a
@@ -263,7 +256,7 @@ function RoutineRule({
             </>
           )}
         </div>
-        <ErrorLine>{toggle.isError && message(toggle.error)}</ErrorLine>
+        {toggle.isError && <p role="alert">{message(toggle.error)}</p>}
         {owner && editing && <RoutineEditor id={d.id} onClose={onClose} onSaved={onSaved} />}
       </div>
     </AgentRuleRow>
@@ -283,18 +276,12 @@ function RoutineEditor({
   const destination = useDestination(id);
   if (destination.isError)
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <LoadError what="this routine" onRetry={() => void destination.refetch()} />
-        <Control variant="ghost" onClick={onClose}>
-          Cancel
-        </Control>
+      <div role="alert">
+        Could not load this routine.{' '}
+        <Control onClick={() => void destination.refetch()}>Try again</Control>
+        <Control onClick={onClose}>Cancel</Control>
       </div>
     );
-  if (!destination.data)
-    return (
-      <p role="status" className="text-base text-muted">
-        Loading routine editor…
-      </p>
-    );
+  if (!destination.data) return <p role="status">Loading routine editor…</p>;
   return <DestinationForm existing={destination.data} onClose={onClose} onSaved={onSaved} />;
 }

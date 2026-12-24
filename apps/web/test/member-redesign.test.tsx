@@ -84,33 +84,6 @@ it('keeps the source in the URL and sends it to the history API', async () => {
   await waitFor(() => expect(requests.at(-1)).toBe('all'));
 });
 
-it('gives the Contributions choice every entry with its time, on a phone too', async () => {
-  setAuth({ workflows: true });
-  const rows = Array.from({ length: 27 }, (_, n) => event(n));
-  server.use(
-    http.get('/v1/activity', () => HttpResponse.json({ events: rows, total: 27 })),
-    http.get('/v1/members/:id/timeline', () => HttpResponse.json({ items: [], nextCursor: null })),
-  );
-  const { user } = mountAt('/members/mem-1');
-  const choices = within(await screen.findByRole('group', { name: 'History type' }));
-  await user.click(choices.getByRole('button', { name: 'Contributions' }));
-  const history = screen.getByRole('region', { name: 'Contribution history' });
-  const last = await within(history).findByText('Contribution 24');
-  // jsdom has no breakpoints, so the classes that hide things on a phone stand in.
-  expect(last.closest('.max-md\\:hidden')).toBeNull();
-  const time = last.closest('.daily-contribution')?.querySelector('time');
-  expect(time).toHaveTextContent(
-    new Date(rows[24]?.occurredAt ?? '').toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
-  );
-  const earlier = within(history).getByRole('button', { name: /Show 2 earlier/ });
-  expect(earlier).not.toHaveClass('hidden');
-  await user.click(earlier);
-  expect(within(history).getByText('Contribution 26')).toBeVisible();
-});
-
 it('retries an earlier page without discarding visible history', async () => {
   let failed = true;
   server.use(

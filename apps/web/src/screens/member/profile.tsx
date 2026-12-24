@@ -9,8 +9,6 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
-import { Select, TextInput } from '../../ui/Field.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -204,7 +202,11 @@ export function Profile({
           </Control>
         )}
       </header>
-      <ErrorLine className="py-3">{reveal.error?.message}</ErrorLine>
+      {reveal.isError && (
+        <p role="alert" className="py-3 text-base text-muted">
+          {reveal.error.message}
+        </p>
+      )}
       {rows.map((row) => (
         <ProfileRow
           key={row.field}
@@ -379,19 +381,19 @@ function CustomFieldRow({
           }}
         >
           <div className="flex min-w-0 grow flex-col gap-1">
-            <TextInput
+            <input
               aria-label={`Edit ${field.name}`}
               aria-invalid={problem !== undefined}
               aria-describedby={problem !== undefined ? problemId : undefined}
               disabled={setField.isPending}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              className="w-full"
+              className="min-w-0 grow rounded-control border border-input-rule bg-ground px-2 py-[3px] text-fine text-ink outline-none focus:border-accent"
             />
             {problem !== undefined && (
-              <ErrorLine id={problemId} as="span">
+              <span id={problemId} role="alert" className="text-cap text-ink">
                 {problem}
-              </ErrorLine>
+              </span>
             )}
           </div>
           <Control type="submit" disabled={setField.isPending || problem !== undefined}>
@@ -518,8 +520,8 @@ function CorrectValue({
       }}
     >
       {fields.length > 1 && (
-        <Select
-          label="Field to correct"
+        <select
+          aria-label="Field to correct"
           disabled={mutation.isPending}
           value={target}
           onChange={(e) => {
@@ -533,14 +535,14 @@ function CorrectValue({
               {f.replaceAll('_', ' ')}
             </option>
           ))}
-        </Select>
+        </select>
       )}
-      <TextInput
+      <input
         aria-label={`New ${field}`}
         disabled={mutation.isPending}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        className="grow"
+        className="h-8 min-w-0 grow rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none focus:border-accent"
       />
       <Control type="submit" disabled={!draft.trim() || mutation.isPending}>
         Save correction
@@ -548,7 +550,7 @@ function CorrectValue({
       <Control disabled={mutation.isPending} onClick={() => setOpen(false)}>
         Cancel
       </Control>
-      <ErrorLine>{mutation.error?.message}</ErrorLine>
+      {mutation.isError && <p role="alert">{mutation.error.message}</p>}
     </form>
   );
 }

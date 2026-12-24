@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 import { cx } from './primitives.js';
 
 /**
@@ -12,26 +12,19 @@ export function Disclosure({
   title,
   meta,
   defaultOpen = false,
-  inset = true,
   children,
   className,
   onToggle,
-  ref,
 }: {
   title: ReactNode;
   meta?: ReactNode;
   defaultOpen?: boolean;
-  /** Set to false when the content brings its own gutter and spacing. */
-  inset?: boolean;
   children: ReactNode;
   className?: string;
   onToggle?: (open: boolean) => void;
-  /** For a link elsewhere on the page that opens it and scrolls to it. */
-  ref?: Ref<HTMLDetailsElement>;
 }) {
   return (
     <details
-      ref={ref}
       open={defaultOpen || undefined}
       onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}
       className={cx('flex flex-col [&[open]>summary>.disclosure]:rotate-90', className)}
@@ -54,7 +47,7 @@ export function Disclosure({
         <span className="grow text-base font-semibold text-ink">{title}</span>
         {meta !== undefined && <span className="text-fine text-muted">{meta}</span>}
       </summary>
-      {inset ? <div className="flex flex-col gap-4 pt-3 pl-5">{children}</div> : children}
+      <div className="flex flex-col gap-4 pt-3 pl-5">{children}</div>
     </details>
   );
 }

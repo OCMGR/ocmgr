@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import { ChartLoading, ChartMessage } from './ChartFrame.js';
-import { Skeleton } from './Skeleton.js';
 
 export const rowCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'row' : 'rows'}`;
 
@@ -10,6 +8,7 @@ export function SavedReportChart({
   svg,
   rows,
   title,
+  definition,
   loading,
   error,
   onShowSql,
@@ -23,6 +22,7 @@ export function SavedReportChart({
   svg?: string | undefined;
   rows: number;
   title: string;
+  definition: string;
   loading: boolean;
   error?: string;
   onShowSql?: () => void;
@@ -46,17 +46,17 @@ export function SavedReportChart({
         aria-busy={loading}
       >
         {error ? (
-          <p role="alert" className="text-fine text-ink">
+          <p role="alert" className="text-fine text-danger">
             {error}
           </p>
         ) : loading ? (
           <div
             role="status"
             aria-label="Loading chart"
-            className={card ? 'h-16 w-full' : 'size-full'}
-          >
-            <Skeleton className="size-full" />
-          </div>
+            className={
+              card ? 'h-16 w-full animate-pulse bg-wash' : 'h-full w-full animate-pulse bg-wash'
+            }
+          />
         ) : rows === 0 ? (
           <p className="text-fine text-muted">No rows for this range</p>
         ) : !hasChart ? (
@@ -73,29 +73,45 @@ export function SavedReportChart({
         ) : null}
       </div>
     );
-  // A table report has its rows right below, so there is nothing to say here.
-  if (!hasChart && rows > 0 && !loading && !error) return null;
-  // The server's image includes the title, definition and generated stamp, and
-  // the report's own heading is above it, so no state needs a heading here.
+  // The server's image includes the title, definition and generated stamp,
+  // so a separate heading belongs only to states that draw no image.
+  const drawn = source !== undefined;
   return (
-    <section className="min-w-0" aria-label={title} aria-busy={loading}>
+    <section className="report-chart" aria-label={title} aria-busy={loading}>
+      {!drawn && <h3>{title}</h3>}
+      {!drawn && definition && <p className="report-definition">{definition}</p>}
       {error ? (
-        <ChartMessage
-          alert
-          title={error}
-          detail="Narrow the range or review the report definition."
-          onShowSql={onShowSql}
-        />
+        <div className="chart-message" role="alert">
+          <p className="report-error">{error}</p>
+          <p>Narrow the range or review the report definition.</p>
+          {onShowSql && (
+            <button type="button" onClick={onShowSql}>
+              Show SQL
+            </button>
+          )}
+        </div>
       ) : loading ? (
-        <ChartLoading />
+        <div className="chart-ghost" role="img" aria-label="Loading chart">
+          <div />
+          <div />
+          <div />
+          <span />
+        </div>
       ) : rows === 0 ? (
-        <ChartMessage
-          title="No rows for this range"
-          detail="The query returned nothing for these dates. Widen the window or check the definition."
-        />
+        <div className="chart-message">
+          <p>No rows for this range</p>
+          <p>
+            The query returned nothing for these dates. Widen the window or check the definition.
+          </p>
+        </div>
+      ) : !hasChart ? (
+        <div className="chart-message">
+          <p>This report is a table</p>
+          <p>Its results appear below.</p>
+        </div>
       ) : source ? (
         // An image is an inert document: SVG scripts/links never join our DOM.
-        <img src={source} alt={title} className="h-auto w-full" />
+        <img src={source} alt={title} style={{ width: '100%', height: 'auto' }} />
       ) : null}
     </section>
   );

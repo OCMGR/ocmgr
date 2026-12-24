@@ -9,7 +9,6 @@ import {
 } from '../api/auth.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
 import { Confirm } from '../ui/Confirm.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, ScrollPage } from '../ui/Shell.js';
@@ -283,7 +282,9 @@ export function Account() {
             {signOut.isPending ? 'Signing out…' : 'Sign out'}
           </Control>
           {(switchWorkspace.error || signOut.error) && (
-            <ErrorLine>{(switchWorkspace.error || signOut.error)?.message}</ErrorLine>
+            <p role="alert" className="text-base text-ink">
+              {(switchWorkspace.error || signOut.error)?.message}
+            </p>
           )}
         </div>
       </ScrollPage>

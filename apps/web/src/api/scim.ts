@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
-import { useSecretRequest } from './secret-request.js';
 import { SSO_KEY } from './sso.js';
 
 export type ScimConnection = Json200<'get_scim_connection'>;
@@ -18,21 +17,18 @@ function useScimMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: () => client.invalidateQueries({ queryKey: SCIM_KEY }),
-  });
-}
-/** A new token is in the answer, once. */
-function useScimToken(request: () => Promise<ScimToken>) {
-  const client = useQueryClient();
-  return useSecretRequest<void, ScimToken>(request, {
+    // One-time bearer responses must not survive the settings component.
+    gcTime: 0,
     onSuccess: () => client.invalidateQueries({ queryKey: SCIM_KEY }),
   });
 }
 export function useCreateScim() {
-  return useScimToken(async () => unwrap(await api.POST('/v1/sso/scim', { body: { days: 365 } })));
+  return useScimMutation(async () =>
+    unwrap(await api.POST('/v1/sso/scim', { body: { days: 365 } })),
+  );
 }
 export function useRotateScim() {
-  return useScimToken(async () => unwrap(await api.POST('/v1/sso/scim/rotate', { body: {} })));
+  return useScimMutation(async () => unwrap(await api.POST('/v1/sso/scim/rotate', { body: {} })));
 }
 export function useRevokeScim() {
   return useScimMutation(async (credentialId: string) =>

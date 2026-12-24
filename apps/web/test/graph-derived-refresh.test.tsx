@@ -56,7 +56,7 @@ it('refreshes mounted presence when the member being viewed survives a manual me
   await waitFor(() => expect(presence).toHaveTextContent('Seen on a source'));
   const before = presence.textContent;
   await user.click(screen.getByRole('button', { name: 'Member actions' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Merge with…' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Merge with…' }));
   await user.type(await screen.findByRole('textbox', { name: /Merge .* with…/ }), 'grace');
   await user.click(await screen.findByRole('button', { name: /Grace Hopper/ }));
   await user.type(

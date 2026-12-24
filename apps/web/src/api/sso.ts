@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { api, type Json200, unwrap } from './client.js';
 import type { operations } from './schema.js';
-import { useSecretRequest } from './secret-request.js';
 
 export type SsoDomain = Json200<'list_sso_domains'>['domains'][number];
 export type SsoProvider = NonNullable<Json200<'get_sso_provider'>['provider']>;
@@ -46,12 +45,9 @@ export function useRemoveSsoDomain() {
     unwrap(await api.DELETE('/v1/sso/domains/{domain}', { params: { path: { domain } } })),
   );
 }
-/** The body can hold the provider's client secret. */
 export function useSetSsoProvider() {
-  const client = useQueryClient();
-  return useSecretRequest(
-    async (body: SsoProviderInput) => unwrap(await api.PUT('/v1/sso/provider', { body })),
-    { onSuccess: () => client.invalidateQueries({ queryKey: SSO_KEY }) },
+  return useSsoMutation(async (body: SsoProviderInput) =>
+    unwrap(await api.PUT('/v1/sso/provider', { body })),
   );
 }
 export function useRemoveSsoProvider() {

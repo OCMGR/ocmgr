@@ -1,4 +1,4 @@
-/** Better Auth SCIM 1.7.31 models. Auth-role only; these tables have no tenant RLS. */
+/** Better Auth SCIM 1.7.7 models. Auth-role only; these tables have no tenant RLS. */
 
 import { sql } from 'drizzle-orm';
 import { boolean, index, integer, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';

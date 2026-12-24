@@ -86,11 +86,6 @@ it.each([
     { runStatus: 'failed' },
     { state: 'attention', reason: 'run_failed', fix: { action: 'verify' } },
   ],
-  [
-    { runStatus: 'succeeded', pollFailed: true },
-    { state: 'attention', reason: 'run_failed', fix: { action: 'verify' } },
-  ],
-  [{ status: 'paused', pollFailed: true }, { state: 'paused' }],
   [{ runStatus: 'running' }, { state: 'ingesting' }],
   [{ hasRun: false, lastSuccessAt: null }, { state: 'never' }],
   // Unfinished sources keep a repair even before the first run.
@@ -145,7 +140,6 @@ it.each([
   { status: 'disconnected', verifyFailed: true },
   { missing: true, verifyFailed: true, authenticationRejected: true },
   { missing: true, unresolvedDeliveryFailed: true },
-  { missing: true, pollFailed: true },
   { missing: true, presenceFailingSince: now },
 ] as const)('keeps failures visible before the first run: %j', (input) => {
   expect(sourceHealth({ ...base, hasRun: false, lastSuccessAt: null, ...input }).state).toBe(

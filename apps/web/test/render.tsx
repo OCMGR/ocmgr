@@ -11,7 +11,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, vi } from 'vitest';
@@ -20,8 +20,6 @@ import { parseSearch, routeTree } from '../src/router.js';
 
 const sessionDisposers = new Set<() => void>();
 afterEach(() => {
-  // Disposing clears the query cache, and a mounted screen would fetch it again.
-  cleanup();
   for (const dispose of sessionDisposers) dispose();
   sessionDisposers.clear();
 });
@@ -33,15 +31,6 @@ export function deferredResponse() {
     resolve = done;
   });
   return { promise, resolve };
-}
-
-/** Everything the shared mutation cache held at any moment, as text. */
-export function watchMutations(client: QueryClient) {
-  const seen: string[] = [];
-  client
-    .getMutationCache()
-    .subscribe((event) => seen.push(JSON.stringify(event.mutation?.state ?? null)));
-  return () => seen.join('\n');
 }
 
 export function mountAt(path: string) {

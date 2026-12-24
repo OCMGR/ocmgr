@@ -38,7 +38,7 @@ it('saves only the selected diagnostic with the existing fixed actor and shows u
     ),
   );
   const { user, client } = mount({ headlessMemberId: '2', courseIds: ['10'] });
-  await user.click(screen.getByText('Selected chat space'));
+  await user.click(screen.getByText('Selected chat space (optional)'));
   await user.click(screen.getByLabelText('Select a community chat space'));
   expect(screen.getByLabelText('Fixed admin member ID')).toBeDisabled();
   await user.type(screen.getByLabelText('Chat space ID'), '11');
@@ -84,7 +84,7 @@ it('removes only the diagnostic and never clears shared course access or echoes 
     courseIds: ['10'],
     chatAccessCheck: { spaceId: '11', roomUuid: uuid },
   });
-  await user.click(screen.getByText('Selected chat space'));
+  await user.click(screen.getByText('Selected chat space (optional)'));
   await user.click(screen.getByLabelText('Select a community chat space'));
   await user.click(screen.getByRole('button', { name: 'Remove chat access check' }));
   await waitFor(() =>
@@ -120,7 +120,7 @@ it('keeps saved settings after verification transport failure and retries withou
   );
   const { user, client, refreshConfig } = mount({ headlessMemberId: '2' });
   const invalidate = vi.spyOn(client, 'invalidateQueries');
-  await user.click(screen.getByText('Selected chat space'));
+  await user.click(screen.getByText('Selected chat space (optional)'));
   await user.click(screen.getByLabelText('Select a community chat space'));
   await user.type(screen.getByLabelText('Chat space ID'), '11');
   await user.type(screen.getByLabelText('Chat room UUID'), uuid);
@@ -168,7 +168,7 @@ it('requires an explicit collection choice and disables it when the selection is
     headlessMemberId: '2',
     chatAccessCheck: { spaceId: '11', roomUuid: uuid },
   });
-  await user.click(screen.getByText('Selected chat space'));
+  await user.click(screen.getByText('Selected chat space (optional)'));
   const collect = screen.getByLabelText('Import message metadata from this space');
   expect(collect).not.toBeChecked();
   await user.click(collect);
@@ -202,7 +202,7 @@ it('clears a saved thread by sending null, because a merge would otherwise keep 
     headlessMemberId: '2',
     chatAccessCheck: { spaceId: '11', roomUuid: uuid, threadId: '50' },
   });
-  await user.click(screen.getByText('Selected chat space'));
+  await user.click(screen.getByText('Selected chat space (optional)'));
   await user.clear(screen.getByLabelText('Chat thread ID (optional)'));
   await user.click(screen.getByRole('button', { name: 'Save and check chat access' }));
   await screen.findByRole('status');
@@ -236,7 +236,7 @@ it('asks for a restart when a collecting selection changes, not for a diagnostic
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
-  await user.click(screen.getByText('Selected chat space'));
+  await user.click(screen.getByText('Selected chat space (optional)'));
   await user.type(screen.getByLabelText('Chat thread ID (optional)'), '50');
   await user.click(screen.getByRole('button', { name: 'Save and check chat access' }));
   await screen.findByText('Room binding verified.');

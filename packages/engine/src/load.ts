@@ -135,7 +135,7 @@ export async function loadIdentities(tx: TenantTx, scope: IdentityScope): Promis
         value: o.value,
         valueNorm: o.valueNorm ?? '',
         verified: o.verified,
-        observedAt: o.observedUs.endsWith('000') ? o.observedAt.toISOString() : `${o.observedUs}Z`,
+        observedAt: o.observedAt.toISOString(),
         ingestRunId: o.ingestRunId,
       };
       identity.observations.push(observation);

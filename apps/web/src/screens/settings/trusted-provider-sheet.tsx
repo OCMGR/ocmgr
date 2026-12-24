@@ -6,16 +6,12 @@ import {
   useDiscoverTrustedIssuer,
   useUpdateTrustedIssuer,
 } from '../../api/trusted-issuers.js';
-import { Checkbox } from '../../ui/Checkbox.js';
-import { Field, FieldSet, TextInput } from '../../ui/Field.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
-import { Overlay, SheetFooter } from '../../ui/Overlay.js';
-import { Control } from '../../ui/primitives.js';
-import { RadioCard } from '../../ui/RadioCard.js';
-import { Switch } from '../../ui/Switch.js';
-import { AddressCheck } from './address-check.js';
+import { Field, inputClass } from '../../ui/Field.js';
+import { Overlay } from '../../ui/Overlay.js';
+import { Control, cx } from '../../ui/primitives.js';
 import { idpLabel } from './idp-label.js';
 import { message, samePolicyValues } from './shared.js';
+import { SsoStatus } from './sso-shared.js';
 
 export function TrustedProviderSheet({
   initial,
@@ -100,107 +96,204 @@ export function TrustedProviderSheet({
           void save();
         }}
       >
-        {initial ? (
-          <Field label="Issuer URL">
-            <TextInput readOnly mono value={issuer} title={issuer} />
-          </Field>
-        ) : (
-          <FieldSet
-            legend="Provider"
-            disabled={busy}
-            hint={
-              sso?.protocol === 'saml' &&
-              'SAML single sign-on cannot be copied. Enter an OIDC issuer URL.'
-            }
-          >
-            {oidc && (
-              <RadioCard
-                name="trusted-provider"
-                title="Same as your single sign-on"
-                description={<span className="font-mono wrap-anywhere">{oidc.issuer}</span>}
-                checked={fromSso}
-                onChange={() => setFromSso(true)}
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+          <legend className="mb-3 text-fine text-muted">Provider</legend>
+          {initial ? (
+            <Field label="Issuer URL">
+              <input
+                readOnly
+                value={issuer}
+                title={issuer}
+                className={cx(inputClass, 'w-full truncate font-mono text-fine')}
               />
-            )}
-            <RadioCard
-              name="trusted-provider"
-              title="Another issuer URL"
-              checked={!fromSso}
-              onChange={() => setFromSso(false)}
-            />
-            {!fromSso && (
-              <Field label="Issuer URL" className="mt-2">
-                <TextInput
-                  type="url"
-                  required
-                  mono
-                  value={url}
-                  onChange={(event) => setUrl(event.target.value)}
-                  placeholder="https://your-org.okta.com"
+            </Field>
+          ) : (
+            <>
+              {oidc && (
+                <label
+                  className={cx(
+                    'flex min-w-0 cursor-pointer items-start gap-3 rounded-sheet border p-4',
+                    fromSso ? 'border-accent' : 'border-rule',
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="trusted-provider"
+                    checked={fromSso}
+                    onChange={() => setFromSso(true)}
+                    className="size-4 shrink-0 accent-ink"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-base font-semibold">
+                      Same as your single sign-on
+                    </span>
+                    <span
+                      className="mt-0.5 block truncate font-mono text-fine text-muted"
+                      title={oidc.issuer}
+                    >
+                      {oidc.issuer}
+                    </span>
+                  </span>
+                </label>
+              )}
+              {sso?.protocol === 'saml' && (
+                <p className="text-fine text-muted">
+                  SAML single sign-on cannot be copied. Enter an OIDC issuer URL.
+                </p>
+              )}
+              <label
+                className={cx(
+                  'flex cursor-pointer items-center gap-3 rounded-sheet border p-4',
+                  !fromSso ? 'border-accent' : 'border-rule',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="trusted-provider"
+                  checked={!fromSso}
+                  onChange={() => setFromSso(false)}
+                  className="size-4 shrink-0 accent-ink"
                 />
-              </Field>
-            )}
-          </FieldSet>
-        )}
+                <span className="text-base font-semibold">Another issuer URL</span>
+              </label>
+              {!fromSso && (
+                <Field label="Issuer URL">
+                  <input
+                    type="url"
+                    required
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    placeholder="https://your-org.okta.com"
+                    className={cx(inputClass, 'w-full font-mono text-fine')}
+                  />
+                </Field>
+              )}
+            </>
+          )}
+        </fieldset>
         {!initial && issuer && (
-          <AddressCheck
-            title="Found at the issuer"
-            checking="Checking issuer…"
-            keysUrl={discovered ? discovery.data.issuer.jwksUri : undefined}
-            error={discovery.error}
-            onRetry={() => void discovery.refetch()}
-          />
+          <section
+            className="flex min-w-0 flex-col gap-3"
+            aria-labelledby="issuer-discovery-heading"
+          >
+            <h3 id="issuer-discovery-heading" className="text-fine text-muted">
+              Found at the issuer
+            </h3>
+            {discovery.isError ? (
+              <div className="rounded-sheet bg-panel p-4">
+                <p role="alert" className="text-base text-ink">
+                  {message(discovery.error)}
+                </p>
+                <Control
+                  className="mt-3"
+                  disabled={discovery.isFetching}
+                  onClick={() => void discovery.refetch()}
+                >
+                  Try again
+                </Control>
+              </div>
+            ) : discovered ? (
+              <dl className="grid min-w-0 grid-cols-[100px_minmax(0,1fr)] items-center gap-x-3 gap-y-3 rounded-sheet bg-panel p-4">
+                <dt className="text-fine text-muted">Signing keys</dt>
+                <dd
+                  className="min-w-0 truncate font-mono text-base text-ink"
+                  title={discovery.data.issuer.jwksUri}
+                >
+                  {discovery.data.issuer.jwksUri} · pinned
+                </dd>
+                <dt className="text-fine text-muted">Check</dt>
+                <dd>
+                  <SsoStatus on>Public, reachable</SsoStatus>
+                </dd>
+              </dl>
+            ) : (
+              <p role="status" className="text-fine text-muted">
+                Checking issuer…
+              </p>
+            )}
+          </section>
         )}
-        <FieldSet
-          legend="Agents may use"
-          disabled={busy}
-          className="gap-3"
-          hint={
-            grants.length === 0
-              ? 'Choose at least one way agents may sign in.'
-              : initial && 'Narrowing what agents may use ends tokens minted under the old policy.'
-          }
-        >
-          <Checkbox
-            label="Agent sign-in"
-            description={`Claude and VS Code sign in through ${label} (ID-JAG).`}
-            checked={grants.includes('jwt_bearer')}
-            onChange={(event) => toggleGrant('jwt_bearer', event.target.checked)}
-          />
-          <Checkbox
-            label="Gateway exchange"
-            description={`A gateway trades a token from ${label} for Datum access.`}
-            checked={grants.includes('token_exchange')}
-            onChange={(event) => toggleGrant('token_exchange', event.target.checked)}
-          />
-        </FieldSet>
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+          <legend className="mb-3 text-fine text-muted">Agents may use</legend>
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              checked={grants.includes('jwt_bearer')}
+              onChange={(event) => toggleGrant('jwt_bearer', event.target.checked)}
+              className="size-4 shrink-0 accent-ink"
+            />
+            <span className="min-w-0">
+              <span className="block text-base">Agent sign-in</span>
+              <span className="mt-0.5 block text-fine text-muted">
+                Claude and VS Code sign in through {label} (ID-JAG).
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              checked={grants.includes('token_exchange')}
+              onChange={(event) => toggleGrant('token_exchange', event.target.checked)}
+              className="size-4 shrink-0 accent-ink"
+            />
+            <span className="min-w-0">
+              <span className="block text-base">Gateway exchange</span>
+              <span className="mt-0.5 block text-fine text-muted">
+                A gateway trades a {label} token for Datum access.
+              </span>
+            </span>
+          </label>
+          {!grants.length && (
+            <p className="text-fine text-muted">Choose at least one way agents may sign in.</p>
+          )}
+          {initial && (
+            <p className="text-fine text-muted">
+              Narrowing what agents may use ends tokens minted under the old policy.
+            </p>
+          )}
+        </fieldset>
         <Field
           label="Tokens must be addressed to"
           hint={`Datum’s own address. Change it only if ${label} says otherwise.`}
         >
-          <TextInput
+          <input
             required
-            mono
             aria-label="Tokens must be addressed to"
             disabled={busy}
             value={audienceValue}
             onChange={(event) => setAudience(event.target.value)}
+            className={cx(inputClass, 'w-full font-mono text-fine')}
           />
         </Field>
-        <Switch
-          label="Enable now"
-          description="Agents can sign in as soon as you add it."
-          on={enabled}
-          disabled={busy}
-          onChange={setEnabled}
-        />
-        <ErrorLine>{failure && message(failure)}</ErrorLine>
-        <SheetFooter>
+        <label className="flex items-center justify-between gap-4">
+          <span>
+            <span className="block text-base">Enable now</span>
+            <span className="mt-1 block text-fine text-muted">
+              Agents can sign in as soon as you add it.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="Enable now"
+            aria-checked={enabled}
+            checked={enabled}
+            disabled={busy}
+            onChange={(event) => setEnabled(event.target.checked)}
+            className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-rule after:m-0.5 after:block after:size-4 after:rounded-full after:bg-ground after:transition-transform checked:bg-ink checked:after:translate-x-4 disabled:opacity-50"
+          />
+        </label>
+        {failure && (
+          <p role="alert" className="rounded-sheet bg-panel p-4 text-base text-ink">
+            {message(failure)}
+          </p>
+        )}
+        <div className="-mx-6 -mb-6 mt-auto flex justify-end gap-2 bg-panel px-6 py-4">
           <Control onClick={onClose}>Cancel</Control>
           <Control type="submit" variant="accent" disabled={!valid || busy}>
             {busy ? 'Saving…' : initial ? 'Save changes' : 'Add provider'}
           </Control>
-        </SheetFooter>
+        </div>
       </form>
     </Overlay>
   );

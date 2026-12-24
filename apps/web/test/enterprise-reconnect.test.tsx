@@ -134,7 +134,7 @@ it('links enterprise agents to trusted providers in Security', async () => {
   ).toHaveAttribute('href', '/settings?section=security');
   expect(
     screen.getByText(/Agents marked “Via …” sign in through your identity provider/),
-  ).not.toHaveClass('truncate');
+  ).toHaveClass('truncate');
 });
 
 it('omits the provider link when no enterprise agents are connected', async () => {

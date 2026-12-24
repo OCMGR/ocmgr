@@ -40,7 +40,7 @@ it('refreshes saved set counts and open membership after an organization tag cha
   );
   const { user, queryClient } = mountAt('/organisations');
   await user.click(await screen.findByRole('button', { name: 'Community' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Saved sets' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
   await user.click(await screen.findByRole('button', { name: 'View Champions' }));
   await screen.findByText('No organizations in this set.');
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -78,7 +78,7 @@ it('requires a fresh preview before saving and offers editing saved organization
   );
   const { user } = mountAt('/organisations');
   await user.click(await screen.findByRole('button', { name: 'Community' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Saved sets' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
   await user.click(await screen.findByRole('button', { name: 'Edit Growing' }));
   const region = within(screen.getByRole('region', { name: 'Organization sets' }));
   expect(region.getByRole('button', { name: 'Save set' })).toBeDisabled();
@@ -135,7 +135,7 @@ it('reads membership pages, refreshes and archives a saved set', async () => {
   );
   const { user } = mountAt('/organisations');
   await user.click(await screen.findByRole('button', { name: 'Community' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Saved sets' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
   await user.click(await screen.findByRole('button', { name: 'View Growing' }));
   expect(await screen.findByRole('link', { name: organisationId })).toHaveAttribute(
     'href',

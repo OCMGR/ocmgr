@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import plugin, { hostRun, observation } from '../plugins/openclaw/index.mjs';
+import plugin, { observation } from '../plugins/openclaw/index.mjs';
 import { findDelivery } from '../plugins/openclaw/receipt.mjs';
 import { progress } from '../plugins/openclaw/reporting.mjs';
 
@@ -79,29 +79,6 @@ test('keeps execution separate from announcement and refuses unrelated subscript
   );
 });
 
-test('describes the run page only when the gateway has a public address', () => {
-  const at = (gateway, details = {}) => hostRun({ ...event, ...details }, { gateway });
-  const publicOrigin = 'https://gateway.example.com';
-  const ids = { job: jobId, run: runId };
-  assert.deepEqual(at({ publicOrigin }), { address: publicOrigin, ...ids });
-  for (const basePath of ['/openclaw', 'openclaw/'])
-    assert.deepEqual(at({ publicOrigin, controlUi: { basePath } }), {
-      address: `${publicOrigin}/openclaw`,
-      ...ids,
-    });
-  assert.equal(hostRun(event, undefined), undefined);
-  assert.equal(at({}), undefined);
-  assert.equal(at({ publicOrigin: 'http://127.0.0.1:18789' }), undefined);
-  assert.equal(at({ publicOrigin: 'https://user:secret@gateway.example.com' }), undefined);
-  assert.equal(at({ publicOrigin, controlUi: { enabled: false } }), undefined);
-  for (const basePath of ['/a b', '/a/../b', '..', 1, { toString: null }])
-    assert.equal(at({ publicOrigin, controlUi: { basePath } }), undefined);
-  for (const value of [undefined, 1, '', 'two words', 'a'.repeat(201)]) {
-    assert.equal(at({ publicOrigin }, { jobId: value }), undefined);
-    assert.equal(at({ publicOrigin }, { runId: value }), undefined);
-  }
-});
-
 test('host callback sends only a minimal authenticated report and never retries a permanent failure', async (t) => {
   const { root } = store(t);
   const calls = [],
@@ -133,10 +110,7 @@ test('host callback sends only a minimal authenticated report and never retries 
     job: { ...job, schedule: { ...job.schedule, options: { server: 'unrelated' } } },
   });
   assert.equal(calls.length, 0);
-  await send(
-    { ...event, deliveryStatus: 'delivered' },
-    { config: { gateway: { publicOrigin: 'https://gateway.example.com', auth: 'private' } } },
-  );
+  await send({ ...event, deliveryStatus: 'delivered' });
   assert.equal(calls.length, 2);
   assert.equal(calls[0].body, calls[1].body);
   assert.equal(calls[0].redirect, 'error');
@@ -146,29 +120,10 @@ test('host callback sends only a minimal authenticated report and never retries 
   assert.equal(body.delivery, delivery);
   assert.equal(body.subscription, subscription);
   assert.equal(body.reporting_host, 'OpenClaw');
-  assert.deepEqual(body.host_run, {
-    address: 'https://gateway.example.com',
-    job: jobId,
-    run: runId,
-  });
   const { update } = body;
   assert.equal(update.state, 'completed');
   assert.equal('run_id' in update, false);
   assert.equal(update.steps.length, 2);
   assert.equal(JSON.stringify([body, update, logs]).includes('private'), false);
   assert.equal(logs.length, 1);
-  await send(
-    { ...event, deliveryStatus: 'delivered' },
-    {
-      config: {
-        gateway: {
-          publicOrigin: 'https://gateway.example.com',
-          controlUi: { basePath: { toString: null } },
-        },
-      },
-    },
-  );
-  const fallback = JSON.parse(calls[2].body);
-  assert.equal('host_run' in fallback, false);
-  assert.deepEqual(fallback.update, update);
 });

@@ -1,9 +1,6 @@
 import type { MutationState } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { Connection, Json200 } from '../api/client.js';
-import { CopyButton } from '../ui/Copy.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -35,6 +32,8 @@ export function SourceWebhook({
   state: Pick<MutationState<PreparedWebhook, Error, string>, 'status' | 'data'> | undefined;
   onPrepare: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const result = state?.status === 'success' ? state.data : undefined;
   const pending = state?.status === 'pending';
@@ -51,6 +50,8 @@ export function SourceWebhook({
         <Control
           disabled={pending}
           onClick={() => {
+            setCopied(false);
+            setCopyError(false);
             setRevealed(false);
             onPrepare();
           }}
@@ -59,9 +60,9 @@ export function SourceWebhook({
         </Control>
       </div>
       {state?.status === 'error' && (
-        <ErrorLine>
+        <p role="alert" className="text-fine text-muted">
           Could not prepare the webhook URL. Try again or ask your operator to check the connection.
-        </ErrorLine>
+        </p>
       )}
       {result && (
         <div className="flex min-w-0 flex-col gap-2 rounded-panel border border-rule p-3">
@@ -78,11 +79,11 @@ export function SourceWebhook({
                   Treat this URL as a credential; keep it private.
                 </p>
               )}
-              <Field label="Webhook URL">
-                <TextInput
+              <label className="flex min-w-0 flex-col gap-1 text-fine text-muted">
+                Webhook URL
+                <input
                   aria-label={`Webhook URL for ${connection.name}`}
                   readOnly
-                  mono
                   /*
                    * The masked string is a different value, not a CSS trick: a
                    * `type="password"` field still carries the secret in the
@@ -90,10 +91,10 @@ export function SourceWebhook({
                    * an extension all read from.
                    */
                   value={secret && !revealed ? maskWebhookUrl(result.url) : result.url}
-                  className="w-full"
+                  className="w-full min-w-0 rounded border border-rule bg-ground p-2 font-mono text-fine text-ink"
                   onFocus={(event) => event.currentTarget.select()}
                 />
-              </Field>
+              </label>
               <div className="flex flex-wrap gap-2">
                 {secret && (
                   <Control
@@ -109,18 +110,33 @@ export function SourceWebhook({
                 )}
                 {/* Copy works while it is still hidden: the clipboard is the
                     reason to ask for the URL, and showing it is not. */}
-                <CopyButton
-                  value={result.url}
-                  label={`Copy webhook URL for ${connection.name}`}
-                  failed={
-                    secret && !revealed
-                      ? 'Could not copy. Reveal the URL and copy it by hand.'
-                      : undefined
+                <Control
+                  aria-label={
+                    copied
+                      ? `Copied webhook URL for ${connection.name}`
+                      : `Copy webhook URL for ${connection.name}`
                   }
+                  onClick={async () => {
+                    try {
+                      if (!result.url) return;
+                      await navigator.clipboard.writeText(result.url);
+                      setCopied(true);
+                      setCopyError(false);
+                    } catch {
+                      setCopyError(true);
+                    }
+                  }}
                 >
-                  Copy URL
-                </CopyButton>
+                  {copied ? 'Copied' : 'Copy URL'}
+                </Control>
               </div>
+              {copyError && (
+                <p role="status" className="text-fine text-muted">
+                  {secret
+                    ? 'Reveal the URL above and copy it manually.'
+                    : 'Select the URL above and copy it manually.'}
+                </p>
+              )}
             </>
           )}
         </div>

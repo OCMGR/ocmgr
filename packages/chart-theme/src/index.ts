@@ -174,8 +174,6 @@ export function chartConfig(
     point: { filled: true, size: 30 },
     bar: { cornerRadiusEnd: appRadii.xs },
     rect: { cornerRadius: appRadii.xs },
-    // Vega draws rules in black, which vanishes on the dark theme.
-    rule: { color: t.text },
     text: { font: fonts.mono, fontSize: appText.fine, color: t.text },
   };
 }
@@ -293,4 +291,3 @@ export function hatchTeamSvg(svg: string): string {
     .replace(new RegExp(`fill="${TEAM_FILL}"`, 'gi'), 'fill="url(#ocmgr-team-hatch)"')
     .replace(/(<svg[^>]*>)/, `$1${TEAM_HATCH}`);
 }
-export { outcomeChart } from './outcome.js';

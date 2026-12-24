@@ -1,0 +1,290 @@
+.oc {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+.oc-inner {
+  max-width: 1260px;
+  margin: auto;
+  padding: 22px 32px 60px;
+}
+.oc a,
+.oc-card > span {
+  color: var(--color-accent-text);
+  font-weight: 500;
+}
+.oc h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.oc p,
+.oc small,
+.oc-bar,
+.oc time {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+.oc p {
+  margin: 6px 0;
+}
+.oc button,
+.oc input:not([type="checkbox"]),
+.oc select,
+.oc-primary {
+  border: 1px solid var(--color-rule);
+  border-radius: 7px;
+  padding: 7px 11px;
+  max-width: 100%;
+  background: var(--color-panel);
+  font-size: 14px;
+  color: var(--color-ink);
+}
+.oc button,
+.oc-primary,
+.oc select {
+  cursor: pointer;
+}
+.oc button:hover,
+.oc button[aria-pressed="true"] {
+  background: var(--color-wash);
+  font-weight: 600;
+}
+.oc button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+.oc .oc-primary,
+.oc-primary,
+.oc .oc-primary:hover {
+  background: var(--color-accent);
+  color: #161616;
+  border-color: transparent;
+  font-weight: 600;
+}
+.oc-line,
+.oc-row,
+.oc-hero,
+.oc-note,
+.oc-topic,
+.oc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.oc-line {
+  margin: 14px 0;
+}
+.oc-toolbar {
+  margin-top: 0;
+}
+.oc-tabs {
+  background: var(--color-wash);
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  margin-right: auto;
+}
+.oc-tabs button {
+  text-transform: capitalize;
+  border: 0;
+  background: transparent;
+  padding: 5px 10px;
+}
+.oc-tabs button[aria-pressed="true"] {
+  background: var(--color-panel);
+  box-shadow: 0 1px 3px #0002;
+}
+.oc-row,
+.oc-hero,
+.oc-note {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-rule);
+  padding: 15px 0;
+}
+.oc-hero {
+  border-top: 1px solid var(--color-rule);
+  margin: 20px 0;
+  padding: 36px 0;
+  gap: 24px;
+}
+.oc-hero > div:first-child,
+.oc-comparison {
+  flex: 1 1 330px;
+  min-width: 0;
+}
+.oc-hero h2 {
+  font-size: 20px;
+}
+.oc-hero p {
+  font-size: 18px;
+  color: inherit;
+  margin: 12px 0;
+}
+.oc-comparison strong {
+  font-size: 28px;
+  letter-spacing: -0.04em;
+  font-weight: 600;
+}
+.oc-bar {
+  display: grid;
+  grid-template-columns: 80px 1fr 38px 65px;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+}
+.oc-bar > div {
+  background: var(--color-wash);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.oc-bar > div > div {
+  height: 13px;
+  background: var(--color-accent);
+}
+.oc-bar:last-child > div > div {
+  background: var(--color-muted);
+  opacity: 0.5;
+}
+.oc-note {
+  background: var(--color-wash);
+  padding: 18px;
+  border-radius: 10px;
+  margin: 22px 0;
+  border: 0;
+}
+.oc-row > div:first-child {
+  flex: 1 1 230px;
+}
+.oc-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.oc-row b {
+  text-transform: capitalize;
+}
+.oc-row h2 {
+  font-size: 15px;
+}
+.oc-row p {
+  margin: 2px 0;
+}
+.oc-cards,
+.oc-build {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-top: 18px;
+  align-items: start;
+}
+.oc .oc-card {
+  padding: 22px;
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  text-align: left;
+}
+.oc-card p {
+  margin: 12px 0;
+}
+.oc-card b {
+  font-size: 17px;
+}
+.oc-card small {
+  display: block;
+  margin-top: 14px;
+}
+.oc-build {
+  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  gap: 40px;
+}
+.oc-build aside {
+  position: sticky;
+  top: 12px;
+  background: var(--color-wash);
+}
+.oc-build section {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+.oc-build h2 {
+  margin-bottom: 12px;
+}
+.oc-field {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.oc-field input,
+.oc-field select {
+  width: 100%;
+  min-width: 0;
+}
+.oc input[type="number"] {
+  width: 86px;
+}
+.oc-topic {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-rule);
+  cursor: pointer;
+  text-transform: capitalize;
+}
+.oc-topic code {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 12px;
+  text-transform: none;
+}
+.oc code {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .oc-inner {
+    padding: 16px;
+  }
+  .oc-build,
+  .oc-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+  .oc-build aside {
+    position: static;
+  }
+  .oc-hero {
+    padding: 20px 0;
+    gap: 10px;
+  }
+  .oc-line {
+    gap: 8px;
+  }
+  .oc-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .oc-row > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .oc button,
+  .oc select,
+  .oc input:not([type="checkbox"]) {
+    min-height: 42px;
+  }
+  .oc-tabs {
+    width: 100%;
+  }
+  .oc-tabs button {
+    padding: 6px;
+    font-size: 13px;
+  }
+  .oc-topic code {
+    width: 100%;
+    margin-left: 25px;
+  }
+  .oc-topic {
+    gap: 4px 10px;
+  }
+}

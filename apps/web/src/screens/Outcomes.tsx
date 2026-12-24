@@ -1,108 +1,95 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
-import { Callout } from '../ui/Callout.js';
-import { Card } from '../ui/Card.js';
-import { DetailHero } from '../ui/DetailHero.js';
-import { Select } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
-import { LoadError } from '../ui/LoadError.js';
-import { Segmented } from '../ui/LogTable.js';
-import { Control, cx } from '../ui/primitives.js';
-import { SectionHeading } from '../ui/SectionHeading.js';
-import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
-import type { DotTone } from '../ui/StatusDot.js';
-import { ResultDot } from '../ui/StatusDot.js';
-import {
-  CellAnchor,
-  phoneGutter,
-  Table,
-  TableBody,
-  TableFooter,
-  TableHead,
-  TableRow,
-  Td,
-  Th,
-} from '../ui/Table.js';
-import { Toolbar } from '../ui/Toolbar.js';
-import { Builder, Chooser, textLink } from './OutcomeBuilder.js';
-import { Change, OutcomeList, type OutcomeSort, useOutcomeActions } from './OutcomeList.js';
-import { OutcomeActions, OutcomeTrend } from './OutcomeTrend.js';
-import {
-  audience,
-  type Counts,
-  duration,
-  goal,
-  goals,
-  label,
-  measured,
-  type Options,
-  type Plan,
-  rate,
-  startText,
-  success,
-  type Template,
-  words,
-} from './outcome-model.js';
+import { PageHeader } from '../ui/Shell.js';
+import './outcomes.css';
 
-const capital = (s: string) => s.replace(/^./, (v) => v.toUpperCase());
-function Compare({
-  now,
-  previous,
-  note,
-}: {
-  now?: Counts | undefined;
-  previous?: Counts | undefined;
-  note?: string;
-}) {
-  const score = rate(now);
+type Options = Json200<'list_outcomes'>;
+type Plan = Options['plans'][number];
+type Definition = Plan['definition'];
+type Counts = Json200<'get_outcome_report'>['counts'];
+type Option = { id: string; name: string };
+const words = (s: string) => s.replaceAll('_', ' ');
+const rate = (v?: Counts) =>
+  v && v.met + v.missed ? Math.round((100 * v.met) / (v.met + v.missed)) : null;
+const duration = (hours: number) => (hours % 24 ? hours + ' hours' : hours / 24 + ' days');
+const goals = {
+  contribution: 'Make a contribution',
+  activity: 'Record an activity',
+  segment: 'Join a segment',
+  reply: 'Reply to another member’s question',
+  team_reply: 'Team replies in the same thread',
+};
+const starts = {
+  first: 'First contribution',
+  activity: 'Specific activity',
+  segment: 'Joins a segment',
+  question: 'Unanswered question alert',
+  workflow: 'Reported workflow start',
+};
+function goal(d: Definition, o: Options) {
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex items-baseline gap-3">
-        <strong className="text-hero font-semibold tabular-nums text-ink">
-          {score === null ? 'Waiting for results' : `${score}%`}
-        </strong>
-        {score !== null && rate(previous) !== null && (
-          <Change now={score} last={rate(previous)} unit="percentage point" />
+    (d.goal === 'segment'
+      ? 'Join ' + (o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment')
+      : d.goal === 'activity'
+        ? words(d.goalActivity ?? 'Record an activity')
+        : goals[d.goal]) +
+    ' within ' +
+    duration(d.hours)
+  );
+}
+const blank: Definition = {
+  start: 'first',
+  goal: 'contribution',
+  hours: 336,
+  audience: [],
+  match: 'all',
+  manual: false,
+  action: 'welcome',
+  once: true,
+};
+function Compare({ now, previous }: { now?: Counts | undefined; previous?: Counts | undefined }) {
+  const score = rate(now),
+    last = rate(previous);
+  return (
+    <div className="oc-comparison">
+      <div className="oc-line">
+        <strong>{score === null ? 'Waiting for results' : score + '%'}</strong>
+        {last !== null && score !== null && (
+          <span>
+            {score > last ? '+' : ''}
+            {score - last} percentage points
+          </span>
         )}
       </div>
       {[now, previous].map((row, i) => (
-        <div
-          key={i ? 'previous' : 'current'}
-          className="grid grid-cols-[72px_minmax(0,1fr)_40px_72px] items-center gap-2.5 text-fine tabular-nums text-muted"
-        >
+        <div className="oc-bar" key={i ? 'previous' : 'current'}>
           <span>{i ? 'Previous' : 'This period'}</span>
-          <span aria-hidden="true" className="h-3 overflow-hidden rounded-[3px] bg-wash">
-            <span
-              className={cx('block h-full', i ? 'bg-accent-tint' : 'bg-accent')}
-              style={{ width: `${rate(row) ?? 0}%` }}
-            />
-          </span>
-          <span className="text-right font-semibold text-ink">
-            {rate(row) === null ? '—' : `${rate(row)}%`}
-          </span>
-          <span className="text-right">
-            {row?.met ?? 0} of {measured(row)}
+          <div>
+            <div style={{ width: (rate(row) ?? 0) + '%' }} />
+          </div>
+          <b>{rate(row) === null ? '—' : rate(row) + '%'}</b>
+          <span>
+            {row?.met ?? 0} of {(row?.met ?? 0) + (row?.missed ?? 0)}
           </span>
         </div>
       ))}
-      {note && <p className="text-fine text-muted">{note}</p>}
     </div>
   );
 }
+
 export function Outcomes() {
   const session = useSession().data;
   const owner = activeWorkspace(session)?.role === 'owner';
   const search = useSearch({ from: '/outcomes' });
   const navigate = useNavigate();
   const [days, period] = useState(60),
-    [filter, setFilter] = useState<Plan['state']>('active'),
-    [groupId, group] = useState(''),
-    [target, setTarget] = useState(''),
-    [sort, setSort] = useState<OutcomeSort>('started');
-  const [editing, edit] = useState<'choose' | Template>();
+    [filter, setFilter] = useState('active'),
+    [audience, group] = useState(''),
+    [target, setTarget] = useState('');
+  const [editing, edit] = useState<'choose' | 'welcome' | 'question' | 'custom' | 'edit'>();
   const query = useQuery({
     queryKey: ['outcomes', session?.activeWorkspaceId, days],
     queryFn: async () => unwrap(await api.GET('/v1/outcomes', { params: { query: { days } } })),
@@ -112,696 +99,681 @@ export function Outcomes() {
   const plans =
     o?.plans.filter(
       (p) =>
-        p.state === filter &&
+        (!filter || p.state === filter) &&
         (!target || p.definition.goal === target) &&
-        (!groupId || p.definition.audience.some((a) => a.id === groupId && !a.exclude)),
+        (!audience || p.definition.audience.some((a) => a.id === audience && !a.exclude)),
     ) ?? [];
-  const { menu, dialog } = useOutcomeActions();
   const go = (id?: string) => {
     edit(undefined);
     void navigate({ to: '/outcomes', search: { ...search, ...(id ? { plan: id } : {}) } });
   };
-  if (editing && editing !== 'choose' && o && owner)
-    return (
-      <Builder
-        key={`${session?.activeWorkspaceId}-${editing}-${selected?.id ?? 'new'}`}
-        options={o}
-        plan={selected}
-        template={editing}
-        cancel={() => edit(undefined)}
-        back={() => edit('choose')}
-        done={async (id) => {
-          await query.refetch();
-          go(id);
-        }}
-      />
-    );
   const pickPeriod = (
-    <Select
-      label="Reporting period"
-      className="w-[130px]"
-      value={days}
-      onChange={(e) => period(+e.target.value)}
-    >
+    <select aria-label="Reporting period" value={days} onChange={(e) => period(+e.target.value)}>
       {[7, 30, 60, 90, 180, 365, 730].map((n) => (
         <option key={n} value={n}>
           Last {n} days
         </option>
       ))}
-    </Select>
-  );
-  const member = search.member ? { member: search.member } : {};
-  const results = !editing && selected;
-  const states = (['active', 'paused', 'archived', 'draft'] as const).filter(
-    (state) =>
-      state !== 'draft' || filter === state || o?.plans.some((plan) => plan.state === state),
+    </select>
   );
   return (
     <>
       <PageHeader
         title={editing ? 'Track an outcome' : (selected?.name ?? 'Outcomes')}
-        {...(results ? { parent: { label: 'Outcomes', to: '/outcomes', search: member } } : {})}
-        {...(editing
-          ? {}
-          : selected
-            ? selected.state === 'active'
-              ? {}
-              : { summary: capital(selected.state) }
-            : { summary: 'Follow what happens in your community' })}
+        summary={editing ? 'Start with a question' : 'Follow what happens in your community'}
         actions={
           editing ? (
-            <Control onClick={() => edit(undefined)}>Cancel</Control>
+            <button type="button" onClick={() => edit(undefined)}>
+              Cancel
+            </button>
           ) : owner ? (
-            <>
-              <Control
-                variant={selected ? 'outline' : 'accent'}
-                onClick={() => edit(selected ? 'edit' : 'choose')}
-              >
-                {selected ? 'Edit tracking' : 'Track an outcome'}
-              </Control>
-              {selected && menu(selected)}
-            </>
+            <button
+              type="button"
+              className="oc-primary"
+              onClick={() => edit(selected ? 'edit' : 'choose')}
+            >
+              {selected ? 'Edit outcome' : '+ Track an outcome'}
+            </button>
           ) : null
         }
       />
-      {dialog}
-      <ScrollPage key={editing ?? selected?.id ?? 'overview'}>
-        {query.error && !o && (
-          <LoadError what="outcomes" layout="block" onRetry={() => void query.refetch()} />
-        )}
-        {query.error && o && (
-          <LoadError
-            what="the latest outcomes"
-            className="px-4 pt-4 md:px-6"
-            onRetry={() => void query.refetch()}
-          />
-        )}
-        {query.isPending && (
-          <p className="px-4 py-6 text-base text-muted md:px-6">Loading outcomes…</p>
-        )}
-        {search.member && o && !editing && (
-          <Callout
-            className="mx-4 mt-4 md:mx-6"
-            title={
-              selected
-                ? 'The list below shows one member’s entries'
-                : 'Select an outcome to see this member’s entries'
-            }
-            detail="Totals cover everyone."
-            action={
-              <Link
-                className={textLink}
-                to="/outcomes"
-                search={selected ? { plan: selected.id } : {}}
-              >
-                Clear member
-              </Link>
-            }
-          />
-        )}
-        {o && editing === 'choose' ? (
-          <Chooser choose={edit} />
-        ) : o && selected ? (
-          <Results
-            period={pickPeriod}
-            key={[
-              session?.activeWorkspaceId,
-              selected.id,
-              days,
-              selected.revision,
-              search.member,
-            ].join(':')}
-            p={selected}
-            options={o}
-            days={days}
-          />
-        ) : (
-          o && (
-            <>
-              {search.plan && (
-                <ErrorLine className="px-4 pt-4 md:px-6">This outcome is unavailable.</ErrorLine>
-              )}
-              <Toolbar
-                label="Outcome filters"
-                end={
-                  <>
-                    <Select
-                      label="Sort"
-                      className="w-[136px]"
-                      value={sort}
-                      onChange={(e) => setSort(e.target.value as OutcomeSort)}
-                    >
-                      <option value="started">Newest first</option>
-                      <option value="rate">Success rate</option>
-                    </Select>
-                    {pickPeriod}
-                  </>
-                }
-              >
-                <Segmented
-                  label="Tracking state"
-                  value={filter}
-                  onChange={setFilter}
-                  options={states.map((state) => ({
-                    value: state,
-                    label: `${state === 'active' ? 'Tracking' : capital(state)} ${
-                      o.plans.filter((p) => p.state === state).length
-                    }`,
-                  }))}
-                />
-                <Select
-                  label="Audience"
-                  className="w-[150px]"
-                  value={groupId}
-                  onChange={(e) => group(e.target.value)}
-                >
-                  <option value="">All audiences</option>
-                  {[...o.segments, ...o.tags].map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  label="Goal"
-                  className="w-[180px]"
-                  value={target}
-                  onChange={(e) => setTarget(e.target.value)}
-                >
-                  <option value="">All goals</option>
-                  {Object.entries(goals).map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </Select>
-              </Toolbar>
-              {!plans.length &&
-                (o.plans.length ? (
-                  <p className="px-4 py-6 text-base text-muted md:px-6">
-                    {target || groupId
-                      ? 'No matching outcomes. Try another status or filter.'
-                      : `No ${filter === 'active' ? 'tracked' : filter} outcomes.`}
-                  </p>
-                ) : (
-                  <div className="px-4 py-6 md:px-6">
-                    <SectionHeading
-                      title="What changes after a welcome?"
-                      description="Track whether people contribute again, join a segment or get a reply. Tracking starts with new events."
-                      {...(owner
-                        ? {
-                            action: (
-                              <Control onClick={() => edit('choose')}>
-                                Choose a starting point
-                              </Control>
-                            ),
-                          }
-                        : {})}
-                    />
-                  </div>
+      <div className="oc">
+        <div className="oc-inner">
+          {query.error && <p role="alert">{query.error.message}</p>}
+          {!o && !query.error && <p>Loading outcomes…</p>}
+          {o &&
+            (editing === 'choose' ? (
+              <div className="oc-cards">
+                {(
+                  [
+                    [
+                      'welcome',
+                      'First-time contributor welcomes',
+                      'Do new contributors come back within 14 days?',
+                    ],
+                    [
+                      'question',
+                      'Unanswered questions',
+                      'Does a teammate reply within 24 hours of an alert?',
+                    ],
+                    ['custom', 'Start from scratch', 'Choose a starting event, audience and goal.'],
+                  ] as const
+                ).map(([key, label, desc]) => (
+                  <button type="button" className="oc-card" key={key} onClick={() => edit(key)}>
+                    <b>{label}</b>
+                    <p>{desc}</p>
+                    <span>Choose →</span>
+                  </button>
                 ))}
-              {!!plans.length && (
-                <OutcomeList
-                  plans={plans}
-                  options={o}
-                  days={days}
-                  owner={owner}
-                  search={member}
-                  sort={sort}
-                />
-              )}
-              {owner && !o.plans.length && (
-                <Callout
-                  className="mx-4 my-6 md:mx-6"
-                  title="Analyse results in your own tools"
-                  detail="Send changes to a webhook, even without tracking a goal."
-                  action={
-                    <Link className={textLink} to="/destinations/webhooks">
-                      Set up a webhook →
-                    </Link>
-                  }
-                />
-              )}
-            </>
-          )
-        )}
-      </ScrollPage>
+              </div>
+            ) : editing ? (
+              <Builder
+                options={o}
+                plan={selected}
+                template={editing}
+                done={async (id) => {
+                  await query.refetch();
+                  go(id);
+                }}
+              />
+            ) : (
+              <>
+                {search.member && (
+                  <div className="oc-note">
+                    Select a report to see this member’s entries. Totals cover everyone.{' '}
+                    <Link to="/outcomes">Clear member</Link>
+                  </div>
+                )}
+                {selected ? (
+                  <>
+                    <div className="oc-line">
+                      <Link to="/outcomes" search={search.member ? { member: search.member } : {}}>
+                        ← All outcomes
+                      </Link>
+                      {pickPeriod}
+                    </div>
+                    <Results
+                      key={selected.id + days + selected.revision}
+                      p={selected}
+                      options={o}
+                      days={days}
+                    />
+                  </>
+                ) : (
+                  <>
+                    {search.plan && <p role="alert">This outcome is unavailable.</p>}
+                    <div className="oc-line oc-toolbar">
+                      <div className="oc-tabs">
+                        {['active', 'paused', 'draft', 'archived'].map((state) => (
+                          <button
+                            type="button"
+                            key={state}
+                            aria-pressed={state === filter}
+                            onClick={() => setFilter(state)}
+                          >
+                            {state === 'active' ? 'Tracking' : state}{' '}
+                            {o.plans.filter((p) => p.state === state).length}
+                          </button>
+                        ))}
+                      </div>
+                      {pickPeriod}
+                      <select
+                        aria-label="Audience"
+                        value={audience}
+                        onChange={(e) => group(e.target.value)}
+                      >
+                        <option value="">Audience</option>
+                        {[...o.segments, ...o.tags].map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="Goal"
+                        value={target}
+                        onChange={(e) => setTarget(e.target.value)}
+                      >
+                        <option value="">Goal</option>
+                        {Object.entries(goals).map(([v, l]) => (
+                          <option key={v} value={v}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {!plans.length && (
+                      <div className="oc-hero">
+                        <div>
+                          <h2>
+                            {o.plans.length
+                              ? 'No matching outcomes'
+                              : 'What changes after a welcome?'}
+                          </h2>
+                          <p>
+                            {o.plans.length
+                              ? 'Try another status or filter.'
+                              : 'Track whether people contribute again, join a segment or get a reply. Tracking starts with new events.'}
+                          </p>
+                        </div>
+                        {owner && !o.plans.length && (
+                          <button type="button" onClick={() => edit('choose')}>
+                            Choose a starting point →
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {plans.map((p, i) => {
+                      const now = o.summary.find((s) => s.plan === p.id && s.current),
+                        prev = o.summary.find((s) => s.plan === p.id && !s.current);
+                      return (
+                        <div className={i === 0 ? 'oc-hero' : 'oc-row'} key={p.id}>
+                          <div>
+                            <h2>{p.name}</h2>
+                            <p>{goal(p.definition, o)}</p>
+                            <small>
+                              {now?.pending ?? 0} pending · {now?.incomplete ?? 0} incomplete
+                            </small>
+                          </div>
+                          {i === 0 ? (
+                            <Compare now={now} previous={prev} />
+                          ) : (
+                            <b>
+                              {rate(now) === null ? '—' : rate(now) + '%'} · {now?.met ?? 0} of{' '}
+                              {(now?.met ?? 0) + (now?.missed ?? 0)}
+                            </b>
+                          )}
+                          <Link to="/outcomes" search={{ ...search, plan: p.id }}>
+                            Explore results →
+                          </Link>
+                        </div>
+                      );
+                    })}
+                    {owner && (
+                      <div className="oc-note">
+                        <div>
+                          <b>Analyse results in your own tools</b>
+                          <p>Send changes to a webhook, even without tracking a goal.</p>
+                        </div>
+                        <Link to="/destinations/webhooks">Set up a webhook →</Link>
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            ))}
+        </div>
+      </div>
+    </>
+  );
+}
+function Results({ p, days, options }: { p: Plan; days: number; options: Options }) {
+  const [revision, setRevision] = useState(p.revision);
+  const [filter, setFilter] = useState<'met' | 'pending' | 'incomplete' | 'missed' | 'excluded'>();
+  const [cursor, page] = useState<string>();
+  const { member } = useSearch({ from: '/outcomes' });
+  const workspace = useSession().data?.activeWorkspaceId;
+  const r = useQuery({
+    queryKey: ['outcome', workspace, p.id, days, revision, filter, cursor, member],
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/outcomes/{id}', {
+          params: {
+            path: { id: p.id },
+            query: {
+              days,
+              revision,
+              ...(member ? { member } : {}),
+              ...(cursor ? { cursor } : {}),
+              ...(filter ? { state: filter } : {}),
+            },
+          },
+        }),
+      ),
+  });
+  const result = r.data,
+    d = result?.definition ?? p.definition;
+  return (
+    <>
+      {p.revision > 1 && (
+        <label>
+          Version{' '}
+          <select
+            value={revision}
+            onChange={(e) => {
+              page(undefined);
+              setRevision(+e.target.value);
+            }}
+          >
+            {(result?.revisions ?? [p.revision]).map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {r.error && <p role="alert">{r.error.message}</p>}
+      {result && (
+        <>
+          <div className="oc-hero">
+            <div>
+              <h2>{goal(d, options)}</h2>
+              <p>
+                From {starts[d.start].toLowerCase()} ·{' '}
+                {d.start === 'question' ? 'per question' : d.once ? 'per member' : 'per event'}
+              </p>
+              <small>Only complete windows count. Compared with the previous {days} days.</small>
+            </div>
+            <Compare now={result.counts} previous={result.previous} />
+          </div>
+          {(d.follow || d.start === 'question') && (
+            <div className="oc-note">
+              {result.counts.acted} recorded actions · {result.counts.before} before success. Timing
+              alone cannot establish cause.
+            </div>
+          )}
+          <div className="oc-line">
+            <h2>Entries</h2>
+            {([undefined, 'met', 'missed', 'pending', 'incomplete', 'excluded'] as const).map(
+              (v) => (
+                <button
+                  key={v ?? 'all'}
+                  type="button"
+                  aria-pressed={v === filter}
+                  onClick={() => {
+                    page(undefined);
+                    setFilter(v);
+                  }}
+                >
+                  {v ? v + ' ' + result.counts[v] : 'All'}
+                </button>
+              ),
+            )}
+          </div>
+          {!result.entries.length && <p>No entries in this selection.</p>}
+          {result.entries.map((e) => (
+            <div key={e.id} className="oc-row">
+              <Link to="/members/$id" params={{ id: e.member }}>
+                {e.name || 'Member ' + e.member.slice(0, 8)}
+              </Link>
+              <span>
+                Started {new Date(e.start).toLocaleDateString()}
+                <br />
+                <small>Due {new Date(e.deadline).toLocaleString()}</small>
+              </span>
+              <span>{e.action ? words(e.action) : 'No action reported'}</span>
+              <div>
+                <b>{e.state}</b>
+                <p>
+                  {e.reason ??
+                    (e.observed ? 'Observed ' + new Date(e.observed).toLocaleString() : '')}
+                </p>
+              </div>
+            </div>
+          ))}
+          <div className="oc-line">
+            {cursor && (
+              <button type="button" onClick={() => page(undefined)}>
+                First page
+              </button>
+            )}
+            {result.next && (
+              <button type="button" onClick={() => page(result.next ?? undefined)}>
+                Next page →
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </>
   );
 }
 
-type Report = Json200<'get_outcome_report'>;
-type Entry = Report['entries'][number];
-const date = (s: string) =>
-  new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-const time = (s: string) => new Date(s).toLocaleString();
-/** Entries with a window this short need times: every date would read the same. */
-const shortWindow = 72;
-const moment = (s: string) =>
-  new Date(s).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-/** How long after the start something happened. */
-export function elapsed(start: string, end: string, hours: number) {
-  const minutes = Math.floor((Date.parse(end) - Date.parse(start)) / 60000);
-  return hours > shortWindow
-    ? `Day ${Math.floor(minutes / 1440) + 1}`
-    : minutes < 60
-      ? `${minutes} min`
-      : `${Math.floor(minutes / 60)} h`;
-}
-function resultLabel(e: Entry, follow: boolean) {
-  if (e.state !== 'met') return e.state === 'missed' ? 'Missed deadline' : capital(words(e.state));
-  if (!follow) return 'Met';
-  return e.timing === 'before'
-    ? 'Met before report'
-    : e.timing === 'after'
-      ? 'Met after report'
-      : e.timing === 'same'
-        ? 'Met at report time'
-        : 'Met · no report';
-}
-// Incomplete and excluded entries fall back to quiet.
-const tones: Record<string, DotTone> = {
-  met: 'healthy',
-  missed: 'attention',
-  pending: 'waiting',
-};
-function Results({
-  p,
-  days,
+function Builder({
   options: o,
-  period,
+  plan,
+  template,
+  done,
 }: {
-  p: Plan;
-  days: number;
   options: Options;
-  period: ReactNode;
+  plan: Plan | undefined;
+  template: string;
+  done: (id: string) => void;
 }) {
-  const [revision, setRevision] = useState(p.revision);
-  const [filter, setFilter] = useState<
-    'met' | 'pending' | 'missed' | 'incomplete' | 'excluded' | 'measured'
-  >();
-  const [timing, select] = useState<'before' | 'after' | 'unreported' | 'reported' | 'same'>();
-  const [cursor, page] = useState<string>();
-  const [rules, view] = useState(false),
-    [details, show] = useState(false),
-    [open, toggle] = useState<string>();
-  const { member } = useSearch({ from: '/outcomes' });
-  const phone = usePhone();
-  const workspace = useSession().data?.activeWorkspaceId;
-  const query = {
-    days,
-    revision,
-    ...(member ? { member } : {}),
-    ...(filter === 'measured' ? { measured: 'yes' as const } : filter ? { state: filter } : {}),
-    ...(timing ? { timing } : {}),
-  };
-  const fetchPage = async (cursor: string | undefined, signal: AbortSignal, limit = 40) =>
-    unwrap(
-      await api.GET('/v1/outcomes/{id}', {
-        signal,
-        params: { path: { id: p.id }, query: { ...query, ...(cursor ? { cursor } : {}), limit } },
-      }),
-    );
-  const r = useQuery({
-    queryKey: ['outcome', workspace, p.id, query, cursor],
-    queryFn: ({ signal }) => fetchPage(cursor, signal),
+  const question = template === 'question';
+  const [name, rename] = useState(
+    plan?.name ??
+      (question
+        ? 'Unanswered questions'
+        : template === 'welcome'
+          ? 'First-time contributor welcomes'
+          : ''),
+  );
+  const [d, set] = useState<Definition>(
+    plan?.definition ??
+      (question ? { ...blank, start: 'question', goal: 'team_reply', hours: 24 } : blank),
+  );
+  const preview = useMutation({
+    mutationFn: async () =>
+      unwrap(await api.POST('/v1/outcomes/preview', { body: { definition: d } })),
   });
-  const progress = useRef<AbortController | null>(null);
-  const [exporting, busy] = useState(false),
-    [error, fail] = useState(false);
-  useEffect(() => () => progress.current?.abort(), []);
-  async function download() {
-    const ctrl = new AbortController();
-    progress.current = ctrl;
-    busy(true);
-    fail(false);
-    try {
-      const parts = ['Member,Start,Deadline,Action,Reported,Observed,Result,Timing,Reason\r\n'];
-      let next: string | undefined;
-      do {
-        const result = await fetchPage(next, ctrl.signal, 100);
-        for (const e of result.entries)
-          parts.push(
-            `${[
-              e.name || e.member,
-              e.start,
-              e.deadline,
-              e.action,
-              e.actionAt,
-              e.observed,
-              e.state,
-              e.timing,
-              e.reason,
-            ]
-              .map((v) => `"${(v ?? '').replace(/^(\s*[=+@-])/, "'$1").replaceAll('"', '""')}"`)
-              .join(',')}\r\n`,
-          );
-        next = result.next ?? undefined;
-      } while (next && !ctrl.signal.aborted);
-      if (ctrl.signal.aborted) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
-      a.download = 'outcome-results.csv';
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    } catch {
-      if (!ctrl.signal.aborted) fail(true);
-    } finally {
-      busy(false);
-    }
+  const save = useMutation({
+    mutationFn: async (state: Plan['state']) =>
+      unwrap(
+        await api.POST('/v1/outcomes', {
+          body: {
+            name,
+            state,
+            definition: d,
+            request_key: crypto.randomUUID(),
+            ...(plan ? { id: plan.id, revision: plan.revision } : {}),
+          },
+        }),
+      ),
+    onSuccess: (r) => done(r.id),
+  });
+  function update(change: Partial<Definition>, drop: (keyof Definition)[] = []) {
+    const next = { ...d, ...change };
+    for (const k of drop) delete next[k];
+    set(next);
+    preview.reset();
   }
-  const result = r.data,
-    d = result?.definition ?? p.definition,
-    c = result?.counts;
-  const follow = !!d.follow || d.start === 'question',
-    action = d.start === 'question' ? 'Alert' : capital(d.action);
-  const reset = () => {
-    page(undefined);
-    toggle(undefined);
-  };
-  const choose = (state: typeof filter, when?: typeof timing) => {
-    reset();
-    setFilter(state);
-    select(when);
-  };
-  const every = c ? measured(c) + c.pending + c.incomplete : 0;
-  const startTitle = startText(d, o),
-    successTitle = success(d, o);
-  const when = d.hours > shortWindow ? date : moment;
-  const columns = phone ? 2 : 6;
+  function pick(
+    key:
+      | 'startSegment'
+      | 'startActivity'
+      | 'workflow'
+      | 'rule'
+      | 'startSource'
+      | 'goalSegment'
+      | 'goalActivity'
+      | 'follow'
+      | 'source',
+    list: Option[],
+    placeholder: string,
+  ) {
+    return (
+      <select
+        aria-label={placeholder}
+        value={d[key] ?? ''}
+        onChange={(e) => (e.target.value ? update({ [key]: e.target.value }) : update({}, [key]))}
+      >
+        <option value="">{placeholder}</option>
+        {list.map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.name}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  const filters = [
+    ...o.segments.map((s) => ({ ...s, type: 'segment' as const })),
+    ...o.tags.map((t) => ({ ...t, type: 'tag' as const })),
+  ];
   return (
-    <>
-      <DetailHero
-        as={phone ? 'h1' : 'h2'}
-        name={phone ? p.name : goal(d, o)}
-        meta={phone ? goal(d, o) : undefined}
-        end={
-          <>
-            {period}
-            {p.revision > 1 && (
-              <Select
-                label="Version"
-                className="w-[110px]"
-                value={revision}
-                onChange={(e) => {
-                  choose(undefined);
-                  setRevision(+e.target.value);
-                }}
-              >
-                {(result?.revisions ?? [revision]).map((v) => (
-                  <option key={v} value={v}>
-                    Version {v}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <Control aria-expanded={rules} onClick={() => view(!rules)}>
-              View rules
-            </Control>
-            {result?.trend && <OutcomeActions plan={p} days={days} result={result} />}
-          </>
-        }
-      />
-
-      {error && (
-        <ErrorLine className="px-4 pt-4 md:px-6">
-          Couldn’t export results. Please try again.
-        </ErrorLine>
-      )}
-      {r.isError && <LoadError what="results" layout="block" onRetry={() => void r.refetch()} />}
-      {r.isPending && <p className="px-4 py-6 text-base text-muted md:px-6">Loading results…</p>}
-      {result && c && (
-        <>
-          {rules && (
-            <Card
-              className="mx-4 mt-4 md:mx-6"
-              heading={
-                <SectionHeading
-                  level="card"
-                  as="h2"
-                  title={`${startTitle} → ${successTitle} within ${duration(d.hours)}`}
-                />
-              }
-            >
-              <p className="text-base text-muted">
-                {audience(d, o)} at the start. One entry per{' '}
-                {d.start === 'question' ? 'question' : d.once ? 'member' : 'event'}.{' '}
-                {d.goal === 'segment' &&
-                  (d.manual ? 'Manual additions count.' : 'Manual additions do not count.')}{' '}
-                Version {revision}.
-              </p>
-            </Card>
-          )}
-          {result.trend ? (
-            <OutcomeTrend result={result} days={days} />
-          ) : (
-            <div className="p-6">
-              <Compare now={c} previous={result.previous} />
-            </div>
-          )}
-          {follow && (
-            <div className="flex flex-col gap-3 px-4 pb-6 md:px-6">
-              <Callout
-                title={d.follow ? label(o.workflows, d.follow) : 'Alert delivery'}
-                detail={
-                  `${c.acted} reported · ${c.afterReport} met after · ${c.beforeReport} before · ${c.withoutReport} without a report` +
-                  (c.sameTime > 0 ? ` · ${c.sameTime} at the same time` : '')
-                }
-                action={
-                  <button
-                    type="button"
-                    className={textLink}
-                    aria-expanded={details}
-                    onClick={() => show(!details)}
-                  >
-                    {action} breakdown →
-                  </button>
-                }
-              />
-              {details && (
-                <div className="flex flex-wrap items-center gap-3 text-base text-muted">
-                  Among {c.met} successes
-                  <Segmented
-                    label="When the goal was met"
-                    className="flex-wrap"
-                    value={(filter === 'met' && timing) || 'any'}
-                    onChange={(v) => choose('met', v === 'any' ? undefined : v)}
-                    options={(
-                      [
-                        ['after', 'After', c.afterReport],
-                        ['before', 'Before', c.beforeReport],
-                        ['same', 'At report', c.sameTime],
-                        ['unreported', 'No report', c.withoutReport],
-                      ] as const
-                    ).map(([value, l, n]) => ({ value, label: `${l} · ${n}` }))}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-          <Toolbar
-            className="scroll-mt-2"
-            label="Entry filters"
-            end={
-              <>
-                {follow && (
-                  <Select
-                    label="Action timing"
-                    className="w-[190px]"
-                    value={timing ?? ''}
-                    onChange={(e) => {
-                      reset();
-                      select((e.target.value || undefined) as typeof timing);
-                    }}
-                  >
-                    <option value="">Any {action.toLowerCase()} timing</option>
-                    <option value="after">Met after report</option>
-                    <option value="before">Met before report</option>
-                    <option value="same">Same time</option>
-                    <option value="unreported">No report</option>
-                    <option value="reported">Reported, goal not observed</option>
-                  </Select>
-                )}
-                <Select
-                  label="Result"
-                  className="w-[140px]"
-                  value={filter ?? ''}
-                  onChange={(e) => {
-                    reset();
-                    setFilter((e.target.value || undefined) as typeof filter);
-                  }}
-                >
-                  <option value="">All results</option>
-                  {(
-                    ['measured', 'met', 'missed', 'pending', 'incomplete', 'excluded'] as const
-                  ).map((k) => (
-                    <option key={k} value={k}>
-                      {capital(k)} ({k === 'measured' ? measured(c) : c[k]})
-                    </option>
-                  ))}
-                </Select>
-              </>
-            }
-          >
-            <h2 id="oc-people" className="mr-2 text-section font-semibold text-ink">
-              People
-            </h2>
-            <Segmented
-              label="Entries"
-              value={filter ?? 'all'}
-              onChange={(v) => {
-                reset();
-                setFilter(v === 'all' ? undefined : v);
-              }}
-              options={[
-                { value: 'all', label: `All ${every + c.excluded}` },
-                { value: 'measured', label: `Measured ${measured(c)}` },
-                { value: 'pending', label: `Pending ${c.pending}` },
-                { value: 'incomplete', label: `Incomplete ${c.incomplete}` },
-              ]}
-            />
-          </Toolbar>
-          <Table label="People" className={phoneGutter}>
-            <TableHead>
-              <Th>Member</Th>
-              {!phone && (
-                <>
-                  <Th width="w-[15%]" title={startTitle}>
-                    Started
-                  </Th>
-                  <Th width="w-[15%]">{follow ? action : 'Deadline'}</Th>
-                  <Th width="w-[18%]" title={successTitle}>
-                    Goal met
-                  </Th>
-                </>
-              )}
-              <Th width="w-[170px]">Result</Th>
-              {!phone && (
-                <Th width="w-[104px]">
-                  <span className="sr-only">Details</span>
-                </Th>
-              )}
-            </TableHead>
-            <TableBody>
-              {!result.entries.length && (
-                <tr>
-                  <td colSpan={columns} className="px-4 py-6 text-base text-muted md:px-6">
-                    No entries in this selection.
-                  </td>
-                </tr>
-              )}
-              {result.entries.map((e) => {
-                const shown = open === e.id;
-                const followed = follow
-                  ? e.action
-                    ? `Reported ${words(e.action)}`
-                    : 'No report'
-                  : when(e.deadline);
-                const observed =
-                  e.observed && `${when(e.observed)} · ${elapsed(e.start, e.observed, d.hours)}`;
-                const outcome = (
-                  <span className="flex">
-                    <ResultDot tone={tones[e.state] ?? 'quiet'}>{resultLabel(e, follow)}</ResultDot>
-                  </span>
-                );
-                const more = (
-                  <Control
-                    variant="ghost"
-                    aria-expanded={shown}
-                    aria-label={`Details for ${e.name || 'this member'}`}
-                    onClick={() => toggle(shown ? undefined : e.id)}
-                  >
-                    Details
-                  </Control>
-                );
-                return (
-                  <Fragment key={e.id}>
-                    <TableRow density={phone ? 'row' : 'compact'}>
-                      <Td kind="anchor" className="max-md:py-2.5">
-                        <CellAnchor
-                          secondary={
-                            phone ? (
-                              <>
-                                <span className="block truncate">
-                                  Started {when(e.start)} · {follow ? followed : `Due ${followed}`}
-                                </span>
-                                {observed && (
-                                  <span className="block truncate">Observed {observed}</span>
-                                )}
-                              </>
-                            ) : undefined
-                          }
-                        >
-                          <Link
-                            className="hover:underline"
-                            to="/members/$id"
-                            params={{ id: e.member }}
-                          >
-                            {e.name || `Member ${e.member.slice(0, 8)}`}
-                          </Link>
-                        </CellAnchor>
-                      </Td>
-                      {!phone && (
-                        <>
-                          <Td kind="meta">{when(e.start)}</Td>
-                          <Td kind="meta">{followed}</Td>
-                          <Td kind="meta">{observed || '—'}</Td>
-                        </>
-                      )}
-                      <Td>
-                        {phone ? (
-                          <button
-                            type="button"
-                            aria-expanded={shown}
-                            onClick={() => toggle(shown ? undefined : e.id)}
-                          >
-                            {outcome}
-                          </button>
-                        ) : (
-                          outcome
-                        )}
-                      </Td>
-                      {!phone && <Td align="right">{more}</Td>}
-                    </TableRow>
-                    {shown && (
-                      <tr className="border-b border-rule bg-panel">
-                        <td colSpan={columns} className="px-4 py-3 text-base text-muted md:px-6">
-                          Started {time(e.start)} · Due {time(e.deadline)}
-                          {e.actionAt && ` · Reported ${time(e.actionAt)}`}
-                          {e.observed && ` · Observed ${time(e.observed)}`}
-                          {e.reason && <p>{e.reason}</p>}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </TableBody>
-            <TableFooter
-              colSpan={columns}
-              action={
-                (cursor || result.next) && (
-                  <span className="flex shrink-0 items-center gap-2">
-                    {cursor && <Control onClick={() => page(undefined)}>First page</Control>}
-                    {result.next && (
-                      <Control onClick={() => page(result.next ?? undefined)}>Next →</Control>
-                    )}
-                  </span>
+    <div className="oc-build">
+      <div>
+        <label className="oc-field">
+          Name
+          <input
+            value={name}
+            maxLength={160}
+            placeholder="Newcomers to regulars"
+            onChange={(e) => rename(e.target.value)}
+          />
+        </label>
+        <section>
+          <h2>1 · When should tracking start?</h2>
+          <div className="oc-line">
+            <select
+              aria-label="Start event"
+              value={d.start}
+              onChange={(e) =>
+                update(
+                  {
+                    start: e.target.value as Definition['start'],
+                    goal: d.goal === 'team_reply' ? 'contribution' : d.goal,
+                  },
+                  ['startSegment', 'startSource', 'workflow', 'rule', 'startActivity'],
                 )
               }
             >
-              <Control onClick={() => (exporting ? progress.current?.abort() : void download())}>
-                {exporting ? 'Cancel export' : 'Export CSV'}
-              </Control>
-            </TableFooter>
-          </Table>
-        </>
-      )}
-    </>
+              {Object.entries(starts).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            {d.start === 'segment' && pick('startSegment', o.segments, 'Starting segment')}
+            {d.start === 'workflow' && pick('workflow', o.workflows, 'Workflow')}
+            {d.start === 'question' && pick('rule', o.rules, 'Unanswered question rule')}
+            {d.start === 'activity' && (
+              <>
+                {pick('startSource', o.sources, 'All sources')}
+                {pick('startActivity', o.activities, 'Starting activity')}
+              </>
+            )}
+          </div>
+          <small>
+            {d.start === 'first'
+              ? 'First recorded contribution across linked accounts.'
+              : d.start === 'question'
+                ? 'One entry per alert match. Choose an existing unanswered question routing rule.'
+                : d.start === 'workflow'
+                  ? 'Only reported runs with a known member count.'
+                  : 'Only new matches count.'}
+          </small>
+        </section>
+        <section>
+          <h2>2 · Who should we include?</h2>
+          {!d.audience.length ? (
+            <p>Everyone who matches the starting event</p>
+          ) : (
+            <label>
+              Match{' '}
+              <select
+                value={d.match}
+                onChange={(e) => update({ match: e.target.value === 'all' ? 'all' : 'any' })}
+              >
+                <option value="all">all conditions</option>
+                <option value="any">any condition</option>
+              </select>
+            </label>
+          )}
+          {d.audience.map((a) => (
+            <div className="oc-line" key={a.id}>
+              <select
+                aria-label="Include or exclude"
+                value={a.exclude ? 'exclude' : 'include'}
+                onChange={(e) =>
+                  update({
+                    audience: d.audience.map((v) =>
+                      v === a ? { ...a, exclude: e.target.value === 'exclude' } : v,
+                    ),
+                  })
+                }
+              >
+                <option value="include">Include</option>
+                <option value="exclude">Exclude</option>
+              </select>
+              {a.type} · {filters.find((f) => f.id === a.id)?.name ?? 'Unavailable'}
+              <button
+                type="button"
+                onClick={() => update({ audience: d.audience.filter((v) => v !== a) })}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+          <div className="oc-line">
+            <select
+              aria-label="Add audience"
+              value=""
+              onChange={(e) => {
+                const f = filters.find((a) => a.id === e.target.value);
+                if (f)
+                  update({ audience: [...d.audience, { id: f.id, type: f.type, exclude: false }] });
+              }}
+            >
+              <option value="">+ Add segment or tag</option>
+              {filters
+                .filter((f) => !d.audience.some((a) => a.id === f.id))
+                .map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.type} · {f.name}
+                  </option>
+                ))}
+            </select>
+            <Link to="/segments">Manage segments</Link>
+          </div>
+          <small>
+            We check tags and segments at the time of the starting event. Later changes won’t remove
+            anyone.
+          </small>
+        </section>
+        <section>
+          <h2>3 · What counts as success?</h2>
+          <div className="oc-line">
+            <select
+              aria-label="Success"
+              value={d.goal}
+              onChange={(e) =>
+                update({ goal: e.target.value as Definition['goal'], manual: false }, [
+                  'goalActivity',
+                  'source',
+                  'goalSegment',
+                ])
+              }
+            >
+              {Object.entries(goals)
+                .filter(([k]) => k !== 'team_reply' || d.start === 'question')
+                .map(([k, l]) => (
+                  <option key={k} value={k}>
+                    {l}
+                  </option>
+                ))}
+            </select>
+            {d.goal === 'segment' ? (
+              <>
+                {pick('goalSegment', o.segments, 'Target segment')}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={d.manual}
+                    onChange={(e) => update({ manual: e.target.checked })}
+                  />{' '}
+                  Count manual additions
+                </label>
+              </>
+            ) : (
+              d.goal !== 'team_reply' && pick('source', o.sources, 'Any source')
+            )}
+            {d.goal === 'activity' && pick('goalActivity', o.activities, 'Qualifying activity')}
+          </div>
+          <small>
+            {d.goal === 'segment'
+              ? 'People already in this segment are excluded.'
+              : d.goal === 'reply'
+                ? 'Requires a shared thread and a different author.'
+                : 'The starting event cannot count as success.'}
+          </small>
+        </section>
+        <section>
+          <h2>4 · How long should we wait?</h2>
+          <div className="oc-line">
+            <input
+              aria-label="Hours"
+              type="number"
+              min={1}
+              max={8760}
+              value={d.hours || ''}
+              onChange={(e) => update({ hours: Number(e.target.value) })}
+            />{' '}
+            hours
+            {[24, 168, 336, 720].map((n) => (
+              <button type="button" key={n} onClick={() => update({ hours: n })}>
+                {duration(n)}
+              </button>
+            ))}
+          </div>
+        </section>
+        <section>
+          <h2>
+            5 · Follow an action <small>Optional</small>
+          </h2>
+          {d.start === 'question' ? (
+            <p>Track delivery of the alert separately from the reply.</p>
+          ) : (
+            <div className="oc-line">
+              {pick('follow', o.workflows, 'No workflow')}
+              {d.follow && (
+                <select
+                  aria-label="Action"
+                  value={d.action}
+                  onChange={(e) => update({ action: e.target.value as Definition['action'] })}
+                >
+                  {['welcome', 'invitation', 'thanks', 'resource', 'contact'].map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+          <small>Reporting an action never counts as achieving the goal.</small>
+        </section>
+      </div>
+      <aside className="oc-card">
+        <h2>What you’ll measure</h2>
+        <p>
+          {starts[d.start]} → {goal(d, o)}
+        </p>
+        <p>
+          One entry per {d.start === 'question' ? 'question' : 'member'}. Only complete observation
+          windows count toward success.
+        </p>
+        <button type="button" disabled={preview.isPending} onClick={() => preview.mutate()}>
+          Preview recent matches
+        </button>
+        {preview.data && (
+          <p>
+            {preview.data.eligible !== null && (
+              <b>
+                {preview.data.eligible} eligible of {preview.data.candidates} matches.{' '}
+              </b>
+            )}
+            {preview.data.note}
+          </p>
+        )}
+        <small>Saving won’t send a message. Edits apply to new matches.</small>
+        {(preview.error || save.error) && (
+          <p role="alert">{(preview.error ?? save.error)?.message}</p>
+        )}
+        <div className="oc-line">
+          <button
+            type="button"
+            className="oc-primary"
+            disabled={!name.trim() || save.isPending}
+            onClick={() => save.mutate('active')}
+          >
+            {plan ? 'Save and track' : 'Start tracking'}
+          </button>
+          {(!plan || plan.state === 'draft') && (
+            <button type="button" disabled={save.isPending} onClick={() => save.mutate('draft')}>
+              Save draft
+            </button>
+          )}
+          {plan?.state === 'active' && (
+            <button type="button" disabled={save.isPending} onClick={() => save.mutate('paused')}>
+              Pause
+            </button>
+          )}
+          {plan?.state === 'paused' && (
+            <button type="button" disabled={save.isPending} onClick={() => save.mutate('archived')}>
+              Archive
+            </button>
+          )}
+        </div>
+      </aside>
+    </div>
   );
 }

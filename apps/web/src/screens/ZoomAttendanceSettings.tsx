@@ -2,9 +2,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { connectionStartHref } from '../api/browser-session.js';
 import { api, unwrap } from '../api/client.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, Select } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -34,19 +31,22 @@ export function ZoomAttendanceSettings({
     },
   });
   return (
-    <Disclosure title="Webinar attendance">
+    <details className="text-base">
+      <summary className="cursor-pointer text-accent-text">Webinar attendance</summary>
       <form
-        className="flex flex-col items-start gap-3"
+        className="mt-3 flex flex-col items-start gap-3"
         onSubmit={(event) => {
           event.preventDefault();
           if (selection !== initial && !save.isPending) save.mutate();
         }}
       >
         <SettingsLeaveGuard dirty={!saved && selection !== initial} pending={save.isPending} />
-        <Field label="Webinar attendance history">
-          <Select
+        <label className="flex flex-col gap-1.5">
+          Webinar attendance history
+          <select
             value={selection}
             disabled={save.isPending}
+            className="rounded-control border border-rule bg-ground px-3 py-2"
             onChange={(event) => {
               setSelection(event.target.value);
               setSaved(false);
@@ -54,8 +54,8 @@ export function ZoomAttendanceSettings({
           >
             <option value="latest">Latest occurrence</option>
             <option value="all-occurrences">All retained occurrences</option>
-          </Select>
-        </Field>
+          </select>
+        </label>
         <p className="text-muted">
           Each recurring series stays one event. Earlier occurrences add session attendance.
         </p>
@@ -68,7 +68,7 @@ export function ZoomAttendanceSettings({
         <Control type="submit" disabled={selection === initial || save.isPending}>
           Save attendance settings
         </Control>
-        {save.error && <ErrorLine>Could not save attendance settings. Please try again.</ErrorLine>}
+        {save.error && <p role="alert">Could not save attendance settings. Please try again.</p>}
         {saved && <p role="status">Attendance settings saved. Existing history is preserved.</p>}
         {selection === 'all-occurrences' && (saved || selection === initial) && (
           <a className="text-accent-text" href={connectionStartHref('piece:zoom', connectionId)}>
@@ -76,6 +76,6 @@ export function ZoomAttendanceSettings({
           </a>
         )}
       </form>
-    </Disclosure>
+    </details>
   );
 }

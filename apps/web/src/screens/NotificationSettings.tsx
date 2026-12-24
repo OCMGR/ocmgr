@@ -5,14 +5,10 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
 import { useSession } from '../api/session.js';
 import { isMessagingConnection, provider } from '../lib/messaging.js';
-import { Checkbox } from '../ui/Checkbox.js';
-import { Field, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
-import { LoadError } from '../ui/LoadError.js';
-import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, panelStack, textLink } from '../ui/primitives.js';
-import { SectionHeading } from '../ui/SectionHeading.js';
+import { Control } from '../ui/primitives.js';
+import './attention.css';
+import './outbox.css';
 
 type Settings = NonNullable<Json200<'get_attention_preferences'>['settings']>;
 export function NotificationSettings({ owner, close }: { owner: boolean; close: () => void }) {
@@ -34,25 +30,32 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
   });
   return (
     <Overlay side mobile="fullscreen" title="Needs attention notifications" onClose={close}>
-      <div className={panelStack}>
+      <div className="work-panel">
         {owner && (
-          <Segmented
-            label="Notification settings"
-            options={[
-              { value: 'personal', label: 'My notifications' },
-              { value: 'workspace', label: 'Workspace alerts' },
-            ]}
-            value={target}
-            onChange={set}
-          />
+          <div className="ob-tabs">
+            <button
+              type="button"
+              aria-pressed={target === 'personal'}
+              onClick={() => set('personal')}
+            >
+              My notifications
+            </button>
+            <button
+              type="button"
+              aria-pressed={target === 'workspace'}
+              onClick={() => set('workspace')}
+            >
+              Workspace alerts
+            </button>
+          </div>
         )}
         {owner && target === 'workspace' && (
-          <Link to="/destinations/webhooks" search={{ issues: true }} className={textLink}>
+          <Link to="/destinations/webhooks" search={{ issues: true }} className="text-accent">
             Send shared issues to a webhook →
           </Link>
         )}
         {!enabled ? (
-          <p className="text-muted">
+          <p>
             Slack and Teams notifications are disabled on this instance. You can still review issues
             and requests in Needs attention.
           </p>
@@ -66,10 +69,8 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
               close();
             }}
           />
-        ) : prefs.isError ? (
-          <LoadError what="preferences" onRetry={() => void prefs.refetch()} />
         ) : (
-          <p className="text-muted">Checking settings…</p>
+          <p>{prefs.isError ? 'Unable to load preferences.' : 'Checking settings…'}</p>
         )}
       </div>
     </Overlay>
@@ -122,25 +123,23 @@ function Preferences({
   });
   return (
     <>
-      <SectionHeading
-        title={personal ? 'Private updates' : 'Team alerts'}
-        description={
-          personal
-            ? 'Choose your own verified team account. Messages omit member details and comments.'
-            : 'One channel alert per shared issue. Private requests stay with their reviewer.'
-        }
-      />
-      <Checkbox
-        label="Send notifications"
-        checked={enabled}
-        onChange={(e) => setEnabled(e.target.checked)}
-      />
+      <h2>{personal ? 'Private updates' : 'Team alerts'}</h2>
+      <p>
+        {personal
+          ? 'Choose your own verified team account. Messages omit member details and comments.'
+          : 'One channel alert per shared issue. Private requests stay with their reviewer.'}
+      </p>
+      <label>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        Send notifications
+      </label>
       {!services.length ? (
-        <p className="text-muted">Connect Slack or Microsoft Teams to get started.</p>
+        <p>Connect Slack or Microsoft Teams to get started.</p>
       ) : (
         <>
-          <Field label="Send to">
-            <Select
+          <label>
+            Send to
+            <select
               value={connection}
               onChange={(e) => {
                 setChosen(e.target.value);
@@ -152,10 +151,11 @@ function Preferences({
                   {provider(c)} · {c.name}
                 </option>
               ))}
-            </Select>
-          </Field>
-          <Field label={personal ? 'My account' : 'Channel'}>
-            <Select value={dest} onChange={(e) => setDest(e.target.value)}>
+            </select>
+          </label>
+          <label>
+            {personal ? 'My account' : 'Channel'}
+            <select value={dest} onChange={(e) => setDest(e.target.value)}>
               <option value="">Choose…</option>
               {targets.data?.targets
                 .filter((t) => t.kind === (personal ? 'user' : 'channel') && t.selectable)
@@ -164,24 +164,21 @@ function Preferences({
                     {t.name}
                   </option>
                 ))}
-            </Select>
-          </Field>
+            </select>
+          </label>
           {!personal && (
-            <Field label="Open issues for sink and routine retries">
-              <Select
+            <label>
+              Open issues for sink and routine retries
+              <select
                 value={first ? 'first' : 'final'}
                 onChange={(e) => setFirst(e.target.value === 'first')}
               >
                 <option value="final">After the last failed attempt</option>
                 <option value="first">After the first failed attempt</option>
-              </Select>
-            </Field>
+              </select>
+            </label>
           )}
-          <SectionHeading
-            level="card"
-            title="Notify me when"
-            className="border-t border-rule pt-4"
-          />
+          <h3>Notify me when</h3>
           {(
             [
               ['opened', personal ? 'A request needs my input' : 'An issue opens'],
@@ -194,10 +191,11 @@ function Preferences({
               ['resolved', 'Updates recover automatically'],
               ['resolve', 'A teammate resolves an issue'],
             ] as const
-          ).map(([key, label]) =>
-            personal && (key === 'opened' || key === 'assign') ? (
-              <Field key={key} label={label}>
-                <Select
+          ).map(([key, label]) => (
+            <label key={key} htmlFor={`alert-${key}`}>
+              {personal && (key === 'opened' || key === 'assign') ? (
+                <select
+                  id={`alert-${key}`}
                   value={
                     events.includes(key) ? 'now' : summary && daily.includes(key) ? 'daily' : 'off'
                   }
@@ -219,54 +217,45 @@ function Preferences({
                   <option value="now">Immediately</option>
                   <option value="daily">Weekday summary</option>
                   <option value="off">No alert</option>
-                </Select>
-              </Field>
-            ) : (
-              <Checkbox
-                key={key}
-                label={label}
-                checked={events.includes(key)}
-                onChange={(e) =>
-                  setEvents(e.target.checked ? [...events, key] : events.filter((v) => v !== key))
-                }
-              />
-            ),
-          )}
+                </select>
+              ) : (
+                <input
+                  type="checkbox"
+                  id={`alert-${key}`}
+                  checked={events.includes(key)}
+                  onChange={(e) =>
+                    setEvents(e.target.checked ? [...events, key] : events.filter((v) => v !== key))
+                  }
+                />
+              )}
+              {label}
+            </label>
+          ))}
           {personal && (
             <>
-              <SectionHeading
-                level="card"
-                title="Morning summary"
-                description="One reminder for any open assignments and requests you can review. Items resolved before the reminder are left out."
-                className="border-t border-rule pt-4"
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Checkbox
-                  label="Weekdays at"
+              <h3>Morning summary</h3>
+              <p>
+                One reminder for any open assignments and requests you can review. Items resolved
+                before the reminder are left out.
+              </p>
+              <label>
+                <input
+                  type="checkbox"
                   checked={summary}
                   onChange={(e) => setSummary(e.target.checked)}
                 />
-                <TextInput
-                  type="time"
-                  aria-label="Summary time"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                />
-                <span className="text-muted">{timezone}</span>
-              </div>
+                Weekdays at{' '}
+                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                {timezone}
+              </label>
             </>
           )}
-          <div className="flex flex-col gap-1 rounded-panel bg-panel p-3">
-            <span className="text-fine text-muted">Preview</span>
+          <div className="bg-wash rounded-panel p-4">
+            <small>Preview</small>
             <p>There is an update in Datum · View in Needs attention →</p>
           </div>
-          {save.isError && <ErrorLine>Check your account, connection and permissions.</ErrorLine>}
-          <Control
-            variant="solid"
-            className="self-start"
-            disabled={!dest || save.isPending}
-            onClick={() => save.mutate()}
-          >
+          {save.isError && <p role="alert">Check your account, connection and permissions.</p>}
+          <Control disabled={!dest || save.isPending} onClick={() => save.mutate()}>
             Save preferences
           </Control>
         </>

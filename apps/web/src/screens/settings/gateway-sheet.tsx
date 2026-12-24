@@ -20,22 +20,13 @@ import {
 import { useConnections } from '../../api/queries.js';
 import { useSession } from '../../api/session.js';
 import { type FieldGroup, fieldGroups, fieldLabel } from '../../lib/gateway-fields.js';
-import { Callout } from '../../ui/Callout.js';
-import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { CopyButton } from '../../ui/Copy.js';
-import { Field, FieldSet, Select, Textarea, TextInput } from '../../ui/Field.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
+import { inputClass } from '../../ui/Field.js';
 import { Segmented } from '../../ui/LogTable.js';
-import { Overlay, SheetFooter } from '../../ui/Overlay.js';
-import { ChevronDown, Control, cx, Tag } from '../../ui/primitives.js';
-import { RadioCard } from '../../ui/RadioCard.js';
-import { SectionHeading } from '../../ui/SectionHeading.js';
+import { Overlay } from '../../ui/Overlay.js';
+import { ChevronDown, Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
-import { ResultDot, StatusDot } from '../../ui/StatusDot.js';
-import { Switch } from '../../ui/Switch.js';
-import { Table, TableBody, TableHead, TableRow, Td, Th } from '../../ui/Table.js';
-import { TabBar, Tab as TabButton } from '../../ui/Tabs.js';
+import { Tab as TabButton } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { ProtectedActions, proposalKey } from '../ProtectedActions.js';
 import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
@@ -145,10 +136,11 @@ function Existing({
   return (
     <>
       <p className="-mt-3 flex items-center gap-1.5 text-fine text-muted">
-        <StatusDot tone={status.dot} />
+        <span aria-hidden="true" className={cx('size-1.5 rounded-full', status.dot)} />
         {status.word} · {gatewayType(gateway)}
       </p>
-      <TabBar label="Gateway view" className="-mx-6 px-6 max-md:-mx-4 max-md:px-4">
+      <fieldset className="m-0 -mx-6 flex h-[42px] shrink-0 items-stretch gap-5 border-0 border-b border-rule px-6 py-0">
+        <legend className="sr-only">Gateway view</legend>
         {(
           [
             ['access', 'Data access'],
@@ -160,7 +152,7 @@ function Existing({
             {label}
           </TabButton>
         ))}
-      </TabBar>
+      </fieldset>
       {/*
        * Data access and Settings stay mounted to keep their drafts across tabs.
        * They share one guard so closing opens at most one dialog. Preview and
@@ -211,6 +203,15 @@ function Existing({
   );
 }
 
+function Footer({ note, children }: { note: ReactNode; children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-6 -mx-6 mt-auto -mb-6 flex items-center justify-between gap-3 border-t border-rule bg-ground px-6 py-3">
+      <span className="min-w-0 truncate text-fine text-muted">{note}</span>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
 function Section({
   title,
   description,
@@ -224,13 +225,41 @@ function Section({
 }) {
   return (
     <section className="flex flex-col gap-3">
-      <SectionHeading level="card" title={title} description={description} action={aside} />
+      <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-base font-semibold text-ink">{title}</h3>
+          {description && <p className="text-fine text-muted">{description}</p>}
+        </div>
+        {aside}
+      </div>
       {children}
     </section>
   );
 }
 
-/** A number with its words on the left, to line up with the switches beside it. */
+function Switch({
+  label,
+  on,
+  onChange,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={SWITCH_TRACK(on)}
+    >
+      <span aria-hidden="true" className={SWITCH_KNOB} />
+    </button>
+  );
+}
+
 function LimitRow({
   title,
   description,
@@ -458,56 +487,54 @@ function DataAccess({
 
       <Section title="Limits">
         <div className="flex flex-col gap-4">
-          <Switch
-            label="References inside text"
+          <LimitRow
+            title="References inside text"
             description="Also swap references found in free text, such as a note."
-            on={embed}
-            disabled={save.isPending}
-            onChange={setEmbed}
-          />
+          >
+            <Switch label="References inside text" on={embed} onChange={setEmbed} />
+          </LimitRow>
           <LimitRow title="Members per call" description="Up to 1,000.">
-            <TextInput
+            <input
               type="number"
               min={1}
               max={1000}
               aria-label="Members per call"
               value={perCall}
               onChange={(e) => setPerCall(e.target.value)}
-              className="w-[96px] shrink-0"
+              className={cx(inputClass, 'w-[96px] tabular-nums')}
             />
           </LimitRow>
           <LimitRow
             title="Ask for a reviewed plan over"
             description="Larger act runs wait until a person approves the plan. 0 means every run."
           >
-            <span className="flex shrink-0 items-center gap-2 text-base whitespace-nowrap text-muted">
-              <TextInput
+            <span className="flex items-center gap-2 text-base text-muted">
+              <input
                 type="number"
                 min={0}
                 aria-label="Ask for a reviewed plan over"
                 value={planOver}
                 onChange={(e) => setPlanOver(e.target.value)}
-                className="w-[72px]"
+                className={cx(inputClass, 'w-[72px] tabular-nums')}
               />
               members
             </span>
           </LimitRow>
-          <Switch
-            label="Only through act"
+          <LimitRow
+            title="Only through act"
             description="Refuse direct tool calls. Reviewed scripts only."
-            on={actOnly}
-            disabled={save.isPending}
-            onChange={setActOnly}
-          />
+          >
+            <Switch label="Only through act" on={actOnly} onChange={setActOnly} />
+          </LimitRow>
         </div>
       </Section>
 
-      <SheetFooter note={summary}>
+      <Footer note={summary}>
         <Control onClick={onClose}>Cancel</Control>
         <Control type="submit" variant="accent" disabled={!dirty || !valid || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Control>
-      </SheetFooter>
+      </Footer>
     </form>
   );
 }
@@ -534,13 +561,15 @@ function FieldGroupCard({
       <div
         className={cx('flex items-center gap-3 px-4 py-3', open && 'border-b border-rule bg-panel')}
       >
-        <Checkbox
+        <input
           ref={box}
+          type="checkbox"
           aria-label={`All ${group.label.toLowerCase()}`}
           checked={all}
           onChange={() => {
             for (const o of group.options) onToggle(o.field, !all);
           }}
+          className="size-4 shrink-0 accent-[var(--color-ink)]"
         />
         <button
           type="button"
@@ -548,8 +577,8 @@ function FieldGroupCard({
           onClick={() => setOpen(!open)}
           className="flex min-w-0 grow items-center gap-1.5 text-left"
         >
-          <span className="shrink-0 text-row font-semibold text-ink">{group.label}</span>
-          <span className="min-w-0 text-fine text-muted">
+          <span className="text-row font-semibold text-ink">{group.label}</span>
+          <span className="truncate text-fine text-muted">
             · {chosen} of {group.options.length}
             {group.note ? ` · ${group.note}` : ''}
           </span>
@@ -561,18 +590,21 @@ function FieldGroupCard({
       {open && (
         <div className="columns-1 gap-6 px-4 py-3 sm:columns-2">
           {group.options.map((o) => (
-            <Checkbox
+            <label
               key={o.field}
-              label={
-                <>
-                  {o.label}
-                  {o.note && <span className="text-muted"> {o.note}</span>}
-                </>
-              }
-              checked={selected.includes(o.field)}
-              onChange={(e) => onToggle(o.field, e.target.checked)}
-              className="break-inside-avoid py-1.5"
-            />
+              className="flex break-inside-avoid items-center gap-2.5 py-1.5 text-base text-ink"
+            >
+              <input
+                type="checkbox"
+                checked={selected.includes(o.field)}
+                onChange={(e) => onToggle(o.field, e.target.checked)}
+                className="size-4 shrink-0 accent-[var(--color-ink)]"
+              />
+              <span className="truncate">
+                {o.label}
+                {o.note && <span className="text-muted"> {o.note}</span>}
+              </span>
+            </label>
           ))}
         </div>
       )}
@@ -591,18 +623,24 @@ function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: str
   return (
     <div className="flex flex-wrap items-center gap-2">
       {tools.map((t) => (
-        <Tag
+        <span
           key={t}
-          removeLabel={`Remove ${t}`}
-          onRemove={() => onChange(tools.filter((x) => x !== t))}
+          className="inline-flex items-center gap-1.5 rounded-control border border-rule px-2 py-1 font-mono text-fine text-ink"
         >
-          <span className="font-mono">{t}</span>
-        </Tag>
+          {t}
+          <button
+            type="button"
+            aria-label={`Remove ${t}`}
+            onClick={() => onChange(tools.filter((x) => x !== t))}
+            className="text-muted hover:text-ink"
+          >
+            ×
+          </button>
+        </span>
       ))}
-      <TextInput
-        mono
+      <input
         aria-label="Add tool"
-        placeholder="Add tool"
+        placeholder="+ Add tool"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -612,7 +650,7 @@ function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: str
           }
         }}
         onBlur={add}
-        className="w-[140px]"
+        className="h-[28px] w-[140px] rounded-control border border-dashed border-input-rule bg-ground px-2 font-mono text-fine text-ink outline-none placeholder:font-sans placeholder:text-muted focus:border-accent"
       />
       {tools.length === 0 && (
         <span className="text-fine text-muted">Add at least one tool, or choose All tools.</span>
@@ -662,31 +700,32 @@ function Preview({
         title="Preview a call"
         description="Checks the policy without calling the tool. Values are never shown."
       />
-      <Field label="Tool">
-        <TextInput
-          mono
+      <label className="flex flex-col gap-1.5">
+        <span className="text-fine font-medium text-muted">Tool</span>
+        <input
           list={`tools-${gateway.id}`}
           value={tool}
           onChange={(e) => setTool(e.target.value)}
           placeholder="create_order"
-          className="w-[260px] max-w-full"
+          className={cx(inputClass, 'w-[260px] max-w-full font-mono')}
         />
-      </Field>
-      <datalist id={`tools-${gateway.id}`}>
-        {suggestions.map((t) => (
-          <option key={t} value={t} />
-        ))}
-      </datalist>
-      <Field label="Example arguments">
-        <Textarea
-          mono
+        <datalist id={`tools-${gateway.id}`}>
+          {suggestions.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
+      </label>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-fine font-medium text-muted">Example arguments</span>
+        <textarea
           value={args}
           onChange={(e) => setArgs(e.target.value)}
           placeholder={EXAMPLE}
           rows={7}
           spellCheck={false}
+          className="rounded-panel border border-input-rule bg-panel px-3 py-2.5 font-mono text-fine leading-5 text-ink outline-none placeholder:text-muted focus:border-accent"
         />
-      </Field>
+      </label>
       <div className="flex items-center gap-3">
         <Control
           variant="accent"
@@ -707,7 +746,11 @@ function Preview({
         </Control>
         <span className="text-fine text-muted">Checked against the saved policy.</span>
       </div>
-      <ErrorLine>{parseError ?? (preview.isError && message(preview.error))}</ErrorLine>
+      {(parseError ?? (preview.isError ? message(preview.error) : null)) && (
+        <p role="alert" className="text-fine text-ink">
+          {parseError ?? message(preview.error)}
+        </p>
+      )}
       {preview.data && (
         <PreviewResult result={preview.data} names={names} onOpenAccess={onOpenAccess} />
       )}
@@ -751,39 +794,48 @@ function PreviewResult({
         role="status"
         className="flex items-center gap-2 rounded-panel bg-wash px-4 py-3 text-base font-medium text-ink"
       >
-        <StatusDot tone={result.would_call ? 'healthy' : 'attention'} />
+        <span
+          aria-hidden="true"
+          className={cx('size-1.5 rounded-full', result.would_call ? 'bg-healthy' : 'bg-ink')}
+        />
         {previewVerdict(result)}
       </p>
       {result.references.length > 0 && (
-        <Table framed label="References in this call">
-          <TableHead>
-            <Th>Reference</Th>
-            <Th width="w-[110px]">Field</Th>
-            <Th width="w-[112px]">Policy</Th>
-            <Th width="w-[84px]">Value</Th>
-          </TableHead>
-          <TableBody>
-            {result.references.map((r) => (
-              <TableRow key={`${r.path}-${r.position?.start ?? ''}`} density="compact">
-                <Td wrap>
-                  <span className="font-mono text-fine wrap-anywhere" title={r.memberRef}>
-                    {(r.memberLabel ?? 'Member').replace(/^Member /, '')}.{r.field}
-                  </span>
-                  {r.position && <span className="text-fine text-muted"> in text</span>}
-                </Td>
-                <Td wrap>{fieldLabel(r.field, names)}</Td>
-                <Td>
-                  <ResultDot tone={r.allowed ? 'healthy' : 'attention'}>
-                    {r.allowed ? 'Allowed' : 'Not allowed'}
-                  </ResultDot>
-                </Td>
-                <Td kind={r.available ? 'value' : 'meta'}>
-                  {r.available ? 'Available' : 'Missing'}
-                </Td>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <div className="overflow-hidden rounded-panel border border-rule">
+          <div className="grid h-thead grid-cols-[minmax(0,1fr)_110px_100px_84px] items-center gap-3 border-b border-rule bg-panel px-4 text-fine text-muted">
+            <span>Reference</span>
+            <span>Field</span>
+            <span>Policy</span>
+            <span>Value</span>
+          </div>
+          {result.references.map((r, i) => (
+            <div
+              key={`${r.path}-${r.position?.start ?? ''}`}
+              className={cx(
+                'grid min-h-row-compact grid-cols-[minmax(0,1fr)_110px_100px_84px] items-center gap-3 px-4',
+                i < result.references.length - 1 && 'border-b border-rule',
+              )}
+            >
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="truncate font-mono text-fine text-ink" title={r.memberRef}>
+                  {(r.memberLabel ?? 'Member').replace(/^Member /, '')}.{r.field}
+                </span>
+                {r.position && <span className="shrink-0 text-fine text-muted">in text</span>}
+              </span>
+              <span className="truncate text-base text-ink">{fieldLabel(r.field, names)}</span>
+              <span className="flex items-center gap-1.5 text-base whitespace-nowrap text-ink">
+                <span
+                  aria-hidden="true"
+                  className={cx('size-1.5 rounded-full', r.allowed ? 'bg-healthy' : 'bg-ink')}
+                />
+                {r.allowed ? 'Allowed' : 'Not allowed'}
+              </span>
+              <span className={cx('text-base', r.available ? 'text-ink' : 'text-muted')}>
+                {r.available ? 'Available' : 'Missing'}
+              </span>
+            </div>
+          ))}
+        </div>
       )}
       {blockedFields.length > 0 && (
         <p className="text-fine text-muted">
@@ -849,52 +901,64 @@ function Settings({
       onSubmit={(e) => {
         e.preventDefault();
         if (!dirty || update.isPending || name.trim() === '') return;
-        update.mutateAsync(body).then(
-          (saved) => {
+        update.mutate(body, {
+          onSuccess: (saved) => {
             setClientId('');
             setClientSecret('');
             toast({
               message: needsSignIn(saved) ? 'Saved. Connect again to finish.' : 'Saved.',
             });
           },
-          (err: unknown) => toast({ message: message(err), tone: 'error' }),
-        );
+          onError: (err) => toast({ message: message(err), tone: 'error' }),
+        });
       }}
     >
       {waiting && (
-        <Callout
-          title={`Sign in to ${gateway.display_name} to finish`}
-          detail="Calls through this gateway fail until it is connected."
-          action={
-            <Control
-              variant="accent"
-              disabled={signIn.pending || dirty}
-              title={dirty ? 'Save your changes first' : undefined}
-              onClick={() => signIn.start(gateway.id)}
-            >
-              Connect ↗
-            </Control>
-          }
-        />
+        <div className="flex items-center justify-between gap-4 rounded-panel bg-wash px-4 py-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-base font-semibold text-ink">
+              Sign in to {gateway.display_name} to finish
+            </span>
+            <span className="text-fine text-muted">
+              Calls through this gateway fail until it is connected.
+            </span>
+          </div>
+          <Control
+            variant="accent"
+            disabled={signIn.pending || dirty}
+            title={dirty ? 'Save your changes first' : undefined}
+            onClick={() => signIn.start(gateway.id)}
+          >
+            Connect ↗
+          </Control>
+        </div>
       )}
       <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
-        <Field label="Display name">
-          <TextInput value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Slug">
-          <TextInput
-            mono
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-fine font-medium text-muted">Display name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
+        </label>
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-fine font-medium text-muted">Slug</span>
+          <input
             value={slug}
             onChange={(e) => setSlug(e.target.value.toLowerCase())}
             pattern="[a-z0-9-]{1,40}"
+            className={cx(inputClass, 'font-mono')}
           />
-        </Field>
+        </label>
       </div>
       {isMcp ? (
         <>
-          <Field label="Upstream URL">
-            <TextInput mono type="url" value={url} onChange={(e) => setUrl(e.target.value)} />
-          </Field>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-fine font-medium text-muted">Upstream URL</span>
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              className={cx(inputClass, 'font-mono')}
+            />
+          </label>
           <AuthPicker
             value={auth}
             onChange={setAuth}
@@ -916,14 +980,21 @@ function Settings({
           description="Paste this into your MCP client instead of the upstream URL."
         >
           <div className="flex items-center gap-2">
-            <TextInput
-              readOnly
-              mono
-              aria-label="Gateway URL"
-              value={gateway.gateway_url}
-              className="grow"
-            />
-            <CopyButton value={gateway.gateway_url} label="Copy gateway URL" />
+            <code className="min-w-0 grow truncate rounded-control border border-rule bg-panel px-2.5 py-[7px] font-mono text-fine text-ink">
+              {gateway.gateway_url}
+            </code>
+            <Control
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(gateway.gateway_url ?? '');
+                  toast({ message: 'Copied.' });
+                } catch {
+                  toast({ message: 'Could not copy. Select the URL and copy it.', tone: 'error' });
+                }
+              }}
+            >
+              Copy
+            </Control>
           </div>
         </Section>
       )}
@@ -936,7 +1007,7 @@ function Settings({
         </div>
         <Control onClick={() => setDeleting(true)}>Delete</Control>
       </div>
-      <SheetFooter
+      <Footer
         note={
           resetsGrant
             ? 'Saving clears the sign-in. Connect again after.'
@@ -951,7 +1022,7 @@ function Settings({
         >
           {update.isPending ? 'Saving…' : 'Save'}
         </Control>
-      </SheetFooter>
+      </Footer>
       {deleting && (
         <Confirm
           title={`Delete ${gateway.display_name}?`}
@@ -997,28 +1068,31 @@ function AuthPicker({
   hint?: string;
 }) {
   return (
-    <Field label="Sign-in" as="div">
+    <div className="flex flex-col gap-1.5">
+      <span className="text-fine font-medium text-muted">Sign-in</span>
       <Segmented label="Sign-in" value={value} onChange={onChange} options={AUTH_OPTIONS} />
       {hint && value !== 'none' && <span className="text-fine text-muted">{hint}</span>}
       {value === 'oauth2' && (
         <div className="mt-2 grid grid-cols-2 gap-3">
-          <Field label="Client ID (optional)">
-            <TextInput
-              mono
+          <label className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-fine font-medium text-muted">Client ID (optional)</span>
+            <input
               value={clientId}
               onChange={(e) => onClientId(e.target.value)}
               autoComplete="off"
+              className={cx(inputClass, 'font-mono')}
             />
-          </Field>
-          <Field label="Client secret (optional)">
-            <TextInput
-              mono
+          </label>
+          <label className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-fine font-medium text-muted">Client secret (optional)</span>
+            <input
               type="password"
               value={clientSecret}
               onChange={(e) => onClientSecret(e.target.value)}
               autoComplete="off"
+              className={cx(inputClass, 'font-mono')}
             />
-          </Field>
+          </label>
           <span className="col-span-2 text-fine text-muted">
             {clientSecret !== '' && clientId.trim() === ''
               ? 'Add the client ID too. A secret on its own is not saved.'
@@ -1026,7 +1100,7 @@ function AuthPicker({
           </span>
         </div>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -1113,13 +1187,13 @@ function AddGateway({
       onSubmit={(e) => {
         e.preventDefault();
         if (!ready || create.isPending) return;
-        create.mutateAsync(body).then(
-          (gateway) => {
+        create.mutate(body, {
+          onSuccess: (gateway) => {
             toast({ message: `${gateway.display_name} added. Choose the fields it may receive.` });
             setCreated(gateway);
           },
-          (err: unknown) => toast({ message: message(err), tone: 'error' }),
-        );
+          onError: (err) => toast({ message: message(err), tone: 'error' }),
+        });
       }}
     >
       <SettingsLeaveGuard
@@ -1127,55 +1201,72 @@ function AddGateway({
         pending={create.isPending}
       />
       <p className="-mt-3 text-fine text-muted">Agents call it through Datum, never directly.</p>
-      <FieldSet legend="What does it call?">
+      <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+        <legend className="mb-1.5 text-fine font-medium text-muted">What does it call?</legend>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <RadioCard
-            name="gateway-kind"
-            title="MCP server"
-            description="Any MCP server with a URL."
-            checked={kind === 'mcp'}
-            onChange={() => setKind('mcp')}
-          />
-          <RadioCard
-            name="gateway-kind"
-            title="Datum action"
-            description="A reviewed action, like HubSpot."
-            checked={kind === 'piece'}
-            onChange={() => setKind('piece')}
-          />
+          {(
+            [
+              ['mcp', 'MCP server', 'Any MCP server with a URL.'],
+              ['piece', 'Datum action', 'A reviewed action, like HubSpot.'],
+            ] as const
+          ).map(([value, label, what]) => (
+            <label
+              key={value}
+              className={cx(
+                'flex cursor-pointer items-start gap-3 rounded-panel border px-4 py-3 hover:bg-panel',
+                kind === value ? 'border-accent' : 'border-rule',
+              )}
+            >
+              <input
+                type="radio"
+                name="gateway-kind"
+                checked={kind === value}
+                onChange={() => setKind(value)}
+                className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-row font-semibold text-ink">{label}</span>
+                <span className="text-fine text-muted">{what}</span>
+              </span>
+            </label>
+          ))}
         </div>
-      </FieldSet>
+      </fieldset>
       <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
-        <Field label="Display name">
-          <TextInput
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-fine font-medium text-muted">Display name</span>
+          <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Swag store"
+            className={inputClass}
           />
-        </Field>
-        <Field label="Slug">
-          <TextInput
-            mono
+        </label>
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-fine font-medium text-muted">Slug</span>
+          <input
             value={effectiveSlug}
             onChange={(e) => {
               setSlugEdited(true);
               setSlug(e.target.value.toLowerCase());
             }}
             placeholder="swag-store"
+            className={cx(inputClass, 'font-mono')}
           />
-        </Field>
+        </label>
       </div>
       {kind === 'mcp' ? (
         <>
-          <Field label="Upstream URL">
-            <TextInput
-              mono
+          <label className="flex flex-col gap-1.5">
+            <span className="text-fine font-medium text-muted">Upstream URL</span>
+            <input
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://mcp.example.com/mcp"
+              className={cx(inputClass, 'font-mono')}
             />
-          </Field>
+          </label>
           <AuthPicker
             value={auth}
             onChange={setAuth}
@@ -1188,20 +1279,27 @@ function AddGateway({
         </>
       ) : (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Action">
-            <Select value={mapping} onChange={(e) => setMapping(e.target.value)}>
+          <label className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-fine font-medium text-muted">Action</span>
+            <select
+              value={mapping}
+              onChange={(e) => setMapping(e.target.value)}
+              className={inputClass}
+            >
               {ACTION_MAPPINGS.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
                 </option>
               ))}
-            </Select>
-          </Field>
-          <Field label="Connection">
-            <Select
+            </select>
+          </label>
+          <label className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-fine font-medium text-muted">Connection</span>
+            <select
               value={connectionId}
               onChange={(e) => setConnection(e.target.value)}
               disabled={pieceConnections.length === 0}
+              className={inputClass}
             >
               {pieceConnections.length === 0 && <option value="">No connection yet</option>}
               {pieceConnections.map((c) => (
@@ -1209,8 +1307,8 @@ function AddGateway({
                   {c.name}
                 </option>
               ))}
-            </Select>
-          </Field>
+            </select>
+          </label>
           {pieceConnections.length === 0 && (
             <span className="col-span-2 text-fine text-muted">
               Connect HubSpot in Sources first. The gateway uses that connection's sign-in.
@@ -1233,12 +1331,12 @@ function AddGateway({
           </span>
         ))}
       </div>
-      <SheetFooter note="It starts with no fields allowed.">
+      <Footer note="It starts with no fields allowed.">
         <Control onClick={onClose}>Cancel</Control>
         <Control type="submit" variant="accent" disabled={!ready || create.isPending}>
           {create.isPending ? 'Adding…' : 'Add gateway'}
         </Control>
-      </SheetFooter>
+      </Footer>
     </form>
   );
 }

@@ -31,7 +31,6 @@ const styles = {
   },
   delivery: {
     on: ['On', 'bg-healthy', 'text-ink'],
-    allowed: ['Allowed', 'bg-healthy', 'text-ink'],
     off: ['Off', 'bg-faint', 'text-ink'],
     unreachable: ['Unreachable', 'bg-danger', 'text-danger'],
   },

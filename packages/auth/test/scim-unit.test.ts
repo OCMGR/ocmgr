@@ -39,23 +39,13 @@ function fixture() {
   return { db, runtime, adapter, query };
 }
 describe('SCIM plugin prerequisites', () => {
-  it('passes the actual plugin native-transaction assertion through the auth wrappers', async () => {
+  it('passes the actual plugin native-transaction assertion through the auth wrappers', () => {
     const { runtime, adapter } = fixture();
-    // The plugin asserts this in each endpoint, before it reads anything.
-    const reconcile = (database: unknown) =>
-      runtime.plugin.endpoints.reconcileSCIMProjection({
-        body: { provisioningDomainId: 'domain' },
-        context: { adapter: database },
-      } as never);
+    expect(() => runtime.plugin.init({ adapter } as never)).not.toThrow();
     const fallback = { ...adapter, options: { adapterConfig: { transaction: false } } };
-    await expect(reconcile(fallback)).rejects.toMatchObject({
-      body: { code: 'SCIM_REQUIRES_NATIVE_TRANSACTIONS' },
-    });
-    await expect(reconcile(adapter)).resolves.toEqual({
-      provisioningDomainId: 'domain',
-      reconciledUsers: 0,
-      batches: 0,
-    });
+    expect(() => runtime.plugin.init({ adapter: fallback } as never)).toThrow(
+      'native transaction support',
+    );
   });
   it('maps all ten plugin models, including managed connections, to auth_scim tables', async () => {
     const { runtime, adapter, query } = fixture();

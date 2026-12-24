@@ -1,24 +1,8 @@
 import { useSession } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { Field, Select, TextInput } from '../../ui/Field.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
-import { LoadError } from '../../ui/LoadError.js';
-import { ChevronDown, Control, Tag } from '../../ui/primitives.js';
-import { SecretOnce } from '../../ui/SecretOnce.js';
+import { ChevronDown, Control, cx, Panel } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
-import { SettingsSection } from '../../ui/SettingsSection.js';
-import {
-  CellAnchor,
-  Table,
-  TableBody,
-  TableHead,
-  TableMessage,
-  TableRow,
-  Td,
-  Th,
-} from '../../ui/Table.js';
-import { useWidth } from '../../ui/useWidth.js';
 import { message } from './shared.js';
 import { useApiKeySettings } from './use-api-keys.js';
 
@@ -41,7 +25,7 @@ export const SCOPE_SETS: {
   {
     label: 'Workflow reports only',
     scopes: ['report'],
-    what: 'Report progress and member actions on paired runs. No member read access.',
+    what: 'Report progress for a paired workflow. No access to member data.',
   },
 ];
 
@@ -53,7 +37,6 @@ const MODE_NAMES = {
 
 export function ApiKeys({ isOwner }: { isOwner: boolean }) {
   const workflows = useSession().data?.workflows;
-  const [box, width] = useWidth();
   const {
     keys,
     issueKey,
@@ -79,47 +62,75 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
 
   if (!isOwner) {
     return (
-      <SettingsSection wide title="API keys">
+      <section className="flex flex-col gap-5 border-t border-rule pt-7">
+        <h3 className="text-section font-semibold text-ink">API keys</h3>
         <p className="text-base text-muted">
           Only an owner can see or issue this workspace's API keys.
         </p>
-      </SettingsSection>
+      </section>
     );
   }
 
-  const narrow = width < 660;
-  const columns = narrow ? 2 : 5;
   return (
-    <SettingsSection
-      wide
-      title="API keys"
-      description="For scripts and agents. New keys are shown only once."
-      action={
+    <section className="flex flex-col gap-5 border-t border-rule pt-7">
+      <SettingsLeaveGuard
+        dirty={creating && name !== ''}
+        pending={issuing}
+        secret={minted !== null}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-section font-semibold text-ink">API keys</h3>
+          <p className="text-base leading-5 text-muted">
+            For scripts and agents. New keys are shown only once.
+          </p>
+        </div>
         <Control
+          // One primary on the screen: while the form is open it is Create key.
+          {...(creating ? {} : { variant: 'accent' as const })}
           aria-expanded={creating}
           disabled={minted !== null || issuing}
           onClick={() => setCreating(!creating)}
         >
           {creating ? 'Cancel' : 'Create API key'}
-          <span className="disclosure text-muted">
+          <span className="disclosure">
             <ChevronDown />
           </span>
         </Control>
-      }
-    >
-      <SettingsLeaveGuard
-        dirty={creating && name !== ''}
-        pending={issuing}
-        secret={minted !== null}
-        onLeave={() => setMinted(null)}
-      />
+      </div>
+
       {minted !== null && (
-        <SecretOnce
-          title={`This is the only time ${minted.name} will be shown.`}
-          value={minted.token}
-          copy="Copy API key"
-          onDone={() => setMinted(null)}
-        />
+        <div
+          className="flex flex-col gap-2 rounded-panel border border-accent bg-accent-wash px-4 py-3"
+          role="status"
+        >
+          <p className="text-base font-semibold text-ink">
+            This is the only time {minted.name} will be shown.
+          </p>
+          <code className="overflow-x-auto rounded-control border border-rule bg-ground px-3 py-2 font-mono text-fine break-all text-ink">
+            {minted.token}
+          </code>
+          <div className="flex items-center gap-2">
+            <Control
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(minted.token);
+                  toast({ message: 'Copied.' });
+                } catch {
+                  toast({
+                    message: 'Could not copy. Select the key and copy it manually.',
+                    tone: 'error',
+                  });
+                }
+              }}
+            >
+              Copy
+            </Control>
+            <Control variant="ghost" onClick={() => setMinted(null)}>
+              Done
+            </Control>
+          </div>
+        </div>
       )}
 
       {creating && (
@@ -135,40 +146,47 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
               void issueKey({ name: label, scopes: set.scopes, ...(purpose ? { purpose } : {}) });
             }}
           >
-            <Field label="What is it for" className="w-[280px] max-md:w-full">
-              <TextInput
+            <label className="flex flex-col gap-1">
+              <span className="text-fine text-muted">What is it for</span>
+              <input
                 disabled={issuing}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="zapier push"
+                aria-label="What is it for"
+                className="w-[280px] rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
               />
-            </Field>
-            <Field label="Can">
-              <Select
-                label="Scopes"
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-fine text-muted">Can</span>
+              <select
                 disabled={issuing}
                 value={scopeSet}
+                aria-label="Scopes"
                 onChange={(e) => setScopeSet(Number(e.target.value))}
+                className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
               >
                 {SCOPE_SETS.filter((s) => workflows || !s.scopes.includes('report')).map((s, i) => (
                   <option key={s.label} value={i}>
                     {s.label}
                   </option>
                 ))}
-              </Select>
-            </Field>
-            <Field label="Used by">
-              <Select
-                label="Used by"
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-fine text-muted">Used by</span>
+              <select
                 disabled={issuing || !purposeReady}
                 value={purpose ?? ''}
+                aria-label="Used by"
                 onChange={(e) => setPurpose(e.target.value === 'agent' ? 'agent' : 'integration')}
+                className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
               >
                 {purpose === undefined && <option value="">…</option>}
                 <option value="agent">Agent</option>
                 <option value="integration">Integration</option>
-              </Select>
-            </Field>
+              </select>
+            </label>
             <Control
               variant="accent"
               type="submit"
@@ -188,100 +206,79 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
               'Integration keys see what their access allows.'
             ) : null}
           </p>
-          <ErrorLine>{issueError}</ErrorLine>
+          {issueError && (
+            <p className="text-fine text-ink" role="alert">
+              {issueError}
+            </p>
+          )}
         </div>
       )}
       {keys.isPending && <p className="text-base text-muted">Reading API keys…</p>}
-      {keys.isError && (
-        <LoadError
-          what={keys.data ? 'the latest API keys' : 'API keys'}
-          reason={message(keys.error)}
-          onRetry={() => void keys.refetch()}
-        />
-      )}
-      <ErrorLine>{revoke.error && message(revoke.error)}</ErrorLine>
-      {keys.data && (
-        <div ref={box} className="contain-inline-size">
-          <Table framed label="API keys">
-            <TableHead>
-              <Th>Name</Th>
-              {!narrow && (
-                <>
-                  <Th width="w-[100px]">Used by</Th>
-                  <Th width="w-[120px]">Access</Th>
-                  <Th width="w-[108px]">Last used</Th>
-                </>
-              )}
-              <Th width="w-[104px]">
-                <span className="sr-only">Actions</span>
-              </Th>
-            </TableHead>
-            {keys.data.keys.length === 0 ? (
-              <TableMessage colSpan={columns}>
-                None yet. Nothing needs one until something that is not a person has to read the
-                graph.
-              </TableMessage>
-            ) : (
-              <TableBody>
-                {keys.data.keys.map((k) => {
-                  const usedBy = k.purpose === 'agent' ? 'Agent' : 'Integration';
-                  const access = !k.scopes.length
-                    ? 'Reports only'
-                    : k.scopes.includes('admin')
-                      ? 'Admin'
-                      : k.scopes.includes('write')
-                        ? 'Read and write'
-                        : 'Read';
-                  const used = k.lastUsedAt === null ? 'Never used' : dayMonthYear(k.lastUsedAt);
-                  const by =
-                    k.createdBy === null ? 'created at a terminal' : `created by ${k.createdBy}`;
-                  return (
-                    <TableRow key={k.id}>
-                      <Td kind="anchor" className="py-2">
-                        <CellAnchor
-                          secondary={
-                            <>
-                              <span className="font-mono">{k.prefix}…</span> · {by}
-                            </>
-                          }
-                          fold={
-                            narrow && [
-                              `${usedBy} · ${access}`,
-                              k.lastUsedAt === null ? used : `Last used ${used}`,
-                            ]
-                          }
-                        >
-                          {k.name}
-                          {k.revokedAt !== null && <span className="text-muted"> · revoked</span>}
-                        </CellAnchor>
-                      </Td>
-                      {!narrow && (
-                        <>
-                          <Td>
-                            <Tag>{usedBy}</Tag>
-                          </Td>
-                          <Td>{access}</Td>
-                          <Td kind="meta">{used}</Td>
-                        </>
-                      )}
-                      <Td align="right">
-                        {k.revokedAt === null && (
-                          <Control
-                            disabled={revoke.isPending}
-                            onClick={() => setRevoking({ id: k.id, name: k.name })}
-                          >
-                            Revoke
-                          </Control>
-                        )}
-                      </Td>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            )}
-          </Table>
+      {keys.isError && <p role="alert">Could not read API keys. {message(keys.error)}</p>}
+      {revoke.isError && <p role="alert">{message(revoke.error)}</p>}
+      <Panel className="overflow-hidden">
+        <div className="settings-table-row api-key-row settings-table-head hidden bg-panel text-fine text-muted md:grid">
+          <span>Name</span>
+          <span>Used by</span>
+          <span>Access</span>
+          <span>Last used</span>
+          <span />
         </div>
-      )}
+        {(keys.data?.keys ?? []).map((k, index, all) => (
+          <div
+            key={k.id}
+            className={cx(
+              'settings-table-row api-key-row',
+              index < all.length - 1 && 'border-b border-rule',
+            )}
+          >
+            <span className="flex min-w-0 grow flex-col gap-0.5">
+              <span className="truncate text-row font-medium text-ink">
+                {k.name}
+                {k.revokedAt !== null && <span className="text-muted"> · revoked</span>}
+              </span>
+              <span
+                className="truncate font-mono text-fine text-muted"
+                title={`${k.prefix}… · ${k.createdBy === null ? 'created at a terminal' : `created by ${k.createdBy}`}`}
+              >
+                {k.prefix}… ·{' '}
+                {k.createdBy === null ? 'created at a terminal' : `created by ${k.createdBy}`}
+              </span>
+            </span>
+            <span className="text-fine">
+              <span className="rounded-chip bg-wash px-[7px] py-[2px] text-badge whitespace-nowrap">
+                {k.purpose === 'agent' ? 'Agent' : 'Integration'}
+              </span>
+            </span>
+            <span className="truncate text-base text-ink">
+              {!k.scopes.length
+                ? 'Reports only'
+                : k.scopes.includes('admin')
+                  ? 'Admin'
+                  : k.scopes.includes('write')
+                    ? 'Read and write'
+                    : 'Read'}
+            </span>
+            <span className="text-fine text-muted">
+              {k.lastUsedAt === null ? 'Never used' : dayMonthYear(k.lastUsedAt)}
+            </span>
+            {k.revokedAt === null && (
+              <Control
+                className="justify-self-end"
+                disabled={revoke.isPending}
+                onClick={() => setRevoking({ id: k.id, name: k.name })}
+              >
+                Revoke
+              </Control>
+            )}
+          </div>
+        ))}
+        {keys.data?.keys.length === 0 && (
+          <p className="px-4 py-3 text-base text-muted">
+            None yet. Nothing needs one until something that is not a person has to read the graph.
+          </p>
+        )}
+      </Panel>
       {revoking !== null && (
         <Confirm
           title={`Revoke ${revoking.name}?`}
@@ -296,7 +293,7 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
               },
               onError: (err) => {
                 setRevoking(null);
-                toast({ message: message(err), tone: 'error' });
+                toast({ message: message(err) });
               },
             })
           }
@@ -306,6 +303,6 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
           using it. The record of who issued it stays.
         </Confirm>
       )}
-    </SettingsSection>
+    </section>
   );
 }

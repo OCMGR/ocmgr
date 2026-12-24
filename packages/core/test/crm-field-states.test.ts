@@ -43,12 +43,6 @@ describe('advanceSourceField', () => {
     const value = { ...cleared(5), state: 'VALUE' as const };
     expect(advanceSourceField(value, read('CLEARED', 3), true)).toBeNull();
   });
-  it('refuses a delayed value from one microsecond before a clear', () => {
-    const clear = '2026-09-01T02:00:00.000002Z';
-    const previous = { ...cleared(2), clearedAt: clear, sourceUpdatedAt: clear };
-    const late = { ...read('VALUE', 2, 3), sourceUpdatedAt: '2026-09-01T02:00:00.000001Z' };
-    expect(advanceSourceField(previous, late, true)).toBeNull();
-  });
   it('a newer value reinstates eligibility and keeps the clear it follows', () => {
     expect(advanceSourceField(cleared(2), read('VALUE', 3), true)).toMatchObject({
       state: 'VALUE',

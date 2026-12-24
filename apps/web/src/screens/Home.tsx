@@ -18,7 +18,7 @@ import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useVerifyConnection } from '../api/sources.js';
 import { docsUrl } from '../lib/docs.js';
-import { errorCopy, errorReason } from '../lib/error-copy.js';
+import { errorCopy } from '../lib/error-copy.js';
 import { encodeFilter } from '../lib/filter-url.js';
 import { sourceDisplayName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
@@ -27,32 +27,15 @@ import { provider } from '../lib/messaging.js';
 import { providerHref } from '../lib/redirect.js';
 import { ago } from '../lib/since.js';
 import { isShownSource } from '../lib/source-health.js';
-import { Textarea } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
-import { LoadError } from '../ui/LoadError.js';
-import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, CopyIcon, cx, InfoIcon, textLink } from '../ui/primitives.js';
-import { SectionHeading } from '../ui/SectionHeading.js';
-import { grouped, Page, PageHeader, usePhone } from '../ui/Shell.js';
-import { Skeleton } from '../ui/Skeleton.js';
-import {
-  CellAnchor,
-  PhoneTableHead,
-  phoneGutter,
-  Table,
-  TableBody,
-  TableHead,
-  TableRow,
-  Td,
-  Th,
-} from '../ui/Table.js';
+import { Control, CopyIcon, cx } from '../ui/primitives.js';
+import { grouped, Page, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
-import { useRowLinks } from '../ui/useRowLinks.js';
 import { HomeAttention } from './Attention.js';
 import { PinnedReports } from './Reports.js';
 
+const linkStyle = 'text-base text-accent-text hover:underline';
 const periods: { value: DigestPeriod; label: string }[] = [
   { value: 'week', label: 'Week' },
   { value: '28d', label: '28 days' },
@@ -165,27 +148,32 @@ export function Home() {
         }
         actions={
           <>
-            <span className="flex items-center gap-1.5 max-md:w-full">
-              <Segmented
-                label="Digest period"
-                options={periods}
-                value={period}
-                onChange={(next) => void navigate({ to: '/', search: { period: next } })}
-                className="max-md:grow max-md:[&>button]:flex-1 max-md:[&>button]:py-2"
-              />
-              {/* Beside the switch, so it is there with no numbers on the page too. */}
-              <Tooltip
-                content="Closed UTC periods, compared with the period just before."
-                docsHref={docsUrl('reports/home', 'how-the-community-did')}
-                placement="bottom-end"
-                mark="none"
-              >
-                <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-control text-muted max-md:size-9">
-                  <InfoIcon />
-                  <span className="sr-only">About these periods</span>
-                </span>
-              </Tooltip>
-            </span>
+            <fieldset
+              aria-label="Digest period"
+              className="m-0 flex w-full gap-0.5 rounded-panel border-0 bg-wash p-0.5 md:w-auto [&>span]:flex-1 md:[&>span]:flex-none"
+            >
+              {periods.map((option) => (
+                <Tooltip
+                  key={option.value}
+                  content="Closed UTC periods, compared with the period just before."
+                  docsHref={docsUrl('reports/home', 'how-the-community-did')}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={period === option.value}
+                    onClick={() => void navigate({ to: '/', search: { period: option.value } })}
+                    className={cx(
+                      'w-full rounded-control px-2.5 py-2 text-base md:w-auto md:py-1.5',
+                      period === option.value
+                        ? 'raised bg-raised font-semibold text-ink'
+                        : 'text-muted hover:text-ink',
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                </Tooltip>
+              ))}
+            </fieldset>
             <span className="hidden md:contents">
               <Tooltip content="Copies this period’s numbers and community checks as plain text, ready to paste into an update.">
                 <Control disabled={copying || query.isPending} onClick={() => void copySummary()}>
@@ -206,7 +194,7 @@ export function Home() {
             aria-busy={query.isPending || query.isPlaceholderData}
           >
             <section aria-label="Community checks">
-              <h2 className="mb-3 flex items-baseline gap-2 text-section font-semibold">
+              <h2 className="mb-3 flex items-baseline gap-2 text-section-m font-semibold md:text-section">
                 Community checks
                 {data?.needs_you && (
                   <span className="text-base font-normal text-muted md:hidden">
@@ -224,7 +212,7 @@ export function Home() {
                     count={1}
                     title="Connect your first source"
                     action={
-                      <Link to="/sources/connect" className={textLink}>
+                      <Link to="/sources/connect" className={linkStyle}>
                         Connect source →
                       </Link>
                     }
@@ -253,7 +241,7 @@ export function Home() {
                             title="People gone quiet"
                             detail="Active in the past year, nothing in the last 90 days"
                             action={
-                              <Link to="/members" search={QUIET_SEARCH} className={textLink}>
+                              <Link to="/members" search={QUIET_SEARCH} className={linkStyle}>
                                 See who went quiet →
                               </Link>
                             }
@@ -287,7 +275,7 @@ export function Home() {
             </Control>
           </div>
         )}
-        {!empty && <PinnedReports />}
+        {!empty && <PinnedReports compact />}
         <PinnedSegments />
         {data?.kpis && (
           <p className="text-base text-muted md:hidden">
@@ -317,35 +305,38 @@ function CopyText({ text }: { text: string }) {
   }, []);
   return (
     <Tooltip content="Press ⌘C (Mac) or Ctrl+C to copy the selected summary.">
-      <Textarea
+      <textarea
         ref={ref}
         aria-label="Summary text"
         readOnly
         value={text}
-        rows={14}
-        className="w-full"
+        className="h-64 w-full rounded-control border border-input-rule bg-ground p-3 text-base"
       />
     </Tooltip>
   );
 }
 function DigestError({ error, retry }: { error: Error; retry: () => void }) {
   const code = error instanceof ApiError ? error.code : 'INTERNAL';
-  if (code === 'FORBIDDEN') return <ErrorLine>You don’t have access to this workspace.</ErrorLine>;
-  const what = 'this period’s numbers';
   return (
-    <div className="flex flex-col items-start gap-x-4 gap-y-2 md:flex-row md:items-center">
+    <div role="alert" className="flex items-center gap-3 text-base text-ink">
+      <span>
+        {code === 'FORBIDDEN'
+          ? "You don't have access to this workspace"
+          : `Couldn't load this period's numbers: ${error.message}`}
+      </span>
       {code === 'UNAUTHENTICATED' ? (
-        <>
-          <LoadError what={what} reason={error.message} />
-          <a href="/" className={textLink}>
-            Sign in
-          </a>
-        </>
+        <a href="/" className={linkStyle}>
+          Sign in
+        </a>
       ) : (
-        <LoadError what={what} reason={errorReason(error)} onRetry={retry} />
+        code !== 'FORBIDDEN' && (
+          <Tooltip content={errorCopy(error).message}>
+            <Control onClick={retry}>Retry</Control>
+          </Tooltip>
+        )
       )}
       {code === 'INTERNAL' && (
-        <a className={textLink} href="https://github.com/OCMGR/ocmgr/issues/new">
+        <a className={linkStyle} href="https://github.com/OCMGR/ocmgr/issues/new">
           Report it
         </a>
       )}
@@ -393,7 +384,9 @@ function NeedRow({
         <h3 className="col-start-2 min-w-0 truncate text-title font-medium md:text-row">{title}</h3>
       </div>
       {detail && (
-        <p className="col-start-2 row-start-2 line-clamp-2 text-base text-muted">{detail}</p>
+        <p className="col-start-2 row-start-2 truncate text-base text-muted md:line-clamp-2 md:whitespace-normal">
+          {detail}
+        </p>
       )}
       {action && (
         <div className="home-need-action col-start-3 row-start-1 row-span-2 md:mt-auto md:pt-2">
@@ -446,7 +439,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
               <Link
                 to="/review"
                 search={item.high_confidence ? { min: 0.95 } : {}}
-                className={textLink}
+                className={linkStyle}
               >
                 {item.high_confidence
                   ? `Review the ${grouped(item.high_confidence)} first`
@@ -482,7 +475,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
             .filter(Boolean)
             .join(' · ')}
           action={
-            <Link to="/activity" search={{ reply: true }} className={textLink}>
+            <Link to="/activity" search={{ reply: true }} className={linkStyle}>
               Answer in Activity →
             </Link>
           }
@@ -520,7 +513,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
                   }),
                   sort: 'first_seen',
                 }}
-                className={textLink}
+                className={linkStyle}
               >
                 See newcomers →
               </Link>
@@ -561,7 +554,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
                 <Link
                   to="/settings"
                   search={{ section: 'routing', rule: 'new' }}
-                  className={textLink}
+                  className={linkStyle}
                 >
                   Set up routing →
                 </Link>
@@ -581,7 +574,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
             item.problems.length === 1 && item.problems[0] ? (
               <ConnectionAction id={item.problems[0].connection_id} />
             ) : (
-              <Link to="/sources" className={textLink}>
+              <Link to="/sources" className={linkStyle}>
                 Open Sources →
               </Link>
             )
@@ -668,13 +661,13 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
     connection?.health?.fix?.action === 'replace_token'
   )
     return (
-      <Link to="/sources/$id" params={{ id }} search={{ tab: 'settings' }} className={textLink}>
+      <Link to="/sources/$id" params={{ id }} search={{ tab: 'settings' }} className={linkStyle}>
         Replace token →
       </Link>
     );
   if (!slack && connection?.health?.fix?.action !== 'reconnect')
     return (
-      <Link to="/sources/$id" params={{ id }} className={textLink}>
+      <Link to="/sources/$id" params={{ id }} className={linkStyle}>
         Open source →
       </Link>
     );
@@ -688,7 +681,7 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
           type="button"
           disabled={pending || verify.isPending}
           onClick={() => void connect()}
-          className={cx(textLink, 'text-left')}
+          className={linkStyle}
         >
           {verify.isPending
             ? `Checking ${service}…`
@@ -700,7 +693,7 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
         </button>
       </Tooltip>
       {approvalUrl && (
-        <a href={approvalUrl} target="_blank" rel="noopener noreferrer" className={textLink}>
+        <a href={approvalUrl} target="_blank" rel="noopener noreferrer" className={linkStyle}>
           Continue authorization ↗
         </a>
       )}
@@ -740,7 +733,7 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
   return (
     <section aria-label="How the community did">
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 className="text-section font-semibold">
+        <h2 className="text-section-m font-semibold md:text-section">
           <span className="md:hidden">
             {data?.period.kind === '28d'
               ? '28 days'
@@ -756,7 +749,7 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
             <span className="hidden md:inline">{data ? ` · updated ${ago(data.as_of)}` : ''}</span>
           </span>
           {allReports && (
-            <Link to="/reports" className={cx(textLink, 'hidden md:inline')}>
+            <Link to="/reports" className={cx(linkStyle, 'hidden md:inline')}>
               All reports →
             </Link>
           )}
@@ -863,8 +856,8 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
 function StatSkeleton() {
   return (
     <>
-      <Skeleton className="my-1 h-7 w-20" />
-      <Skeleton className="h-3 w-28" />
+      <span className="my-1 h-7 w-20 animate-pulse rounded-chip bg-wash" />
+      <span className="h-3 w-28 animate-pulse rounded-chip bg-wash" />
     </>
   );
 }
@@ -880,9 +873,9 @@ function QueueSkeleton() {
           key={key}
           className="raised flex flex-col gap-2 rounded-sheet bg-raised px-[18px] py-4"
         >
-          <Skeleton className="h-9 w-24" />
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-4 w-28" />
+          <span className="h-9 w-24 animate-pulse rounded-chip bg-wash" />
+          <span className="h-4 w-2/3 animate-pulse rounded-chip bg-wash" />
+          <span className="h-4 w-28 animate-pulse rounded-chip bg-wash" />
         </div>
       ))}
     </div>
@@ -890,91 +883,52 @@ function QueueSkeleton() {
 }
 function PinnedSegments() {
   const query = useSegments(undefined, true, true);
-  const rowLinks = useRowLinks();
-  const phone = usePhone();
-  if (query.isError)
-    return (
-      <LoadError
-        what="the segments you watch"
-        reason={query.error.message}
-        onRetry={() => void query.refetch()}
-      />
-    );
+  if (query.isError) return <p className="text-base text-ink">{query.error.message}</p>;
   if (!query.data?.segments.length) return null;
-  const movement = (segment: { enteredLast7d: number; leftLast7d: number }) => ({
-    entered: segment.enteredLast7d > 0 ? `+${grouped(segment.enteredLast7d)}` : '0',
-    left: segment.leftLast7d > 0 ? `−${grouped(segment.leftLast7d)}` : '0',
-  });
   return (
-    <section aria-label="Pinned segments" className="flex flex-col gap-3">
-      <SectionHeading title="Segments you watch" description="Movement in the last seven days." />
-      <Table framed label="Segments you watch" ref={rowLinks} className={phoneGutter}>
-        {phone ? (
-          <PhoneTableHead first="Segment and movement" second="People" />
-        ) : (
-          <TableHead>
-            <Th>Segment</Th>
-            <Th width="w-[120px]" align="right">
-              People
-            </Th>
-            <Th width="w-[110px]" align="right">
-              Entered
-            </Th>
-            <Th width="w-[110px]" align="right">
-              Left
-            </Th>
-          </TableHead>
-        )}
-        <TableBody>
-          {query.data.segments.map((segment) => (
-            <TableRow
-              key={segment.id}
-              density={phone ? 'row' : 'compact'}
-              className="cursor-pointer"
-            >
-              <Td kind="anchor">
-                <CellAnchor
-                  secondary={
-                    phone
-                      ? `${movement(segment).entered} entered · ${movement(segment).left} left`
-                      : undefined
-                  }
-                >
-                  <Link
-                    to="/segments"
-                    search={{ open: segment.id, tab: 'members' }}
-                    data-row-link
-                    title={segment.name}
-                  >
-                    {segment.name}
-                  </Link>
-                </CellAnchor>
-              </Td>
-              {/* The segment's own count, which is whoever its definition holds —
-                  your team included — so it is not "community members" (ADR 0036). */}
-              <Td kind="figure" align="right">
-                {grouped(segment.memberCount)}
-                <span className="sr-only">
-                  {' '}
-                  {segment.memberCount === 1 ? 'person' : 'people'} in it
-                </span>
-              </Td>
-              {!phone && (
-                <>
-                  <Td kind="meta" align="right">
-                    <span className={segment.enteredLast7d > 0 ? 'text-healthy' : undefined}>
-                      {movement(segment).entered}
-                    </span>
-                  </Td>
-                  <Td kind="meta" align="right">
-                    {movement(segment).left}
-                  </Td>
-                </>
-              )}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+    <section aria-label="Pinned segments" className="flex flex-col">
+      <div className="mb-2 flex flex-col gap-1 md:flex-row md:items-baseline md:gap-2">
+        <h2 className="text-section font-semibold">Segments you watch</h2>
+        <span className="text-base text-muted">movement in the last seven days</span>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_48px_48px_48px] md:grid-cols-[minmax(0,1fr)_90px_90px_90px] items-center gap-x-4 border-b border-rule pb-2 text-fine text-muted">
+        <span>Segment</span>
+        <span className="text-right">People</span>
+        <span className="text-right">Entered</span>
+        <span className="text-right">Left</span>
+      </div>
+      {query.data.segments.map((segment) => (
+        <Link
+          key={segment.id}
+          to="/segments"
+          search={{ open: segment.id, tab: 'members' }}
+          className="grid h-row-compact grid-cols-[minmax(0,1fr)_48px_48px_48px] md:grid-cols-[minmax(0,1fr)_90px_90px_90px] items-center gap-x-4 border-b border-rule hover:bg-wash"
+        >
+          <h3 className="truncate text-row font-medium text-ink">{segment.name}</h3>
+          {/* The segment's own count, which is whoever its definition holds —
+              your team included — so it is not "community members" (ADR 0036). */}
+          <span className="text-right text-row text-ink tabular-nums">
+            {grouped(segment.memberCount)}
+            <span className="sr-only">
+              {' '}
+              {segment.memberCount === 1 ? 'person' : 'people'} in it
+            </span>
+          </span>
+          <span
+            className={cx(
+              'text-right text-base tabular-nums',
+              segment.enteredLast7d > 0 ? 'text-healthy' : 'text-muted',
+            )}
+          >
+            {segment.enteredLast7d > 0 ? `+${segment.enteredLast7d}` : '0'}
+            <span className="sr-only"> entered</span>
+          </span>
+          <span className="text-right text-base text-muted tabular-nums">
+            {segment.leftLast7d > 0 ? `−${segment.leftLast7d}` : '0'}
+            <span className="sr-only"> left in seven days</span>
+          </span>
+        </Link>
+      ))}
     </section>
   );
 }

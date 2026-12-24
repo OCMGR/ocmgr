@@ -13,8 +13,7 @@ export function Confirm({
   subject,
   action,
   busy = false,
-  hold = false,
-  onClose: close,
+  onClose,
   onConfirm,
   children,
 }: {
@@ -25,17 +24,12 @@ export function Confirm({
   /** The verb on the button that does it. */
   action: string;
   busy?: boolean;
-  /** Stay open until the request ends: its answer holds something shown only once. */
-  hold?: boolean;
   onClose: () => void;
   onConfirm: () => void;
   children: ReactNode;
 }) {
   const subjectId = useId();
   const messageId = useId();
-  const onClose = () => {
-    if (!hold) close();
-  };
   const button =
     subject && 'min-h-11 flex-1 justify-center max-md:text-row-m md:min-h-8 md:flex-none';
   return (
@@ -80,7 +74,6 @@ export function Confirm({
         <Control
           variant="ghost"
           className={cx(button, subject && 'font-medium max-md:bg-wash max-md:text-ink md:px-3')}
-          disabled={hold}
           onClick={onClose}
         >
           Cancel

@@ -6,7 +6,7 @@ import {
   type TwoFactorSetup,
   verifyTwoFactor,
 } from '../../api/auth.js';
-import { CopyButton } from '../../ui/Copy.js';
+import { useCopyText } from '../../lib/clipboard.js';
 import { Control } from '../../ui/primitives.js';
 import { BackupCodes, CodeInput, FactorError } from './fields.js';
 
@@ -33,6 +33,7 @@ export function AuthenticatorSetup({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const started = useRef(false);
+  const copy = useCopyText();
   useEffect(() => {
     if (started.current) return;
     started.current = true;
@@ -106,9 +107,14 @@ export function AuthenticatorSetup({
                   <code className="break-all rounded-control border border-rule p-3 font-mono text-base">
                     {key.match(/.{1,4}/g)?.join(' ')}
                   </code>
-                  <div className="self-start">
-                    <CopyButton value={key} label="Copy key" />
-                  </div>
+                  <Control
+                    className="self-start"
+                    onClick={() =>
+                      void copy(key, 'Could not copy. Select the key and copy it manually.')
+                    }
+                  >
+                    Copy
+                  </Control>
                   <p className="text-fine text-muted">Account: {email} · Datum</p>
                 </div>
               </div>

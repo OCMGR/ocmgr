@@ -54,59 +54,6 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
     });
     return { ws, ...data };
   }
-  it('checks for stale reads against the latest source update even if fetched earlier', async () => {
-    const { ws, connectionId } = await setup();
-    await t.db.tenant(ws, async (tx) => {
-      const snapshot = (source: string, fetched: string) =>
-        assertion('contact', '1', {
-          sourceUpdatedAt: `2026-09-01T12:00:${source}Z`,
-          fetchedAt: `2026-09-12T12:00:${fetched}Z`,
-        });
-      await recordCrmAssertions(tx, connectionId, [
-        snapshot('01', '04'),
-        snapshot('03', '03'),
-        snapshot('02', '05'),
-      ]);
-      expect(await tx.select().from(schema.crmAssertions)).toHaveLength(2);
-    });
-  });
-  it('orders source updates within a database microsecond before collection time', async () => {
-    const { ws, connectionId } = await setup();
-    await t.db.tenant(ws, async (tx) => {
-      const snapshot = (fraction: string, fetched: string) =>
-        assertion('contact', '1', {
-          sourceUpdatedAt: `2026-09-01T12:00:00.${fraction}Z`,
-          fetchedAt: `2026-09-12T12:00:${fetched}Z`,
-        });
-      const newest = snapshot('0000029', '01');
-      await recordCrmAssertions(tx, connectionId, [
-        snapshot('000002', '02'),
-        newest,
-        snapshot('0000021', '03'),
-      ]);
-      expect(await tx.select().from(schema.crmAssertions)).toHaveLength(2);
-      const { records } = await listCrmAssertions(tx, { includeData: true });
-      expect(records[0]?.sourceUpdatedAt).toBe(newest.sourceUpdatedAt);
-      expect(records[0]?.data?.sourceUpdatedAt).toBe(newest.sourceUpdatedAt);
-    });
-  });
-  it('retains microseconds when accepting CRM updates and refusing stale ones', async () => {
-    const { ws, connectionId } = await setup();
-    await t.db.tenant(ws, async (tx) => {
-      const sourceUpdatedAt = '2026-09-01T12:00:00.000002Z';
-      const fetchedAt = '2026-09-12T12:00:00.987654Z';
-      await recordCrmAssertions(tx, connectionId, [
-        assertion('contact', '1', { sourceUpdatedAt, fetchedAt }),
-        assertion('contact', '1', {
-          sourceUpdatedAt: '2026-09-01T12:00:00.000001Z',
-          fetchedAt: '2026-09-12T12:00:01Z',
-        }),
-      ]);
-      expect(await tx.select().from(schema.crmAssertions)).toHaveLength(1);
-      const result = await listCrmAssertions(tx, {});
-      expect(result.records[0]).toMatchObject({ sourceUpdatedAt, fetchedAt });
-    });
-  });
   it('deduplicates JSONB snapshots and keeps companies outside the identity graph and derived counts', async () => {
     const { ws, connectionId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {

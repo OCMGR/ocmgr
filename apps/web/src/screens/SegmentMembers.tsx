@@ -20,7 +20,16 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import type { MemberRow } from '../api/client.js';
 import { api, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
@@ -32,9 +41,7 @@ import {
   useSetSegmentStatus,
 } from '../api/segments.js';
 import { memberTotalLabel } from '../lib/member-total.js';
-import { localInstant } from '../lib/since.js';
-import { SearchInput, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
+import { SearchInput } from '../ui/Field.js';
 import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
 import { Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
@@ -42,6 +49,7 @@ import { grouped } from '../ui/Shell.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { StatusPill } from '../ui/StatusChip.js';
 import { useToast } from '../ui/Toast.js';
+import { usePopover } from '../ui/usePopover.js';
 
 /** What the Members tab is narrowed to. Held by the page, so Export can follow it. */
 export interface SegmentMembersView {
@@ -109,7 +117,6 @@ export function SegmentMembers({
 }) {
   const status = useSegmentStatus(id);
   const [snoozeUntil, setSnoozeUntil] = useState('');
-  const snoozeAt = localInstant(snoozeUntil);
   const vocabulary = (status.data?.statuses ?? []) as SegmentStatusDef[];
   const setStatus = useSetSegmentStatus();
   const canWrite = useCanWrite();
@@ -243,8 +250,7 @@ export function SegmentMembers({
           {
             key: 'status',
             label: 'Status',
-            // Reserve the pill's 140px plus the cell's right padding.
-            width: 'w-[156px]',
+            width: 'w-[9%]',
             render: (m) => (
               <span className="inline-flex flex-col items-start gap-1">
                 <StatusCell
@@ -313,30 +319,26 @@ export function SegmentMembers({
           <>
             {selection.ids.size > 0 && selection.ids.size <= 500 && (
               <div className="flex items-center gap-2">
-                <TextInput
+                <input
                   type="datetime-local"
                   aria-label="Snooze until"
-                  aria-invalid={!!snoozeUntil && !snoozeAt}
                   value={snoozeUntil}
                   onChange={(event) => setSnoozeUntil(event.target.value)}
+                  className="rounded-control border border-rule bg-panel px-2 py-1 text-base text-ink"
                 />
-                {snoozeUntil && !snoozeAt && (
-                  <ErrorLine as="span">Choose a valid local date and time.</ErrorLine>
-                )}
                 <Control
-                  disabled={!snoozeAt || setStatus.isPending}
-                  onClick={() => {
-                    if (!snoozeAt) return;
+                  disabled={!snoozeUntil || setStatus.isPending}
+                  onClick={() =>
                     change(
                       {
                         segmentId: id,
                         memberIds: [...selection.ids],
-                        snooze_until: snoozeAt,
+                        snooze_until: new Date(snoozeUntil).toISOString(),
                       },
                       selection.clearIfUnchanged,
                       'error',
-                    );
-                  }}
+                    )
+                  }
                 >
                   Snooze
                 </Control>
@@ -458,12 +460,11 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   return (
-    <Menu
-      name="Add a status"
+    <Popover
+      label="Add a status"
       role="dialog"
-      chevron={false}
       triggerClassName="pressable ml-1.5 inline-flex h-7 items-center text-base text-muted hover:text-ink"
-      label="+ Status"
+      trigger="+ Status"
       align="left"
     >
       {(close) => {
@@ -485,11 +486,12 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
         };
         return (
           <div className="flex items-center gap-2 px-3 py-2">
-            <TextInput
+            <input
               aria-label="New status"
               placeholder="e.g. Contacted"
               value={draft}
               maxLength={40}
+              // biome-ignore lint/a11y/noAutofocus: the popover opened to take this one value.
               autoFocus
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -498,7 +500,7 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
                   add();
                 }
               }}
-              className="w-[160px]"
+              className="w-[160px] rounded-control border border-input-rule bg-ground px-2 py-[5px] text-base text-ink outline-none focus:border-accent"
             />
             <Control onClick={add} disabled={draft.trim() === '' || busy}>
               Add
@@ -506,7 +508,7 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
           </div>
         );
       }}
-    </Menu>
+    </Popover>
   );
 }
 
@@ -538,11 +540,9 @@ function StatusCell({
     return current === undefined ? <span className="text-fine text-faint">—</span> : pill;
   const name = member.name ?? member.handle ?? 'this person';
   return (
-    <Menu
-      name={`Status for ${name}`}
-      rowsOnly
-      label={pill}
-      chevron={false}
+    <Popover
+      label={`Status for ${name}`}
+      trigger={pill}
       triggerClassName="pressable inline-flex rounded-pill"
       triggerTitle={member.segmentStatusSetByType === 'user' ? 'Held by a person' : undefined}
       align="left"
@@ -573,6 +573,107 @@ function StatusCell({
           )}
         </>
       )}
-    </Menu>
+    </Popover>
+  );
+}
+
+/**
+ * A menu or form dialog off a status pill or action trigger, using the shared
+ * body-portal positioning and dismissal while keeping its arrow-key navigation.
+ */
+export function Popover({
+  label,
+  trigger,
+  triggerClassName,
+  triggerTitle,
+  align = 'right',
+  role = 'menu',
+  children,
+}: {
+  label: string;
+  trigger: ReactNode;
+  triggerClassName: string;
+  triggerTitle?: string | undefined;
+  align?: 'left' | 'right';
+  role?: 'menu' | 'dialog';
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => {
+    // A pending form can finish after an outside click already dismissed it.
+    if (popup.current === null) return;
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, []);
+  const position = usePopover(open, triggerRef, popup, () => setOpen(false), align, 'below', {
+    anchorParent: true,
+    viewport: 'phone',
+  });
+  useEffect(() => {
+    if (open && role === 'menu') {
+      popup.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus();
+    }
+  }, [open, role]);
+  return (
+    <div className="relative inline-flex">
+      <button
+        type="button"
+        aria-label={label}
+        ref={triggerRef}
+        aria-haspopup={role}
+        aria-expanded={open}
+        title={triggerTitle}
+        onClick={() => (open ? close() : setOpen(true))}
+        onKeyDown={(e) => {
+          if (role === 'menu' && e.key === 'ArrowDown') {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className={triggerClassName}
+      >
+        {trigger}
+      </button>
+      {open &&
+        createPortal(
+          // biome-ignore lint/a11y/noStaticElementInteractions: role is explicitly menu or dialog; only menus handle navigation.
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both permitted roles support an accessible label.
+          <div
+            ref={popup}
+            role={role}
+            aria-label={label}
+            onKeyDown={(e) => {
+              if (role !== 'menu') return;
+              if (e.key === 'Tab') {
+                e.stopPropagation();
+                close();
+                return;
+              }
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+              e.preventDefault();
+              const items = Array.from(
+                e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])'),
+              );
+              const current = items.indexOf(document.activeElement as HTMLElement);
+              const next =
+                e.key === 'Home'
+                  ? 0
+                  : e.key === 'End'
+                    ? items.length - 1
+                    : (current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+              items[next]?.focus();
+            }}
+            style={{ ...position, '--popover-origin': `top ${align}` } as CSSProperties}
+            className={cx(
+              'popover-enter floating fixed z-40 flex min-w-[200px] flex-col overflow-y-auto rounded-panel bg-ground py-1',
+            )}
+          >
+            {children(close)}
+          </div>,
+          document.body,
+        )}
+    </div>
   );
 }

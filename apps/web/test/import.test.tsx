@@ -19,7 +19,9 @@ describe('Import column proposal', () => {
     const commandBlock = screen.getByText(/ocmgr connection create/, { selector: 'pre' });
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
     await user.click(screen.getByRole('button', { name: 'Copy commands' }));
-    expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
+    expect(
+      await screen.findByText('Copy failed. Select the commands and copy them manually.'),
+    ).toBeVisible();
     expect(commandBlock).toBeVisible();
   });
   it('allows a correction before explicit acceptance, and revokes acceptance on another edit', async () => {

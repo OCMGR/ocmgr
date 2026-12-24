@@ -6,12 +6,9 @@ import { useUsage } from '../api/queries/workspace.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { Chart, useChartTheme } from '../ui/Chart.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
-import { Field, Select, TextInput } from '../ui/Field.js';
-import { DoneLine, ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { Refunded } from '../ui/Refunded.js';
 import { SettingsHeading } from '../ui/SettingsHeading.js';
-import { SettingsSection } from '../ui/SettingsSection.js';
 
 const usageDay = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
 
@@ -95,6 +92,8 @@ export function Usage() {
   );
   const count = (value: number | null | undefined, missing = '—') =>
     value === null || value === undefined ? missing : value.toLocaleString();
+  const field =
+    'h-control w-full rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none focus:border-accent';
   return (
     <section className="flex flex-col gap-6" data-testid="usage">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -103,17 +102,18 @@ export function Usage() {
           description="Events moved in and out. Backfill, presence and reads are free."
         />
         {data && (
-          <Select
+          <select
             aria-label="Usage month"
             value={monthIndex}
             onChange={(e) => setMonthIndex(Number(e.target.value))}
+            className="h-control rounded-control border border-input-rule bg-ground px-2 text-base text-ink"
           >
             {data.months.map((m, index) => (
               <option key={m.month} value={index}>
                 {m.month}
               </option>
             ))}
-          </Select>
+          </select>
         )}
       </div>
       {data && (
@@ -187,6 +187,7 @@ export function Usage() {
       />
       {data?.billing === 'polar' && owner && holdsPlan && (
         <form
+          className="settings-row"
           onSubmit={(event) => {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
@@ -197,13 +198,17 @@ export function Usage() {
             });
           }}
         >
-          <SettingsSection
-            title="Usage limit"
-            description="Stop overage at a ceiling. Empty means no cap; zero allows included usage only."
-          >
+          <div className="flex flex-col gap-1.5">
+            <h3 className="text-base font-semibold text-ink">Usage limit</h3>
+            <p className="text-base text-muted">
+              Stop overage at a ceiling. Empty means no cap; zero allows included usage only.
+            </p>
+          </div>
+          <div className="flex flex-col gap-4">
             <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
-              <Field label="Monthly overage event cap">
-                <TextInput
+              <label className="flex flex-col gap-1.5 text-base">
+                Monthly overage event cap
+                <input
                   name="cap"
                   type="number"
                   min="0"
@@ -212,10 +217,12 @@ export function Usage() {
                   value={capDraft ?? data.cap_events ?? ''}
                   onChange={(e) => setCapDraft(e.target.value)}
                   placeholder="No cap"
+                  className={field}
                 />
-              </Field>
-              <Field label="Alert fraction">
-                <TextInput
+              </label>
+              <label className="flex flex-col gap-1.5 text-base">
+                Alert fraction
+                <input
                   name="fraction"
                   type="number"
                   min="0.01"
@@ -224,17 +231,26 @@ export function Usage() {
                   required
                   value={fractionDraft ?? data.alert_fraction ?? 0.8}
                   onChange={(e) => setFractionDraft(e.target.value)}
+                  className={field}
                 />
-              </Field>
+              </label>
             </div>
             <div className="flex items-center gap-3">
               <Control type="submit" disabled={save.isPending}>
                 Save usage limit
               </Control>
-              <ErrorLine>{save.error?.message}</ErrorLine>
-              <DoneLine>{save.isSuccess && 'Usage limit saved.'}</DoneLine>
+              {save.error && (
+                <p role="alert" className="text-base">
+                  {save.error.message}
+                </p>
+              )}
+              {save.isSuccess && (
+                <p role="status" className="text-base text-muted">
+                  Usage limit saved.
+                </p>
+              )}
             </div>
-          </SettingsSection>
+          </div>
         </form>
       )}
       {data && (

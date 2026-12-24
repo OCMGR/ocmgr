@@ -86,12 +86,6 @@ function list(values: readonly string[]): string {
   return `${values.slice(0, -1).join(', ')} or ${values[values.length - 1]}`;
 }
 
-/** The same UTC calendar day as shortDate, formatted for a date input. */
-export function filterDateInput(value: string): string {
-  const day = filterInstant(value)?.text.split('T')[0];
-  return day?.length === 10 ? day : '';
-}
-
 /**
  * An instant as a date a person reads: `2026-01-01T00:00:00.000Z` → `1 Jan 2026`.
  *

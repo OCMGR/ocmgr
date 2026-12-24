@@ -238,29 +238,6 @@ it('links to the steps that turn delivery on when the profile is off', async () 
   );
   expect(screen.queryByText(/outpost|hookdeck/i)).toBeNull();
 });
-it('drops a new signing secret when the owner leaves without keeping it', async () => {
-  const detail = { ...destination, id: 'webhook-1' };
-  server.use(
-    http.get('/v1/destinations', () =>
-      HttpResponse.json({ configured: true, hosted: false, destinations: [detail] }),
-    ),
-    http.get('/v1/destinations/webhook-1', () => HttpResponse.json(detail)),
-    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
-    http.post('/v1/destinations/webhook-1/rotate-secret', () =>
-      HttpResponse.json({ signingSecret: 'left-behind' }),
-    ),
-  );
-  const { user, router } = mountAt('/destinations?destination=webhook-1');
-  await user.click(await screen.findByRole('button', { name: 'Rotate signing secret' }));
-  await user.click(await screen.findByRole('button', { name: 'Rotate secret' }));
-  expect(await screen.findByText('left-behind')).toBeVisible();
-  void router.navigate({ to: '/destinations' });
-  await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
-  await waitFor(() => expect(router.state.location.search).not.toHaveProperty('destination'));
-  expect(screen.queryByText('left-behind')).toBeNull();
-  expect(screen.queryByRole('dialog')).toBeNull();
-});
-
 it('rotates a secret once and archives a destination back to the list', async () => {
   const detail = { ...destination, id: 'webhook-1' };
   let archived = false;
@@ -408,7 +385,7 @@ it('summarises recent events from what their payloads carry', async () => {
   expect(screen.getByRole('link', { name: /Joined a segment/ })).toBeVisible();
   expect(screen.queryByText('Not sent · delivery not switched on')).toBeNull();
   // The log's status, in the words the docs use.
-  expect(screen.getByText('Not sent')).toBeVisible();
+  expect(screen.getByText(/Not sent ›/)).toBeVisible();
 });
 
 it('keeps archived destinations apart, marked Archived, with no second archive (F-events-8)', async () => {
@@ -611,7 +588,9 @@ it('blocks every event type until a newly created webhook secret is saved', asyn
   expect(await screen.findByText('keep-webhook-secret')).toBeVisible();
   vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard);
   await user.click(screen.getByRole('button', { name: 'Copy secret' }));
-  expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
+  expect(
+    await screen.findByText('Copy failed. Select the secret and copy it manually.'),
+  ).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Add destination' }));
   expect(screen.getByRole('button', { name: 'Add destination' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'RabbitMQ' })).toBeNull();
@@ -1128,7 +1107,7 @@ it('sends a routine test and opens the Claude session from its filtered receipt'
   const link = screen.getByRole('link', { name: /View in Outbox/ });
   expect(link).toHaveAttribute('href', '/outbox?destination=cr_test');
   await user.click(link);
-  await user.click(await screen.findByRole('row', { name: /Direct send/ }));
+  await user.click(await screen.findByRole('button', { name: /Direct send/ }));
   expect(screen.queryByText(/Attempt log/)).toBeNull();
   expect(screen.getByRole('link', { name: /Open this session in Claude/ })).toHaveAttribute(
     'href',
@@ -1159,7 +1138,7 @@ it.each([
       ),
     );
     const { user } = mountAt('/outbox?view=attempts&destination=cr_hand');
-    await user.click(await screen.findByRole('row', { name: /Direct send.*Claude/ }));
+    await user.click(await screen.findByRole('button', { name: /Direct send.*Claude/ }));
     await user.click(screen.getByText(/Delivery attempts/));
     expect(await screen.findByRole('link', { name: label })).toHaveAttribute('href', href);
     expect(screen.getByText(/Sent by hand/)).toBeVisible();
@@ -1332,12 +1311,12 @@ it('shows routine history without Outpost, safe failure advice and retries only 
     http.get('/v1/events/attempts', read),
   );
   const { user } = mountAt('/outbox?view=attempts&destination=cr_direct');
-  await user.click(await screen.findByRole('row', { name: /Failed send.*Claude/ }));
+  await user.click(await screen.findByRole('button', { name: /Failed send.*Claude/ }));
   expect(read).not.toHaveBeenCalled();
   await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Token rejected or revoked/)).toBeVisible();
   expect(screen.getByText('Retry delivery')).toBeVisible();
-  await user.click(screen.getByRole('row', { name: /Pending send/ }));
+  await user.click(screen.getByRole('button', { name: /Pending send/ }));
   expect(screen.getByText('Next attempt')).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
@@ -1358,7 +1337,7 @@ it('offers no retry from a disabled routine’s receipt', async () => {
     ),
   );
   const { user } = mountAt('/outbox?view=attempts&destination=cr_off');
-  await user.click(await screen.findByRole('row', { name: /Direct send.*Claude/ }));
+  await user.click(await screen.findByRole('button', { name: /Direct send.*Claude/ }));
   expect(screen.getByText('Delivery receipt')).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });

@@ -1,8 +1,8 @@
 /**
  * `--color-danger` is not a general error colour.
  *
- * theme.css's header names its jobs: a negative number, a source that needs
- * attention, and a filter validation error.
+ * theme.css's header names its jobs: a negative number, a failed Reports
+ * query, a source that needs attention, and a filter validation error.
  * Other failures remain ink. The allowlist is by file with a reason, so a
  * new use needs an explicit decision.
  */
@@ -15,13 +15,13 @@ const src = join(dirname(fileURLToPath(import.meta.url)), '../src');
 
 /** Every file that may name the token, and what its use is. */
 const ALLOWED: Record<string, string> = {
-  'theme.css': 'the token itself',
-  'ui/Table.tsx': 'a negative number in a report’s result',
+  'theme.css': 'the token itself, the negative number and the failed report query',
   'ui/StatusWord.tsx':
     'closed status vocabulary: attention, broken filter, failed delivery and negative delta',
   'screens/Account.tsx': 'the phone Sign out action (approved mobile screen 29)',
   'screens/Home.tsx':
     'negative KPI deltas and missing data from a source that needs attention (screen 01)',
+  'ui/SavedReportChart.tsx': 'a failed report query in a compact Home tile (screen 01)',
   'ui/Shell.tsx': 'the health dot in the shell',
   'screens/Activity.tsx': 'overdue phone reply waits (approved mobile artboard 02)',
   'review/Detail.tsx': 'conflicting match evidence on phones (approved mobile artboard 06)',
@@ -34,15 +34,17 @@ const ALLOWED: Record<string, string> = {
   'screens/FilterBuilder.tsx': 'a filter control with a validation error',
   'ui/Callout.tsx':
     'the dot of an attention callout: a source or destination that needs fixing, as Sources marks a source',
-  'ui/StatusDot.tsx': 'the dot of something broken, beside its ink words',
   'ui/StatusChip.tsx':
     'a segment status its owner marked with the danger tone, as a chip or a table pill (ADR 0036)',
   'screens/settings/agent-rules.tsx':
     'a Claude routine whose deliveries are failing: the refusal under its rule, as Destinations shows it',
+  'screens/settings/gateway-helpers.tsx':
+    'a gateway that needs sign-in or failed upstream: the dot beside its status word, as Sources marks a source',
   'screens/settings/routing.tsx':
     'a routing rule that needs attention — its skipped count and the dot beside the reason, as Sources marks a source — and a condition a segment rule cannot hold',
   'screens/Organisations.tsx': 'negative change in active community members over 90 days',
   'screens/Organisation.tsx': 'failed or skipped downstream CRM deliveries (screen 13)',
+  'screens/outbox.css': 'the attention indicator for failed, rejected or unconfirmed deliveries',
   'screens/Destinations.tsx': 'delivery service unreachable (approved screen 11 status strip)',
   'screens/Sinks.tsx':
     'a destination whose deliveries are failing: the Failing dot, the last-delivery words and the vendor’s refusal, for Destinations.tsx too',

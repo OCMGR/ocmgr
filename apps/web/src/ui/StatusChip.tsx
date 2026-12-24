@@ -13,7 +13,6 @@
  */
 import type { SegmentStatusDef } from '../api/segments.js';
 import { cx } from './primitives.js';
-import { DotPill } from './StatusDot.js';
 
 const TONE: Record<SegmentStatusDef['tone'], string> = {
   accent: 'border-accent text-accent-text',
@@ -39,10 +38,17 @@ export function StatusChip({
       data-testid="status-chip"
       data-tone={def?.tone ?? 'muted'}
     >
-      <span className="min-w-0 wrap-anywhere">{def?.label ?? status}</span>
+      <span className="truncate">{def?.label ?? status}</span>
     </span>
   );
 }
+
+const DOT: Record<SegmentStatusDef['tone'], string> = {
+  accent: 'bg-accent-text',
+  healthy: 'bg-healthy',
+  danger: 'bg-danger',
+  muted: 'bg-muted',
+};
 
 /** The table form: a pill with a dot in the status's tone and its label. */
 export function StatusPill({
@@ -55,15 +61,14 @@ export function StatusPill({
   const def = vocabulary.find((s) => s.key === status);
   const colour = def?.tone ?? 'muted';
   return (
-    <DotPill
-      tone={colour === 'muted' ? 'waiting' : colour}
-      wrap
-      className="max-w-[140px]"
+    <span
+      className="inline-flex h-6 max-w-[140px] items-center gap-1.5 rounded-pill border border-rule px-2 text-badge text-ink"
       data-testid="status-chip"
       data-tone={colour}
     >
-      {def?.label ?? status}
-    </DotPill>
+      <span className={cx('size-1.5 shrink-0 rounded-full', DOT[colour])} aria-hidden="true" />
+      <span className="truncate">{def?.label ?? status}</span>
+    </span>
   );
 }
 

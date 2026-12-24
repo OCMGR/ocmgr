@@ -88,11 +88,9 @@ async function harness(
     const fragments = [];
     const threads = [];
     let pages = 0;
-    let finalStats: Record<string, number>;
     do {
       const page = await connector.backfill(ctx(), cursor);
       pages += 1;
-      finalStats = page.stats;
       activities.push(...page.activities);
       fragments.push(...page.fragments);
       threads.push(...(page.threads ?? []));
@@ -101,7 +99,6 @@ async function harness(
     } while (cursor !== null);
     return {
       pages,
-      finalStats,
       activities,
       fragments,
       threads,
@@ -227,31 +224,12 @@ describe('Slack polling', () => {
     expect(await nothing.run()).toMatchObject({ pages: 1, slack: [], tightknit: [] });
   });
 
-  it('marks both idle and roster-only polls that leave selected channels to events', async () => {
-    const h = await harness({ history: true });
-    h.setEventsLive(true);
-    expect((await h.run()).finalStats.historySkipped).toBeUndefined();
-    h.setNow(at(1));
-    expect(await h.run()).toMatchObject({ slack: [], finalStats: { historySkipped: 1 } });
-    h.setNow(at(25));
-    const roster = await h.run();
-    expect(roster.slack).toContain('users.list');
-    expect(roster.slack).not.toContain('conversations.history');
-    expect(roster.finalStats.historySkipped).toBe(1);
-
-    const empty = await harness({ history: true, channels: ['missing'] });
-    await empty.run();
-    empty.setEventsLive(true);
-    expect((await empty.run()).finalStats.historySkipped).toBeUndefined();
-  });
-
   it('leaves history to a verified Events API subscription and does not call conversations.history', async () => {
     const h = await harness({ history: true, tightknit: { enabled: true } });
     await h.run();
     h.setEventsLive(true);
     h.setNow(at(0.5));
     const poll = await h.run();
-    expect(poll.finalStats.historySkipped).toBe(1);
     expect(poll.slack).not.toContain('conversations.history');
     expect(poll.slack).toEqual(['conversations.info', 'conversations.info', 'auth.test']);
     expect(poll.tightknit.length).toBeGreaterThan(0);
@@ -259,9 +237,7 @@ describe('Slack polling', () => {
     // Once the deliveries stop for a day, the poll goes back to history.
     h.setEventsLive(false);
     h.setNow(at(1));
-    const resumed = await h.run();
-    expect(resumed.slack).toContain('conversations.history');
-    expect(resumed.finalStats.historySkipped).toBeUndefined();
+    expect((await h.run()).slack).toContain('conversations.history');
   });
 
   it('never reads a newly selected channel, or newly enabled history, from its beginning in a poll', async () => {

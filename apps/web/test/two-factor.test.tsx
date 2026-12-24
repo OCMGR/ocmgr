@@ -209,8 +209,7 @@ describe('two-factor screens', () => {
     const { user } = mountAt('/settings?section=members');
     expect(await screen.findByRole('columnheader', { name: 'Sign-in' })).toBeVisible();
     expect(await screen.findByText('Two-factor', { exact: true })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Actions for grace@lattice.com' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Reset two-factor' }));
+    await user.click(screen.getByRole('button', { name: 'Reset two-factor' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(resets).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Actions for grace@lattice.com' }));

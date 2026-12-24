@@ -4,8 +4,6 @@ import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, messagingLabel, provider } from '../../lib/messaging.js';
 import { uiErrorMessage } from '../../lib/ui-error-text.js';
-import { Field, Select } from '../../ui/Field.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { DestinationSummary } from '../../ui/SlackTargetPicker.js';
@@ -63,8 +61,10 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
           }}
           width="max-w-[480px]"
         >
-          <Field label={`${messagingLabel(slack)} connection`}>
-            <Select
+          <label className="flex flex-col gap-2 text-base">
+            {messagingLabel(slack)} connection
+            <select
+              className="rounded-control border border-input-rule bg-ground p-2"
               value={connection.id}
               disabled={create.isPending}
               onChange={(e) => {
@@ -77,8 +77,8 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
                   {provider(c)} · {c.name}
                 </option>
               ))}
-            </Select>
-          </Field>
+            </select>
+          </label>
           <DestinationSummary
             connection={connection}
             details={discovery.data?.details}
@@ -90,7 +90,11 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
             {provider(connection) === 'Teams' &&
               ' Teams requires a different account to send the notifications.'}
           </p>
-          {create.error && <ErrorLine>{uiErrorMessage(create.error)}</ErrorLine>}
+          {create.error && (
+            <p role="alert" className="text-base">
+              {uiErrorMessage(create.error)}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Control disabled={create.isPending} onClick={() => setOpen(false)}>
               Cancel

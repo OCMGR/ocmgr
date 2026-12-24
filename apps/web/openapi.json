@@ -14706,42 +14706,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "breakdown": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "reason": {
-                            "type": "string"
-                          },
-                          "count": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "reason",
-                          "count"
-                        ]
-                      }
-                    },
-                    "examples": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "reason": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "reason",
-                          "name"
-                        ]
-                      }
-                    },
                     "candidates": {
                       "type": [
                         "number",
@@ -14861,32 +14825,6 @@
             },
             "required": false,
             "name": "member",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "after",
-                "before",
-                "same",
-                "unreported",
-                "reported"
-              ]
-            },
-            "required": false,
-            "name": "timing",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "yes"
-              ]
-            },
-            "required": false,
-            "name": "measured",
             "in": "query"
           },
           {
@@ -15114,18 +15052,6 @@
                         },
                         "before": {
                           "type": "number"
-                        },
-                        "afterReport": {
-                          "type": "number"
-                        },
-                        "beforeReport": {
-                          "type": "number"
-                        },
-                        "sameTime": {
-                          "type": "number"
-                        },
-                        "withoutReport": {
-                          "type": "number"
                         }
                       },
                       "required": [
@@ -15135,11 +15061,7 @@
                         "incomplete",
                         "excluded",
                         "acted",
-                        "before",
-                        "afterReport",
-                        "beforeReport",
-                        "sameTime",
-                        "withoutReport"
+                        "before"
                       ]
                     },
                     "previous": {
@@ -15165,18 +15087,6 @@
                         },
                         "before": {
                           "type": "number"
-                        },
-                        "afterReport": {
-                          "type": "number"
-                        },
-                        "beforeReport": {
-                          "type": "number"
-                        },
-                        "sameTime": {
-                          "type": "number"
-                        },
-                        "withoutReport": {
-                          "type": "number"
                         }
                       },
                       "required": [
@@ -15186,172 +15096,7 @@
                         "incomplete",
                         "excluded",
                         "acted",
-                        "before",
-                        "afterReport",
-                        "beforeReport",
-                        "sameTime",
-                        "withoutReport"
-                      ]
-                    },
-                    "trend": {
-                      "type": "object",
-                      "properties": {
-                        "source": {
-                          "type": "string",
-                          "description": "For create_report use this exact built-in source as sql, the supplied chart, and params 1 = plan UUID, 2 = revision, 3 = rolling days."
-                        },
-                        "chart": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        },
-                        "rows": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "met": {
-                                "type": "number"
-                              },
-                              "measured": {
-                                "type": "number"
-                              },
-                              "deadline": {
-                                "type": "string"
-                              },
-                              "series": {
-                                "type": "string",
-                                "enum": [
-                                  "Candidate",
-                                  "Baseline",
-                                  "Forecast"
-                                ]
-                              },
-                              "rate": {
-                                "type": "number"
-                              },
-                              "lower": {
-                                "type": [
-                                  "number",
-                                  "null"
-                                ]
-                              },
-                              "upper": {
-                                "type": [
-                                  "number",
-                                  "null"
-                                ]
-                              },
-                              "current": {
-                                "type": "boolean"
-                              }
-                            },
-                            "required": [
-                              "met",
-                              "measured",
-                              "deadline",
-                              "series",
-                              "rate",
-                              "lower",
-                              "upper",
-                              "current"
-                            ]
-                          }
-                        },
-                        "candidate": {
-                          "type": "object",
-                          "properties": {
-                            "met": {
-                              "type": "number"
-                            },
-                            "measured": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "met",
-                            "measured"
-                          ]
-                        },
-                        "baseline": {
-                          "type": "object",
-                          "properties": {
-                            "met": {
-                              "type": "number"
-                            },
-                            "measured": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "met",
-                            "measured"
-                          ]
-                        },
-                        "difference": {
-                          "type": [
-                            "object",
-                            "null"
-                          ],
-                          "properties": {
-                            "lower": {
-                              "type": "number"
-                            },
-                            "upper": {
-                              "type": "number"
-                            },
-                            "estimate": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "lower",
-                            "upper",
-                            "estimate"
-                          ]
-                        },
-                        "forecast": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "lower": {
-                                "type": "number"
-                              },
-                              "upper": {
-                                "type": "number"
-                              },
-                              "measured": {
-                                "type": "number"
-                              }
-                            },
-                            "required": [
-                              "lower",
-                              "upper",
-                              "measured"
-                            ]
-                          }
-                        },
-                        "end": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "settling": {
-                          "type": "number",
-                          "description": "Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck."
-                        }
-                      },
-                      "required": [
-                        "source",
-                        "chart",
-                        "rows",
-                        "candidate",
-                        "baseline",
-                        "difference",
-                        "forecast",
-                        "end",
-                        "settling"
+                        "before"
                       ]
                     },
                     "entries": {
@@ -15404,9 +15149,6 @@
                               "null"
                             ]
                           },
-                          "timing": {
-                            "type": "string"
-                          },
                           "memberRef": {
                             "type": "string",
                             "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
@@ -15431,8 +15173,7 @@
                           "reason",
                           "observed",
                           "action",
-                          "actionAt",
-                          "timing"
+                          "actionAt"
                         ]
                       }
                     },
@@ -15449,7 +15190,6 @@
                     "definition",
                     "counts",
                     "previous",
-                    "trend",
                     "entries",
                     "next"
                   ]
@@ -17147,61 +16887,6 @@
                     ],
                     "description": "For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step."
                   },
-                  "host_run": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "address": {
-                            "type": "string",
-                            "maxLength": 300
-                          },
-                          "job": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200,
-                            "pattern": "^[\\x21-\\x7e]+$"
-                          },
-                          "run": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200,
-                            "pattern": "^[\\x21-\\x7e]+$"
-                          }
-                        },
-                        "required": [
-                          "address",
-                          "job",
-                          "run"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "address": {
-                            "type": "string",
-                            "maxLength": 300
-                          },
-                          "session": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200,
-                            "pattern": "^[\\x21-\\x7e]+$"
-                          }
-                        },
-                        "required": [
-                          "address",
-                          "session"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address."
-                  },
                   "update": {
                     "type": "object",
                     "properties": {
@@ -17339,30 +17024,6 @@
                         "null"
                       ]
                     },
-                    "agent": {
-                      "type": "string"
-                    },
-                    "link_address": {
-                      "type": "object",
-                      "properties": {
-                        "address": {
-                          "type": "string"
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": [
-                            "undecided",
-                            "allowed",
-                            "declined"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "address",
-                        "state"
-                      ],
-                      "description": "Owners only. The reported address behind this run link and the decision on it."
-                    },
                     "receipt_id": {
                       "type": "string"
                     },
@@ -17558,604 +17219,6 @@
                     "link",
                     "plan",
                     "updates"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "402": {
-            "$ref": "#/components/responses/Error402"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Error413"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error500"
-          },
-          "501": {
-            "$ref": "#/components/responses/Error501"
-          },
-          "502": {
-            "$ref": "#/components/responses/Error502"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          }
-        }
-      }
-    },
-    "/v1/workflow-runs/{id}/link": {
-      "post": {
-        "operationId": "decide_run_link",
-        "summary": "Allow or stop links to the address an agent reported",
-        "description": "Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.\n\nNeeds the `admin` scope. The same capability is `decide_run_link` over MCP and `ocmgr events run link` at a terminal.",
-        "security": [
-          {
-            "ApiKey": []
-          },
-          {
-            "Session": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "address": {
-                    "type": "string",
-                    "maxLength": 300,
-                    "description": "The address shown on this run. It must match exactly."
-                  },
-                  "allowed": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "address",
-                  "allowed"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Allow or stop links to the address an agent reported",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "description": "Requests allowed per rate-limit window.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "state": {
-                      "type": "string"
-                    },
-                    "sequence": {
-                      "type": "number"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "link": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "agent": {
-                      "type": "string"
-                    },
-                    "link_address": {
-                      "type": "object",
-                      "properties": {
-                        "address": {
-                          "type": "string"
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": [
-                            "undecided",
-                            "allowed",
-                            "declined"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "address",
-                        "state"
-                      ],
-                      "description": "Owners only. The reported address behind this run link and the decision on it."
-                    },
-                    "receipt_id": {
-                      "type": "string"
-                    },
-                    "session_url": {
-                      "type": "string"
-                    },
-                    "plan": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "key": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,96}$"
-                          },
-                          "label": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 80,
-                            "pattern": "^[\\p{L}\\p{N} _-]+$/u"
-                          },
-                          "optional": {
-                            "type": "boolean",
-                            "default": false
-                          }
-                        },
-                        "required": [
-                          "key",
-                          "label"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "maxItems": 100
-                    },
-                    "handoff_id": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "actions": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "kind": {
-                            "type": "string"
-                          },
-                          "state": {
-                            "type": "string"
-                          },
-                          "evidence": {
-                            "type": "string"
-                          },
-                          "at": {
-                            "type": "string"
-                          },
-                          "receipts": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "kind",
-                          "state",
-                          "evidence",
-                          "at",
-                          "receipts"
-                        ]
-                      }
-                    },
-                    "more_actions": {
-                      "type": "boolean"
-                    },
-                    "executions": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "state": {
-                            "type": "string"
-                          },
-                          "at": {
-                            "type": "string"
-                          },
-                          "latest": {
-                            "type": "boolean"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "state",
-                          "at",
-                          "latest"
-                        ]
-                      }
-                    },
-                    "updates": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "source": {
-                            "type": "string"
-                          },
-                          "duration": {
-                            "type": "number",
-                            "minimum": 0
-                          },
-                          "tool": {
-                            "type": "string",
-                            "maxLength": 256
-                          },
-                          "sequence": {
-                            "type": "number"
-                          },
-                          "at": {
-                            "type": "string"
-                          },
-                          "state": {
-                            "type": "string"
-                          },
-                          "steps": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "key": {
-                                  "type": "string",
-                                  "pattern": "^[A-Za-z0-9_-]{1,96}$"
-                                },
-                                "attempt": {
-                                  "type": "integer",
-                                  "minimum": 1,
-                                  "maximum": 100,
-                                  "default": 1
-                                },
-                                "state": {
-                                  "type": "string",
-                                  "enum": [
-                                    "running",
-                                    "waiting",
-                                    "failed",
-                                    "completed",
-                                    "skipped"
-                                  ]
-                                },
-                                "reason": {
-                                  "type": "string",
-                                  "enum": [
-                                    "approval_required",
-                                    "input_required",
-                                    "connection",
-                                    "rejected",
-                                    "timeout",
-                                    "blocked",
-                                    "unknown"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "key",
-                                "state"
-                              ],
-                              "additionalProperties": false
-                            }
-                          }
-                        },
-                        "required": [
-                          "source",
-                          "sequence",
-                          "at",
-                          "state",
-                          "steps"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "state",
-                    "sequence",
-                    "name",
-                    "link",
-                    "plan",
-                    "updates"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "402": {
-            "$ref": "#/components/responses/Error402"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Error413"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error500"
-          },
-          "501": {
-            "$ref": "#/components/responses/Error501"
-          },
-          "502": {
-            "$ref": "#/components/responses/Error502"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          }
-        }
-      }
-    },
-    "/v1/run-link-addresses": {
-      "get": {
-        "operationId": "list_run_link_addresses",
-        "summary": "List the agent addresses an owner allowed or declined for run links",
-        "description": "List up to 500 run-link decisions, including addresses whose runs have expired. Allowed addresses come first, newest decisions first within each group. Only a signed-in owner or the operator at a terminal can read them.\n\nREST requires a signed-in workspace owner session. MCP refuses `list_run_link_addresses`. Local operators can use `ocmgr events run addresses`.",
-        "security": [
-          {
-            "Session": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "List the agent addresses an owner allowed or declined for run links",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "description": "Requests allowed per rate-limit window.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "addresses": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "agent": {
-                            "type": "string"
-                          },
-                          "address": {
-                            "type": "string"
-                          },
-                          "allowed": {
-                            "type": "boolean"
-                          },
-                          "decided_at": {
-                            "type": "string",
-                            "format": "date-time"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "agent",
-                          "address",
-                          "allowed",
-                          "decided_at"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "addresses"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "402": {
-            "$ref": "#/components/responses/Error402"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error500"
-          },
-          "501": {
-            "$ref": "#/components/responses/Error501"
-          },
-          "502": {
-            "$ref": "#/components/responses/Error502"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          }
-        }
-      }
-    },
-    "/v1/run-link-addresses/{id}": {
-      "patch": {
-        "operationId": "update_run_link_address",
-        "summary": "Withdraw or restore run links to an agent address",
-        "description": "Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.\n\nREST requires a signed-in workspace owner session. MCP refuses `update_run_link_address`. Local operators can use `ocmgr events run address`.",
-        "security": [
-          {
-            "Session": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "allowed": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "allowed"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Withdraw or restore run links to an agent address",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "description": "Requests allowed per rate-limit window.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "agent": {
-                      "type": "string"
-                    },
-                    "address": {
-                      "type": "string"
-                    },
-                    "allowed": {
-                      "type": "boolean"
-                    },
-                    "decided_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "agent",
-                    "address",
-                    "allowed",
-                    "decided_at"
                   ]
                 }
               }
@@ -18557,30 +17620,6 @@
                         "null"
                       ]
                     },
-                    "agent": {
-                      "type": "string"
-                    },
-                    "link_address": {
-                      "type": "object",
-                      "properties": {
-                        "address": {
-                          "type": "string"
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": [
-                            "undecided",
-                            "allowed",
-                            "declined"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "address",
-                        "state"
-                      ],
-                      "description": "Owners only. The reported address behind this run link and the decision on it."
-                    },
                     "receipt_id": {
                       "type": "string"
                     },
@@ -18887,30 +17926,6 @@
                         "string",
                         "null"
                       ]
-                    },
-                    "agent": {
-                      "type": "string"
-                    },
-                    "link_address": {
-                      "type": "object",
-                      "properties": {
-                        "address": {
-                          "type": "string"
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": [
-                            "undecided",
-                            "allowed",
-                            "declined"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "address",
-                        "state"
-                      ],
-                      "description": "Owners only. The reported address behind this run link and the decision on it."
                     },
                     "receipt_id": {
                       "type": "string"
@@ -19446,15 +18461,6 @@
           {
             "schema": {
               "type": "string",
-              "format": "uuid"
-            },
-            "required": false,
-            "name": "id",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
               "maxLength": 600
             },
             "required": false,
@@ -19628,55 +18634,6 @@
                               "null"
                             ]
                           },
-                          "subject": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "trigger": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "delivery": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "received_at": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "reason": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "attention": {
-                            "type": [
-                              "object",
-                              "null"
-                            ],
-                            "properties": {
-                              "id": {
-                                "type": "string",
-                                "format": "uuid"
-                              },
-                              "kind": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "kind"
-                            ]
-                          },
                           "receipt": {
                             "type": [
                               "string",
@@ -19702,12 +18659,6 @@
                           "evidence",
                           "revision",
                           "step",
-                          "subject",
-                          "trigger",
-                          "delivery",
-                          "received_at",
-                          "reason",
-                          "attention",
                           "receipt",
                           "session_url"
                         ]
@@ -27926,104 +26877,6 @@
                     },
                     "sql": {
                       "type": "string"
-                    },
-                    "outcome": {
-                      "type": "object",
-                      "properties": {
-                        "candidate": {
-                          "type": "object",
-                          "properties": {
-                            "met": {
-                              "type": "number"
-                            },
-                            "measured": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "met",
-                            "measured"
-                          ]
-                        },
-                        "baseline": {
-                          "type": "object",
-                          "properties": {
-                            "met": {
-                              "type": "number"
-                            },
-                            "measured": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "met",
-                            "measured"
-                          ]
-                        },
-                        "difference": {
-                          "type": [
-                            "object",
-                            "null"
-                          ],
-                          "properties": {
-                            "lower": {
-                              "type": "number"
-                            },
-                            "upper": {
-                              "type": "number"
-                            },
-                            "estimate": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "lower",
-                            "upper",
-                            "estimate"
-                          ]
-                        },
-                        "forecast": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "lower": {
-                                "type": "number"
-                              },
-                              "upper": {
-                                "type": "number"
-                              },
-                              "measured": {
-                                "type": "number"
-                              }
-                            },
-                            "required": [
-                              "lower",
-                              "upper",
-                              "measured"
-                            ]
-                          }
-                        },
-                        "end": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "settling": {
-                          "type": "number",
-                          "description": "Current entries past their deadline but left out of both rates and the difference, because some results from the same time await a first source recheck."
-                        }
-                      },
-                      "required": [
-                        "candidate",
-                        "baseline",
-                        "difference",
-                        "forecast",
-                        "end",
-                        "settling"
-                      ],
-                      "description": "Matched counts, 95% difference interval and projected final rates for a saved outcome trend. Rates and bounds are fractions."
                     },
                     "report": {
                       "type": "object",

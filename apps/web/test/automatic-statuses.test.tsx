@@ -50,10 +50,6 @@ it('shows snoozed rows by request and snoozes the selection without overwriting 
   const checkbox = await screen.findByRole('checkbox', { name: 'Select Priya Raghunathan' });
   await user.click(checkbox);
   const { fireEvent } = await import('@testing-library/react');
-  fireEvent.change(screen.getByLabelText('Snooze until'), {
-    target: { value: '10000-01-01T12:00' },
-  });
-  expect(screen.getByRole('button', { name: 'Snooze' })).toBeDisabled();
   const tomorrow = new Date(Date.now() + 86400_000);
   // datetime-local is a local wall time, with minute precision.
   tomorrow.setHours(12, 0, 0, 0);

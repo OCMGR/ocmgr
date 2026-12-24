@@ -42,24 +42,17 @@ export function encodeFilter(filter: SegmentFilter): string {
 }
 
 /** The `filter` search parameter back into a tree, or `undefined` when it is not one. */
-export function decodeFilter(
-  value: string | undefined,
-  language?: 'member' | 'organisation',
-): SegmentFilter | undefined {
+export function decodeFilter(value: string | undefined): SegmentFilter | undefined {
   if (value === undefined || value === '') return undefined;
-  // Older Presence bookmarks carried the JSON string directly.
-  const text = language === 'member' && value.startsWith('{') ? value : fromBase64Url(value);
+  const text = fromBase64Url(value);
   if (text === undefined) return undefined;
   try {
     const parsed: unknown = JSON.parse(text);
     // Both screens share this codec, but each language owns its validation.
     // Checking only the root object lets malformed descendants crash the chip
     // or editor before the API can report the invalid filter.
-    if (language !== 'organisation') {
-      const member = safeParseSegmentFilter(parsed);
-      if (member.ok) return member.filter;
-      if (language === 'member') return undefined;
-    }
+    const member = safeParseSegmentFilter(parsed);
+    if (member.ok) return member.filter;
     const organisation = safeParseOrganisationFilter(parsed);
     // The shared editor uses the segment presentation type for both languages;
     // organisation condition values have now passed their own runtime parser.

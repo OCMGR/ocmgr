@@ -1,4 +1,4 @@
-/** Better Auth 1.7.31's challenge completion is private. Resolve from its public
+/** Better Auth 1.7.7's challenge completion is private. Resolve from its public
  * entry point, never an incidental pnpm path; contract tests pin this boundary. */
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';

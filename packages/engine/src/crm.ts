@@ -1,18 +1,10 @@
 import { createHash } from 'node:crypto';
-import { CrmAssertion, compareInstants, preciseIsoTimestamp } from '@ocmgr/core';
+import { CrmAssertion } from '@ocmgr/core';
 import { requireGraphFence as lockGraph, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace } from '@ocmgr/vault';
 import { eq, inArray, sql } from 'drizzle-orm';
-import type { PgInsertValue } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
-import {
-  applyCrmFieldStates,
-  type CrmFieldRead,
-  crmClearsRetract,
-  crmTimestamp,
-  latestCrmMillisecond,
-  latestCrmOrder,
-} from './crm-field-states.js';
+import { applyCrmFieldStates, type CrmFieldRead, crmClearsRetract } from './crm-field-states.js';
 import { maskEmailValues } from './email-masking.js';
 import { erasedGuard } from './erasedGuard.js';
 import { RequestRefusedError } from './errors.js';
@@ -93,7 +85,7 @@ export async function recordCrmAssertions(
   const keyOf = (r: { objectType: string; externalId: string }) =>
     `${r.objectType}:${r.externalId}`;
   // A repeated object must see the preceding insert's actual database state,
-  // including source/fetch time ordering and digest conflicts. Flush before it;
+  // including fetched_at/id ordering and digest conflicts. Flush before it;
   // different objects can share a read and an insert without changing history.
   const batches: CrmAssertion[][] = [];
   let batch: CrmAssertion[] = [];
@@ -114,8 +106,13 @@ export async function recordCrmAssertions(
   if (batch.length) batches.push(batch);
   type Previous = Pick<
     typeof schema.crmAssertions.$inferSelect,
-    'objectType' | 'externalId' | 'data' | 'digest' | 'redactedAt'
-  >;
+    'objectType' | 'externalId' | 'data' | 'digest'
+  > & {
+    // Raw execute rows bypass Drizzle's timestamp mapper.
+    fetchedAt: string | Date;
+    sourceUpdatedAt: string | Date | null;
+    redactedAt: string | Date | null;
+  };
   for (const part of batches) {
     // The same indexed latest-row probe as the single-object path, bounded to
     // one result per object. Explicit workspace equality keeps the composite
@@ -128,20 +125,18 @@ export async function recordCrmAssertions(
       ) wanted(object_type, external_id)
       cross join lateral (
         select a.object_type as "objectType", a.external_id as "externalId",
-          a.data, a.digest, a.redacted_at as "redactedAt"
-        from (
-          select a.* from crm_assertions a
-          where a.workspace_id = ${tx.workspaceId}::uuid
-            and a.connection_id = ${connectionId}::uuid
-            and a.object_type = wanted.object_type and a.external_id = wanted.external_id
-          order by ${latestCrmMillisecond} fetch first 1 row with ties
-        ) a
-        order by ${latestCrmOrder} limit 1
+          a.data, a.digest, a.fetched_at as "fetchedAt",
+          a.source_updated_at as "sourceUpdatedAt", a.redacted_at as "redactedAt"
+        from crm_assertions a
+        where a.workspace_id = ${tx.workspaceId}::uuid
+          and a.connection_id = ${connectionId}::uuid
+          and a.object_type = wanted.object_type and a.external_id = wanted.external_id
+        order by a.fetched_at desc, a.id desc limit 1
       ) latest
     `)
     ).rows;
     const previousByKey = new Map(previousRows.map((r) => [keyOf(r), r]));
-    const pending: PgInsertValue<typeof schema.crmAssertions>[] = [];
+    const pending: (typeof schema.crmAssertions.$inferInsert)[] = [];
     const fieldReads: CrmFieldRead[] = [];
     for (const record of part) {
       const identity =
@@ -154,17 +149,21 @@ export async function recordCrmAssertions(
       // by the newest snapshot, now that its own fragments may have landed.
       if (retract && identity)
         fieldReads.push({ identityId: identity.id, read: record, stored: previous?.data ?? null });
-      // Use the same latest source snapshot as listCrmAssertions, even when
-      // a delayed page was fetched before the snapshot it supersedes.
+      if (
+        previous?.sourceUpdatedAt &&
+        record.sourceUpdatedAt &&
+        new Date(previous.sourceUpdatedAt) > new Date(record.sourceUpdatedAt)
+      )
+        continue;
+      if (
+        previous &&
+        new Date(previous.fetchedAt) > new Date(record.fetchedAt) &&
+        (!record.sourceUpdatedAt ||
+          !previous.sourceUpdatedAt ||
+          new Date(previous.sourceUpdatedAt) >= new Date(record.sourceUpdatedAt))
+      )
+        continue;
       if (previous?.data) {
-        const source = previous.data.sourceUpdatedAt;
-        const sourceOrder =
-          source && record.sourceUpdatedAt ? compareInstants(source, record.sourceUpdatedAt) : 0;
-        if (
-          sourceOrder > 0 ||
-          (sourceOrder === 0 && compareInstants(previous.data.fetchedAt, fetchedAt) > 0)
-        )
-          continue;
         const { fetchedAt: _fetched, ...prior } = withoutFieldStates(previous.data);
         // Old snapshots may store blanks. A change in representation alone
         // must not append a new snapshot or change the digest chain.
@@ -181,8 +180,8 @@ export async function recordCrmAssertions(
         externalId: record.externalId,
         digest,
         data: retract ? record : { ...stable, fetchedAt },
-        fetchedAt: crmTimestamp(fetchedAt),
-        sourceUpdatedAt: record.sourceUpdatedAt ? crmTimestamp(record.sourceUpdatedAt) : null,
+        fetchedAt: new Date(fetchedAt),
+        sourceUpdatedAt: record.sourceUpdatedAt ? new Date(record.sourceUpdatedAt) : null,
       });
     }
     if (pending.length) await tx.insert(schema.crmAssertions).values(pending).onConflictDoNothing();
@@ -236,18 +235,12 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
   const memberId = input.memberId ? await resolveMemberId(tx, input.memberId) : null;
   const rows = (
     await tx.execute(sql`
-    with ranked as (
-      select a.*, rank() over (
-        partition by connection_id,object_type,external_id order by ${latestCrmMillisecond}
-      ) as source_rank
+    with latest as (
+      select distinct on (connection_id,object_type,external_id) a.*
       from crm_assertions a
       where redacted_at is null and data is not null
       ${input.connectionId ? sql`and connection_id=${input.connectionId}::uuid` : sql``}
-    ), latest as (
-      select distinct on (connection_id,object_type,external_id) a.*
-      from ranked a
-      where source_rank=1
-      order by connection_id,object_type,external_id,${latestCrmOrder}
+      order by connection_id,object_type,external_id,source_updated_at desc nulls last,fetched_at desc,id desc
     ), owned as (
       select a.* from latest a join identities i on i.id=a.identity_id
       where i.member_id=${memberId}::uuid
@@ -276,7 +269,8 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
     connection_id: string;
     object_type: 'contact' | 'company';
     external_id: string;
-    data: CrmAssertion;
+    source_updated_at: Date | string | null;
+    fetched_at: Date | string;
   })[];
   return ListCrmAssertionsOutput.parse({
     records: rows.slice(0, input.limit).map((r) => ({
@@ -285,8 +279,8 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
       objectType: r.object_type,
       externalId: r.external_id,
       source: 'hubspot',
-      sourceUpdatedAt: r.data.sourceUpdatedAt ? preciseIsoTimestamp(r.data.sourceUpdatedAt) : null,
-      fetchedAt: preciseIsoTimestamp(r.data.fetchedAt),
+      sourceUpdatedAt: r.source_updated_at ? new Date(r.source_updated_at).toISOString() : null,
+      fetchedAt: new Date(r.fetched_at).toISOString(),
       ...(input.includeData
         ? {
             data: {

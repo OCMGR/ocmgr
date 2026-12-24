@@ -1,4 +1,4 @@
-import { ApiError, SERVER_ERROR } from '../api/client.js';
+import { ApiError } from '../api/client.js';
 import { isNetworkError, UI_NETWORK_ERROR, uiErrorText, uiHint } from './ui-error-text.js';
 
 export type ErrorAction =
@@ -18,18 +18,6 @@ export interface ErrorCopy {
   action: ErrorAction;
 }
 export { isNetworkError, UI_NETWORK_ERROR as NETWORK_ERROR_MESSAGE } from './ui-error-text.js';
-
-/**
- * Why a read failed, for the line beside "Try again": the server's own words,
- * then what they mean, unless one already says the other.
- */
-export function errorReason(error: Error): string {
-  const { message } = errorCopy(error);
-  const said = uiErrorText(error.message).replace(/[.!?]+$/, '');
-  if (isNetworkError(error) || error.message === SERVER_ERROR || message.includes(said))
-    return message;
-  return `${said}. ${message}`;
-}
 
 /** Screens supply domain nouns and may override copy; provider hints remain visible. */
 export function errorCopy(

@@ -863,8 +863,8 @@ returned authorization URL. The test result's `signInUrl` starts this browser fl
 #### SAML 2.0
 
 Verify the corporate domain as above. In Settings → Security → Set up SSO,
-choose **SAML 2.0**. Supply the IdP **Metadata URL**, choose **Metadata XML** and paste it,
-or choose **Enter manually** with its SSO URL, entity ID and public signing certificate.
+choose **SAML 2.0**. Supply the IdP metadata URL, choose **Paste XML instead**,
+or **Enter manually** with its SSO URL, entity ID and public signing certificate.
 Set an optional display name (up to 40 characters); the default button is
 **Continue with SSO**. The email attribute defaults to `email`, with an
 emailAddress NameID as fallback. Account identity remains the provider's NameID.

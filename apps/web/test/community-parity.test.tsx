@@ -78,9 +78,9 @@ describe('the Members filter bar (decisions 1–3)', () => {
     const { user } = mountAt('/members');
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Source' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Source' }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
-    const options = await screen.findAllByRole('menuitem');
+    const options = await screen.findAllByRole('menuitemradio');
     const text = options.map((o) => o.textContent ?? '');
     // People (members.bySource), not accounts (identities.bySource: 20 each),
     // most first; enrichment is provenance and not a source anybody connected.
@@ -98,25 +98,25 @@ describe('the Members filter bar (decisions 1–3)', () => {
     await waitFor(() => expect(router.state.location.search).toMatchObject({ q: 'ada' }));
 
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Source' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Source' }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
-    await user.click(await screen.findByRole('menuitem', { name: /GitHub/ }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /GitHub/ }));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ source: 'github' }));
 
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Tag' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Tag' }));
     await user.click(screen.getByRole('button', { name: 'Tag' }));
     const tagMenu = await screen.findByRole('menu');
-    await user.click(within(tagMenu).getAllByRole('menuitem')[0] as HTMLElement);
+    await user.click(within(tagMenu).getAllByRole('menuitemradio')[0] as HTMLElement);
     await waitFor(() =>
       expect(typeof (router.state.location.search as { tag?: unknown }).tag).toBe('string'),
     );
 
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Organization' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Organization' }));
     await user.click(screen.getByRole('button', { name: 'Organization' }));
     const orgMenu = await screen.findByRole('menu');
-    await user.click(within(orgMenu).getAllByRole('menuitem')[0] as HTMLElement);
+    await user.click(within(orgMenu).getAllByRole('menuitemradio')[0] as HTMLElement);
     await waitFor(() =>
       expect(typeof (router.state.location.search as { organisation?: unknown }).organisation).toBe(
         'string',
@@ -136,7 +136,7 @@ describe('the Members filter bar (decisions 1–3)', () => {
     const { router, user } = mountAt('/members');
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Advanced filter…' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Advanced filter…' }));
     const builder = await screen.findByRole('region', { name: 'Filter builder' });
     expect(builder).toBeVisible();
     await user.click(within(builder).getByRole('button', { name: 'Cancel' }));
@@ -556,11 +556,11 @@ describe('Activity triage (decision 4)', () => {
     await waitFor(() => expect(feed()?.search.get('needs_reply')).toBe('true'));
 
     await user.click(screen.getByRole('button', { name: 'Source' }));
-    await user.click(await screen.findByRole('menuitem', { name: /GitHub/ }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /GitHub/ }));
     await waitFor(() => expect(feed()?.search.get('source')).toBe('github'));
 
     await user.click(screen.getByRole('button', { name: 'Type' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Opened a pull request' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Opened a pull request' }));
     await waitFor(() => expect(feed()?.search.get('type')).toBe('pr'));
 
     await user.click(screen.getByRole('button', { name: 'Filter' }));
@@ -614,7 +614,7 @@ describe('bulk selection (decision 5)', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select Priya Raghunathan' }));
     const again = await screen.findByRole('region', { name: 'Bulk actions' });
     await user.click(within(again).getByRole('button', { name: 'Add to segment' }));
-    const target = (await screen.findAllByRole('menuitem'))[0] as HTMLElement;
+    const target = (await screen.findAllByRole('menuitemradio'))[0] as HTMLElement;
     await user.click(target);
     await waitFor(() =>
       expect(
@@ -857,7 +857,7 @@ describe('segment statuses (decision 6)', () => {
     expect(within(bar).getByRole('button', { name: 'Snooze' })).toBeVisible();
     expect(within(bar).getByRole('button', { name: 'Clear snooze' })).toBeVisible();
     await user.click(within(bar).getByRole('button', { name: 'Set status' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Blocked' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Blocked' }));
     // One member is the single address; several are the bulk alias, one call either way.
     await waitFor(() => expect(posts('/v1/segments/seg-1/members/mem-1/status')).toHaveLength(1));
     expect(bodyOf(posts('/v1/segments/seg-1/members/mem-1/status')[0])).toEqual({
@@ -886,9 +886,9 @@ describe('segment statuses (decision 6)', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select Priya Raghunathan' }));
     const bar = await screen.findByRole('region', { name: 'Bulk actions' });
     await user.click(within(bar).getByRole('button', { name: 'Set status' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Blocked' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Blocked' }));
     await user.click(within(bar).getByRole('button', { name: 'Set status' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Clear status' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Clear status' }));
     expect(await screen.findByText('Status cleared.', undefined, { timeout: 5000 })).toBeVisible();
     held.open();
     expect(await screen.findByText('Blocked refused.', undefined, { timeout: 5000 })).toBeVisible();
@@ -1001,7 +1001,7 @@ describe('custom fields, note authors and the quick wins (decision 10)', () => {
     const { user } = mountAt('/members/mem-1?tab=activity');
     await user.click(await screen.findByRole('button', { name: 'Source' }));
     const menu = await screen.findByRole('menu');
-    await user.click(within(menu).getByRole('menuitem', { name: 'GitHub' }));
+    await user.click(within(menu).getByRole('menuitemradio', { name: 'GitHub' }));
     expect(await screen.findByRole('button', { name: 'Remove filter: GitHub' })).toBeVisible();
     await waitFor(() =>
       expect(
@@ -1083,7 +1083,7 @@ describe('Merge with… (decision 8)', () => {
     const { router, user } = mountAt('/members/mem-1');
     await screen.findByRole('heading', { name: 'Priya Raghunathan', level: 1 });
     await user.click(screen.getByRole('button', { name: 'Member actions' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Merge with…' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Merge with…' }));
     const box = await screen.findByRole('textbox', { name: /Merge .* with…/ });
     await user.type(box, 'grace');
     await user.click(await screen.findByRole('button', { name: /Grace Hopper/ }));
@@ -1116,7 +1116,7 @@ describe('Merge with… (decision 8)', () => {
     const { user } = mountAt('/members/mem-1');
     await screen.findByRole('heading', { name: 'Priya Raghunathan', level: 1 });
     await user.click(screen.getByRole('button', { name: 'Member actions' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Merge with…' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Merge with…' }));
     await user.type(await screen.findByRole('textbox', { name: /Merge .* with…/ }), 'grace');
     await user.click(await screen.findByRole('button', { name: /Grace Hopper/ }));
     // The dialog asked first, with dry_run, and nothing has been merged yet.
@@ -1146,7 +1146,7 @@ describe('Merge with… (decision 8)', () => {
     const { user } = mountAt('/members/mem-1');
     await screen.findByRole('heading', { name: 'Priya Raghunathan', level: 1 });
     await user.click(screen.getByRole('button', { name: 'Member actions' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Merge with…' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Merge with…' }));
     await user.type(await screen.findByRole('textbox', { name: /Merge .* with…/ }), 'grace');
     await user.click(await screen.findByRole('button', { name: /Grace Hopper/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('One of them was erased');
@@ -1159,7 +1159,7 @@ describe('Merge with… (decision 8)', () => {
     const { user } = mountAt('/members/mem-1');
     await screen.findByRole('heading', { name: 'Priya Raghunathan', level: 1 });
     await user.click(screen.getByRole('button', { name: 'Member actions' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Merge with…' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Merge with…' }));
     await user.type(await screen.findByRole('textbox', { name: /Merge .* with…/ }), 'grace');
     await user.click(await screen.findByRole('button', { name: /Grace Hopper/ }));
     expect(await screen.findByText(/Together they hold 9 accounts/)).toBeInTheDocument();

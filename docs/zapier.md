@@ -6,18 +6,6 @@ Version 0.2.0 adds a separate connection for the [Datum event trigger and report
 Leave the destination ID blank on existing contact connections. Verify that a report-only connection can pair with its own destination and cannot look up a member.
 Test the trigger with the sample before publishing a private Zap. With a disposable member event, check that a repeated delivery runs the action once, progress appears under Automations, and turning off the Zap stops delivery. A filtered path can leave an event with no reported outcome. Check Zap History before retrying.
 
-## Report a member action in 0.3.0
-
-Use a Datum instance that accepts paired action reports on `POST /v1/community-actions`. Keep the **Workflow reports only** connection for the trigger and reporting steps. Use a separate connection for contact lookups or writes.
-
-1. Start with **New Datum Event**. Choose an event that names a member.
-2. Perform the action, then add **Report Workflow Progress** with the trigger's **Delivery ID** and the configured step key.
-3. Add **Report Community Action**. Map **Run ID** from the progress step and **Member reference** from the trigger. Choose an action type such as `welcome` and the actual result. This step records the report without sending a message.
-4. Give each action in the run a distinct, stable **Action key**, such as `welcome_email`. Reuse it for later updates. The **Update key** defaults to the result. Give a new attempt with the same result a distinct update key. Retry a request with the same inputs.
-5. Add **Finish Workflow** at the end of the path. In Automations, open the run and check its reported action. A matching outcome can count a successful report before the goal.
-
-The paired sample run and member return an example receipt without writing to Datum. For a live test use a disposable member and check that replaying the reporting step returns the same Action ID. A connection for a different workflow or a member from another delivery should fail with `Item unavailable`. From version 0.3.1, the message also names the fields to check. Datum gives the same answer while the destination is off, so test live reports with the Zap on. From version 0.3.2, the message says this too.
-
 ## Register and release
 
 Use Node 22.9 or later and the pinned official Zapier Platform SDK/CLI. The package overrides pin security fixes for multipart boundaries, ZIP extraction, temporary files, brace expansion, HTTP parsing and the CLI's Yeoman dependency tree. The generator compatibility test covers the Yeoman upgrade. Its `simple-git` override uses 4.0.2 because the older release allows unsafe Git configuration and editor commands; it retains the `simpleGit`, `env` and `getConfig` APIs Yeoman uses. Git configuration reads now refuse inherited pager/editor command variables. For a generator command that reports this refusal, unset `PAGER`, `GIT_PAGER`, `EDITOR`, `VISUAL`, `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` for that invocation rather than enabling unsafe execution. This is a separate deployment artifact; it adds no SDK dependency or service to the OCMGR container.

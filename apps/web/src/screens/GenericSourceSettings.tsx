@@ -2,10 +2,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { docsUrl } from '../lib/docs.js';
-import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
-import { DoneLine, ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
+
+const inputClass = 'w-full rounded-control border border-rule bg-ground px-3 py-2';
 
 /** The stored mapping as the form shows it: a catalogue id, or inline JSON. */
 const mappingText = (mapping: unknown) =>
@@ -149,44 +149,46 @@ export function GenericSourceSettings({
           if (dirty && !busy) saveMapping();
         }}
       >
-        <Field
-          label="JSON mapping"
-          hint="A catalogue mapping name, or a mapping as JSON. Empty uses the standard format."
-          className="w-full"
-        >
-          <Textarea
-            mono
-            rows={5}
+        <label htmlFor="generic-mapping" className="flex w-full flex-col gap-1.5 text-base">
+          JSON mapping
+          <textarea
             id="generic-mapping"
             value={mapping}
             disabled={busy}
             placeholder="generic-users-activities"
             onChange={(event) => setMapping(event.target.value)}
+            className={`${inputClass} min-h-24 font-mono text-fine`}
           />
-        </Field>
-        <Field label="Delivery ID JSON pointer" className="w-full">
-          <TextInput
-            mono
+          <span className="text-fine text-muted">
+            A catalogue mapping name, or a mapping as JSON. Empty uses the standard format.
+          </span>
+        </label>
+        <label htmlFor="generic-dedupe" className="flex w-full flex-col gap-1.5 text-base">
+          Delivery ID JSON pointer
+          <input
             id="generic-dedupe"
             value={dedupeKey}
             disabled={busy}
             placeholder="/id"
             onChange={(event) => setDedupeKey(event.target.value)}
+            className={`${inputClass} font-mono text-fine`}
           />
-        </Field>
-        <Field label="Trust pushed email verification">
-          <Select
+        </label>
+        <label htmlFor="generic-trusted" className="flex flex-col gap-1.5 text-base">
+          Trust pushed email verification
+          <select
             id="generic-trusted"
             value={trusted}
             disabled={busy}
             onChange={(event) => setTrusted(event.target.value)}
+            className="rounded-control border border-rule bg-ground px-3 py-2"
           >
             <option value="false">No</option>
             <option value="true">
               Yes: addresses from this source can link people automatically
             </option>
-          </Select>
-        </Field>
+          </select>
+        </label>
         <Control type="submit" disabled={!dirty || busy}>
           {busy ? 'Saving…' : 'Save mapping settings'}
         </Control>
@@ -219,13 +221,9 @@ export function GenericSourceSettings({
           if (secret && !busy) replaceSecret();
         }}
       >
-        <Field
-          label="Replace webhook secret"
-          hint="At least 32 characters for a secret URL. For a signed source, copy it to the sender before saving: it is not shown again. The current secret stops working once you save."
-          className="w-full"
-        >
-          <TextInput
-            mono
+        <label htmlFor="generic-secret" className="flex w-full flex-col gap-1.5 text-base">
+          Replace webhook secret
+          <input
             id="generic-secret"
             type={shown ? 'text' : 'password'}
             autoComplete="new-password"
@@ -236,8 +234,13 @@ export function GenericSourceSettings({
               setShown(false);
               setSecret(event.target.value);
             }}
+            className={`${inputClass} font-mono text-fine`}
           />
-        </Field>
+          <span className="text-fine text-muted">
+            At least 32 characters for a secret URL. For a signed source, copy it to the sender
+            before saving: it is not shown again. The current secret stops working once you save.
+          </span>
+        </label>
         <div className="flex gap-2">
           <Control
             disabled={busy}
@@ -253,8 +256,8 @@ export function GenericSourceSettings({
           </Control>
         </div>
       </form>
-      <ErrorLine>{error}</ErrorLine>
-      <DoneLine>{notice}</DoneLine>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
     </section>
   );
 }

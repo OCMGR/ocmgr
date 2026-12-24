@@ -1,0 +1,148 @@
+.work-summary {
+  /* Page is a scrolling flex column; without this the box shrinks to its border. */
+  flex: none;
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.work-summary header,
+.work-short,
+.work-grid {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 18px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.work-summary header,
+.work-heading {
+  background: var(--color-wash);
+  color: var(--color-muted);
+}
+.work-summary strong,
+.work-grid strong {
+  color: var(--color-ink);
+  font-weight: 550;
+}
+.work-short,
+.work-grid {
+  border-top: 1px solid var(--color-rule);
+}
+.work-grid {
+  display: grid;
+  grid-template-columns: minmax(210px, 2.5fr) repeat(4, minmax(104px, 1fr));
+  min-height: 72px;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  padding: 14px 24px;
+}
+.work-heading {
+  min-height: 38px;
+  padding-block: 9px;
+}
+a.work-grid:hover,
+.work-short:hover {
+  background: var(--color-wash);
+}
+.work-icon,
+.work-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  padding: 3px 8px;
+  width: fit-content;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 550;
+  background: light-dark(#ebf3fd, #1e344c);
+  color: light-dark(#315781, #abd3fd);
+}
+.work-short .work-state {
+  margin-left: auto;
+}
+.work-icon {
+  height: 29px;
+  width: 29px;
+  font-size: 16px;
+  flex: none;
+}
+.work-icon[data-kind="issue"],
+.work-state[data-state="open"] {
+  background: light-dark(#ffedeb, #492928);
+  color: light-dark(#9e312b, #ffc7c7);
+}
+.work-icon[data-kind="request"],
+.work-state[data-state="needs_input"] {
+  background: light-dark(#fff1d8, #41301f);
+  color: light-dark(#79500f, #ffd897);
+}
+.work-state[data-state="resolved"] {
+  background: light-dark(#e4f5ec, #153b2f);
+  color: light-dark(#176141, #abeace);
+}
+.work-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.work-panel h2 {
+  font-weight: 600;
+  font-size: 20px;
+}
+.work-panel h3 {
+  font-weight: 600;
+  border-top: 1px solid var(--color-rule);
+  padding-top: 14px;
+}
+.work-panel textarea,
+.work-panel select,
+.work-panel input:not([type="checkbox"]) {
+  padding: 8px;
+  border: 1px solid var(--color-input-rule);
+  border-radius: 7px;
+  background: var(--color-ground);
+  max-width: 100%;
+}
+.work-panel textarea {
+  min-height: 90px;
+}
+.work-panel label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.work-panel a,
+.work-summary a.text-accent,
+.work button.text-accent {
+  color: var(--color-accent-text);
+}
+@media (max-width: 800px) {
+  .work-grid {
+    display: flex;
+    gap: 9px;
+    padding: 18px 16px;
+  }
+  .work-grid > span:first-child {
+    width: 100%;
+  }
+  .work-grid > span:last-child {
+    margin-left: auto;
+  }
+  .work-heading {
+    display: none;
+  }
+  .work-short {
+    gap: 8px;
+  }
+  .work-short > span:first-child {
+    width: 100%;
+  }
+  .work .ob-tabs button {
+    padding: 6px 7px;
+  }
+}

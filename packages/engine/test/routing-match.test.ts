@@ -194,17 +194,6 @@ const subject = (title: string) => ({
 });
 
 describe('buildRoutingMessage', () => {
-  it.each(['constructor', 'toString', '__proto__'])(
-    'renders custom activity type %s as text',
-    (type) => {
-      const card = subject('Custom');
-      card.event = { ...card.event, source: 'generic', type };
-      expect(buildRoutingMessage(card).text).toContain(
-        `Ada Lovelace ${type.replaceAll('_', ' ')}:`,
-      );
-    },
-  );
-
   it('says who, what, where and who else they are', () => {
     const message = buildRoutingMessage(subject('Crash on startup'));
     const text = JSON.stringify(message.blocks);
@@ -357,18 +346,6 @@ describe('buildRoutingMessage', () => {
     expect(JSON.stringify(message.blocks)).toContain('…');
     // The link is still a link: clipping must not leave a `<` with no `>`.
     expect(JSON.stringify(message.blocks)).toContain('<https://github.com/acme/widgets/issues/12|');
-  });
-
-  it('keeps escaped text intact at any clipping boundary and preserves URL queries', () => {
-    for (const entity of ['&amp;', '&lt;', '&gt;']) {
-      for (let length = 1; length < entity.length; length++) {
-        expect(clipMrkdwn(`ok ${entity} end`, 4 + length)).toBe('ok …');
-      }
-      expect(clipMrkdwn(`ok ${entity} end`, 4 + entity.length)).toBe(`ok ${entity}…`);
-    }
-    const link = '<https://example.org/?a&b|link>';
-    expect(clipMrkdwn(`${link} more`, link.length + 2)).toBe(`${link} …`);
-    expect(buildRoutingMessage(subject('&'.repeat(300))).text).toMatch(/&amp;…$/);
   });
 
   it('clips without leaving a half-written link behind', () => {

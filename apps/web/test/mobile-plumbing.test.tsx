@@ -129,7 +129,6 @@ it('uses rule sentences with emphasis, live delivery counts and the existing fix
   const { user } = mountAt('/settings?section=routing');
   const sentence = await screen.findByRole('button', { name: 'Edit New issues → #support' });
   expect(sentence).toHaveTextContent('When someone in the community');
-  expect(sentence).toHaveAccessibleDescription(/When someone in the community.*#support · Slack/);
   expect(sentence.querySelector('strong')).toHaveTextContent('someone in the community');
   expect(screen.getByText(/Last posted .*41 in 7 days/)).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Start from a template' })).toBeInTheDocument();
@@ -165,7 +164,7 @@ it('opens the selected destination’s receipt from phone settings and lets the 
   expect(history).toHaveAttribute('href', '/outbox?destination=webhook-phone');
   expect(screen.queryByRole('table', { name: 'Delivery attempts' })).toBeNull();
   await user.click(history);
-  await user.click(await screen.findByRole('row', { name: /Member updated/ }));
+  await user.click(await screen.findByRole('button', { name: /Member updated/ }));
   const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
   expect(within(sheet).getByRole('link', { name: 'Destination settings' })).toHaveAttribute(
     'href',
@@ -189,10 +188,10 @@ it('groups attempts under one phone receipt and confirms the exact delivery befo
     http.post('/v1/events/event-phone/retry', retry),
   );
   const { user, router } = mountAt('/outbox?view=attempts&destination=webhook-phone');
-  await user.click(await screen.findByRole('row', { name: /Member updated/ }));
+  await user.click(await screen.findByRole('button', { name: /Member updated/ }));
   expect(router.state.location.search).toEqual({ destination: destination.id });
   const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
-  await user.click(within(sheet).getByText('Delivery attempts'));
+  await user.click(within(sheet).getByText('Delivery attempts · 4'));
   expect(await within(sheet).findByText(attempt.reason)).toBeVisible();
   expect(within(sheet).getByText(/Failed 503/)).toBeVisible();
   expect(screen.queryByText('Retry all')).toBeNull();
@@ -209,7 +208,7 @@ it.each(['held', 'waiting', 'skipped', 'received'])(
   async (status) => {
     serveDeliveries({ ...delivery, status });
     const { user } = mountAt('/outbox');
-    await user.click(await screen.findByRole('row', { name: /Member updated/ }));
+    await user.click(await screen.findByRole('button', { name: /Member updated/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
     await user.click(within(sheet).getByText(/Delivery attempts/));
     expect(await within(sheet).findByText(/Failed 410/)).toBeVisible();
@@ -221,7 +220,7 @@ it('offers no retry to a member on the phone', async () => {
   setAuth({ role: 'member' });
   serveDeliveries();
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('row', { name: /ops.example.test/ }));
+  await user.click(await screen.findByRole('button', { name: /ops.example.test/ }));
   expect(
     within(await screen.findByRole('dialog', { name: 'Delivery receipt' })).queryByText(
       'Retry delivery',
@@ -264,7 +263,7 @@ it.each([
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('row', { name: /Disabled sink/ }));
+  await user.click(await screen.findByRole('button', { name: /Disabled sink/ }));
   const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
   expect(!!within(sheet).queryByText('Retry delivery')).toBe(eligible);
 });

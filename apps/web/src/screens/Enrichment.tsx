@@ -3,8 +3,6 @@ import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useSetWorkspaceSettings, useWorkspaceSettings } from '../api/queries.js';
 import { docsUrl } from '../lib/docs.js';
-import { TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsHeading } from '../ui/SettingsHeading.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
@@ -23,7 +21,7 @@ export function MemberEnrichment() {
     <section className="flex flex-col gap-2 rounded-panel border border-rule p-4">
       <h2 className="text-base font-semibold text-ink">Enrichment</h2>
       {usage.isPending && <p className="text-fine text-muted">Reading provider status…</p>}
-      {usage.error && <ErrorLine>Could not read enrichment status.</ErrorLine>}
+      {usage.error && <p role="alert">Could not read enrichment status.</p>}
       {usage.data &&
         (connected.length === 0 ? (
           <p className="text-fine text-muted">No provider connected.</p>
@@ -68,8 +66,8 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
         description="Manage your providers and monthly usage limits."
       />
       {usage.isPending && <p className="text-base text-muted">Reading usage…</p>}
-      {usage.error && <ErrorLine>Could not read enrichment usage.</ErrorLine>}
-      {settings.error && <ErrorLine>Could not read the stored caps.</ErrorLine>}
+      {usage.error && <p role="alert">Could not read enrichment usage.</p>}
+      {settings.error && <p role="alert">Could not read the stored caps.</p>}
       {usage.data && (
         <div className="flex flex-col rounded-panel border border-rule">
           {usage.data.providers.map((provider) => (
@@ -108,7 +106,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
               </span>
               <label className="flex items-center gap-2 text-cell text-muted">
                 Monthly cap
-                <TextInput
+                <input
                   aria-label={`${provider.provider} monthly cap`}
                   type="number"
                   min={0}
@@ -122,7 +120,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
                   onChange={(e) =>
                     setDraft({ ...caps, [provider.provider]: Number(e.target.value) })
                   }
-                  className="w-24"
+                  className="w-24 rounded-control border border-input-rule bg-ground px-2.5 py-[6px] text-base text-ink disabled:opacity-50"
                 />
               </label>
             </div>
@@ -137,7 +135,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
         .
       </p>
       {!isOwner && <p className="text-fine text-muted">Only a workspace owner can change caps.</p>}
-      {error && <ErrorLine>{error}</ErrorLine>}
+      {error && <p role="alert">{error}</p>}
       {isOwner && (
         <Control
           variant="accent"

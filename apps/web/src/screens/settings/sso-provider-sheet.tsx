@@ -7,20 +7,14 @@ import {
   useTestSsoProvider,
 } from '../../api/sso.js';
 import { providerHref } from '../../lib/redirect.js';
-import { type SsoPreset, ssoPreset, ssoPresets, ssoProviderInfo } from '../../lib/sso.js';
+import { type SsoPreset, ssoPreset, ssoPresets } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { CopyField } from '../../ui/Copy.js';
-import { Disclosure } from '../../ui/Disclosure.js';
-import { Field, FieldSet, Select, TextInput } from '../../ui/Field.js';
-import { DoneLine, ErrorLine } from '../../ui/FormMessage.js';
-import { Overlay, SheetFooter } from '../../ui/Overlay.js';
-import { Control } from '../../ui/primitives.js';
-import { RadioCard } from '../../ui/RadioCard.js';
-import { SectionHeading } from '../../ui/SectionHeading.js';
-import { Tile } from '../../ui/Tile.js';
+import { Field, inputClass } from '../../ui/Field.js';
+import { Overlay } from '../../ui/Overlay.js';
+import { Control, cx } from '../../ui/primitives.js';
 import { SamlProviderSheet } from './saml-provider-sheet.js';
 import { message } from './shared.js';
-import { SsoStartUrl, SsoSteps } from './sso-shared.js';
+import { CopyField, LetterTile, SsoStartUrl, SsoSteps } from './sso-shared.js';
 
 export function SsoProviderSheet({
   provider,
@@ -105,41 +99,63 @@ export function SsoProviderSheet({
       <SsoSteps labels={['Provider', 'Connect', 'Test']} step={step} />
       {step === 0 ? (
         <>
-          <FieldSet legend="Identity provider">
+          <fieldset className="flex flex-col gap-3">
+            <legend className="sr-only">Identity provider</legend>
             {(Object.keys(ssoPresets) as SsoPreset[]).map((key) => (
-              <RadioCard
+              <label
                 key={key}
-                name="provider"
-                value={key}
-                icon={<Tile>{ssoPresets[key].tile}</Tile>}
-                title={ssoPresets[key].label}
-                description={
-                  key === 'oidc'
-                    ? 'Any provider that supports OpenID Connect.'
-                    : 'OpenID Connect (OIDC).'
-                }
-                checked={protocol === 'oidc' && preset === key}
-                onChange={() => {
-                  setProtocol('oidc');
-                  setPreset(key);
-                }}
-              />
+                className={cx(
+                  'flex cursor-pointer items-center gap-3 rounded-sheet border p-4',
+                  protocol === 'oidc' && preset === key ? 'border-accent' : 'border-rule',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="provider"
+                  value={key}
+                  checked={protocol === 'oidc' && preset === key}
+                  onChange={() => {
+                    setProtocol('oidc');
+                    setPreset(key);
+                  }}
+                />
+                <LetterTile>{ssoPresets[key].tile}</LetterTile>
+                <span className="min-w-0">
+                  <span className="block text-base font-semibold">{ssoPresets[key].label}</span>
+                  <span className="text-fine text-muted">
+                    {key === 'oidc'
+                      ? 'Any provider that supports OpenID Connect.'
+                      : 'OpenID Connect (OIDC).'}
+                  </span>
+                </span>
+              </label>
             ))}
-            <RadioCard
-              name="provider"
-              icon={<Tile>S</Tile>}
-              title="SAML 2.0"
-              checked={protocol === 'saml'}
-              onChange={() => setProtocol('saml')}
-            />
-          </FieldSet>
+            <label
+              className={cx(
+                'flex cursor-pointer items-center gap-3 rounded-sheet border p-4',
+                protocol === 'saml' ? 'border-accent' : 'border-rule',
+              )}
+            >
+              <input
+                type="radio"
+                name="provider"
+                checked={protocol === 'saml'}
+                onChange={() => setProtocol('saml')}
+              />
+              <LetterTile>S</LetterTile> SAML 2.0
+            </label>
+          </fieldset>
           {domains.length > 1 && (
             <Field label="Verified domain">
-              <Select value={domain} onChange={(e) => setDomain(e.target.value)}>
+              <select
+                className={cx(inputClass, 'w-full')}
+                value={domain}
+                onChange={(e) => setDomain(e.target.value)}
+              >
                 {domains.map((d) => (
                   <option key={d.domain}>{d.domain}</option>
                 ))}
-              </Select>
+              </select>
             </Field>
           )}
           <p className="text-fine text-muted">People on {domain} will sign in through it.</p>
@@ -147,11 +163,10 @@ export function SsoProviderSheet({
       ) : (
         <>
           <section className="flex flex-col gap-4">
-            <SectionHeading
-              level="card"
-              title={`Copy into ${info.label}`}
-              description={info.instructions}
-            />
+            <div>
+              <h3 className="text-base font-semibold">Copy into {info.label}</h3>
+              <p className="mt-1 text-fine text-muted">{info.instructions}</p>
+            </div>
             {saved ? (
               <>
                 <CopyField label="Sign-in redirect URI" value={saved.redirectUri} />
@@ -165,14 +180,15 @@ export function SsoProviderSheet({
             )}
           </section>
           <section className="flex flex-col gap-4">
-            <SectionHeading level="card" title={`Paste from ${info.label}`} />
+            <h3 className="text-base font-semibold">Paste from {info.label}</h3>
             {preset === 'oidc' && (
               <Field label="Display name" hint="Shown on the sign-in button.">
-                <TextInput
+                <input
                   value={displayName}
                   maxLength={40}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your identity provider"
+                  className={cx(inputClass, 'w-full')}
                 />
               </Field>
             )}
@@ -186,7 +202,7 @@ export function SsoProviderSheet({
                     : undefined
               }
             >
-              <TextInput
+              <input
                 type="url"
                 value={issuer}
                 readOnly={!!saved}
@@ -198,55 +214,61 @@ export function SsoProviderSheet({
                       ? 'https://login.microsoftonline.com/<tenant-id>/v2.0'
                       : 'https://acme.okta.com'
                 }
+                className={cx(inputClass, 'w-full')}
               />
             </Field>
             <Field label="Client ID">
-              <TextInput
+              <input
                 value={clientId}
                 readOnly={!!saved}
                 onChange={(e) => setClientId(e.target.value)}
+                className={cx(inputClass, 'w-full')}
               />
             </Field>
             {replaceSecret ? (
               <Field label="Client secret">
-                <TextInput
+                <input
                   type="password"
                   autoComplete="new-password"
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
+                  className={cx(inputClass, 'w-full')}
                 />
               </Field>
             ) : (
               <Field label="Client secret" as="div">
                 <div className="flex gap-2">
-                  <TextInput
+                  <input
                     aria-label="Client secret"
                     type="password"
                     readOnly
                     value="stored-secret"
-                    className="grow"
+                    className={cx(inputClass, 'w-full min-w-0')}
                   />
                   <Control onClick={() => setReplaceSecret(true)}>Replace</Control>
                 </div>
               </Field>
             )}
           </section>
-          <Disclosure title="Advanced">
-            <Field
-              label="Token authentication"
-              hint="Automatic uses the method advertised by your provider."
-            >
-              <Select
-                value={tokenAuth}
-                onChange={(e) => setTokenAuth(e.target.value as 'auto' | 'basic' | 'post')}
-                className="w-[240px] max-w-full"
+          <details className="flex flex-col gap-4">
+            <summary className="cursor-pointer text-base font-semibold">Advanced</summary>
+            <div className="mt-4">
+              <Field
+                label="Token authentication"
+                hint="Automatic uses the method advertised by your provider."
               >
-                <option value="auto">Automatic (discovery)</option>
-                <option value="basic">Client secret (Basic)</option>
-                <option value="post">Client secret (Post)</option>
-              </Select>
-            </Field>
-          </Disclosure>
+                <select
+                  value={tokenAuth}
+                  onChange={(e) => setTokenAuth(e.target.value as 'auto' | 'basic' | 'post')}
+                  className={cx(inputClass, 'w-[240px] max-w-full')}
+                >
+                  <option value="auto">Automatic (discovery)</option>
+                  <option value="basic">Client secret (Basic)</option>
+                  <option value="post">Client secret (Post)</option>
+                </select>
+              </Field>
+            </div>
+          </details>
           {!saved ? (
             <Control
               className="self-start"
@@ -265,11 +287,12 @@ export function SsoProviderSheet({
             </Control>
           ) : (
             <section className="flex flex-col gap-3">
-              <SectionHeading
-                level="card"
-                title="Test sign-in"
-                description={`Sign in once with ${info.label} before anyone else does.`}
-              />
+              <div>
+                <h3 className="text-base font-semibold">Test sign-in</h3>
+                <p className="mt-1 text-fine text-muted">
+                  Sign in once with {info.label} before anyone else does.
+                </p>
+              </div>
               <Control
                 className="self-start"
                 disabled={busy || !valid}
@@ -304,7 +327,11 @@ export function SsoProviderSheet({
               >
                 {busy ? 'Checking…' : 'Test sign-in'}
               </Control>
-              <DoneLine>{result}</DoneLine>
+              {result && (
+                <p role="status" className="text-fine text-muted">
+                  {result}
+                </p>
+              )}
             </section>
           )}
           {saved && (
@@ -319,16 +346,19 @@ export function SsoProviderSheet({
           )}
         </>
       )}
-      <ErrorLine>{error}</ErrorLine>
-      <SheetFooter
-        note={
-          step === 0
+      {error && (
+        <p role="alert" className="text-fine text-ink">
+          {error}
+        </p>
+      )}
+      <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-4">
+        <p className="mr-auto text-fine text-muted">
+          {step === 0
             ? 'Step 1 of 3'
             : saved?.enabled
               ? 'SSO appears on the sign-in page.'
-              : 'The direct sign-in URL works while SSO is hidden. Remove the provider to stop new SSO sign-ins.'
-        }
-      >
+              : 'The direct sign-in URL works while SSO is hidden. Remove the provider to stop new SSO sign-ins.'}
+        </p>
         {step === 0 ? (
           <>
             <Control onClick={onClose}>Cancel</Control>
@@ -354,7 +384,7 @@ export function SsoProviderSheet({
             </Control>
           </>
         )}
-      </SheetFooter>
+      </div>
       {removing && (
         <Confirm
           title="Remove identity provider?"
@@ -371,8 +401,8 @@ export function SsoProviderSheet({
             }
           }}
         >
-          {saved ? ssoProviderInfo(saved).name : info.label} stops signing in people from {domain}.
-          They will use an email link. Setting up a new provider creates a new redirect URI.
+          People will use an email link to sign in. Setting up a new provider creates a new redirect
+          URI.
         </Confirm>
       )}
     </Overlay>

@@ -1,12 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ConnectorSetup } from '../api/sources.js';
-import { useCopy } from './Copy.js';
+import { useCopyText } from '../lib/clipboard.js';
 import { Control, cx } from './primitives.js';
 
 type Guide = NonNullable<ConnectorSetup['ownApp']>;
 
 function SetupValue({ row }: { row: Guide['steps'][number]['values'][number] }) {
-  const copy = useCopy();
+  const copy = useCopyText();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -60,7 +60,7 @@ function SetupValue({ row }: { row: Guide['steps'][number]['values'][number] }) 
               aria-label={`Copy ${label}`}
               className="size-8 min-h-8 shrink-0 justify-center p-0!"
               onClick={async () => {
-                if (await copy(text)) {
+                if (await copy(text, 'Select the value and copy it manually.')) {
                   clearTimeout(timer.current);
                   setCopied(true);
                   timer.current = setTimeout(() => setCopied(false), 2000);

@@ -26,7 +26,7 @@
  */
 import { domainToASCII } from 'node:url';
 import type { Identity, Observation, ScoreBreakdown } from '@ocmgr/core';
-import { compareInstants, emailDomain, textPrefix } from '@ocmgr/core';
+import { emailDomain, textPrefix } from '@ocmgr/core';
 import {
   type PairAccount,
   type PairSubject,
@@ -46,7 +46,7 @@ const latest = (observations: readonly Observation[], field: string): string | u
   let best: Observation | undefined;
   for (const o of observations) {
     if (o.field !== field) continue;
-    if (best === undefined || compareInstants(o.observedAt, best.observedAt) > 0) best = o;
+    if (best === undefined || o.observedAt > best.observedAt) best = o;
   }
   const value = best?.value.trim();
   // Bios and display names can carry contact details just as URLs can. Check

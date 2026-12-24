@@ -175,7 +175,6 @@ export {
   describeFilter,
   describeWhere,
   fieldLabel,
-  filterDateInput,
   shortDate,
 } from '@ocmgr/core/segment-description';
 
@@ -308,12 +307,7 @@ export function defaultValueFor(
     const first = field.values?.[0];
     return first === undefined ? [] : [first];
   }
-  if (op === 'before' || op === 'after') {
-    // Match a day chosen explicitly in the date input.
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
-    return today.toISOString();
-  }
+  if (op === 'before' || op === 'after') return new Date().toISOString();
   if (['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(op)) return 0;
   if (field.type === 'boolean') return true;
   return '';

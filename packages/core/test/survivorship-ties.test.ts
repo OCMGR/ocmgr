@@ -17,14 +17,6 @@ describe('equal-time observations on one account', () => {
     expect(reverse).toEqual(forward);
   });
 
-  it('prefers the later name over a more complete one in the same millisecond', () => {
-    const identity = ident('account', 'slack', [
-      ['name', 'Ada Lovelace', { at: '2026-01-01T00:00:00.000001Z' }],
-      ['name', 'Ada', { at: '2026-01-01T00:00:00.000002Z' }],
-    ]);
-    expect(buildProfile({ memberId: 'm', identities: [identity] }).attrs.name).toBe('Ada');
-  });
-
   it('uses stable observation IDs when completeness is tied', () => {
     const identity = ident('account', 'slack', [
       ['title', 'Engineer'],

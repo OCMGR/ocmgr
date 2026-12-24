@@ -17,7 +17,7 @@ export const ANALYTICS_COST_CEILING = 100000;
 
 type AnalyticsRunOptions = {
   agentPseudonymous?: boolean;
-  /** The report’s server-set key, null for a custom report, omitted for ad hoc SQL. */
+  /** The server-set `default_key` of the saved report being run, if any. */
   defaultReport?: string | null;
   /** The get_metric input the SQL was compiled from, if any (never a caller's own SQL). */
   metric?: z.input<typeof MetricInput>;
@@ -127,7 +127,6 @@ export async function runQuery(
   // provenance nor permission to construct the candidate array.
   const query = boundQuery(input.sql, input.params, {
     allowArraySelect: compiled || isCurrentDefaultReport(input.sql, options.defaultReport),
-    blankDatesAsNull: options.defaultReport !== undefined,
   });
   const start = performance.now();
   return db.analyst(workspaceId, async (tx) => {

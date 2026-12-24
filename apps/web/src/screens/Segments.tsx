@@ -6,7 +6,7 @@ import { isMessagingConnection, messagingLabel, provider } from '../lib/messagin
 
 import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
@@ -63,21 +63,9 @@ import {
   toFilter,
 } from '../lib/segment-filter.js';
 import { shortAgo } from '../lib/since.js';
-import { Field, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
+import { Field, Select } from '../ui/Field.js';
 import { Overlay } from '../ui/Overlay.js';
-import {
-  Avatar,
-  Control,
-  controlClass,
-  cx,
-  Menu,
-  MenuItem,
-  More,
-  MoreMenu,
-  menuRow,
-  Tag,
-} from '../ui/primitives.js';
+import { Avatar, Control, controlClass, cx, Menu, More, Tag } from '../ui/primitives.js';
 import { Scope, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
 import {
   DETAIL_TABS,
@@ -88,11 +76,10 @@ import {
   ScrollPage,
   usePhone,
 } from '../ui/Shell.js';
-import { Skeleton } from '../ui/Skeleton.js';
 import { DestinationSummary } from '../ui/SlackTargetPicker.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { STATUS_TONES, StatusChip } from '../ui/StatusChip.js';
-import { Table, TableHead, Th } from '../ui/Table.js';
+import { Table } from '../ui/Table.js';
 import { TabCount, tabClass } from '../ui/Tabs.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
@@ -110,6 +97,7 @@ import {
 import { Notes } from './Notes.js';
 import {
   DEFAULT_MEMBERS_VIEW,
+  Popover,
   SegmentMembers,
   type SegmentMembersView,
   segmentMembersFilter,
@@ -299,49 +287,54 @@ function SegmentList() {
           </details>
           <div className="grow overflow-visible md:overflow-auto">
             {query.isError && (
-              <ErrorLine onRetry={() => void query.refetch()} className="px-6 py-6">
-                {query.error instanceof ApiError && query.error.isAuth
-                  ? query.error.message
-                  : "Segments can't be read right now."}
-              </ErrorLine>
+              <div role="alert" className="flex items-center gap-3 px-6 py-6 text-base text-ink">
+                <span>
+                  {query.error instanceof ApiError && query.error.isAuth
+                    ? query.error.message
+                    : "Segments can't be read right now."}
+                </span>
+                <Control onClick={() => void query.refetch()}>Retry</Control>
+              </div>
             )}
             <Table label="Saved segments, community size, movement, usage, freshness and owner">
-              <TableHead className="hidden md:table-header-group">
-                <Th width="w-[33%]">Segment</Th>
-                <Th align="right" width="w-[184px]">
-                  <Tooltip
-                    content="Community members in the segment now, with your team left out. The line shows the last 12 weeks."
-                    docsHref={docsUrl('segments', 'read-a-segment')}
-                  >
-                    Size · 12 weeks
-                  </Tooltip>
-                </Th>
-                <Th align="right" width="w-[112px]">
-                  <Tooltip
-                    content="People who entered / left in the last 7 days. Click a number to see who moved."
-                    docsHref={docsUrl('segments', 'membership-history')}
-                  >
-                    This week
-                  </Tooltip>
-                </Th>
-                <Th width="w-[25%]" className="pl-4">
-                  <Tooltip
-                    content="Routing rules, sinks and reports that read this segment. Editing its filter changes what they get."
-                    docsHref={docsUrl('segments')}
-                  >
-                    Used by
-                  </Tooltip>
-                </Th>
-                <Th width="w-[110px]">
-                  <Tooltip
-                    content="When membership was last checked against the filter. Time-based filters are re-checked hourly."
-                    docsHref={docsUrl('segments', 'refresh')}
-                  >
-                    Freshness
-                  </Tooltip>
-                </Th>
-                <Th width="w-[130px]">Owner</Th>
-              </TableHead>
+              <thead className="hidden md:table-header-group">
+                <tr className="border-b border-rule text-left">
+                  <Th className="w-[33%] pl-6">Segment</Th>
+                  <Th className="w-[150px] text-right">
+                    <Tooltip
+                      content="Community members in the segment now, with your team left out. The line shows the last 12 weeks."
+                      docsHref={docsUrl('segments', 'read-a-segment')}
+                    >
+                      Size · 12 weeks
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[90px] text-right">
+                    <Tooltip
+                      content="People who entered / left in the last 7 days. Click a number to see who moved."
+                      docsHref={docsUrl('segments', 'membership-history')}
+                    >
+                      This week
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[25%] pl-4">
+                    <Tooltip
+                      content="Routing rules, sinks and reports that read this segment. Editing its filter changes what they get."
+                      docsHref={docsUrl('segments')}
+                    >
+                      Used by
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[110px]">
+                    <Tooltip
+                      content="When membership was last checked against the filter. Time-based filters are re-checked hourly."
+                      docsHref={docsUrl('segments', 'refresh')}
+                    >
+                      Freshness
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[130px] pr-6">Owner</Th>
+                </tr>
+              </thead>
               <tbody ref={body}>
                 {query.isPending &&
                   SKELETON_ROWS.map((row) => (
@@ -351,7 +344,7 @@ function SegmentList() {
                       data-testid="segment-skeleton"
                     >
                       <td colSpan={6} className="pl-6">
-                        <Skeleton className="h-3.5 w-64" />
+                        <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
                       </td>
                     </tr>
                   ))}
@@ -390,6 +383,14 @@ function SegmentList() {
         </>
       )}
     </>
+  );
+}
+
+function Th({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <th scope="col" className={cx('h-thead pr-4 text-fine font-normal text-muted', className)}>
+      {children}
+    </th>
   );
 }
 
@@ -512,7 +513,7 @@ function Row({
           </div>
         )}
       </td>
-      <td className="w-28 md:w-auto pr-4 align-middle">
+      <td className="w-22 md:w-auto pr-4 align-middle">
         <div className="flex items-center justify-end gap-3">
           <svg
             width="80"
@@ -520,7 +521,7 @@ function Row({
             viewBox="0 0 80 22"
             role="img"
             aria-label={`Size by week: ${values.length ? values.join(', ') : 'unavailable'}`}
-            className="hidden min-w-0 shrink md:block text-muted"
+            className="hidden md:block shrink-0 text-muted"
           >
             <title>Size over 12 weeks</title>
             {empty || segment.broken ? (
@@ -537,7 +538,7 @@ function Row({
           </svg>
           <span
             className={cx(
-              'min-w-12 shrink-0 text-right text-row font-semibold tabular-nums',
+              'w-12 text-right text-row font-semibold tabular-nums',
               empty || !segment.evaluatedAt ? 'text-muted' : 'text-ink',
             )}
           >
@@ -555,7 +556,7 @@ function Row({
           </Link>
         )}
       </td>
-      <td className="hidden md:table-cell py-1 pr-4 text-right text-cell [&>a]:whitespace-nowrap">
+      <td className="hidden md:table-cell pr-4 text-right text-cell whitespace-nowrap">
         <Link
           to="/segments"
           search={{ open: segment.id, tab: 'history', ...rowScope }}
@@ -693,16 +694,6 @@ function Detail({
   const fieldsQuery = useSegmentFields();
   const fields = fieldsQuery.data?.fields ?? [];
   const save = useSaveSegment();
-  const nameErrorId = useId();
-  // The server names no field, so its words say which one it is about.
-  const nameError =
-    save.error && /already exists|name/i.test(save.error.message) ? save.error.message : undefined;
-  // A phone folds the name away. An error opens it, and it stays open while the
-  // person types the correction, which clears the error.
-  const [nameOpen, setNameOpen] = useState(creating);
-  useEffect(() => {
-    if (nameError) setNameOpen(true);
-  }, [nameError]);
   const saveStatus = useAppendSegmentStatus();
 
   const [name, setName] = useState('');
@@ -739,7 +730,7 @@ function Detail({
        * screen (ADR 0036, decision 2): the form opens with it filled in, and
        * the preview below prices it before anybody presses Create.
        */
-      const tree = decodeFilter(seed, 'member') ?? null;
+      const tree = decodeFilter(seed) ?? null;
       const templateName =
         TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(tree))?.name ?? '';
       setName(templateName);
@@ -1056,11 +1047,11 @@ function Detail({
             >
               <div className="space-y-7 p-6">
                 {SKELETON_ROWS.map((row) => (
-                  <Skeleton key={row} className="h-8" />
+                  <div key={row} className="h-8 animate-pulse bg-wash" />
                 ))}
               </div>
               <div className="border-l border-rule p-8">
-                <Skeleton className="h-12" />
+                <div className="h-12 animate-pulse bg-wash" />
               </div>
             </div>
           ) : (
@@ -1069,38 +1060,36 @@ function Detail({
                 disabled={save.isPending}
                 className="flex min-w-0 flex-col gap-5 px-4 pt-4 pb-6 md:gap-7 md:px-6 md:pt-7"
               >
-                <details
-                  open={!phone || nameOpen}
-                  onToggle={(event) => phone && setNameOpen(event.currentTarget.open)}
-                  className="order-2 md:contents"
-                >
+                <details open={creating || !phone} className="order-2 md:contents">
                   <summary className="text-base text-muted md:hidden">Name and description</summary>
                   <div className="flex flex-col md:flex-row items-stretch md:items-start gap-4">
-                    <div className="flex flex-col gap-1.5 md:w-[38%]">
-                      <Field label="Name">
-                        <TextInput
-                          value={name}
-                          onChange={(e) => {
-                            setName(e.target.value);
-                            save.reset();
-                          }}
-                          placeholder="Champions"
-                          required
-                          aria-invalid={nameError !== undefined}
-                          aria-describedby={nameError && nameErrorId}
-                        />
-                      </Field>
-                      <ErrorLine as="span" id={nameErrorId}>
-                        {nameError}
-                      </ErrorLine>
-                    </div>
-                    <Field label="What it is for" className="grow">
-                      <TextInput
+                    <label className="flex md:w-[38%] flex-col gap-1 text-fine text-muted">
+                      Name
+                      <input
+                        value={name}
+                        onChange={(e) => {
+                          setName(e.target.value);
+                          save.reset();
+                        }}
+                        placeholder="Champions"
+                        required
+                        className="h-8 rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink"
+                      />
+                      {save.error && /already exists|name/i.test(save.error.message) && (
+                        <span role="alert" className="text-danger">
+                          {save.error.message}
+                        </span>
+                      )}
+                    </label>
+                    <label className="flex min-w-0 grow flex-col gap-1 text-fine text-muted">
+                      What it is for
+                      <input
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
                         placeholder="People we would ask to speak at the meetup"
+                        className="h-8 rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink"
                       />
-                    </Field>
+                    </label>
                   </div>
                 </details>
                 {hasLegacy(definition) && (
@@ -1122,9 +1111,10 @@ function Detail({
                   />
                 )}
                 {fieldsQuery.isError && (
-                  <ErrorLine onRetry={() => void fieldsQuery.refetch()}>
-                    Couldn't load filters.
-                  </ErrorLine>
+                  <div role="alert" className="text-base text-ink">
+                    Couldn't load filters.{' '}
+                    <Control onClick={() => void fieldsQuery.refetch()}>Retry</Control>
+                  </div>
                 )}
                 <fieldset disabled={fieldsQuery.isPending} className="min-w-0">
                   <FilterBuilder
@@ -1181,23 +1171,25 @@ function Detail({
                   )}
                 </section>
                 {save.error &&
-                  nameError === undefined &&
+                  !/already exists|name/i.test(save.error.message) &&
                   (save.error instanceof ApiError && save.error.code === 'FORBIDDEN' ? (
-                    <ErrorLine>You need write access to change segments.</ErrorLine>
+                    <p role="alert" className="text-base text-ink">
+                      You need write access to change segments.
+                    </p>
                   ) : save.error instanceof ApiError && save.error.code === 'USAGE' ? (
                     // The rows say what they are about; only what no row owns
                     // is said here.
                     (problemsOffTheRows(save.error.message, root) ??
                       problemsOnTheRows(save.error.message, root)) && (
-                      <ErrorLine>
+                      <p role="alert" className="text-base text-ink">
                         {problemsOffTheRows(save.error.message, root) ??
                           'Not saved. Fix the highlighted condition.'}
-                      </ErrorLine>
+                      </p>
                     )
                   ) : (
-                    <ErrorLine>
+                    <p role="alert" className="text-base text-ink">
                       {isNetworkError(save.error) ? NETWORK_ERROR_MESSAGE : save.error.message}
-                    </ErrorLine>
+                    </p>
                   ))}
               </fieldset>
               <aside
@@ -1221,9 +1213,11 @@ function Detail({
                       ) : shownPreview ? (
                         grouped(shownPreview.count)
                       ) : preview.isPending && ready ? (
-                        <span role="status" aria-label="Loading preview">
-                          <Skeleton className="h-12 w-24" />
-                        </span>
+                        <span
+                          role="status"
+                          aria-label="Loading preview"
+                          className="block h-12 w-24 animate-pulse bg-wash"
+                        />
                       ) : (
                         '—'
                       )}
@@ -1269,7 +1263,7 @@ function Detail({
                       ready &&
                       ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((i) => (
                         <div key={`preview-${i}`} className="h-8 border-b border-wash py-2">
-                          <Skeleton className="h-4" />
+                          <div className="h-4 animate-pulse bg-wash" />
                         </div>
                       ))}
                     {shownPreview?.sample.slice(0, phone ? 3 : 10).map((m) => (
@@ -1556,9 +1550,9 @@ function Hero({
     return (
       <div role="status" aria-label="Loading segment" className="flex gap-24 px-6 pt-7 pb-5">
         <div className="space-y-3">
-          <Skeleton className="h-7 w-[280px]" />
-          <Skeleton className="h-[18px] w-60" />
-          <Skeleton className="h-5 w-80" />
+          <div className="h-7 w-[280px] animate-pulse bg-wash" />
+          <div className="h-[18px] w-60 animate-pulse bg-wash" />
+          <div className="h-5 w-80 animate-pulse bg-wash" />
         </div>
         <Sparkline values={[]} label="Loading size history" height={40} barWidth={10} gap={3} />
       </div>
@@ -1713,11 +1707,20 @@ function MoreActions({ id, pinned }: { id: string; pinned: boolean }) {
   const pin = usePinSegment();
   const refresh = useRefreshSegment();
   const toast = useToast();
+  const item =
+    'flex w-full items-center px-3 py-1.5 text-left text-base text-ink hover:bg-wash disabled:opacity-45';
   return (
-    <MoreMenu label="More actions">
+    <Popover
+      label="More actions"
+      trigger={<span aria-hidden="true">···</span>}
+      triggerClassName="pressable inline-flex items-center rounded-control border border-rule px-3 py-[7px] text-base text-ink hover:bg-wash"
+    >
       {(close) => (
         <>
-          <MenuItem
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
             disabled={pin.isPending}
             onClick={() => {
               close();
@@ -1728,9 +1731,12 @@ function MoreActions({ id, pinned }: { id: string; pinned: boolean }) {
             }}
           >
             {pinned ? 'Unpin from Home' : 'Pin to Home'}
-          </MenuItem>
+          </button>
           <WriteAccess>
-            <MenuItem
+            <button
+              type="button"
+              role="menuitem"
+              className={item}
               disabled={refresh.isPending}
               onClick={() => {
                 close();
@@ -1744,19 +1750,19 @@ function MoreActions({ id, pinned }: { id: string; pinned: boolean }) {
               }}
             >
               {refresh.isPending ? 'Refreshing…' : 'Refresh now'}
-            </MenuItem>
+            </button>
           </WriteAccess>
           <Link
             to="/members"
             search={{ segment: id, ...teamParam(team) }}
             role="menuitem"
-            className={menuRow}
+            className={item}
           >
             View in Members
           </Link>
         </>
       )}
-    </MoreMenu>
+    </Popover>
   );
 }
 
@@ -1883,7 +1889,7 @@ function StatusesEditor({
       ))}
       {value.length < 8 && (
         <div className="flex items-center gap-2">
-          <TextInput
+          <input
             aria-label="New status"
             placeholder="New status, e.g. Contacted"
             value={draft}
@@ -1895,7 +1901,7 @@ function StatusesEditor({
                 add();
               }
             }}
-            className="w-[240px]"
+            className="w-[240px] rounded-control border border-input-rule bg-ground px-2.5 py-[5px] text-base text-ink outline-none focus:border-accent"
           />
           <Control onClick={add} disabled={keyOf(draft) === ''}>
             Add status
@@ -2189,10 +2195,21 @@ function SegmentDeliveryDialog({
         />
       )}
       {discover.isError && (
-        <ErrorLine onRetry={() => void discover.refetch()}>{discover.error.message}</ErrorLine>
+        <div role="alert" className="text-base text-ink">
+          {discover.error.message}
+          <Control onClick={() => void discover.refetch()}>Retry</Control>
+        </div>
       )}
-      {discover.data?.ok === false && <ErrorLine>{discover.data.message}</ErrorLine>}
-      {error && <ErrorLine>{error}</ErrorLine>}
+      {discover.data?.ok === false && (
+        <p role="alert" className="text-base text-ink">
+          {discover.data.message}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-base text-ink">
+          {error}
+        </p>
+      )}
       {error?.includes('chat:write') && connectionId && (
         <Link
           to="/sources/$id"
@@ -2378,15 +2395,17 @@ function History({
         {/* Phones hide four of the five columns; a fixed layout would still split
             the width five ways and squeeze the name into the first fifth. */}
         <Table label="Segment movement" className="max-md:table-auto">
-          <TableHead className="hidden md:table-header-group">
-            <Th width="w-[144px]">When</Th>
-            <Th width="w-[30%]">Person</Th>
-            <Th width="w-lane">Moved</Th>
-            <Th>What changed</Th>
-            <Th align="right" width="w-lane">
-              <Tooltip content="Segment size right after this move.">Size after</Tooltip>
-            </Th>
-          </TableHead>
+          <thead className="hidden md:table-header-group">
+            <tr className="border-b border-rule">
+              <Th className="w-[144px] pl-6">When</Th>
+              <Th className="w-[30%]">Person</Th>
+              <Th className="w-lane">Moved</Th>
+              <Th>What changed</Th>
+              <Th className="w-lane pr-6 text-right">
+                <Tooltip content="Segment size right after this move.">Size after</Tooltip>
+              </Th>
+            </tr>
+          </thead>
           <tbody>
             {cursors.map((cursor, index) => (
               <HistoryPage
@@ -2442,14 +2461,14 @@ function HistoryPage({
             data-testid="movement-skeleton"
           >
             <td colSpan={5} className="px-4 md:px-6">
-              <Skeleton className="h-4 w-72" />
+              <span className="block h-4 w-72 animate-pulse bg-wash" />
             </td>
           </tr>
         ))}
       {query.isError && (
         <tr>
           <td colSpan={5} className="px-4 py-5 md:px-6">
-            <ErrorLine as="span">Couldn't load movement</ErrorLine>{' '}
+            <span role="alert">Couldn't load movement</span>{' '}
             <Control onClick={() => void query.refetch()}>Retry</Control>
           </td>
         </tr>

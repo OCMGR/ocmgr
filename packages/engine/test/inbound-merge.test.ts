@@ -91,17 +91,6 @@ describe.skipIf(databaseUrl() === null)('merged inbound receipts', () => {
     ).toHaveLength(1);
   });
 
-  it('marks only the late webhook in a merged batch with an equally old push', async () => {
-    // The fixture alternates live deliveries and historical pushes.
-    const f = await mergeFixture(t, 2);
-    const dispatch = vi.fn(async () => {});
-    await runMergeJobs(t, f, 'on', { dispatch }, { now: () => new Date(Date.now() + 7200000) });
-    expect(dispatch).toHaveBeenCalledOnce();
-    const { runs } = await mergeSnapshot(t, f.ws);
-    expect(runs.find((r) => r.kind === 'webhook')?.counts.partialRead).toBe(1);
-    expect(runs.find((r) => r.kind === 'push')?.counts).not.toHaveProperty('partialRead');
-  });
-
   it('keeps healthy prepared receipts when a sibling mapper fails', async () => {
     const f = await native(3);
     const prepare = vi.fn<InboundPrepare>(async (input) => {
@@ -413,7 +402,6 @@ describe.skipIf(databaseUrl() === null)('merged inbound receipts', () => {
     const after = await mergeSnapshot(t, f.ws);
     expect(after.activityCount).toBe(before.activityCount);
     expect(after.outboundCount).toBe(before.outboundCount);
-    expect(after.runs.filter((r) => r.counts.partialRead)).toHaveLength(ids.length);
     for (const [i, id] of ids.entries()) {
       const original = before.receipts.find((r) => r.id === f.ids[i]);
       const replay = after.receipts.find((r) => r.id === id);

@@ -3,10 +3,12 @@ import { useId } from 'react';
 import type { DiscoveredTargets } from '../api/client.js';
 import { messagingLabel, provider, teamLabel } from '../lib/messaging.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
-import { Field, Select } from './Field.js';
-import { ErrorLine } from './FormMessage.js';
-import { Segmented } from './LogTable.js';
+import { Control } from './primitives.js';
 import { Tooltip } from './Tooltip.js';
+
+/** The look of every field in a send or routing form. */
+export const formFieldClass =
+  'rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent';
 
 type MessagingChoice = { id: string; name: string; kind?: string; connector?: string | null };
 export function MessagingConnectionSelect({
@@ -22,12 +24,14 @@ export function MessagingConnectionSelect({
 }) {
   if (connections.length < 2) return null;
   return (
-    <Field label="From">
-      <Select
-        label={`${messagingLabel(connections)} connection`}
+    <label className="flex flex-col gap-1.5">
+      <span className="text-base text-muted">From</span>
+      <select
+        aria-label={`${messagingLabel(connections)} connection`}
         disabled={disabled}
         value={connectionId ?? ''}
         onChange={(e) => onChange(e.target.value)}
+        className={formFieldClass}
       >
         {connections.map((c) => (
           <option key={c.id} value={c.id}>
@@ -35,8 +39,8 @@ export function MessagingConnectionSelect({
             {c.name}
           </option>
         ))}
-      </Select>
-    </Field>
+      </select>
+    </label>
   );
 }
 
@@ -136,31 +140,35 @@ export function SlackTargetPicker({
         disabled={disabled}
         onChange={onConnectionChange}
       />
-      <Segmented
-        label="Send to"
-        disabled={disabled}
-        value={kind}
-        onChange={(next) => {
-          if (next !== kind) onKindChange(next);
-        }}
-        options={[
-          { value: 'channel', label: 'To a channel' },
-          { value: 'user', label: 'To a colleague' },
-        ]}
-      />
+      <div className="flex items-center gap-2">
+        {(['channel', 'user'] as const).map((k) => (
+          <Control
+            key={k}
+            disabled={disabled}
+            variant={k === kind ? 'solid' : 'outline'}
+            aria-pressed={k === kind}
+            onClick={() => {
+              if (k !== kind) onKindChange(k);
+            }}
+          >
+            {k === 'channel' ? 'To a channel' : 'To a colleague'}
+          </Control>
+        ))}
+      </div>
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor={fieldId} className="text-fine font-medium text-muted">
+        <label htmlFor={fieldId} className="text-base text-muted">
           <Tooltip content={help} docsHref={docsHref}>
             {label}
           </Tooltip>
         </label>
-        <Select
+        <select
           id={fieldId}
-          label={label}
+          aria-label={label}
           disabled={disabled || !options.length}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          className={formFieldClass}
         >
           <option value="">
             {targets.isPending
@@ -182,7 +190,7 @@ export function SlackTargetPicker({
                 {t.note !== undefined ? ` · ${t.note}` : ''}
               </option>
             ))}
-        </Select>
+        </select>
       </div>
       <DestinationSummary
         connection={current}
@@ -197,10 +205,13 @@ export function SlackTargetPicker({
         </p>
       )}
       {targets.isError && (
-        <ErrorLine onRetry={() => void targets.refetch()}>
+        <p role="alert" className="text-base text-ink">
           Could not read the {service} {kind === 'user' ? 'roster' : 'channels'}.{' '}
-          {uiErrorMessage(targets.error)}
-        </ErrorLine>
+          {uiErrorMessage(targets.error)}{' '}
+          <button type="button" className="text-accent-text" onClick={() => void targets.refetch()}>
+            Try again
+          </button>
+        </p>
       )}
     </>
   );

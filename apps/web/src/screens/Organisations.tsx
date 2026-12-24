@@ -37,8 +37,7 @@ import { shortAgo } from '../lib/since.js';
 import { BulkBar } from '../ui/BulkBar.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
+import { Field, SearchInput, Select } from '../ui/Field.js';
 import { useMemberSelection } from '../ui/MemberBulk.js';
 import { useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
@@ -46,7 +45,6 @@ import { Overlay } from '../ui/Overlay.js';
 import { Avatar, Control, cx, FilterChip, Menu, MenuItem, More, Tag } from '../ui/primitives.js';
 import { Scope, ScopeStatus } from '../ui/Scope.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
-import { Skeleton } from '../ui/Skeleton.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { LineSparkline } from '../ui/Sparkline.js';
 import { StatusWord } from '../ui/StatusWord.js';
@@ -126,7 +124,7 @@ export function Organisations() {
   const [sets, setSets] = useState(false);
   const [excluded, setExcluded] = useState(false);
   const selection = useMemberSelection();
-  const tree = useMemo(() => decodeFilter(search.filter, 'organisation'), [search.filter]);
+  const tree = useMemo(() => decodeFilter(search.filter), [search.filter]);
   const columns = useColumns(
     'ocmgr.columns.organisations.v2',
     COLUMNS.map((c) => c.key),
@@ -342,9 +340,10 @@ export function Organisations() {
       )}
       <div className="grow overflow-visible md:overflow-auto">
         {query.isError && (
-          <ErrorLine onRetry={() => void query.refetch()} className="px-6 py-4">
+          <div role="alert" className="flex items-center gap-3 px-6 py-4 text-base">
             {errorCopy(query.error).message}
-          </ErrorLine>
+            <Control onClick={() => void query.refetch()}>Retry</Control>
+          </div>
         )}
         {phone && (
           <div className="flex justify-between bg-panel px-4 py-2 text-fine text-muted">
@@ -415,7 +414,7 @@ export function Organisations() {
               SKELETON_ROWS.map((row) => (
                 <tr key={row} className="h-row border-b border-rule">
                   <td colSpan={span} className="px-6" aria-label="Loading organizations">
-                    <Skeleton className="h-4 w-48" />
+                    <span className="block h-4 w-48 animate-pulse rounded bg-wash" />
                   </td>
                 </tr>
               ))}
@@ -685,7 +684,10 @@ function ExcludedOrganisations({ onClose }: { onClose: () => void }) {
     <Overlay title="Excluded organizations" onClose={onClose}>
       {query.isPending && <p className="text-muted">Loading…</p>}
       {query.isError && (
-        <ErrorLine onRetry={() => void query.refetch()}>{errorCopy(query.error).message}</ErrorLine>
+        <p role="alert">
+          {errorCopy(query.error).message}{' '}
+          <Control onClick={() => void query.refetch()}>Retry</Control>
+        </p>
       )}
       {query.data?.pages[0]?.exclusions.length === 0 && (
         <p className="text-muted">No excluded organizations.</p>
@@ -872,7 +874,7 @@ function OrganisationSelectionBar({
           }}
         >
           The companies will count separately again. Their CRM records will be updated.
-          {aliasError && <ErrorLine as="span">{aliasError}</ErrorLine>}
+          {aliasError && <span role="alert"> {aliasError}</span>}
         </Confirm>
       )}
       <BulkBar
@@ -979,20 +981,20 @@ function OrganisationSelectionBar({
               );
             }}
           >
-            <TextInput
+            <input
               aria-label="Organization tag name"
               list="organisation-tags"
               value={tag}
               disabled={!!busy}
               onChange={(e) => setTag(e.target.value)}
-              className="w-full"
+              className="w-full rounded-control border border-input-rule bg-ground p-2 text-base"
             />
             <datalist id="organisation-tags">
               {tags.data?.tags.map((t) => (
                 <option key={t.id} value={t.name} />
               ))}
             </datalist>
-            {tagging.error && <ErrorLine>{errorCopy(tagging.error).message}</ErrorLine>}
+            {tagging.error && <p role="alert">{errorCopy(tagging.error).message}</p>}
             <div className="flex justify-end gap-2">
               <Control onClick={reset} disabled={!!busy}>
                 Cancel
@@ -1035,7 +1037,7 @@ function OrganisationSelectionBar({
               {s.id}: {s.reason}
             </p>
           ))}
-          {sending.error && <ErrorLine>{errorCopy(sending.error).message}</ErrorLine>}
+          {sending.error && <p role="alert">{errorCopy(sending.error).message}</p>}
           <div className="flex justify-end gap-2">
             <Control onClick={reset} disabled={!!busy}>
               Cancel
@@ -1097,7 +1099,7 @@ function OrganisationSelectionBar({
             The other names will count as this company. Undo this from the organization page.
           </p>
           <OrganisationCleanup alias />
-          {aliasError && <ErrorLine>{aliasError}</ErrorLine>}
+          {aliasError && <p role="alert">{aliasError}</p>}
           <div className="flex justify-end gap-2">
             <Control onClick={reset} disabled={!!busy}>
               Cancel
@@ -1110,7 +1112,10 @@ function OrganisationSelectionBar({
             </Control>
           </div>
           {sinks.isError && (
-            <ErrorLine onRetry={() => void sinks.refetch()}>Couldn't check CRM records.</ErrorLine>
+            <p role="alert">
+              Couldn't check CRM records.{' '}
+              <Control onClick={() => void sinks.refetch()}>Retry</Control>
+            </p>
           )}
         </Overlay>
       )}

@@ -1,8 +1,6 @@
 /** `ingest_runs` bookkeeping: one row per run, finished with counts or an error. */
 import { schema, type TenantTx } from '@ocmgr/db';
-import { PIECE_BUSY_MESSAGE } from '@ocmgr/pieces-host';
-import { and, asc, desc, eq, gt, lte, type SQL, sql } from 'drizzle-orm';
-import { PIECE_RATE_LIMIT_MESSAGE, PIECE_WALK_WARNING_KEY } from './piece-store.js';
+import { and, asc, desc, eq, gt, lte, sql } from 'drizzle-orm';
 
 export type IngestRunKind = (typeof schema.INGEST_RUN_KINDS)[number];
 
@@ -144,35 +142,6 @@ export const isZeroPageClose = (run: { status: string; counts: Record<string, un
 export const NOT_ZERO_PAGE_CLOSE = sql`(status <> 'succeeded' or (counts->>'pages') is distinct from '0')`;
 
 /**
- * Old deliveries and polls that skipped a read cannot prove coverage, even
- * when the connector completed its walk.
- */
-export const PARTIAL_READ = { partialRead: 1 };
-
-/**
- * A backfill or any run with pages must complete its ingest. Upload receipts
- * and migrations without pages can qualify without that flag. A zero-page
- * close or {@link PARTIAL_READ} always rules out a read.
- */
-export const FULL_READ = sql`(status = 'succeeded' and ${NOT_ZERO_PAGE_CLOSE}
-  and not (counts ? 'partialRead')
-  and (completed_ingest or (kind <> 'backfill' and not (counts ? 'pages'))))`;
-
-/**
- * Whether the last poll of a piece source failed, over a `connections` alias. A
- * failed poll can leave the connection active and no run behind. Waiting for a
- * slot or a provider's limit is not a failure, nor is the warning of a walk that
- * committed (`pieceSourceFailed` is the same test in code).
- */
-export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
-  select from piece_states p
-  left join piece_store w on w.workspace_id = p.workspace_id
-    and w.connection_id = p.connection_id and w.key = ${PIECE_WALK_WARNING_KEY}
-  where p.workspace_id = ${k}.workspace_id and p.connection_id = ${k}.id
-    and p.last_error not in (${PIECE_BUSY_MESSAGE}, ${PIECE_RATE_LIMIT_MESSAGE})
-    and to_jsonb(p.last_error) is distinct from w.value)`;
-
-/**
  * The connector counters a run keeps. `warnings` on a report reach only whoever
  * holds that report, and a queued page or a webhook has nobody holding it, so
  * what an owner must hear about has to be on the run (`list_connection_runs`). A
@@ -180,7 +149,6 @@ export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
  */
 export function durableRunCounts(stats: Record<string, number> | undefined) {
   return {
-    ...(stats?.historySkipped ? PARTIAL_READ : {}),
     ...(stats?.unclassifiedActors ? { unclassifiedActors: stats.unclassifiedActors } : {}),
     ...(stats?.optionalPhaseSkipped ? { optionalSkips: stats.optionalPhaseSkipped } : {}),
     ...(stats?.reservedTeamTags ? { reservedTeamTags: stats.reservedTeamTags } : {}),

@@ -47,35 +47,6 @@ export function observation(event, config, delivery) {
   return [binding, { ...incoming, result, sequence, announcement }];
 }
 
-// The run's page in the Control UI, as parts. Datum builds the link and shows it
-// after an owner allows the address. Omit anything Datum would refuse, because a
-// missing link must never cost the outcome.
-export function hostRun(event, config) {
-  const { publicOrigin, controlUi } = config?.gateway ?? {};
-  if (typeof publicOrigin !== 'string' || controlUi?.enabled === false) return;
-  const url = URL.parse(publicOrigin);
-  const basePath = controlUi?.basePath ?? '';
-  if (typeof basePath !== 'string') return;
-  const base = basePath.trim().replace(/^\/+|\/+$/g, '');
-  if (
-    url?.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.pathname !== '/' ||
-    url.search ||
-    url.hash ||
-    !/^(?:[A-Za-z0-9._~-]+(?:\/|$))*$/.test(base) ||
-    ![event.jobId, event.runId].every(
-      (id) => typeof id === 'string' && /^[\x21-\x7e]{1,200}$/.test(id),
-    )
-  )
-    return;
-  const address = `${url.origin}${base ? `/${base}` : ''}`;
-  // Datum compares the canonical form, which would collapse a dot segment.
-  if (address.length > 300 || (base && URL.parse(address)?.pathname !== `/${base}`)) return;
-  return { address, job: event.jobId, run: event.runId };
-}
-
 function transport(origin, key) {
   const url = URL.parse(origin);
   // Never surface a URL parser error containing the configured input.
@@ -115,7 +86,7 @@ export default {
       transient: (e) =>
         e.name === 'TimeoutError' || e instanceof TypeError || e.status === 429 || e.status >= 500,
     });
-    api.on('cron_changed', async (event, context) => {
+    api.on('cron_changed', async (event) => {
       const cfg = allowed.get(event.jobId);
       const schedule = event.job?.schedule;
       if (
@@ -134,10 +105,8 @@ export default {
         const path = join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite');
         const delivery = findDelivery(path, event.jobId, event.runId);
         const pair = observation(event, cfg, delivery);
-        if (pair) {
-          const [binding, outcome] = pair;
-          await emit({ ...binding, host_run: hostRun(event, context?.config) }, outcome);
-        } else api.logger.warn('Datum skipped an unmatched MCP event receipt');
+        if (pair) await emit(...pair);
+        else api.logger.warn('Datum skipped an unmatched MCP event receipt');
       } catch (error) {
         api.logger.warn(
           error.status

@@ -33,7 +33,9 @@ describe('source webhook URLs', () => {
       'https://hooks.community.test/e/slack-generated',
     );
     await user.click(screen.getByRole('button', { name: 'Copy webhook URL for Slack' }));
-    expect(await screen.findByText('Copied.')).toBeVisible();
+    expect(
+      await screen.findByRole('button', { name: 'Copied webhook URL for Slack' }),
+    ).toBeVisible();
     expect(calls).toBe(1);
   });
   it('discards an initial preview that predates a completed preparation', async () => {

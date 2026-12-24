@@ -1,18 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { dayKey, localInstant, localMidnight } from '../src/lib/since.js';
-
-it('rejects missing local times instead of silently moving an activity or snooze', () => {
-  vi.stubEnv('TZ', 'America/New_York');
-  try {
-    expect(localInstant('2026-03-08T01:59')).toBe('2026-03-08T06:59:00.000Z');
-    expect(localInstant('2026-03-08T02:30')).toBeUndefined();
-    expect(localInstant('2026-03-08T03:00')).toBe('2026-03-08T07:00:00.000Z');
-    expect(localInstant('2026-02-29T12:00')).toBeUndefined();
-    expect(localInstant('9999-12-31T23:30')).toBeUndefined();
-  } finally {
-    vi.unstubAllEnvs();
-  }
-});
+import { dayKey, localMidnight } from '../src/lib/since.js';
 
 it('groups yesterday by the local calendar across both daylight-saving changes', () => {
   vi.stubEnv('TZ', 'Europe/London');

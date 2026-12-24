@@ -114,7 +114,6 @@ export const EXPLORE_EXCLUSIONS: Readonly<Record<string, string>> = Object.freez
   get_attention_summary: 'Scoped operational history or configuration. Use the direct tool.',
   get_attention_item: 'Scoped operational history or configuration. Use the direct tool.',
   get_attention_preferences: 'Scoped operational history or configuration. Use the direct tool.',
-  list_run_link_addresses: 'Owner decisions. Agent channels are refused.',
   list_gateway_servers: 'Admin-only gateway configuration or preview; call directly.',
   get_gateway_server: 'Admin-only gateway configuration or preview; call directly.',
   set_gateway_policy: 'Admin-only gateway configuration or preview; call directly.',

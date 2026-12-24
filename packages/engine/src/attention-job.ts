@@ -1,4 +1,4 @@
-import { lockWorkspace, schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
+import { schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
 import { visibleWorkflowItem } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
@@ -15,8 +15,6 @@ import { claimSources, projectSources, type SourceReader } from './source-attent
 
 const signals = schema.attentionSignals;
 export async function projectAttention(tx: TenantTx) {
-  // Receipt projection resolves subjects. Take the fence before locking signals.
-  await lockWorkspace(tx, 'shared');
   // If a process dies while posting, the provider may already have accepted
   // the notification. Keep an explicit unknown outcome and never blind-retry.
   await tx.execute(

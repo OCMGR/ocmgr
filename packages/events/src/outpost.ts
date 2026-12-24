@@ -220,11 +220,7 @@ export interface EventsClient {
   rotateWebhookSecret(workspaceId: string, id: string): Promise<{ signingSecret: string }>;
   /** A signed, short-lived URL into Outpost's portal for this tenant. */
   portalUrl(workspaceId: string, theme?: 'light' | 'dark'): Promise<string>;
-  /** `onFailure` receives the error's classes, for a log; `detail` is safe to show anyone. */
-  health(
-    signal?: AbortSignal,
-    onFailure?: (error: string) => void,
-  ): Promise<{ ok: boolean; detail?: string }>;
+  health(signal?: AbortSignal): Promise<{ ok: boolean; detail?: string }>;
   /**
    * The workspace's enabled destinations of a transport the delivery egress
    * boundary does not cover, disabled first when `disable` is set.
@@ -408,21 +404,6 @@ function statusCode(err: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 /**
- * An error and its causes as class names and codes, such as
- * `ConnectionError: TypeError: Error ECONNREFUSED`. Messages stay out: they can
- * carry the service's address or a response body.
- */
-export function errorClasses(err: unknown): string {
-  const names: string[] = [];
-  for (let e = err; e instanceof Error && names.length < 5; e = e.cause) {
-    const { code } = e as { code?: unknown };
-    names.push(
-      typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code) ? `${e.name} ${code}` : e.name,
-    );
-  }
-  return names.join(': ') || typeof err;
-}
-/**
  * Workspaces whose destinations were last found inside the delivery boundary,
  * by delivery-service origin, with timestamps. Module-level because a client
  * is built per job; a TTL rather than forever so that a destination an
@@ -557,12 +538,10 @@ function createOutpostClientImpl(
       // and nothing else private.
       fetcher: async (input, init) => {
         assertOutpostEgress(config.url);
-        // Not `instanceof Request`: Hono's node server replaces the global with a
-        // subclass, and a request the SDK cloned is the native class. The SDK
-        // sends such a clone unwrapped when a call carries its own signal.
-        const sent = typeof input === 'string' || input instanceof URL ? undefined : input;
-        const url = new URL(sent ? sent.url : String(input));
-        const method = (init?.method ?? sent?.method ?? 'GET').toUpperCase();
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : 'GET')
+        ).toUpperCase();
         // Cover every SDK destination mutation, including internal wildcard and
         // boundary repairs and ambiguous failures, across all client instances.
         const target = url.pathname.match(/\/tenants\/([^/]+)(?:\/destinations(?:\/.*)?|\/?$)/);
@@ -1517,12 +1496,11 @@ function createOutpostClientImpl(
       if (!redirect.redirectUrl) throw new DestinationError();
       return redirect.redirectUrl;
     },
-    async health(signal, onFailure) {
+    async health(signal?: AbortSignal): Promise<{ ok: boolean; detail?: string }> {
       try {
         await sdk.health.check(signal ? { signal, retries: { strategy: 'none' } } : undefined);
         return { ok: true };
       } catch (err) {
-        onFailure?.(errorClasses(err));
         return { ok: false, detail: new DestinationError(statusCode(err)).message };
       }
     },

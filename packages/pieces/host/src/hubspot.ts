@@ -6,8 +6,6 @@ import {
   CRM_CONTACT_NAME_PROPERTIES,
   CRM_CONTACT_PROFILE_FIELDS,
   CrmAssertion,
-  compareInstants,
-  preciseIsoTimestamp,
   type SourceFieldState,
 } from '@ocmgr/core';
 import { z } from 'zod';
@@ -127,9 +125,11 @@ function fieldState(row: z.infer<typeof DataRow>, name: string): SourceFieldStat
   });
   if (row.archived) return unavailable('archived');
   const history = row.propertiesWithHistory?.[name];
-  const newest = [...(history ?? [])].sort((a, b) => compareInstants(b.timestamp, a.timestamp))[0];
+  const newest = [...(history ?? [])].sort(
+    (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp),
+  )[0];
   const at = (entry: { timestamp: string } | undefined) =>
-    entry === undefined ? null : preciseIsoTimestamp(entry.timestamp);
+    entry === undefined ? null : new Date(entry.timestamp).toISOString();
   const blank = (value: string | null | undefined) => (value ?? '').trim().length === 0;
   if (!(name in row.properties)) {
     if (newest !== undefined && blank(newest.value))
@@ -138,7 +138,7 @@ function fieldState(row: z.infer<typeof DataRow>, name: string): SourceFieldStat
   }
   if (!blank(row.properties[name])) {
     const set = history?.filter((h) => h.value === row.properties[name]);
-    const when = set?.sort((a, b) => compareInstants(b.timestamp, a.timestamp))[0];
+    const when = set?.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))[0];
     return { state: 'VALUE', property: name, reason: null, propertyUpdatedAt: at(when) };
   }
   // History was asked for and this property has none: nothing was ever cleared.
@@ -189,10 +189,10 @@ export function mapHubSpotRecords(
       props[key] = value;
       const history = row.propertiesWithHistory?.[name]
         ?.filter((h) => h.value === (row.properties[name] ?? ''))
-        .sort((a, b) => compareInstants(b.timestamp, a.timestamp))[0];
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))[0];
       sources[key] = {
         property: name,
-        updatedAt: history ? preciseIsoTimestamp(history.timestamp) : null,
+        updatedAt: history ? new Date(history.timestamp).toISOString() : null,
         sourceType: history?.sourceType ?? null,
       };
     }
@@ -204,7 +204,7 @@ export function mapHubSpotRecords(
       source: 'hubspot',
       objectType: kind,
       externalId: row.id,
-      sourceUpdatedAt: row.updatedAt ? preciseIsoTimestamp(row.updatedAt) : null,
+      sourceUpdatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
       fetchedAt: ctx.now(),
       archived: row.archived,
       properties: props,

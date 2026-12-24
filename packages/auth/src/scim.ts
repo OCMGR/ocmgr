@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, hkdfSync, randomUUID, timingSafeEqual } from 'node:crypto';
 import { runWithTransaction, tryGetCurrentAuthEndpointContext } from '@better-auth/core/context';
-import type { BetterAuthPluginDBSchema } from '@better-auth/core/db';
 import { type SCIMPlugin, scim } from '@better-auth/scim';
 import { endWorkspaceMembership, schema, type TenantDb, type Tx } from '@ocmgr/db';
 import type { DBAdapter, DBTransactionAdapter } from 'better-auth';
@@ -553,7 +552,7 @@ export function createScimRuntime(
           }
         : args;
     }
-    // Better Auth 1.7.31 snapshots sessions with findMany before deleteMany.
+    // Better Auth 1.7.7 snapshots sessions with findMany before deleteMany.
     // Scope both: projection already deleted ours, and an unscoped snapshot
     // runs OAuth's parallel token lookups (and logout hooks) for other workspaces.
     wrapped.findMany = ((args) => base.findMany(scopeSessions(args))) as A['findMany'];
@@ -676,17 +675,20 @@ export function createScimRuntime(
       await reconciler?.(state.workspaceId).catch(() => undefined);
     return response;
   }
-  // The plugin adds these three tables only for managed connections, so its
-  // schema type leaves them out.
-  const tables = plugin.schema as BetterAuthPluginDBSchema;
-  if (
-    !tables.scimManagedConnection ||
-    !tables.scimManagedCredential ||
-    !tables.scimManagedConnectionEvent
-  )
+  const { scimManagedConnection, scimManagedCredential, scimManagedConnectionEvent } =
+    plugin.schema;
+  if (!scimManagedConnection || !scimManagedCredential || !scimManagedConnectionEvent)
     throw new Error('SCIM managed connection schema is unavailable');
   return {
-    plugin,
+    plugin: {
+      ...plugin,
+      schema: {
+        ...plugin.schema,
+        scimManagedConnection,
+        scimManagedCredential,
+        scimManagedConnectionEvent,
+      },
+    },
     wrapAdapter,
     handle,
     setAudit(sink: (event: ScimAudit) => Promise<void>) {

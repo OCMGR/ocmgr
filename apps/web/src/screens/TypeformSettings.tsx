@@ -2,9 +2,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { verifyConnection } from '../api/verification.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { TypeformFields } from './TypeformFields.js';
@@ -87,12 +84,11 @@ function SingleFormSettings({
           onForm={(form) => setSelection({ form, email: '', identity: '' })}
           onEmail={(email) => setSelection((previous) => ({ ...previous, email }))}
         />
-        <Disclosure title="Advanced identity settings">
-          <Field
-            label="Hidden member ID field"
-            hint="Optional. A hidden field your site fills with its own member ID. Changing the form clears its previous identity settings."
-          >
-            <TextInput
+        <details className="text-base">
+          <summary className="cursor-pointer text-accent-text">Advanced identity settings</summary>
+          <label className="mt-3 flex flex-col gap-1.5">
+            Hidden member ID field
+            <input
               value={selection.identity}
               disabled={save.isPending}
               pattern="[A-Za-z0-9_]{1,64}"
@@ -100,17 +96,22 @@ function SingleFormSettings({
               onChange={(event) =>
                 setSelection((previous) => ({ ...previous, identity: event.target.value }))
               }
+              className="rounded-control border border-rule bg-ground px-3 py-2"
             />
-          </Field>
-        </Disclosure>
+            <span className="text-fine text-muted">
+              Optional. A hidden field your site fills with its own member ID. Changing the form
+              clears its previous identity settings.
+            </span>
+          </label>
+        </details>
         <Control type="submit" disabled={!selection.form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
         {save.error && (
-          <ErrorLine>
+          <p role="alert">
             {stored ? 'Selection saved. ' : ''}
             {save.error.message}
-          </ErrorLine>
+          </p>
         )}
         {save.data && (
           <p role="status">
@@ -202,24 +203,26 @@ function AllFormSettings({
           onEmail={(email) => update('email_field_ref', email)}
         />
         {form && (
-          <Field label="Hidden member ID field">
-            <TextInput
+          <label className="flex flex-col gap-1.5">
+            Hidden member ID field
+            <input
               value={choices[form]?.identity_field ?? ''}
               pattern="[A-Za-z0-9_]{1,64}"
               maxLength={64}
               disabled={save.isPending}
               onChange={(event) => update('identity_field', event.target.value)}
+              className="rounded-control border border-rule bg-ground px-3 py-2"
             />
-          </Field>
+          </label>
         )}
         <Control type="submit" disabled={!form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
         {save.error && (
-          <ErrorLine>
+          <p role="alert">
             {stored ? 'Choices saved. ' : ''}
             {save.error.message}
-          </ErrorLine>
+          </p>
         )}
         {save.data && (
           <p role="status">

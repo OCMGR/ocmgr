@@ -104,19 +104,13 @@ export function localReporter({
     if (!update) return false;
     if (queued >= capacity) throw new Error('Reporter busy');
     queued++;
-    const { binding: key, delivery, subscription, host_run } = binding;
+    const { binding: key, delivery, subscription } = binding;
     const pending = (tails.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            await submit({
-              subscription,
-              delivery,
-              execution_key: key,
-              update,
-              ...(host_run ? { host_run } : {}),
-            });
+            await submit({ subscription, delivery, execution_key: key, update });
             return true;
           } catch (error) {
             if (attempt >= 2 || !transient(error)) throw error;

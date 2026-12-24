@@ -53,17 +53,6 @@ The [Hermes and OpenClaw plugins](../plugins/README.md) observe the host for you
 Use the Hermes plugin with a single `execution` step. OpenClaw can also track `announcement`.
 Use the step label **Run agent**. A completed turn alone cannot confirm a welcome message.
 
-OpenClaw and Hermes can also report where a run can be opened, as `host_run` in `start_workflow_run`.
-OpenClaw sends the gateway's public address, the job ID and the run ID. Hermes sends the Webapp's public address and the session ID.
-Datum builds the link from these parts. No link appears until an owner allows the address.
-Signed-in owners can choose **Allow links** on the receipt or the run, or use `POST /v1/workflow-runs/{id}/link` with their session.
-Local operators can use `ocmgr events run link`. Both stdio and hosted MCP refuse `decide_run_link`, even with admin access.
-The decision covers every run for that host at that exact address, from any connection in the workspace, until an owner changes it. It is audited.
-Hermes and OpenClaw need separate approval even if they share an address.
-Owners can list and change decisions at any time, even after the runs expire, in **Settings → Access → Run links**. They can also use `GET /v1/run-link-addresses` and `PATCH /v1/run-link-addresses/{id}`, or `ocmgr events run addresses` and `ocmgr events run address`.
-MCP refuses `list_run_link_addresses` and `update_run_link_address` as well.
-Datum ignores malformed `host_run` metadata and still records an otherwise valid report.
-
 ## Write a custom reporter
 
 [The adapter](../scripts/agent-reporting.mjs) runs inside a trusted plugin. It has no network listener. Only enable it where the host can persist an exact mapping between an incoming delivery and a local execution. Choose one reporter for each workflow. The adapter and explicit agent calls should not compete for the same execution.

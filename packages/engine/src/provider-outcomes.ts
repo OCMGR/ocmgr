@@ -82,8 +82,8 @@ export async function writeProviderOutcomes(
  from fresh join page on operation=operation_key order by id,at`);
   const inserted = await tx.execute<{
     id: string;
-  }>(sql`insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state,created_at,member_id)
- select 'system','',a.id,f.source,f.evidence,f.state,f.at,f.member
+  }>(sql`insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state,created_at)
+ select 'system','',a.id,f.source,f.evidence,f.state,f.at
  from jsonb_to_recordset(${encoded}::jsonb) as f(operation text,member uuid,kind text,at timestamptz,source text,evidence text,state text)
  join community_actions a on a.workspace_id=${tx.workspaceId}::uuid and a.principal='workspace' and a.client_id=${connection} and a.operation_key=f.operation and a.kind=f.kind
  join community_action_subjects s on s.action_id=a.id and s.member_id is not distinct from f.member

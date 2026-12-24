@@ -15,32 +15,7 @@ const delivery = {
   updatedAt: now,
   attempts: 1,
 };
-const hook = {
-  id: 'c477c54d-73f4-4601-8f67-28c737f23180',
-  name: 'communityCRM notifications',
-  enabled: false,
-  tested: false,
-  topics: ['member.split'],
-  filters: {},
-};
 const responses: Record<string, unknown> = {
-  '/v1/outcomes': { segments: [], workflows: [], activities: [] },
-  '/v1/signal-webhooks': {
-    topics: hook.topics,
-    hooks: [hook],
-    deliveries: [
-      {
-        id: 'delivery',
-        hook: hook.id,
-        topic: 'member.split',
-        created: now,
-        state: 'failed',
-        test: true,
-        attempts: 1,
-      },
-    ],
-    next: null,
-  },
   '/auth/context': {
     signedIn: true,
     methods: { magicLink: true },
@@ -93,17 +68,16 @@ try {
     route.fulfill({ json: responses[new URL(route.request().url()).pathname] ?? {} }),
   );
   await page.goto(`${server.resolvedUrls?.local[0]}outbox`);
-  const list = page.getByRole('table', { name: 'Deliveries' });
+  const list = page.locator('.ob-scroll');
   const description = list.getByText(purpose);
   const destination = list.getByText(destinationName);
   await description.waitFor();
   await destination.waitFor();
   await page.evaluate(() => document.fonts.ready);
   async function checkWidth() {
-    // The table sits in the box that scrolls.
     const { content, available } = await list.evaluate((el) => ({
       content: el.scrollWidth,
-      available: el.parentElement?.clientWidth ?? 0,
+      available: el.clientWidth,
     }));
     assert(content <= available, `Deliveries overflow (${content}px in ${available}px)`);
   }
@@ -116,22 +90,19 @@ try {
     'A long purpose must leave room for the app name',
   );
   const attempts = await list
-    .locator('tr > :nth-child(6)')
+    .locator('.ob-count')
     .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
   assert.equal(attempts.length, 3);
   assert(
     attempts.every((x) => x === attempts[0]),
     'Attempt counts must align with the header',
   );
-  await page.getByRole('button', { name: 'Filter' }).click();
   await page.getByLabel('Row spacing').selectOption('Comfortable');
   await checkWidth();
   await app.click();
   await page.getByLabel('Receipt').getByText(purpose).waitFor();
   await checkWidth();
-  const logos = page.locator(
-    'table[aria-label="Deliveries"] img, aside[aria-label="Receipt"] h2 img',
-  );
+  const logos = page.locator('.ob-app img, .ob-receipt h2 img');
   for (const colorScheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme });
     const filters = await logos.evaluateAll((images) =>
@@ -161,31 +132,6 @@ try {
     await receipt.evaluate((el) => el.scrollWidth <= el.clientWidth),
     'The full destination name should wrap inside the mobile receipt',
   );
-
-  // Just above the phone breakpoint the sidebar leaves less room than on some phones.
-  for (const width of [768, 390]) {
-    await page.setViewportSize({ width, height: 800 });
-    await page.goto(`${server.resolvedUrls?.local[0]}destinations/webhooks`);
-    const hooks = page.getByRole('table', { name: 'Webhooks' });
-    await hooks.getByRole('button', { name: `Actions for ${hook.name}` }).click();
-    await page.getByRole('menuitem', { name: 'View deliveries' }).click();
-    const history = page.getByRole('table', { name: 'Webhook deliveries' });
-    await history.getByRole('button', { name: 'Retry' }).waitFor();
-    await history.getByText(hook.name, { exact: true }).waitFor();
-    assert(
-      await history
-        .getByRole('cell')
-        .first()
-        .evaluate(
-          (cell) =>
-            cell.clientWidth >= 160 &&
-            [cell, ...cell.querySelectorAll('span')].every(
-              (el) => el.scrollWidth <= el.clientWidth,
-            ),
-        ),
-      `Event, webhook and date must fit the first column at ${width}px`,
-    );
-  }
 } finally {
   await browser.close();
   server.httpServer.close();

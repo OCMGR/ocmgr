@@ -3,9 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import type { ConnectorSetup } from '../api/sources.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -113,9 +110,14 @@ function SettingsForm({
   }, [config, inputs, dirty, save.isPending]);
 
   const field = (input: Input) => (
-    <Field key={input.name} label={input.label}>
+    <label
+      key={input.name}
+      htmlFor={`saved-${input.name}`}
+      className="flex flex-col gap-1.5 text-base"
+    >
+      <span>{input.label}</span>
       {input.kind === 'boolean' ? (
-        <Select
+        <select
           id={`saved-${input.name}`}
           value={values[input.name] ?? ''}
           disabled={save.isPending || restart.isPending}
@@ -124,13 +126,14 @@ function SettingsForm({
             restart.reset();
             setValues({ ...values, [input.name]: event.target.value });
           }}
+          className="rounded-control border border-rule bg-ground px-3 py-2"
         >
           <option value="">Use connector default</option>
           <option value="true">Enabled</option>
           <option value="false">Disabled</option>
-        </Select>
+        </select>
       ) : (
-        <TextInput
+        <input
           id={`saved-${input.name}`}
           type="number"
           step="1"
@@ -142,9 +145,10 @@ function SettingsForm({
             restart.reset();
             setValues({ ...values, [input.name]: event.target.value });
           }}
+          className="rounded-control border border-rule bg-ground px-3 py-2"
         />
       )}
-    </Field>
+    </label>
   );
   const restartControl = (
     <div className="flex flex-col items-start gap-2">
@@ -164,12 +168,12 @@ function SettingsForm({
         <p role="status">Import queued with the saved settings.</p>
       )}
       {restart.data?.status === 'no_worker' && (
-        <ErrorLine>No worker is available. Start a worker, then retry.</ErrorLine>
+        <p role="alert">No worker is available. Start a worker, then retry.</p>
       )}
       {restart.data?.status === 'dry_run' && (
-        <ErrorLine>Import was not started. Retry with dry-run mode off.</ErrorLine>
+        <p role="alert">Import was not started. Retry with dry-run mode off.</p>
       )}
-      {restart.error && <ErrorLine>Could not restart the import. Try again.</ErrorLine>}
+      {restart.error && <p role="alert">Could not restart the import. Try again.</p>}
     </div>
   );
   const showRestart = restartRequired || restart.data?.status === 'enqueued';
@@ -190,26 +194,27 @@ function SettingsForm({
         <p className="text-fine text-muted">
           Daily reconciliation is off by default. With it off, use Run now to import updates.
         </p>
-        <Disclosure title="Advanced limits" className="w-full">
-          <div className="grid gap-3 sm:grid-cols-2">
+        <details className="w-full text-base">
+          <summary className="cursor-pointer text-accent-text">Advanced limits</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {inputs.filter((input) => input.kind === 'json').map(field)}
           </div>
-          <p className="text-fine text-muted">
+          <p className="mt-2 text-fine text-muted">
             Keep the request budget below your remaining Circle allowance; it is not a billing cap.
           </p>
           {!showRestart && (
-            <div>
+            <div className="mt-3">
               <p className="mb-2 text-fine text-muted">
                 Restart an unfinished import after changing collection settings.
               </p>
               {restartControl}
             </div>
           )}
-        </Disclosure>
+        </details>
         <Control type="submit" disabled={!dirty || save.isPending || restart.isPending}>
           {save.isPending ? 'Saving…' : 'Save collection settings'}
         </Control>
-        <ErrorLine>{save.error?.message}</ErrorLine>
+        {save.error && <p role="alert">{save.error.message}</p>}
         {save.isSuccess && (
           <p role="status">
             {restart.data?.status === 'enqueued'

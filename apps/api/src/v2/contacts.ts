@@ -21,7 +21,7 @@
  *    their design and it happens to agree with ours: the default result of a
  *    listing is what a client ends up holding for every person in a community.
  */
-import { type Actor, customBooleanValue, filterInstant } from '@ocmgr/core';
+import { type Actor, CUSTOM_BOOLEAN_WORDS, filterInstant } from '@ocmgr/core';
 import { estimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import {
   ACTIVITY_WINDOWS,
@@ -226,8 +226,9 @@ function customFieldValue(
     )
       return { type, value: n };
   } else if (type === 'boolean') {
-    const flag = customBooleanValue(text);
-    if (flag !== undefined) return { type, value: flag };
+    const word = text.toLowerCase();
+    if ((CUSTOM_BOOLEAN_WORDS as readonly string[]).includes(word))
+      return { type, value: ['true', 't', '1', 'yes'].includes(word) };
   } else if (type === 'date') {
     const iso = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/i.test(text) ? filterInstant(text)?.text : undefined;
     if (iso && /^\d{4}-/.test(iso)) return { type, value: iso };

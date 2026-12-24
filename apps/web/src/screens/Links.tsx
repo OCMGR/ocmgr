@@ -25,22 +25,31 @@ import {
 import { useCanWrite } from '../api/permissions.js';
 import { useSessionScope } from '../api/screen-request.js';
 import { shortAgo } from '../lib/since.js';
-import { ActionMenu } from '../ui/ActionMenu.js';
 import { Confirm } from '../ui/Confirm.js';
-import { CopyButton, useCopy } from '../ui/Copy.js';
 import { SearchInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, CopyIcon, cx, FilterToggle } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
-import { Skeleton } from '../ui/Skeleton.js';
 import { useToast } from '../ui/Toast.js';
 import { LinksEmpty } from './empty-states.js';
 import { LinkDialog } from './LinkDialog.js';
+import { RowMenu } from './Sinks.js';
+
+export function useCopyLink() {
+  const toast = useToast();
+  return async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ message: 'Copied' });
+    } catch {
+      toast({ message: 'Could not copy. Select the link and copy it.', tone: 'error' });
+    }
+  };
+}
 
 /** Native share when available; copying remains available in every browser. */
 export function useShareLink() {
-  const copy = useCopy();
+  const copy = useCopyLink();
   return async (url: string, title: string) => {
     if (navigator.share) {
       try {
@@ -170,7 +179,9 @@ export function Links() {
 
             {list.isError && <p className="py-4 text-base text-ink">{list.error.message}</p>}
             {checkArchive && inclusive.isError && (
-              <ErrorLine className="py-4">{inclusive.error.message}</ErrorLine>
+              <p role="alert" className="py-4 text-base text-ink">
+                {inclusive.error.message}
+              </p>
             )}
             {(list.isPending ||
               settings.pending ||
@@ -178,7 +189,7 @@ export function Links() {
               (checkArchive && (inclusive.isPending || inclusive.isFetching))) && (
               <div className="flex flex-col gap-2" aria-hidden="true">
                 {['a', 'b', 'c'].map((row) => (
-                  <Skeleton key={row} className="h-row" />
+                  <div key={row} className="h-row animate-pulse rounded-panel bg-wash" />
                 ))}
               </div>
             )}
@@ -382,7 +393,7 @@ function LinkCard({
 }) {
   const phone = usePhone();
   const canWrite = useCanWrite();
-  const copy = useCopy();
+  const copy = useCopyLink();
   const note = link.note?.split('\n')[0]?.trim();
   const archived = link.archivedAt !== null;
   const open = (e: MouseEvent<HTMLLIElement>) => {
@@ -462,7 +473,7 @@ function LinkCard({
           </span>
         )}
         {!phone && <ClicksPill link={link} />}
-        <ActionMenu
+        <RowMenu
           name={bare(link.url)}
           items={[
             ...(!canWrite || archived ? [] : [{ label: 'Edit', onSelect: onEdit }]),
@@ -490,6 +501,7 @@ export function QrPanel({
 }) {
   const currentSession = useSessionScope();
   const qr = useLinkQr(link.id, link.slug);
+  const copy = useCopyLink();
   const toast = useToast();
   const [busy, setBusy] = useState<'svg' | 'png' | null>(null);
   const download = (format: 'svg' | 'png') => {
@@ -517,7 +529,7 @@ export function QrPanel({
         <Control disabled={busy !== null} onClick={() => download('png')}>
           {busy === 'png' ? 'Downloading…' : 'Download PNG'}
         </Control>
-        {withCopy && <CopyButton value={link.url}>Copy link</CopyButton>}
+        {withCopy && <Control onClick={() => void copy(link.url)}>Copy link</Control>}
       </div>
     </div>
   );

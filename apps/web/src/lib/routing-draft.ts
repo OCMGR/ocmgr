@@ -40,7 +40,7 @@ export function uuidParam<K extends string>(
   search: Record<string, unknown>,
   key: K,
 ): { [P in K]?: string } {
-  if (isUuid(search[key])) return { [key]: search[key].toLowerCase() } as { [P in K]?: string };
+  if (isUuid(search[key])) return { [key]: search[key] } as { [P in K]?: string };
   return (key in search ? { [key]: undefined } : {}) as { [P in K]?: string };
 }
 
@@ -53,7 +53,7 @@ export function routingDraftSearch(search: Record<string, unknown>) {
     ...(text(search.tag) ? { tag: text(search.tag) } : {}),
     ...(text(search.actor_tag) ? { actor_tag: text(search.actor_tag) } : {}),
     ...(text(search.segment) ? { segment: text(search.segment) } : {}),
-    ...(isUuid(search.member) ? { member: search.member.toLowerCase() } : {}),
+    ...(isUuid(search.member) ? { member: search.member } : {}),
     ...(search.team === true ? { team: true as const } : {}),
     ...(typeof search.uncarried === 'string'
       ? {

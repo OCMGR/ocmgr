@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from plugins.hermes import host_run, register
+from plugins.hermes import register
 
 SUB = 'sub_' + 'a' * 64
 ROUTE = 'mcp-datum-afe5'
@@ -49,12 +49,8 @@ class Host:
 class Reporting(unittest.TestCase):
     def setUp(self):
         self.host = Host()
-        self.webapp = SimpleNamespace(enabled=True, public_url="")
         context = SimpleNamespace(bound_session_env=lambda key: self.host.env.get(key))
-        listener = SimpleNamespace(webapp_settings=lambda home: self.webapp)
-        modules = {"gateway": SimpleNamespace(), "gateway.session_context": context,
-                   "gateway.webapp_listener": listener,
-                   "hermes_constants": SimpleNamespace(get_hermes_home=lambda: Path("/h"))}
+        modules = {"gateway": SimpleNamespace(), "gateway.session_context": context}
         fixture = patch.dict(sys.modules, modules)
         fixture.start()
         self.addCleanup(fixture.stop)
@@ -148,56 +144,6 @@ class Reporting(unittest.TestCase):
         self.assertEqual(len(logs.output), 2)
         self.assertEqual(reports[-1]["update"]["state"], "completed")
         self.assertNotIn(SECRET, "\n".join(logs.output))
-
-    def test_public_webapp_address_locates_the_chat(self):
-        self.webapp.public_url = "https://hermes.example.com/app"
-        self.inbound(1)
-        self.begin(1)
-        self.finish(1, completed=True)
-        for report in self.reports():
-            self.assertEqual(report["host_run"], {"address": self.webapp.public_url, "session": "s1"})
-        self.webapp.public_url = "https://hermes.example.com:443"
-        self.assertEqual(host_run("s1")["address"], "https://hermes.example.com")
-
-    def test_unusable_webapp_address_never_costs_the_report(self):
-        for url in ("", "http://127.0.0.1:9120", "https://Hermes.example.com", "https://h.example.com/a/../b",
-                    "https://h.example.com/%2e%2e", "https://1.2.3", "https://h.example.com/" + "a" * 300):
-            self.webapp.public_url = url
-            self.assertIsNone(host_run("s1"), url)
-        self.webapp.public_url = "https://hermes.example.com"
-        self.assertIsNone(host_run("two words"))
-        self.webapp.enabled = False
-        self.assertIsNone(host_run("s1"))
-        # A Hermes without the Webapp has no such module.
-        with patch.dict(sys.modules, {"gateway.webapp_listener": None}):
-            self.inbound(1)
-            self.begin(1)
-            self.finish(1, completed=True)
-            reports = self.reports()
-        self.assertEqual([r["update"]["state"] for r in reports], ["running", "completed"])
-        self.assertFalse(any("host_run" in r for r in reports))
-
-    def test_invalid_webapp_settings_keep_the_whole_turn(self):
-        for n, address in enumerate((None, 42, "https://hermes.example:65536",
-                                     "https://hermes.example:8443:443", "https://xn--a.example",
-                                     "https://xn--lsa.example")):
-            with self.subTest(address=address):
-                self.webapp.public_url = address
-                self.inbound(n)
-                self.begin(n)
-                self.finish(n, completed=True)
-                reports = self.reports()[2 * n:]
-                self.assertEqual([r["update"]["state"] for r in reports], ["running", "completed"])
-                self.assertFalse(any("host_run" in r for r in reports))
-
-    def test_webapp_port_and_session_boundaries(self):
-        self.webapp.public_url = "https://hermes.example:443/ui"
-        self.assertEqual(host_run("s1")["address"], "https://hermes.example/ui")
-        self.webapp.public_url = "https://hermes.example:65535/ui"
-        self.assertEqual(host_run("s1")["address"], self.webapp.public_url)
-        for session in (None, 123, "x" * 201, "s/#?"):
-            with self.subTest(session=session):
-                self.assertIsNone(host_run(session))
 
     def test_unrelated_or_unverified(self):
         self.inbound(1, message_id="per-attempt")

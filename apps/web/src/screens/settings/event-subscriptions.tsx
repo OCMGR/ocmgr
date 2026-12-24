@@ -6,20 +6,15 @@ import {
   subscriptionAgent,
   subscriptionConnector,
   useEventSubscriptions,
-  useSubscriptionKeyName,
 } from '../../api/event-subscriptions.js';
 import { useAllTags } from '../../api/queries/tags.js';
 import { useSegments } from '../../api/segments.js';
-import { useConnectors } from '../../api/session.js';
+import { useApiKeys, useConnectors } from '../../api/session.js';
 import claudeLogo from '../../assets/agents/claude.svg';
 import openaiLogo from '../../assets/agents/openai.svg';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { Disclosure } from '../../ui/Disclosure.js';
-import { FactList, FactRow } from '../../ui/Facts.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
-import { LoadError } from '../../ui/LoadError.js';
 import { Control, cx } from '../../ui/primitives.js';
 import { eventVerb } from '../Activity.js';
 import { Reporting } from '../ProtectedActions.js';
@@ -107,6 +102,7 @@ export function EventSubscriptions({
   const hash = useLocation({ select: (location) => location.hash });
   const subscriptions = useEventSubscriptions();
   const connectors = useConnectors();
+  const keys = useApiKeys(false);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const labels = useEventFilterLabels(
     subscriptions.data?.subscriptions.map((row) => row.arguments) ?? [],
@@ -133,11 +129,15 @@ export function EventSubscriptions({
       (!search.subscription || row.id === search.subscription)
     );
   });
-  const keyNameOf = useSubscriptionKeyName(rows);
   type Row = NonNullable<typeof rows>[number];
   const describe = (subscription: Row) => {
     const connector = subscriptionConnector(subscription, connectors.data?.connectors ?? []);
-    const keyName = keyNameOf(subscription);
+    const keyPrincipal = [subscription.principal, subscription.clientId].find((id) =>
+      id?.startsWith('api:'),
+    );
+    const keyName = keyPrincipal
+      ? (keys.data?.keys.find((key) => key.id === keyPrincipal.slice(4))?.name ?? 'API key')
+      : undefined;
     const client = keyName ?? connector?.name ?? subscription.clientId ?? 'Unknown client';
     const failures =
       subscriptions.data?.failedDeliveries.filter((failure) =>
@@ -181,13 +181,7 @@ export function EventSubscriptions({
       {subscriptions.isPending && (
         <p className="text-base text-muted">Loading agent subscriptions…</p>
       )}
-      {subscriptions.isError && (
-        <LoadError
-          what="agent subscriptions"
-          onRetry={() => void subscriptions.refetch()}
-          className={embedded ? 'px-6 py-3' : ''}
-        />
-      )}
+      {subscriptions.isError && <p role="alert">Could not load agent subscriptions.</p>}
       {rows?.length === 0 && (!embedded || filtered) && (
         <p className="text-base text-muted">
           {filtered
@@ -252,29 +246,34 @@ export function EventSubscriptions({
                   </p>
                 )}
               </div>
-              <FactList className="content-start">
-                <FactRow label="Connected by">
+              <dl className="grid grid-cols-[80px_minmax(0,1fr)] content-start gap-x-4 gap-y-3 break-words text-fine">
+                <dt className="text-muted">Connected by</dt>
+                <dd>
                   {keyName ?? connector?.email ?? subscription.principal ?? 'Your connection'}
-                </FactRow>
-                <FactRow label="Client">
+                </dd>
+                <dt className="text-muted">Client</dt>
+                <dd>
                   {domain
                     ? `${domain} · Verified domain`
                     : connector
                       ? `${connector.name} · Self-registered name`
                       : client}
-                </FactRow>
-                <FactRow label="Created">{date(subscription.createdAt)}</FactRow>
-                <FactRow label="Expires">{date(subscription.expiresAt)}</FactRow>
-              </FactList>
+                </dd>
+                <dt className="text-muted">Created</dt>
+                <dd>{date(subscription.createdAt)}</dd>
+                <dt className="text-muted">Expires</dt>
+                <dd>{date(subscription.expiresAt)}</dd>
+              </dl>
             </div>
-            <Disclosure title="Trigger details">
-              <div className="flex flex-col gap-2">
+            <details>
+              <summary className="cursor-pointer text-fine text-muted">Trigger details</summary>
+              <div className="space-y-2 pt-3">
                 <p>{subscription.triggerLabel ?? subscription.eventName}</p>
                 <p className="text-fine text-muted">
                   {subscriptionFilters(subscription.arguments, labels)}
                 </p>
               </div>
-            </Disclosure>
+            </details>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
               <Link
                 to="/outbox"
@@ -304,9 +303,7 @@ export function EventSubscriptions({
           again if needed.
         </Confirm>
       )}
-      <ErrorLine className={embedded ? 'px-6 py-3' : ''}>
-        {cancel.isError && 'Could not cancel the subscription. Try again.'}
-      </ErrorLine>
+      {cancel.isError && <p role="alert">Could not cancel the subscription. Try again.</p>}
     </section>
   );
 }

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
-import { type Actor, RequestRefusedError } from '@ocmgr/core';
+import { RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
@@ -19,8 +18,7 @@ import {
 const definitions = schema.workflowDefinitions,
   dispatches = schema.workflowDispatches,
   runs = schema.workflowRuns,
-  steps = schema.workflowSteps,
-  addresses = schema.agentLinkAddresses;
+  steps = schema.workflowSteps;
 const title = z
   .string()
   .trim()
@@ -84,30 +82,6 @@ const update = z.strictObject({
     .refine((s) => !!linkFrom(s), 'Invalid W3C trace context.')
     .optional(),
 });
-// The address an agent host is reachable at, without credentials, a query or a
-// fragment. Datum adds the page and identifiers, so a reporter never sends a link.
-const hostAddress = z
-  .string()
-  .max(300)
-  .refine((v) => {
-    const url = URL.parse(v);
-    return (
-      url?.protocol === 'https:' &&
-      !url.username &&
-      !url.password &&
-      `${url.origin}${url.pathname.replace(/\/$/, '')}` === v &&
-      /^(?:\/[A-Za-z0-9._~-]+)*$/.test(v.slice(url.origin.length))
-    );
-  }, 'Expected an https address without credentials, a trailing slash, a query or a fragment.');
-const hostId = z
-  .string()
-  .min(1)
-  .max(200)
-  .regex(/^[\x21-\x7e]+$/);
-const hostRun = z.union([
-  z.strictObject({ address: hostAddress, job: hostId, run: hostId }),
-  z.strictObject({ address: hostAddress, session: hostId }),
-]);
 export const runInput = z.strictObject({
   delivery: z.string().min(1).max(512),
   subscription: z.string().max(256),
@@ -119,29 +93,8 @@ export const runInput = z.strictObject({
     .describe(
       'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
     ),
-  // Optional navigation metadata must never cost a valid progress update.
-  host_run: z
-    .preprocess((value) => hostRun.safeParse(value).data, hostRun.optional())
-    .describe(
-      'For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address.',
-    ),
   update: update.optional(),
 });
-export const linkDecisionInput = z.strictObject({
-  id: z.uuid(),
-  address: hostAddress.describe('The address shown on this run. It must match exactly.'),
-  allowed: z.boolean(),
-});
-export const linkAddressInput = z.strictObject({ id: z.uuid(), allowed: z.boolean() });
-const linkAddress = z.object({
-  id: z.uuid(),
-  agent: z.string(),
-  address: z.string(),
-  allowed: z.boolean(),
-  decided_at: z.iso.datetime(),
-});
-export const linkAddressOutput = linkAddress;
-export const linkAddressesOutput = z.object({ addresses: z.array(linkAddress) });
 export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
 export const runOutput = z.object({
   id: z.uuid(),
@@ -149,11 +102,6 @@ export const runOutput = z.object({
   sequence: z.number(),
   name: z.string(),
   link: z.string().nullable(),
-  agent: z.string().optional(),
-  link_address: z
-    .object({ address: z.string(), state: z.enum(['undecided', 'allowed', 'declined']) })
-    .optional()
-    .describe('Owners only. The reported address behind this run link and the decision on it.'),
   receipt_id: z.string().optional(),
   session_url: z.string().optional(),
   plan: plan.shape.steps,
@@ -239,7 +187,6 @@ export async function configureReporting(
     .orderBy(desc(definitions.revision))
     .limit(1);
   if (!q.enabled && old?.plan.webhook_key && (a.owner || a.operator)) {
-    if (!old.enabled) return { revision: old.revision, enabled: false };
     await tx.insert(definitions).values({
       subscriptionId: q.id,
       principal: old.principal,
@@ -284,18 +231,6 @@ export async function configureReporting(
     (old.plan.executor || old.plan.webhook_key || old.plan.link || old.plan.allow_trace_links)
   )
     return forbidden('An owner manages this workflow.');
-  // Agents save the plan they already have, sometimes between receiving an event
-  // and starting its run. A new revision would strand that event (see binding).
-  // Leaving out allow_trace_links means false.
-  const comparable = (saved: object) => ({ allow_trace_links: false, ...saved });
-  if (
-    old &&
-    old.enabled === q.enabled &&
-    old.principal === sub.principal &&
-    old.clientId === sub.client_id &&
-    isDeepStrictEqual(comparable(old.plan), comparable(q.plan))
-  )
-    return { revision: old.revision, enabled: old.enabled };
   const revision = (old?.revision ?? 0) + 1;
   await tx.insert(definitions).values({
     subscriptionId: q.id,
@@ -413,14 +348,6 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     .orderBy(desc(runs.createdAt), desc(runs.id))
     .limit(100);
 
-  const [decision] = r.hostRun
-    ? await tx
-        .select({ allowed: addresses.allowed })
-        .from(addresses)
-        .where(
-          and(eq(addresses.agent, hostOf(r.hostRun)), eq(addresses.address, r.hostRun.address)),
-        )
-    : [];
   const updates = await tx
     .select()
     .from(steps)
@@ -447,23 +374,12 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       at: e.at.toISOString(),
       latest: e.id === d.latestRun,
     })),
-    ...(definition.agent ? { agent: definition.agent } : {}),
-    ...(r.hostRun && (a.owner || a.operator)
-      ? {
-          link_address: {
-            address: r.hostRun.address,
-            state: !decision ? 'undecided' : decision.allowed ? 'allowed' : 'declined',
-          },
-        }
-      : {}),
     link:
-      r.hostRun && decision?.allowed
-        ? hostPage(r.hostRun)
-        : r.externalId && definition.link
-          ? definition.link.replace('{id}', r.externalId)
-          : definition.agent === 'Zapier'
-            ? 'https://zapier.com/app/history'
-            : null,
+      r.externalId && definition.link
+        ? definition.link.replace('{id}', r.externalId)
+        : definition.agent === 'Zapier'
+          ? 'https://zapier.com/app/history'
+          : null,
     updates: updates.map((s) => ({
       ...s.detail,
       source: s.source,
@@ -472,117 +388,6 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     })),
   });
 }
-type HostRun = NonNullable<z.infer<typeof runInput>['host_run']>;
-const hostOf = (host: HostRun) => ('session' in host ? 'Hermes' : 'OpenClaw');
-// The run page of the OpenClaw Control UI (docs.openclaw.ai/web/urls), or the
-// chat in the Hermes Webapp, which keeps its route in the fragment.
-function hostPage(host: HostRun) {
-  return 'session' in host
-    ? `${host.address}/#/${encodeURIComponent(host.session)}`
-    : `${host.address}/automations?${new URLSearchParams({ job: host.job, run: host.run })}`;
-}
-// A reporter only proposes an address. Allowing it covers every run from that
-// address, so the caller names what they reviewed and the run must still match.
-export async function decideRunLink(
-  tx: TenantTx,
-  a: OperationsAccess,
-  actor: Actor,
-  q: z.infer<typeof linkDecisionInput>,
-) {
-  if (!a.owner && !a.operator)
-    return forbidden('A signed-in workspace owner must review this address.');
-  const { r } = await workflowAccess(tx, a, q.id, false);
-  if (r.hostRun?.address !== q.address) return conflict('Review the address on this run again.');
-  await saveLinkDecision(
-    tx,
-    a,
-    actor,
-    { agent: hostOf(r.hostRun), address: q.address },
-    q.allowed,
-    {
-      runId: r.id,
-    },
-  );
-  return showRun(tx, a, q.id);
-}
-async function saveLinkDecision(
-  tx: TenantTx,
-  a: OperationsAccess,
-  actor: Actor,
-  key: { agent: string; address: string },
-  allowed: boolean,
-  subjects: Record<string, string>,
-) {
-  // A row lock cannot serialize the first two decisions on a new address.
-  // Read the prior state for the audit only after the previous writer commits.
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(20261222,hashtext(${`${tx.workspaceId}:run-link:${key.agent}:${key.address}`}))`,
-  );
-  const change = { allowed, decidedBy: a.principal, decidedAt: new Date() };
-  const [prior] = await tx
-    .select({ allowed: addresses.allowed })
-    .from(addresses)
-    .where(and(eq(addresses.agent, key.agent), eq(addresses.address, key.address)))
-    .for('update');
-  if (prior?.allowed !== allowed) {
-    await tx
-      .insert(addresses)
-      .values({ ...key, ...change })
-      .onConflictDoUpdate({
-        target: [addresses.workspaceId, addresses.agent, addresses.address],
-        set: change,
-      });
-    await tx.insert(schema.auditEvents).values({
-      action: allowed ? 'agent_link.allowed' : 'agent_link.declined',
-      actorType: actor.type,
-      actorId: actor.id ?? null,
-      subjects,
-      before: prior ?? null,
-      after: { ...key, allowed },
-    });
-  }
-}
-// Runs expire and decisions do not, so an owner can also find and reverse a
-// decision without a run from that address.
-export async function listLinkAddresses(tx: TenantTx, a: OperationsAccess) {
-  if (!a.owner && !a.operator)
-    return forbidden('Only a signed-in workspace owner can see these addresses.');
-  const rows = await tx
-    .select()
-    .from(addresses)
-    .orderBy(desc(addresses.allowed), desc(addresses.decidedAt), desc(addresses.id))
-    .limit(500);
-  return { addresses: rows.map(linkAddressView) };
-}
-export async function updateLinkAddress(
-  tx: TenantTx,
-  a: OperationsAccess,
-  actor: Actor,
-  q: z.infer<typeof linkAddressInput>,
-) {
-  if (!a.owner && !a.operator)
-    return forbidden('A signed-in workspace owner must review this address.');
-  const read = () =>
-    tx
-      .select()
-      .from(addresses)
-      .where(and(eq(addresses.workspaceId, tx.workspaceId), eq(addresses.id, q.id)));
-  const [found] = await read();
-  if (!found) return unavailable();
-  await saveLinkDecision(tx, a, actor, { agent: found.agent, address: found.address }, q.allowed, {
-    addressId: q.id,
-  });
-  const [row] = await read();
-  if (!row) return unavailable();
-  return linkAddressView(row);
-}
-const linkAddressView = (row: typeof addresses.$inferSelect) => ({
-  id: row.id,
-  agent: row.agent,
-  address: row.address,
-  allowed: row.allowed,
-  decided_at: row.decidedAt.toISOString(),
-});
 // Check the opted-in host and project its observation in the same transaction
 // as the start. A failed check must never create a phantom running workflow.
 // The host is a precondition, not a credential. binding() still authenticates it.
@@ -681,7 +486,6 @@ export async function startRun(
         clientId: a.client,
         dispatchId: d.id,
         executionKey: q.execution_key,
-        hostRun: q.host_run && q.reporting_host === hostOf(q.host_run) ? q.host_run : null,
       })
       .returning();
     if (!r) return unavailable();

@@ -1,12 +1,9 @@
 import { createHash } from 'node:crypto';
 import { RequestRefusedError } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
-import { fillDeliveryMemberNames } from '@ocmgr/events';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { attentionVisibility } from './attention.js';
 import { parseInstantBound } from './instant.js';
-import { resolveMemberIds } from './member-resolution.js';
 import { checkOperations, type OperationsAccess, pageInput } from './operations-access.js';
 
 const type = z.enum(['run', 'pending_dispatch', 'provider_execution']);
@@ -22,7 +19,6 @@ const status = z.enum([
 const origin = z.enum(['datum', 'slack']);
 export const automationQuery = z.strictObject({
   limit: pageInput.limit,
-  id: z.uuid().optional(),
   cursor: z.string().max(600).optional(),
   origin: origin.optional(),
   state: status.optional(),
@@ -47,12 +43,6 @@ const row = z.object({
   evidence: z.enum(['agent_report', 'delivery', 'provider']),
   revision: z.number().nullable(),
   step: z.string().nullable(),
-  subject: z.string().nullable(),
-  trigger: z.string().nullable(),
-  delivery: z.string().nullable(),
-  received_at: z.string().nullable(),
-  reason: z.string().nullable(),
-  attention: z.object({ id: z.uuid(), kind: z.string() }).nullable(),
   receipt: z.string().nullable(),
   session_url: z.string().nullable(),
 });
@@ -81,7 +71,6 @@ export async function listAutomations(
   const take = limit + 1;
   function add(t: z.infer<typeof type>, source: SQL) {
     const checks: SQL[] = [sql`true`];
-    if (q.id) checks.push(sql`id=${q.id}`);
     if (q.state) checks.push(sql`state=${q.state}`);
     if (q.workflow_id) checks.push(sql`workflow_id=${q.workflow_id}`);
     if (q.workflow) checks.push(sql`name=${q.workflow}`);
@@ -108,8 +97,6 @@ export async function listAutomations(
         : sql`f.principal=${a.principal} and (${a.human} or f.client_id=${a.client}) and not(f.plan ? 'webhook_key') and exists(
  select 1 from mcp_subscriptions s where s.id=d.destination_id and s.principal=f.principal and coalesce(s.client_id,'')=f.client_id and s.expires_at>now() and mcp_subscription_authorized(s.id))`;
     const common = sql`'datum'::text origin,encode(sha256(convert_to(f.workspace_id::text||':datum:'||f.subscription_id,'UTF8')),'hex') workflow_id,f.plan->>'name' as name,coalesce(f.plan->>'agent',case when d.tenant='routine' then 'Claude' else 'Agent' end) executor,
- d.id dispatch,d.event_key,d.destination_id,d.tenant,c.member_id direct,b.topic,coalesce(b.state,c.status) delivery,
- to_char(coalesce(b.last_at,c.created_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') received_at,
  f.revision,coalesce(b.id::text,c.id) receipt,${a.human || a.operator ? sql`case when c.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then c.session_url when c.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then c.session_url end` : sql`null::text`} session_url`;
     const tables = sql`join workflow_definitions f on f.id=d.definition_id
  left join outbox_deliveries b on b.workspace_id=d.workspace_id and b.tenant=d.tenant and b.destination_id=d.destination_id and b.event_key=d.event_key
@@ -135,44 +122,22 @@ export async function listAutomations(
       sql`select a.id,a.occurred_at stamp,
  case a.state when 'succeeded' then 'completed' when 'failed' then 'failed' else 'unknown' end state,'slack'::text origin,encode(sha256(convert_to(a.workspace_id::text||':slack:'||a.client_id,'UTF8')),'hex') workflow_id,
  ${a.human ? sql`coalesce(left(c.name,128),'Slack workflow')` : sql`'Slack workflow'::text`} name,
- 'Slack'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,null::uuid direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
+ 'Slack'::text executor,null::int revision,null::text receipt,null::text session_url
  from community_actions a join community_action_subjects s on s.action_id=a.id and s.role='execution'
  ${a.human ? sql`left join connections c on c.id::text=a.client_id` : sql.empty()}
  where a.principal='workspace' and a.kind='slack_workflow'`,
     );
-  const showNames = a.human && a.owner;
   const rows = (
     await tx.execute<
-      z.infer<typeof row> & { storedMember: string | null }
+      z.infer<typeof row>
     >(sql`with page as materialized (select * from (${sql.join(branches, sql` union all `)}) u order by stamp desc,type desc,id desc limit ${take})
- select p.*, null::text subject,
- -- Routine sends have no outbox receipt, and a receipt can predate its topic.
- coalesce(p.topic,
- (select case when p.event_key not like '%.commonroom' then e.topic else case e.topic when 'member.created' then 'commonroom.contact' when 'organisation.created' then 'commonroom.organization' when 'activity.created' then 'commonroom.activity' end end
- from outbound_events e where e.redacted_at is null and e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}([.]commonroom)?$' then split_part(p.event_key,'.',1)::uuid end),
- (select case when ms.member_id is null then 'organisation.sent' else 'member.sent' end from agent_member_sends ms where ms.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and ms.subscription_id=p.destination_id),
- case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' end) as trigger,
- ${
-   showNames
-     ? sql`coalesce(p.direct,
- (select (e.payload->>'member_id')::uuid from outbound_events e where e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and e.redacted_at is null and e.payload->>'member_id' ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'),
- (select ms.member_id from agent_member_sends ms where ms.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and ms.subscription_id=p.destination_id))`
-     : sql`null::uuid`
-} as "storedMember",
- (select jsonb_build_object('id',id,'kind',kind) from attention_items where ${attentionVisibility(a)} and closed_at is null and id in (select item_id from issue_occurrences o where o.dispatch_id=p.dispatch and o.run_id=p.id and o.state='open') order by created_at desc limit 1) attention,
- (select s.detail->'steps'->-1->>'reason' from workflow_steps s where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) reason,
- case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
+ select p.*,case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
  case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) end step
  from page p order by stamp desc,type desc,id desc`)
   ).rows;
-  const runs = rows.slice(0, limit);
-  if (showNames)
-    await fillDeliveryMemberNames(tx, tx.workspaceId, runs, (ids) =>
-      resolveMemberIds(tx, ids, 'omit'),
-    );
-  const last = runs[limit - 1];
+  const last = rows[limit - 1];
   return automationPage.parse({
-    runs,
+    runs: rows.slice(0, limit),
     nextCursor:
       last && rows.length > limit
         ? Buffer.from(JSON.stringify([key, last.at, last.type, last.id])).toString('base64url')

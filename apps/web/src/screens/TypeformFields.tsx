@@ -1,8 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { Field, Select } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 interface Discovery {
@@ -62,13 +60,15 @@ export function TypeformFields({
   const selected = detail.data;
   return (
     <div className="flex flex-col gap-4">
-      <Field label="Form">
-        <Select
+      <label className="flex flex-col gap-1.5 text-base">
+        Form
+        <select
           aria-label="Form"
           required
           value={form}
           disabled={disabled || discovery.isPending || discovery.isError}
           onChange={(event) => onForm(event.target.value)}
+          className="rounded-control border border-rule bg-ground px-3 py-2"
         >
           <option value="">{discovery.isPending ? 'Loading forms…' : 'Choose a form'}</option>
           {form && !data?.forms.some((item) => item.id === form) && (
@@ -79,8 +79,8 @@ export function TypeformFields({
               {item.name}
             </option>
           ))}
-        </Select>
-      </Field>
+        </select>
+      </label>
       {(page > 1 || data?.hasMore) && (
         <div className="flex items-center gap-3">
           <Control
@@ -106,15 +106,14 @@ export function TypeformFields({
         </p>
       )}
       {form && selected && (
-        <Field
-          label="Email question"
-          hint="Without an email question or hidden member ID, each response creates a separate anonymous account. Configure a hidden member ID in advanced settings."
-        >
-          <Select
+        <label className="flex flex-col gap-1.5 text-base">
+          Email question
+          <select
             aria-label="Email question"
             value={email}
             disabled={disabled || detail.isFetching}
             onChange={(event) => onEmail(event.target.value)}
+            className="rounded-control border border-rule bg-ground px-3 py-2"
           >
             <option value="">Do not use an email question</option>
             {email && !selected.emailQuestions.some((item) => item.ref === email) && (
@@ -125,11 +124,15 @@ export function TypeformFields({
                 {item.name}
               </option>
             ))}
-          </Select>
-        </Field>
+          </select>
+          <span className="text-fine text-muted">
+            Without an email question or hidden member ID, each response creates a separate
+            anonymous account. Configure a hidden member ID in advanced settings.
+          </span>
+        </label>
       )}
-      <ErrorLine>{detail.error?.message}</ErrorLine>
-      <ErrorLine>{discovery.error?.message}</ErrorLine>
+      {detail.error && <p role="alert">{detail.error.message}</p>}
+      {discovery.error && <p role="alert">{discovery.error.message}</p>}
       <Control
         type="button"
         disabled={disabled || discovery.isFetching}

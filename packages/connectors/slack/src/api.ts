@@ -1137,14 +1137,12 @@ export function createSlackApiConnector(
             : s,
       });
       if (cursor?.stream === 'tightknit') {
-        // The companion can finish a poll that left Slack history to the Events API.
-        const skipped = cursor.readHistory === false ? { historySkipped: 1 } : {};
         if (!companion)
           return {
             fragments: [],
             activities: [],
             nextCursor: null,
-            stats: skipped,
+            stats: {},
             pieceStore: store(ctx.pieceStore, state, null),
           };
         // The same public, unarchived, selected channels Slack's own streams read.
@@ -1225,13 +1223,11 @@ export function createSlackApiConnector(
             : {}),
           nextCursor: next,
           pieceStore: actors.store(store(page.pieceStore, state, next)),
-          stats: {
-            ...page.stats,
-            ...(next === null ? skipped : {}),
-            ...(actors.unavailableCount ? { unclassifiedActors: actors.unavailableCount } : {}),
-          },
           ...(actors.unavailableCount
-            ? { warnings: [...(page.warnings ?? []), UNCLASSIFIED_ACTORS_WARNING] }
+            ? {
+                stats: { ...page.stats, unclassifiedActors: actors.unavailableCount },
+                warnings: [...(page.warnings ?? []), UNCLASSIFIED_ACTORS_WARNING],
+              }
             : {}),
         };
       }
@@ -1352,8 +1348,6 @@ export function createSlackApiConnector(
           : polling
             ? TightknitCursor.parse({})
             : TightknitCursor.parse({ ignoreMarks: true });
-      const historySkipped =
-        ctx.config.history && channels.length > 0 && (cur === null || cur.readHistory === false);
       const done = async (
         fragments: IdentityFragment[] = [],
         activities: ActivityEvent[] = [],
@@ -1383,7 +1377,6 @@ export function createSlackApiConnector(
                 cursor: null,
                 channels,
                 tightknit: companionCursor(),
-                ...(historySkipped ? { readHistory: false } : {}),
                 ...(started !== undefined ? { started } : {}),
               }
             : null);
@@ -1400,7 +1393,6 @@ export function createSlackApiConnector(
           nextCursor,
           stats: clientStats({
             ...stats,
-            ...(nextCursor === null && historySkipped ? { historySkipped: 1 } : {}),
             excludedNonHumanActivities: activities.length - humanActivities.length,
             ...(actors.unavailableCount ? { unclassifiedActors: actors.unavailableCount } : {}),
             ...(stats.memberships !== undefined ? { memberships: humanActivities.length } : {}),

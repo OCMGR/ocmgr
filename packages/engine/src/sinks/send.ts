@@ -1,7 +1,7 @@
 /** Selected, confirmed upserts. The normal sync sweep hands these durable rows to sync.deliver. */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
-import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { schema, type TenantTx } from '@ocmgr/db';
 import { assertPieceEgress, sinkMappingById } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -305,8 +305,6 @@ export async function sendToSink(
   };
   // A dry run never reserves a receipt. Confirmation is required even on a retry.
   if (dry_run || !confirm) return send();
-  // Fence action binding before taking the idempotency and sink row locks.
-  if (input.action_id) await lockWorkspace(tx, 'shared');
   return idempotentWrite(
     tx,
     {

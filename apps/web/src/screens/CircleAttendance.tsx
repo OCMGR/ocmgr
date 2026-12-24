@@ -1,13 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { Checkbox } from '../ui/Checkbox.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
-import { Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
 
 const MAX_EVENTS = 25;
 type EventPair = { eventId: string; spaceId: string };
@@ -141,12 +136,10 @@ export function CircleAttendance({
   });
   const pending = save.isPending || discover.isPending;
   return (
-    <Disclosure
-      title="Live-event attendance"
-      meta="Optional"
-      inset={false}
-      className="rounded-sheet border border-rule px-4 py-2.5"
-    >
+    <details className="rounded-control border border-rule p-4">
+      <summary className="cursor-pointer text-base font-semibold">
+        Live-event attendance (optional)
+      </summary>
       <SettingsLeaveGuard dirty={dirty} pending={pending} />
       <div className="mt-3 flex flex-col items-start gap-3">
         <p className="text-base text-muted">
@@ -156,42 +149,40 @@ export function CircleAttendance({
           confirmations only, without attendance times.
         </p>
         {config.events === false && (
-          <ErrorLine>Enable event import before collecting attendance.</ErrorLine>
+          <p role="alert">Enable event import before collecting attendance.</p>
         )}
         <Control disabled={pending} onClick={() => discover.mutate(1)}>
           Load events from Circle
         </Control>
-        <ErrorLine>{discover.error?.message}</ErrorLine>
+        {discover.error && <p role="alert">{discover.error.message}</p>}
         {selected.length >= MAX_EVENTS && (
           <p role="status" className="text-fine text-muted">
             {MAX_EVENTS} events is the limit. Clear one to choose another.
           </p>
         )}
         {choices.map((event) => (
-          <Checkbox
-            key={event.eventId}
-            label={
-              <>
-                {event.name} · {new Date(event.startsAt).toLocaleString()}
-              </>
-            }
-            checked={selected.some((item) => item.eventId === event.eventId)}
-            disabled={
-              pending ||
-              config.events === false ||
-              (selected.length >= MAX_EVENTS &&
-                !selected.some((item) => item.eventId === event.eventId))
-            }
-            onChange={(change) =>
-              setSelected((old) =>
-                change.target.checked
-                  ? old.length < MAX_EVENTS
-                    ? [...old, { eventId: event.eventId, spaceId: event.spaceId }]
-                    : old
-                  : old.filter((item) => item.eventId !== event.eventId),
-              )
-            }
-          />
+          <label key={event.eventId} className="flex gap-2 text-base">
+            <input
+              type="checkbox"
+              checked={selected.some((item) => item.eventId === event.eventId)}
+              disabled={
+                pending ||
+                config.events === false ||
+                (selected.length >= MAX_EVENTS &&
+                  !selected.some((item) => item.eventId === event.eventId))
+              }
+              onChange={(change) =>
+                setSelected((old) =>
+                  change.target.checked
+                    ? old.length < MAX_EVENTS
+                      ? [...old, { eventId: event.eventId, spaceId: event.spaceId }]
+                      : old
+                    : old.filter((item) => item.eventId !== event.eventId),
+                )
+              }
+            />
+            {event.name} · {new Date(event.startsAt).toLocaleString()}
+          </label>
         ))}
         {selected
           .filter((item) => !choices.some((event) => event.eventId === item.eventId))
@@ -219,23 +210,25 @@ export function CircleAttendance({
           </Control>
         )}
         {selected.length > 0 && (
-          <Field
-            className="w-full"
-            label="Admin community member ID"
-            hint="The admin who saves each Circle workflow. Circle sends a test delivery naming this member, and Datum refuses it from anyone else."
-          >
-            <TextInput
+          <label className="w-full text-base">
+            Admin community member ID
+            <input
               value={member}
               inputMode="numeric"
               disabled={pending || (memberShared && Boolean(initialMember))}
               onChange={(event) => setMember(event.target.value)}
+              className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
             />
-          </Field>
+            <span className="mt-1 block text-fine text-muted">
+              The admin who saves each Circle workflow. Circle sends a test delivery naming this
+              member, and Datum refuses it from anyone else.
+            </span>
+          </label>
         )}
         <Control disabled={!dirty || pending} onClick={() => save.mutate()}>
           Save attendance events
         </Control>
-        <ErrorLine>{save.error?.message}</ErrorLine>
+        {save.error && <p role="alert">{save.error.message}</p>}
         {save.isSuccess && (
           <p role="status">
             Attendance selection saved. Select the matching event in each Circle workflow, then save
@@ -243,8 +236,9 @@ export function CircleAttendance({
           </p>
         )}
         {initial.length > 0 && !retained && (
-          <Field label="Attendance for">
-            <Select
+          <label className="text-base">
+            Attendance for{' '}
+            <select
               value={eventId}
               disabled={roster.isPending}
               onChange={(event) => {
@@ -259,8 +253,8 @@ export function CircleAttendance({
                     `Saved event ${event.eventId}`}
                 </option>
               ))}
-            </Select>
-          </Field>
+            </select>
+          </label>
         )}
         <Control
           disabled={roster.isPending}
@@ -272,12 +266,9 @@ export function CircleAttendance({
           {retained ? 'Back to selected events' : 'Read a deselected event'}
         </Control>
         {retained && (
-          <Field
-            className="w-full"
-            label="Event ID"
-            hint="Deselecting an event keeps the confirmations already collected for it."
-          >
-            <TextInput
+          <label className="w-full text-base">
+            Event ID
+            <input
               value={retainedEvent}
               inputMode="numeric"
               disabled={roster.isPending}
@@ -285,8 +276,12 @@ export function CircleAttendance({
                 setRetainedEvent(event.target.value);
                 roster.reset();
               }}
+              className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
             />
-          </Field>
+            <span className="mt-1 block text-fine text-muted">
+              Deselecting an event keeps the confirmations already collected for it.
+            </span>
+          </label>
         )}
         {(initial.length > 0 || retained) && (
           <>
@@ -296,7 +291,7 @@ export function CircleAttendance({
             >
               Read attendance
             </Control>
-            <ErrorLine>{roster.error?.message}</ErrorLine>
+            {roster.error && <p role="alert">{roster.error.message}</p>}
             {roster.data && (
               <>
                 <p className="text-fine text-muted">
@@ -306,26 +301,26 @@ export function CircleAttendance({
                 {roster.data.records.length === 0 ? (
                   <p>No attendance confirmations collected for this event.</p>
                 ) : (
-                  <Table framed label="Attendance confirmations">
-                    <TableHead>
-                      <Th>Member</Th>
-                      <Th width="w-[45%]">Attendance observed</Th>
-                    </TableHead>
-                    <TableBody>
+                  <table className="w-full text-left text-fine">
+                    <thead>
+                      <tr>
+                        <th>Member</th>
+                        <th>Attendance observed</th>
+                      </tr>
+                    </thead>
+                    <tbody>
                       {roster.data.records.map((record) => (
-                        <TableRow key={record.id} density="compact">
-                          <Td wrap>
-                            <a href={`/members/${record.memberId}`} className="hover:underline">
+                        <tr key={record.id}>
+                          <td>
+                            <a href={`/members/${record.memberId}`}>
                               {record.name ?? 'View member'}
                             </a>
-                          </Td>
-                          <Td kind="meta" wrap>
-                            {new Date(record.observedAt).toLocaleString()}
-                          </Td>
-                        </TableRow>
+                          </td>
+                          <td>{new Date(record.observedAt).toLocaleString()}</td>
+                        </tr>
                       ))}
-                    </TableBody>
-                  </Table>
+                    </tbody>
+                  </table>
                 )}
                 {roster.data.nextCursor && (
                   <Control
@@ -342,6 +337,6 @@ export function CircleAttendance({
           </>
         )}
       </div>
-    </Disclosure>
+    </details>
   );
 }

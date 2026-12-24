@@ -15,7 +15,7 @@
  * which reads as a bug rather than as English.
  */
 import { SEGMENT_FIELDS, safeParseSegmentFilter } from '@ocmgr/core';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   type BuilderNode,
   conditionFor,
@@ -476,18 +476,6 @@ describe('every field and operator the server offers', () => {
    */
   const unfinished = (value: unknown): boolean =>
     value === '' || (Array.isArray(value) && value.length === 0);
-
-  it.each(['before', 'after'])('starts %s at the UTC midnight shown by the date input', (op) => {
-    const field = descriptors.find((f) => f.id === 'contact.last_seen');
-    if (!field) throw new Error('Missing last seen');
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date('2026-06-02T03:45:12Z'));
-      expect(defaultValueFor(field, op)).toBe('2026-06-02T00:00:00.000Z');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 
   it.each(pairs)('%s round-trips through the builder', (_name, field, op) => {
     const value = defaultValueFor(field, op);

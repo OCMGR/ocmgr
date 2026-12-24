@@ -213,13 +213,6 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   });
   it('refuses unknown filters and unbounded windows, and reads older history with until alone', async () => {
     expect(OutboxQuery.safeParse({ destination: 'typo' }).success).toBe(false);
-    const since = '2026-01-01T00:00:00.000001Z';
-    expect(
-      OutboxQuery.safeParse({ since, until: '2026-02-01T01:00:00.00000100000+01:00' }).success,
-    ).toBe(true);
-    expect(OutboxQuery.safeParse({ since, until: '2026-02-01T00:00:00.000002Z' }).success).toBe(
-      false,
-    );
     const day = 86400000;
     const old = (days: number) => new Date(Date.now() - days * day).toISOString();
     expect(OutboxQuery.safeParse({ since: old(40) }).success).toBe(false);

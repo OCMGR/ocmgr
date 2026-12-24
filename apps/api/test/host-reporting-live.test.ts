@@ -326,18 +326,6 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
             ],
           },
         ]);
-        // The hook's own configuration and event name the page this run opens at.
-        const [reported] = await h.t.db.tenant(ws, (tx) =>
-          tx
-            .select({ host: schema.workflowRuns.hostRun })
-            .from(schema.workflowRuns)
-            .where(eq(schema.workflowRuns.id, claw.runId ?? '')),
-        );
-        expect(reported?.host).toEqual({
-          address: 'https://claw.example.com',
-          job: expect.any(String),
-          run: expect.stringMatching(/^event:[0-9a-f]{64}$/),
-        });
         if (!chatDown) await waitFor(async () => g.messages.length >= (answer === 'once' ? 1 : 2));
         else {
           expect((await attention()).find((i) => i.id === claw.issueId)?.kind).toBe('issue');

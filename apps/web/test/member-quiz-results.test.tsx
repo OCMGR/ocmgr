@@ -42,7 +42,7 @@ it('shows current quiz outcomes with freshness and preserves an unavailable resu
     }),
   );
   const { user } = mountAt('/members/mem-1?tab=accounts');
-  await user.click(await screen.findByText('Latest quiz results'));
+  await user.click(await screen.findByText('Latest quiz results (2)'));
   expect(screen.getByText(/Course 10 · quiz 20: passed · synced/)).toBeVisible();
   expect(screen.getByText(/Course 10 · quiz 21: result unavailable · synced/)).toBeVisible();
   expect(screen.getByText('Current provider results, not completion history.')).toBeVisible();

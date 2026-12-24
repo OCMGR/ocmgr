@@ -1,9 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
-import { localInstant } from '../../lib/since.js';
-import { Field, TextInput } from '../../ui/Field.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control } from '../../ui/primitives.js';
 
 export function AddActivity({ memberId }: { memberId: string }) {
@@ -13,8 +10,6 @@ export function AddActivity({ memberId }: { memberId: string }) {
   const [title, setTitle] = useState('');
   const [ref, setRef] = useState('');
   const [date, setDate] = useState('');
-  const occurredAt = localInstant(date);
-  const invalidDate = !!date && !occurredAt;
   // A failed response may follow an accepted push: retry its exact payload.
   const submission = useRef<{ draft: string; id: string; occurredAt: string } | null>(null);
   const [receipt, setReceipt] = useState(false);
@@ -73,13 +68,12 @@ export function AddActivity({ memberId }: { memberId: string }) {
           className="flex flex-wrap items-end gap-2 rounded-panel border border-rule p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (invalidDate) return;
             const draft = JSON.stringify([memberId, type, title, ref, date]);
             if (submission.current?.draft !== draft) {
               submission.current = {
                 draft,
                 id: crypto.randomUUID(),
-                occurredAt: occurredAt ?? new Date().toISOString(),
+                occurredAt: date ? new Date(date).toISOString() : new Date().toISOString(),
               };
             }
             mutation.mutate({
@@ -92,8 +86,9 @@ export function AddActivity({ memberId }: { memberId: string }) {
             });
           }}
         >
-          <Field label="Type">
-            <TextInput
+          <label className="text-fine text-muted">
+            Type
+            <input
               disabled={mutation.isPending}
               aria-label="Activity type"
               required
@@ -102,49 +97,50 @@ export function AddActivity({ memberId }: { memberId: string }) {
               value={type}
               placeholder="talk"
               onChange={(e) => setType(e.target.value)}
+              className="block rounded-control border border-rule bg-panel px-2 text-ink"
             />
-          </Field>
-          <Field label="Title">
-            <TextInput
+          </label>
+          <label className="text-fine text-muted">
+            Title
+            <input
               disabled={mutation.isPending}
               aria-label="Activity title"
               required
               maxLength={200}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              className="block rounded-control border border-rule bg-panel px-2 text-ink"
             />
-          </Field>
-          <Field label="Reference">
-            <TextInput
+          </label>
+          <label className="text-fine text-muted">
+            Reference
+            <input
               disabled={mutation.isPending}
               aria-label="Activity reference"
               type="url"
               value={ref}
               onChange={(e) => setRef(e.target.value)}
+              className="block rounded-control border border-rule bg-panel px-2 text-ink"
             />
-          </Field>
-          <Field label="Date">
-            <TextInput
+          </label>
+          <label className="text-fine text-muted">
+            Date
+            <input
               disabled={mutation.isPending}
               aria-label="Activity date"
-              aria-invalid={invalidDate}
               type="datetime-local"
               value={date}
               onChange={(e) => setDate(e.target.value)}
+              className="block rounded-control border border-rule bg-panel px-2 text-ink"
             />
-          </Field>
-          <Control
-            type="submit"
-            disabled={!type.trim() || !title.trim() || invalidDate || mutation.isPending}
-          >
+          </label>
+          <Control type="submit" disabled={!type.trim() || !title.trim() || mutation.isPending}>
             Add activity
           </Control>
           <Control disabled={mutation.isPending} onClick={() => setOpen(false)}>
             Cancel
           </Control>
-          <ErrorLine>
-            {invalidDate ? 'Choose a valid local date and time.' : mutation.error?.message}
-          </ErrorLine>
+          {mutation.isError && <p role="alert">{mutation.error.message}</p>}
         </form>
       )}
     </div>

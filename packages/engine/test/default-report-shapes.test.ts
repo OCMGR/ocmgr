@@ -70,8 +70,6 @@ it('handles partial, offset and relative date bounds without guessing a calendar
   if (!report) throw new Error('Missing default');
   const caption = (params: Record<string, unknown>) =>
     runDescription({ ...report, default_key: report.key }, params);
-  expect(caption({ 1: '', 2: '' })).toBe(report.description);
-  expect(caption({ 1: '2026-09-21', 2: '' })).toContain('2026-09-21 to now');
   expect(caption({ 1: '2026-09-21', 2: null })).toContain('2026-09-21 to now');
   expect(caption({ 1: null, 2: '2026-12-14T01:00:00+01:00' })).toContain(
     'rolling start to 2026-12-14T00:00:00.000Z',

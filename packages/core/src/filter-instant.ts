@@ -23,7 +23,7 @@
  * must survive the round trip.
  */
 
-const ISO_DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})Z?$/i;
+const ISO_DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})$/;
 const ISO_DATE_TIME =
   /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 /**
@@ -59,13 +59,11 @@ export function preciseIsoTimestamp(source: string, parsedIso?: string): string 
   if (!instant) return parsedIso ?? new Date(source).toISOString();
   // Zeros past the millisecond add no precision. Dropping them keeps a source
   // that pads to microseconds (Calendly's `.000000Z`) on the familiar spelling.
-  const iso = instant.at.toISOString();
-  const extra = instant.text.slice(iso.length - 1, -1).replace(/0+$/, '');
+  const extra = instant.text.slice(instant.at.toISOString().length - 1, -1).replace(/0+$/, '');
   // Legacy input can use the caller's local timezone. Keep its interpretation
-  // of the date and second. Take all fractional digits from the source,
-  // including milliseconds that Date may have shifted on long fractions.
-  const base = parsedIso ?? iso;
-  return `${base.slice(0, -4)}${iso.slice(-4, -1)}${extra}Z`;
+  // of the date and second, and append only the remaining fractional digits.
+  const base = parsedIso ?? instant.at.toISOString();
+  return `${base.slice(0, -1)}${extra}Z`;
 }
 
 /**
@@ -77,16 +75,10 @@ export function microsecondBound(iso: string, rounding: 'ceil' | 'floor'): strin
   const extra = /\.(\d{6})(\d+)Z$/.exec(iso);
   if (!extra) return iso;
   const prefix = iso.slice(0, extra.index);
+  const micros = Number(extra[1]);
   if (rounding === 'floor' || !/[1-9]/.test(extra[2] as string)) {
     return `${prefix}.${extra[1]}Z`;
   }
-  return nextMicrosecond(iso);
-}
-
-/** The first PostgreSQL tick strictly after a UTC ISO timestamp with seconds. */
-export function nextMicrosecond(iso: string): string {
-  const [prefix, fraction = ''] = iso.slice(0, -1).split('.');
-  const micros = Number(fraction.slice(0, 6).padEnd(6, '0'));
   if (micros === 999_999) return new Date(Date.parse(`${prefix}.999Z`) + 1).toISOString();
   return `${prefix}.${String(micros + 1).padStart(6, '0')}Z`;
 }
@@ -136,16 +128,6 @@ function writtenDay(text: string, read: Date): boolean {
     const i = MONTHS.indexOf(w.slice(0, 3) as (typeof MONTHS)[number]);
     return i === -1 ? [] : [i];
   });
-  // Compare an all-number date in the order `Date` reads it: a short year can
-  // otherwise double as the rolled-over month and day (2/31/03 becomes March 3).
-  const [first, second, third] = (words.match(/\d+/g) ?? []).map(Number);
-  if (named.length === 0 && first !== undefined && second !== undefined && third !== undefined) {
-    const yearFirst = first === 0 || first > 31;
-    return (
-      read.getUTCMonth() + 1 === (yearFirst ? second : first) &&
-      read.getUTCDate() === (yearFirst ? third : second)
-    );
-  }
   const small = (words.match(/\b\d{1,2}\b/g) ?? []).map(Number);
   const month = read.getUTCMonth();
   const day = read.getUTCDate();

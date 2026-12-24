@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { createDb, rebuildMemberCache, schema, unlink } from '@ocmgr/db';
-import { listOutbox, mcpLiveEventId, mcpTenantId, recordEvent } from '@ocmgr/events';
+import { listOutbox, mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -29,28 +29,23 @@ import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-
 import {
   bindContactDelivery,
   configureReporting,
-  decideRunLink,
   getAction,
   getAttention,
   listActions,
   listAttention,
   listAutomations,
-  listLinkAddresses,
   memberTimeline,
   mergeMembers,
   openAttention,
   operationsAccess,
   recoverAttention,
-  redactMember,
   reportAction,
   reportProgress,
   resolveMemberIds,
   runInput,
-  showRun,
   startRun,
   summariseAttention,
   triage,
-  updateLinkAddress,
 } from '../src/index.js';
 import { readPieceStore } from '../src/piece-store.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
@@ -837,9 +832,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         sql`insert into routine_destinations(id,url,topics,token_enc) values(${subscription},'https://example.invalid','{}','test')`,
       );
       await tx.execute(
-        sql`insert into outbound_events(id,topic,payload,occurred_at) values(${event},'member.tagged','{}',now())`,
-      );
-      await tx.execute(
         sql`insert into routine_deliveries(id,destination_id,event_id,status,manual,session_url) values(${delivery},${subscription},${event},'success',true,'https://claude.ai/code/session_valid')`,
       );
       expect(await routineReportContext(tx, subscription, event, delivery)).toBe('');
@@ -857,7 +849,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           type: 'pending_dispatch',
           receipt: delivery,
           session_url: 'https://claude.ai/code/session_valid',
-          trigger: 'member.tagged',
         },
       ]);
       const run = await startRun(tx, reporter, {
@@ -868,41 +859,12 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect(run).not.toHaveProperty('session_url');
       expect((await listAutomations(tx, other, { limit: 10 })).runs).toEqual([]);
       expect((await listAutomations(tx, owner, { limit: 10 })).runs).toMatchObject([
-        { type: 'run', id: run.id, receipt: delivery, trigger: 'member.tagged' },
+        { type: 'run', id: run.id, receipt: delivery },
       ]);
       await tx.execute(
         sql`update routine_deliveries set session_url='https://claude.ai.example.invalid/code/session_fake' where id=${delivery}`,
       );
       expect((await listAutomations(tx, owner, { limit: 10 })).runs[0]?.session_url).toBeNull();
-      const created = randomUUID(),
-        erased = randomUUID();
-      await tx.execute(
-        sql`insert into outbound_events(id,topic,payload,occurred_at,redacted_at) values(${created},'member.created','{}',now(),null),(${erased},'member.created','{}',now(),now())`,
-      );
-      for (const [key, trigger] of [
-        [created, 'member.created'],
-        [`${created}.commonroom`, 'commonroom.contact'],
-        [`${created}.other`, null],
-        [erased, null],
-      ] as const) {
-        const send = `rd_${randomUUID()}`;
-        await tx.execute(
-          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${send},${subscription},${key},'success',true)`,
-        );
-        await reserveDispatch(tx, 'routine', subscription, key, send);
-        const { runs } = await listAutomations(tx, owner, { limit: 20 });
-        expect(runs.find((r) => r.receipt === send)).toMatchObject({ trigger });
-      }
-      for (const sent of ['member', 'organisation']) {
-        const byHand = `rd_${randomUUID()}`,
-          sentEvent = `${sent}_${randomUUID()}`;
-        await tx.execute(
-          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${byHand},${subscription},${sentEvent},'success',true)`,
-        );
-        await routineReportContext(tx, subscription, sentEvent, byHand);
-        const { runs } = await listAutomations(tx, owner, { limit: 10 });
-        expect(runs.find((r) => r.receipt === byHand)?.trigger).toBe(`${sent}.sent`);
-      }
     });
     await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [key]);
     await expect(
@@ -927,62 +889,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     );
     return { ws, actor, tenant, sub, id };
   }
-  it('starts a received event after the same plan is saved again, but not after it changes', async () => {
-    const { ws, actor, tenant, sub } = await testSubscription();
-    const steps = [{ key: 'review', label: 'Review', optional: false }];
-    const saved = { id: sub, enabled: true, plan: { name: 'Updates', steps } };
-    const save = (q: Parameters<typeof configureReporting>[2]) =>
-      t.db.tenant(ws, (tx) => configureReporting(tx, actor, q));
-    const receive = async () => {
-      const event = randomUUID();
-      const delivery = mcpLiveEventId(ws, event, tenant, sub);
-      await t.db.tenant(ws, (tx) => reportingReference(tx, tenant, sub, event, delivery));
-      return () =>
-        t.db.tenant(ws, (tx) =>
-          startRun(tx, actor, { delivery, subscription: sub, execution_key: 'initial' }),
-        );
-    };
-    expect(await save(saved)).toEqual({ revision: 1, enabled: true });
-    const start = await receive();
-    for (const same of [
-      { steps, name: 'Updates' },
-      { ...saved.plan, allow_trace_links: false },
-    ])
-      expect(await save({ ...saved, plan: same })).toEqual({ revision: 1, enabled: true });
-    expect(await start()).toMatchObject({ name: 'Updates' });
-    const superseded = await receive();
-    expect(await save({ ...saved, plan: { name: 'Renamed', steps } })).toMatchObject({
-      revision: 2,
-    });
-    await expect(superseded()).rejects.toThrow('Item unavailable.');
-    expect(await save({ ...saved, enabled: false })).toMatchObject({ revision: 3 });
-    expect(await save(saved)).toMatchObject({ revision: 4 });
-    const owner = { ...actor, human: true, owner: true };
-    const traced = { ...saved, plan: { ...saved.plan, allow_trace_links: true } };
-    expect(await t.db.tenant(ws, (tx) => configureReporting(tx, owner, traced))).toMatchObject({
-      revision: 5,
-    });
-  });
-  it('turns a webhook reporting plan off once', async () => {
-    const { ws, actor } = await testSubscription();
-    const owner = { ...actor, human: true, owner: true };
-    const plan = { name: 'Welcome', steps: [], webhook_key: randomUUID() };
-    await t.db.tenant(ws, (tx) =>
-      tx.execute(
-        sql`insert into workflow_definitions(principal,subscription_id,revision,enabled,plan) values('workspace','des_welcome',1,true,${JSON.stringify(plan)}::jsonb)`,
-      ),
-    );
-    for (let i = 0; i < 2; i++)
-      expect(
-        await t.db.tenant(ws, (tx) =>
-          configureReporting(tx, owner, {
-            id: 'des_welcome',
-            enabled: false,
-            plan: { name: 'Welcome', steps: [] },
-          }),
-        ),
-      ).toEqual({ revision: 2, enabled: false });
-  });
   it('bounds recovery queries for a full workflow update and closes only matching steps', async () => {
     const { ws, actor, tenant, sub } = await testSubscription();
     const event = randomUUID();
@@ -1099,217 +1005,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     const hermes = await setup(['execution'], 'Hermes');
     await expect(send(hermes, 'Hermes', true)).rejects.toThrow('execution result');
     expect((await send(hermes, 'Hermes')).state).toBe('completed');
-  });
-  it('links a Hermes chat apart from an OpenClaw gateway at the same address', async () => {
-    const { ws, actor, tenant, sub } = await testSubscription();
-    const address = 'https://agents.example.com';
-    const user = { type: 'user' as const, id: 'owner' };
-    const configure = (agent: 'OpenClaw' | 'Hermes') =>
-      t.db.tenant(ws, (tx) =>
-        configureReporting(tx, actor, {
-          id: sub,
-          enabled: true,
-          plan: {
-            agent,
-            name: 'Welcome',
-            steps: [{ key: 'execution', label: 'Run agent', optional: false }],
-          },
-        }),
-      );
-    const send = (reporting_host: string, ids: object) =>
-      t.db.tenant(ws, async (tx) => {
-        const next = randomUUID();
-        const delivery = mcpLiveEventId(ws, next, tenant, sub);
-        await reportingReference(tx, tenant, sub, next, delivery);
-        return startRun(
-          tx,
-          actor,
-          runInput.parse({
-            subscription: sub,
-            delivery,
-            reporting_host,
-            host_run: { address, ...ids },
-            update: {
-              update_id: 'done',
-              sequence: 1,
-              state: 'completed',
-              steps: [{ key: 'execution', state: 'completed' }],
-            },
-          }),
-        );
-      });
-    await configure('Hermes');
-    const session = { session: '20261222_010203_ab12cd' };
-    for (const ids of [
-      { job: 'a', run: 'b' },
-      { ...session, job: 'a' },
-    ]) {
-      const report = await send('Hermes', ids);
-      expect(report.state).toBe('completed');
-      const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));
-      expect(run.link_address).toBeUndefined();
-      expect(run.link).toBeNull();
-    }
-    const chat = await send('Hermes', session);
-    expect(chat.link).toBeNull();
-    const allowed = await t.db.tenant(ws, (tx) =>
-      decideRunLink(tx, owner, user, { id: chat.id, address, allowed: true }),
-    );
-    expect(allowed.link).toBe(`${address}/#/20261222_010203_ab12cd`);
-    await configure('OpenClaw');
-    expect((await send('OpenClaw', { job: 'a', run: 'b' })).link).toBeNull();
-  });
-  it('links an OpenClaw run only after an owner allows the address it reported', async () => {
-    const { ws, actor, tenant, sub } = await testSubscription();
-    const address = 'https://gateway.example.com/openclaw';
-    const host = { address, job: 'welcome', run: `event:${'f'.repeat(64)}` };
-    const send = (host_run: unknown, extra: object = {}) =>
-      t.db.tenant(ws, async (tx) => {
-        const next = randomUUID();
-        const delivery = mcpLiveEventId(ws, next, tenant, sub);
-        await reportingReference(tx, tenant, sub, next, delivery);
-        return startRun(
-          tx,
-          actor,
-          runInput.parse({
-            subscription: sub,
-            delivery,
-            reporting_host: 'OpenClaw',
-            host_run,
-            update: {
-              update_id: 'done',
-              sequence: 1,
-              state: 'completed',
-              steps: [{ key: 'execution', state: 'completed' }],
-            },
-            ...extra,
-          }),
-        );
-      });
-    await t.db.tenant(ws, (tx) =>
-      configureReporting(tx, actor, {
-        id: sub,
-        enabled: true,
-        plan: {
-          agent: 'OpenClaw',
-          name: 'Welcome',
-          steps: [{ key: 'execution', label: 'Run agent', optional: false }],
-        },
-      }),
-    );
-    const badAddresses = [
-      'http://gateway.example.com',
-      'https://user:secret@gateway.example.com',
-      'https://gateway.example.com/',
-      'https://gateway.example.com?next=https://evil.example',
-      'https://gateway.example.com/#x',
-      'https://gateway.example.com/a/../b',
-      'https://GATEWAY.example.com',
-      'javascript:alert(1)',
-    ];
-    const badReports = [];
-    for (const address of badAddresses) badReports.push(await send({ ...host, address }));
-    for (const report of [
-      ...badReports,
-      await send({ ...host, job: 'two words' }),
-      await send({ address, session: 's1' }),
-      await send(host, { reporting_host: undefined }),
-    ]) {
-      expect(report.state).toBe('completed');
-      const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));
-      expect(run.link_address).toBeUndefined();
-      expect(run.link).toBeNull();
-    }
-    const first = await send(host);
-    expect(first).toMatchObject({ link: null, agent: 'OpenClaw' });
-    // The reporter and teammates never see an undecided address.
-    expect(first.link_address).toBeUndefined();
-    const show = (a = owner, id = first.id) => t.db.tenant(ws, (tx) => showRun(tx, a, id));
-    expect((await show()).link_address).toEqual({ address, state: 'undecided' });
-
-    const user = { type: 'user' as const, id: 'owner' };
-    const decide = (a: typeof owner, q: { address?: string; allowed: boolean }) =>
-      t.db.tenant(ws, (tx) => decideRunLink(tx, a, user, { id: first.id, address, ...q }));
-    await expect(decide(actor, { allowed: true })).rejects.toThrow('owner');
-    await expect(decide({ ...owner, owner: false }, { allowed: true })).rejects.toThrow('owner');
-    await expect(
-      decide(owner, { address: 'https://other.example.com', allowed: true }),
-    ).rejects.toThrow('again');
-    const link = `${address}/automations?job=welcome&run=event%3A${'f'.repeat(64)}`;
-    // Concurrent first approvals must record only one change in the audit below.
-    const approvals = await Promise.all([
-      decide(owner, { allowed: true }),
-      decide(owner, { allowed: true }),
-    ]);
-    for (const approval of approvals)
-      expect(approval).toMatchObject({
-        link,
-        link_address: { address, state: 'allowed' },
-      });
-    // One decision covers later runs from the same address, and no other.
-    const later = await send({ ...host, run: `event:${'a'.repeat(64)}` });
-    expect(later.link).toContain('a'.repeat(64));
-    expect(later.link_address).toBeUndefined();
-    const moved = await send({ ...host, address: 'https://gateway.example.net' });
-    expect((await show(owner, moved.id)).link_address?.state).toBe('undecided');
-    expect(moved.link).toBeNull();
-
-    const list = (a = owner) => t.db.tenant(ws, (tx) => listLinkAddresses(tx, a));
-    await expect(list(actor)).rejects.toThrow('owner');
-    const [approved] = (await list()).addresses;
-    expect(approved).toMatchObject({ agent: 'OpenClaw', address, allowed: true });
-    const change = (a: typeof owner, allowed: boolean, id = approved?.id ?? '') =>
-      t.db.tenant(ws, (tx) => updateLinkAddress(tx, a, user, { id, allowed }));
-    await expect(change(actor, false)).rejects.toThrow('owner');
-    await expect(change(owner, false, randomUUID())).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    const elsewhere = await seedWorkspace(t.system);
-    await expect(
-      t.db.tenant(elsewhere, (tx) =>
-        updateLinkAddress(tx, owner, user, { id: approved?.id ?? '', allowed: false }),
-      ),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    expect((await show()).link).toBe(link);
-    expect(await t.db.tenant(elsewhere, (tx) => listLinkAddresses(tx, owner))).toEqual({
-      addresses: [],
-    });
-
-    // Both entry points must see the same prior state and record just one withdrawal.
-    await Promise.all([change(owner, false), decide(owner, { allowed: false })]);
-    expect(await show(owner, later.id)).toMatchObject({
-      link: null,
-      link_address: { state: 'declined' },
-    });
-    const audits = await t.superuser.query(
-      "select action, before, after from audit_events where workspace_id=$1 and action like 'agent_link.%' order by created_at",
-      [ws],
-    );
-    expect(audits.rows).toEqual([
-      {
-        action: 'agent_link.allowed',
-        before: null,
-        after: { agent: 'OpenClaw', address, allowed: true },
-      },
-      {
-        action: 'agent_link.declined',
-        before: { allowed: true },
-        after: { agent: 'OpenClaw', address, allowed: false },
-      },
-    ]);
-    // Runs expire. The decision stays, so an owner can still find and reverse it.
-    await t.superuser.query('delete from workflow_dispatches where workspace_id=$1', [ws]);
-    await expect(show()).rejects.toThrow();
-    const [kept] = (await list()).addresses;
-    expect(kept).toMatchObject({ id: approved?.id, agent: 'OpenClaw', address, allowed: false });
-    expect(await change(owner, true)).toMatchObject({ id: kept?.id, allowed: true });
-    expect(await change(owner, false)).toMatchObject({ id: kept?.id, allowed: false });
-    const reversed = await t.superuser.query(
-      "select action, subjects from audit_events where workspace_id=$1 and action like 'agent_link.%' order by created_at offset $2",
-      [ws, audits.rows.length],
-    );
-    expect(reversed.rows).toEqual([
-      { action: 'agent_link.allowed', subjects: { addressId: kept?.id } },
-      { action: 'agent_link.declined', subjects: { addressId: kept?.id } },
-    ]);
   });
   it('allows an early report only on its exact binding and preserves the later receipt', async () => {
     const { ws, actor, tenant, sub, id } = await testSubscription();
@@ -1810,13 +1505,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   async function memberOutbox() {
     const { ws, actor, tenant, sub } = await testSubscription();
     const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
-    await t.db.tenant(ws, (tx) =>
-      configureReporting(tx, actor, {
-        id: sub,
-        enabled: true,
-        plan: { name: 'Welcome', agent: 'Hermes', steps: [] },
-      }),
-    );
     const seed = (activity = 0) =>
       t.db.tenant(ws, (tx) => seedIdentity(tx, connection, { activity }));
     const name = (member: string, value: string) =>
@@ -1827,17 +1515,11 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       );
     const send = async (member: string) => {
       const eventId = randomUUID();
-      const run = await t.db.tenant(ws, async (tx) => {
-        await reserveDispatch(tx, tenant, sub, eventId, eventId);
+      await t.db.tenant(ws, async (tx) => {
         await tx.execute(sql`insert into agent_member_sends(id,subscription_id,principal,member_id)
           values(${eventId},${sub},${actor.principal},${member})`);
         await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
           values(${tenant},${sub},${eventId},${eventId},${eventId},now(),now(),'received')`);
-        return startRun(tx, actor, {
-          subscription: sub,
-          delivery: eventId,
-          execution_key: 'first',
-        });
       });
       return () =>
         t.db.tenant(ws, async (tx) => {
@@ -1853,53 +1535,13 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           );
           expect(page.deliveries).toHaveLength(1);
           expect(JSON.stringify(page)).not.toContain(member);
-          const subject = page.deliveries[0]?.subject;
-          const detail = await listAutomations(tx, owner, { id: run.id, limit: 1 });
-          expect(detail.runs).toMatchObject([{ id: run.id, subject }]);
-          expect(JSON.stringify(detail)).not.toContain(member);
-          return subject;
+          return page.deliveries[0]?.subject;
         });
     };
-    return { ws, seed, name, send, actor, tenant, sub };
+    return { ws, seed, name, send };
   }
 
-  it('resolves automation subjects on event deliveries before and after reporting, respecting privacy and erasure', async () => {
-    const { ws, seed, name, actor, tenant, sub } = await memberOutbox();
-    const a = await seed(),
-      b = await seed(4);
-    const delivery = await t.db.tenant(ws, async (tx) => {
-      const { id } = await recordEvent(tx, {
-        topic: 'member.created',
-        data: { member_id: a.memberId, sources: ['github'] },
-      });
-      const transport = mcpLiveEventId(ws, id, tenant, sub);
-      await reserveDispatch(tx, tenant, sub, id, transport);
-      await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
-        values(${tenant},${sub},${id},${id},${transport},now(),now(),'received')`);
-      return transport;
-    });
-    await t.db.tenant(ws, (tx) =>
-      mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId, reason: 'Duplicate' }),
-    );
-    await name(b.memberId, 'Bea Survivor');
-    const read = (access: typeof owner) =>
-      t.db.tenant(ws, (tx) => listAutomations(tx, access, { limit: 10 }));
-    expect((await read(owner)).runs).toMatchObject([
-      { type: 'pending_dispatch', subject: 'Bea Survivor' },
-    ]);
-    await t.db.tenant(ws, (tx) =>
-      startRun(tx, actor, { subscription: sub, delivery, execution_key: 'first' }),
-    );
-    expect((await read(owner)).runs).toMatchObject([{ type: 'run', subject: 'Bea Survivor' }]);
-    const agent = await read(actor);
-    expect(agent.runs).toMatchObject([{ subject: null }]);
-    expect(JSON.stringify(agent)).not.toContain(a.memberId);
-    expect(JSON.stringify(agent)).not.toContain(b.memberId);
-    await redactMember(t.db, ws, { memberId: b.memberId, reason: 'Erase' });
-    expect((await read(owner)).runs).toEqual([]);
-  });
-
-  it('names the same surviving member in Outbox and Automations after successive merges', async () => {
+  it('names the surviving member on Outbox deliveries sent before a merge', async () => {
     const { ws, seed, name, send } = await memberOutbox();
     const a = await seed(),
       b = await seed(2),
@@ -2124,25 +1766,8 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       const ws = await seedWorkspace(t.system);
       await t.superuser.query(
         `with plan as (insert into workflow_definitions(workspace_id,principal,subscription_id,revision,enabled,plan) values($1,'workspace','welcome',1,true,'{"name":"Welcome","agent":"OpenClaw","steps":[]}') returning id),
- d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',gen_random_uuid()::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
+ d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',n::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
  insert into workflow_runs(workspace_id,dispatch_id,principal,execution_key,state,created_at) select $1,id,'workspace','initial','completed',now() from d`,
-        [ws],
-      );
-      // Exercise profile resolution on every measured page, with a distinct
-      // retired reference for each send. The other runs stay outside the page.
-      await t.superuser.query(
-        `with sample as materialized (
-          select r.id as run,d.event_key::uuid as send,gen_random_uuid() as retired,gen_random_uuid() as current_id
-          from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id
-          where r.workspace_id=$1 order by r.created_at desc,r.id desc limit 440
-        ), survivors as (
-          insert into members(workspace_id,id) select $1,current_id from sample
-        ), aliases as (
-          insert into members(workspace_id,id,status,merged_into) select $1,retired,'tombstone',current_id from sample
-        ), profiles as (
-          insert into member_profiles(workspace_id,member_id,attrs) select $1,current_id,jsonb_build_object('name','Profile '||run) from sample
-        ) insert into agent_member_sends(workspace_id,id,subscription_id,principal,member_id)
-          select $1,send,'welcome','workspace',retired from sample`,
         [ws],
       );
       await t.superuser.query('analyze workflow_runs; analyze workflow_dispatches');
@@ -2155,7 +1780,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           listAutomations(tx, owner, { limit: 40, cursor, executor: 'OpenClaw' }),
         );
         expect(page.runs).toHaveLength(40);
-        expect(page.runs.every((run) => run.subject === `Profile ${run.id}`)).toBe(true);
         for (const run of page.runs) seen.add(run.id);
         cursor = page.nextCursor ?? undefined;
         if (i) durations.push(performance.now() - start);

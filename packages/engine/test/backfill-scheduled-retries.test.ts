@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Connector, ConnectorSetupError } from '@ocmgr/core';
+import type { Connector } from '@ocmgr/core';
 import { schema, type TenantDb, withJobAttempt, withoutJobAttempt } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -82,45 +82,4 @@ describe.skipIf(databaseUrl() === null)('scheduled backfill retries', () => {
       expect(isPermanentJobError(failure)).toBe(permanent);
     },
   );
-
-  it('records a source that cannot run as set up, without a retry or a dead letter', async () => {
-    const workspaceId = await seedWorkspace(t.system);
-    const connectionId = await t.db.tenant(workspaceId, (tx) => seedConnection(tx, 'generic'));
-    const unready = backfillPageJob({
-      connectorFor: () => ({
-        ...connector,
-        async backfill() {
-          throw new ConnectorSetupError('Connect the source first.', true);
-        },
-      }),
-      credentialsFor: () => ({}),
-    });
-    const db: TenantDb = {
-      ...t.db,
-      tenant: (ws, fn) => withoutJobAttempt(() => t.db.tenant(ws, fn)),
-    };
-    await unready.run(
-      { workspaceId, connectionId, deferrals: 0, scheduled: true },
-      {
-        db,
-        jobId: randomUUID(),
-        jobName: unready.name,
-        now: () => new Date(),
-        log: vi.fn(),
-        enqueue: vi.fn(),
-      },
-    );
-    await t.db.tenant(workspaceId, async (tx) => {
-      const [connection] = await tx
-        .select()
-        .from(schema.connections)
-        .where(eq(schema.connections.id, connectionId));
-      expect(connection?.status).toBe('error');
-      const runs = await tx
-        .select()
-        .from(schema.ingestRuns)
-        .where(eq(schema.ingestRuns.connectionId, connectionId));
-      expect(runs).toMatchObject([{ status: 'failed', error: 'Connect the source first.' }]);
-    });
-  });
 });

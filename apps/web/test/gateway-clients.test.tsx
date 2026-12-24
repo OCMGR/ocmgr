@@ -246,12 +246,19 @@ describe('gateway clients', () => {
     fixture([]);
     mountAt('/settings?section=security');
     const empty = await screen.findByText('No gateway clients yet.');
-    expect(empty).toHaveClass('text-base', 'text-muted');
+    expect(empty).toHaveClass(
+      'rounded-sheet',
+      'border',
+      'border-rule',
+      'p-4',
+      'text-fine',
+      'text-muted',
+    );
     const add = screen.getByRole('button', { name: 'Add client' });
     expect(add).toHaveClass('border', 'border-rule');
     expect(add).not.toHaveClass('bg-accent');
-    expect(add.closest('section')).toBe(
-      screen.getByRole('heading', { name: 'Gateway clients' }).closest('section'),
+    expect(add.parentElement).toContainElement(
+      screen.getByRole('heading', { name: 'Gateway clients' }),
     );
     expect(empty).not.toContainElement(add);
   });
@@ -316,7 +323,7 @@ describe('gateway clients', () => {
     fireEvent.change(sheet.getByLabelText('Keys URL'), { target: { value: privateKey.jwksUri } });
     expect(sheet.getByRole('button', { name: 'Add client' })).toBeDisabled();
     expect(await sheet.findByText('Public, reachable')).toBeVisible();
-    expect(sheet.getByText(privateKey.jwksUri as string).closest('dd')).toHaveTextContent('pinned');
+    expect(sheet.getByTitle(privateKey.jwksUri as string)).toHaveTextContent('pinned');
     expect(posts).toEqual([
       {
         name: 'Key discovery',
@@ -377,7 +384,7 @@ describe('gateway clients', () => {
 
   it('rotates only after confirmation, shows the new secret once and drops it on close', async () => {
     const { rotations } = fixture();
-    const { user, queryClient, router } = mountAt('/settings?section=security');
+    const { user, queryClient } = mountAt('/settings?section=security');
     let dialog = await menu(user, 'Rotate secret');
     expect(dialog.getByText(/old secret stops working now/)).toHaveTextContent(
       'Tokens already issued last until they expire, at most an hour.',
@@ -394,9 +401,6 @@ describe('gateway clients', () => {
     expect(await done.findByLabelText('Token endpoint')).toHaveValue(tokenEndpoint);
     expect(rotations).toEqual([kong.id]);
     expectNoCachedSecret(queryClient);
-    void router.navigate({ to: '/settings', search: { section: 'members' } });
-    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
-    expect(done.getByLabelText('Client secret')).toHaveValue(rotatedSecret);
     await user.click(done.getByRole('button', { name: 'Done' }));
     expect(screen.queryByDisplayValue(rotatedSecret)).toBeNull();
     expect(await screen.findByText(`${kong.clientId} · secret, rotated 2 Dec`)).toBeVisible();
@@ -497,8 +501,8 @@ describe('gateway clients', () => {
     await user.click(sheet.getByRole('button', { name: 'Try again' }));
     await sheet.findByText('Public, reachable');
     slow.resolve();
-    expect(sheet.getByText(privateKey.jwksUri as string)).toBeVisible();
-    expect(sheet.queryByText('https://slow.test/keys')).toBeNull();
+    expect(sheet.getByTitle(privateKey.jwksUri as string)).toBeVisible();
+    expect(sheet.queryByTitle('https://slow.test/keys')).toBeNull();
   });
 
   it('retains a once-issued secret while token metadata is retried, without reissuing it', async () => {
@@ -524,12 +528,7 @@ describe('gateway clients', () => {
     await user.click(done.getByRole('button', { name: 'Try again' }));
     expect(await done.findByLabelText('Token endpoint')).toHaveValue(tokenEndpoint);
     expect(posts).toHaveLength(1);
-    // Escape, the backdrop and the close button all ask before the secret goes.
     await user.keyboard('{Escape}');
-    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
-    expect(done.getByLabelText('Client secret')).toHaveValue(secret);
-    await user.keyboard('{Escape}');
-    await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
     expect(screen.queryByDisplayValue(secret)).toBeNull();
     expectNoCachedSecret(queryClient);
   });
@@ -562,12 +561,11 @@ describe('gateway clients', () => {
     await user.click(sheet.getByRole('button', { name: 'Add client' }));
     const done = within(await screen.findByRole('dialog', { name: `${kong.name} is added` }));
     await user.click(done.getByRole('button', { name: 'Close dialog' }));
-    await user.click(await screen.findByRole('button', { name: 'Leave without keeping it' }));
     expect(screen.queryByDisplayValue(secret)).toBeNull();
     expectNoCachedSecret(queryClient);
   });
 
-  it('stays open until the client is issued, so its secret is never lost', async () => {
+  it('does not reopen or cache credentials when an issuance response arrives after close', async () => {
     fixture([]);
     const slow = deferredResponse();
     let started = false;
@@ -585,15 +583,12 @@ describe('gateway clients', () => {
     });
     await user.click(sheet.getByRole('button', { name: 'Add client' }));
     await waitFor(() => expect(started).toBe(true));
-    expect(sheet.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await user.click(sheet.getByRole('button', { name: 'Close dialog' }));
-    await user.keyboard('{Escape}');
-    expect(screen.getByRole('dialog', { name: 'Add a gateway client' })).toBeVisible();
     slow.resolve();
-    const done = within(await screen.findByRole('dialog', { name: `${kong.name} is added` }));
-    expect(done.getByLabelText('Client secret')).toHaveValue(secret);
-    await user.click(done.getByRole('button', { name: 'Done' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    // A new sheet must remain independent of the old request.
+    const reopened = await openAdd(user);
+    expect(reopened.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+    expect(reopened.queryByLabelText('Client secret')).toBeNull();
     expectNoCachedSecret(queryClient);
   });
 

@@ -377,10 +377,10 @@ it('keeps the brief when a region fails, and retries that region', async () => {
   );
   const { user } = mountAt('/organisations/domain:acme.com');
   const alert = await screen.findByRole('alert');
-  expect(alert).toHaveTextContent('Couldn’t load activity');
+  expect(alert).toHaveTextContent("Couldn't load activity");
   expect(screen.getByRole('table', { name: 'Key people' })).toBeVisible();
   fail = false;
-  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  await user.click(within(alert).getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No activity from Acme yet.')).toBeVisible();
 });
 

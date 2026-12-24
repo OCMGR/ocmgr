@@ -27,8 +27,6 @@ export const operationBindings = [
         id: c.req.param('id'),
         days: int(c, 'days'),
         revision: int(c, 'revision'),
-        measured: str(c, 'measured'),
-        timing: str(c, 'timing'),
         state: str(c, 'state'),
         member: str(c, 'member'),
         cursor: str(c, 'cursor'),
@@ -96,26 +94,6 @@ export const operationBindings = [
     path: '/workflow-runs',
     input: (_c, body) => only({ ...object(body, 'request') }),
   }),
-  bindTool(TOOL_DEFINITIONS.decide_run_link, {
-    method: 'POST',
-    path: '/workflow-runs/:id/link',
-    provides: ['id'],
-    scope: 'admin',
-    input: (c, body) => only({ ...object(body, 'request'), id: c.req.param('id') }),
-  }),
-  bindTool(TOOL_DEFINITIONS.list_run_link_addresses, {
-    method: 'GET',
-    path: '/run-link-addresses',
-    scope: 'admin',
-    input: () => ({}),
-  }),
-  bindTool(TOOL_DEFINITIONS.update_run_link_address, {
-    method: 'PATCH',
-    path: '/run-link-addresses/:id',
-    provides: ['id'],
-    scope: 'admin',
-    input: (c, body) => only({ ...object(body, 'request'), id: c.req.param('id') }),
-  }),
   bindTool(TOOL_DEFINITIONS.automation_callback, {
     method: 'POST',
     path: '/automations/callback',
@@ -150,7 +128,6 @@ export const operationBindings = [
     path: '/automations',
     input: (c) =>
       only({
-        id: str(c, 'id'),
         workflow_id: str(c, 'workflow_id'),
         workflow: str(c, 'workflow'),
         executor: str(c, 'executor'),

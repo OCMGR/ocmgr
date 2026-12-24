@@ -95,7 +95,6 @@ function fixture(piece: boolean) {
     status: 'received',
     replayedFrom: null,
     providerEventId: 'delivery',
-    receivedAt: new Date(),
     payload: {},
     headers: {},
     observedAt: new Date(),

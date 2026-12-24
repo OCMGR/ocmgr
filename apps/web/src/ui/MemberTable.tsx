@@ -32,7 +32,6 @@ import { shortAgo } from '../lib/since.js';
 import type { MemberSelection } from './MemberBulk.js';
 import { Avatar, cx, SourceChip, Tag } from './primitives.js';
 import { grouped } from './Shell.js';
-import { Skeleton } from './Skeleton.js';
 import { Sparkline } from './Sparkline.js';
 import { useRowLinks } from './useRowLinks.js';
 
@@ -299,8 +298,8 @@ export function MemberTable({
               <tr key={row} className="h-row border-b border-rule">
                 <td className="pl-6" colSpan={span}>
                   <span className="flex items-center gap-2.5">
-                    <Skeleton round className="size-8 shrink-0" />
-                    <Skeleton className="h-3.5 w-48" />
+                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-wash" />
+                    <span className="h-3.5 w-48 animate-pulse rounded bg-wash" />
                   </span>
                 </td>
               </tr>

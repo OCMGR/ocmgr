@@ -196,7 +196,9 @@ it('scopes attempt reads to one receipt and retries only its webhook after confi
     }),
   );
   const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('row', { name: /Member updated.*hooks.example.test/ }));
+  await user.click(
+    await screen.findByRole('button', { name: /Member updated.*hooks.example.test/ }),
+  );
   expect(query).toBeUndefined();
   await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Failed 503/)).toBeVisible();
@@ -241,8 +243,8 @@ it('shows failed sinks alongside webhooks and retries only the selected sink', a
     }),
   );
   const { user } = mountAt('/outbox');
-  expect(await screen.findByRole('row', { name: /Member updated/ })).toBeVisible();
-  await user.click(await screen.findByRole('row', { name: /Contact updated.*HubSpot/ }));
+  expect(await screen.findByRole('button', { name: /Member updated/ })).toBeVisible();
+  await user.click(await screen.findByRole('button', { name: /Contact updated.*HubSpot/ }));
   await user.click(screen.getByText(/Delivery attempts/));
   expect(screen.getByText(/Only the latest result/)).toBeVisible();
   await user.click(screen.getByText('Retry delivery'));

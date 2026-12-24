@@ -9,7 +9,7 @@ import openaiLogo from '../assets/agents/openai.svg';
 import { PictureCard } from '../ui/EmptyState.js';
 import { Avatar, cx, QrIcon, Tag } from '../ui/primitives.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import { ResultDot } from '../ui/StatusDot.js';
+import './attention.css';
 
 const Dot = ({ className }: { className: string }) => (
   <span className={cx('inline-block size-1.5 shrink-0 rounded-full', className)} />
@@ -165,7 +165,11 @@ export function AutomationsPicture() {
         <Step
           state="input"
           title="Approve before sending"
-          note={<ResultDot tone="attention">Needs input</ResultDot>}
+          note={
+            <span className="work-state" data-state="needs_input">
+              Needs input
+            </span>
+          }
         />
         <Step
           state="todo"

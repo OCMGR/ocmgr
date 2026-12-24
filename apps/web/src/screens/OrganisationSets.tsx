@@ -13,8 +13,6 @@ import {
   toBuilderRoot,
   toFilter,
 } from '../lib/segment-filter.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { FilterBuilder } from './FilterBuilder.js';
@@ -129,7 +127,7 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
             <span className="text-fine text-muted">Saved sets</span>
           </Tooltip>
           {list.isPending && <p>Loading sets…</p>}
-          <ErrorLine>{list.error?.message}</ErrorLine>
+          {list.error && <p role="alert">{list.error.message}</p>}
           {list.data?.sets.length === 0 && <p>No organization sets yet.</p>}
           <ul className="space-y-2">
             {list.data?.sets.map((set) => (
@@ -169,14 +167,14 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
               </li>
             ))}
           </ul>
-          <ErrorLine>{refresh.error?.message}</ErrorLine>
-          <ErrorLine>{archive.error?.message}</ErrorLine>
+          {refresh.error && <p role="alert">{refresh.error.message}</p>}
+          {archive.error && <p role="alert">{archive.error.message}</p>}
           {refresh.isSuccess && <p role="status">Organization set refreshed.</p>}
           {archive.isSuccess && <p role="status">Organization set archived.</p>}
           {viewId && (
             <section aria-label="Set membership" className="space-y-2">
               {detail.isPending && <p>Loading membership…</p>}
-              <ErrorLine>{detail.error?.message}</ErrorLine>
+              {detail.error && <p role="alert">{detail.error.message}</p>}
               {detail.data && (
                 <>
                   <h3>{detail.data.set.name} · current membership</h3>
@@ -223,14 +221,16 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
               <h3 className="font-semibold">
                 {id ? 'Edit organization set' : 'Create organization set'}
               </h3>
-              <Field label="Set name">
-                <TextInput
+              <label className="block">
+                Set name
+                <input
+                  className="ml-3 rounded border border-rule p-2"
                   value={name}
                   maxLength={200}
                   onChange={(event) => setName(event.target.value)}
                   required
                 />
-              </Field>
+              </label>
               <FilterBuilder
                 root={root}
                 fields={fields}

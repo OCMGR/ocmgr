@@ -4,8 +4,6 @@ import { useRef, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { readSlackArchive, type SlackArchive } from '../lib/slack-export.js';
 import { sendSlackExportBatch } from '../lib/slack-export-send.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 export function SlackExportUpload({
@@ -116,13 +114,15 @@ export function SlackExportUpload({
   return (
     <div className="flex flex-col gap-4 p-5">
       {!connectionId && (
-        <Field label="Name">
-          <TextInput
+        <label className="text-base">
+          Name
+          <input
+            className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
             value={name}
             disabled={busy || !!saved.current}
             onChange={(e) => setName(e.target.value)}
           />
-        </Field>
+        </label>
       )}
       <label className="text-base">
         Slack export ZIP
@@ -152,7 +152,11 @@ export function SlackExportUpload({
           )}
         </div>
       )}
-      {error && <ErrorLine>{error}</ErrorLine>}
+      {error && (
+        <p role="alert" className="text-base">
+          {error}
+        </p>
+      )}
       {status && (
         <p role="status" className="text-base">
           {status}

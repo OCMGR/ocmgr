@@ -2,7 +2,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   filterInstant,
   microsecondBound,
-  nextMicrosecond,
   postgresMicrosecondBound,
   preciseIsoTimestamp,
 } from '../src/filter-instant.js';
@@ -45,28 +44,11 @@ const CASES: Array<[string, string | undefined]> = [
   ['Mon, 01 Jun 2026 00:00:00 GMT', '2026-06-01T00:00:00.000Z'],
   // Days that do not exist are still refused.
   ['2026-02-30', undefined],
-  ['2026-02-29Z', undefined],
-  ['2026/02/29Z', undefined],
-  ['2024-02-29Z', '2024-02-29T00:00:00.000Z'],
-  ['2/31/03', undefined],
-  ['2 31 03', undefined],
-  ['Mon 2/31/03', undefined],
-  ['2/31/03, 10:00', undefined],
-  ['10:00 2/31/03', undefined],
-  ['Mon 3/3/03, 10:00', '2003-03-03T10:00:00.000Z'],
-  ['3/3/03', '2003-03-03T00:00:00.000Z'],
-  ['2/29/24 23:30 -07:00', '2024-03-01T06:30:00.000Z'],
   ['2026-02-30T10:00:00+0100', undefined],
   ['+002026-02-30T10:00:00Z', undefined],
   ['-000000-02-28', undefined],
   ['Feb 30 2026 10:00+0100', undefined],
 ];
-
-it('advances one database tick even when a clear has no fractional digits', () => {
-  expect(nextMicrosecond('2026-06-01T00:00:00Z')).toBe('2026-06-01T00:00:00.000001Z');
-  expect(nextMicrosecond('2026-06-01T00:00:00.123Z')).toBe('2026-06-01T00:00:00.123001Z');
-  expect(nextMicrosecond('2026-06-01T23:59:59.999999Z')).toBe('2026-06-02T00:00:00.000Z');
-});
 
 const ZONES = ['UTC', 'Europe/London', 'America/Los_Angeles'];
 it('keeps UTC ISO outputs while binding expanded and BC years in PostgreSQL notation', () => {
@@ -99,10 +81,6 @@ describe.each(ZONES)('filterInstant under TZ=%s', (zone) => {
     const source = '2026-06-01T10:00:00.123456';
     const local = new Date(source).toISOString();
     expect(preciseIsoTimestamp(source, local)).toBe(local.replace('.123Z', '.123456Z'));
-    const padded = '2026-06-01T10:00:00.06405700000';
-    expect(preciseIsoTimestamp(padded, new Date(padded).toISOString())).toBe(
-      new Date('2026-06-01T10:00:00.064').toISOString().replace('.064Z', '.064057Z'),
-    );
     const legacy = 'June 1, 2026 10:00';
     expect(preciseIsoTimestamp(legacy, new Date(legacy).toISOString())).toBe(
       new Date(legacy).toISOString(),

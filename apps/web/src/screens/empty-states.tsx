@@ -13,7 +13,6 @@ import {
   subscriptionAgent,
   subscriptionConnector,
   useEventSubscriptions,
-  useSubscriptionKeyName,
 } from '../api/event-subscriptions.js';
 import { useConnectors } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
@@ -87,13 +86,11 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
 function UnreportedSubscriptions() {
   const [expanded, setExpanded] = useState(false);
   const subscriptions = useEventSubscriptions();
-  const rows =
-    subscriptions.data?.subscriptions.filter((s) => s.active && s.reporting === false) ?? [];
-  const keyNameOf = useSubscriptionKeyName(rows);
   const connectors = useConnectors();
   // A failed refresh can leave a canceled subscription in the query cache.
   if (!subscriptions.isSuccess || subscriptions.fetchStatus !== 'idle' || connectors.isPending)
     return null;
+  const rows = subscriptions.data.subscriptions.filter((s) => s.active && s.reporting === false);
   if (!rows.length) return null;
   return (
     <div className="flex flex-col gap-3 text-base text-ink">
@@ -105,7 +102,7 @@ function UnreportedSubscriptions() {
           const agent = subscriptionAgent(
             subscription,
             subscriptionConnector(subscription, connectors.data?.connectors ?? []),
-            keyNameOf(subscription),
+            subscription.clientId?.startsWith('api:') ? 'API key' : undefined,
           );
           return (
             <li key={subscription.id}>

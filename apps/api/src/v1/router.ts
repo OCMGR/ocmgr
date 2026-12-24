@@ -129,12 +129,11 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
   for (const route of boundRoutes()) {
     const scope = route.scope ?? (route.definition.write ? 'write' : 'read');
     // An explicitly paired report-only credential has zero general API scopes.
-    // Only these reporting endpoints may ask the engine to verify its binding.
+    // Only the progress endpoints may ask the engine to verify its binding.
     const reporting =
       route.tool === 'automation_callback' ||
       route.tool === 'start_workflow_run' ||
-      route.tool === 'report_workflow_progress' ||
-      route.tool === 'report_community_action';
+      route.tool === 'report_workflow_progress';
     const handler = async (c: Context<ApiEnv>) => {
       const principal = c.get('principal');
       // Hono discards the GET body for HEAD. Avoid opening an unread file stream
@@ -199,10 +198,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       const parsed = route.definition.input.parse(raw);
       c.set('dryRun', isDryRunArgs(parsed));
       const createWorkspace = deps.createWorkspace;
-      const workflowReportOnly =
-        reporting && principal.kind === 'api_key' && principal.scopes.length === 0;
       const ctx = directContext({
-        workflowReportOnly,
         agentChannel: principal.kind === 'api_key' && principal.purpose === 'agent',
         // One mode read per request (ADR 0047).
         agentPrivacy: {},
@@ -246,7 +242,9 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
                 ),
             }),
         // Input-specific gates in shared handlers need the actual capability.
-        writeEnabled: grants(principal.scopes, 'write') || workflowReportOnly,
+        writeEnabled:
+          grants(principal.scopes, 'write') ||
+          (reporting && principal.kind === 'api_key' && principal.scopes.length === 0),
         /**
          * The one thing `write` is not enough for: undoing a merge somebody
          * pinned. It is passed as a capability on the context rather than

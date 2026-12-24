@@ -11,7 +11,6 @@ import { parseLsn } from '../../../packages/cli/src/restore-projection.js';
 import {
   createTelemetrySampler,
   type SamplerOpsDb,
-  STORAGE_SAMPLE_INTERVAL_MS,
 } from '../../../packages/cli/src/telemetry-sampler.js';
 import {
   databaseUrl,
@@ -113,80 +112,6 @@ describe.skipIf(!databaseUrl())('restore and archive gauges on a real Postgres',
       } else {
         expect(read('datum.db.archive_failures_since_success')?.length).toBeLessThanOrEqual(1);
       }
-    } finally {
-      sampler.stop();
-      reset();
-    }
-  });
-
-  it('ages each scheduled dump from its last verified success, ignoring failures and skips', async () => {
-    const gauges = new Map<MetricName, ObservableGauge>();
-    const reset = installRegistry({
-      record() {},
-      observe(name, callback) {
-        gauges.set(name, callback);
-        return () => {};
-      },
-    });
-    let failing = false;
-    const ops: SamplerOpsDb = {
-      query: async <R>(text: string, values?: unknown[]) => {
-        if (failing) throw new Error('unavailable');
-        return (await client.query(text, values as unknown[])) as unknown as { rows: R[] };
-      },
-      transaction: (run) => run(ops),
-    };
-    const run = (kind: string, status: string, hoursAgo: number, target: string, off = false) =>
-      client.query(
-        `insert into ops.backup_runs (kind, status, started_at, finished_at, target, off_machine)
-         values ($1, $2, now() - make_interval(hours => $3), now() - make_interval(hours => $3), $4, $5)`,
-        [kind, status, hoursAgo, target, off],
-      );
-    let clock = 0;
-    const sampler = createTelemetrySampler(t.db, ops, [], vi.fn(), () => clock, {});
-    const hours = () =>
-      Object.fromEntries(
-        (gauges.get('datum.db.dump.age')?.() ?? []).map((row) => [
-          row.attributes?.dump_kind,
-          Math.round(row.value / 3600),
-        ]),
-      );
-    const tick = async () => {
-      clock += STORAGE_SAMPLE_INTERVAL_MS;
-      await sampler.tick();
-    };
-    try {
-      await tick();
-      expect(hours()).toEqual({});
-      // Never worked: counts from the first failure. Skips alone are not attempts.
-      await run('full', 'failed', 60, '/data/backups');
-      await run('full', 'failed', 36, '/data/backups');
-      await run('decisions', 'skipped', 5, '');
-      await run('restore_test', 'ok', 1, '');
-      await tick();
-      expect(hours()).toEqual({ full: 60 });
-      // A verified upload and a local-only dump both count; later failures do not reset them.
-      await run('full', 'ok', 30, 'https://bucket.storage.invalid/full', true);
-      await run('full', 'failed', 6, '/data/backups');
-      await run('decisions', 'ok', 2, '/data/backups');
-      await run('decisions', 'skipped', 1, '/data/backups');
-      await tick();
-      expect(hours()).toEqual({ full: 30, decisions: 2 });
-      // An upload that could not be read back is not a backup.
-      for (const target of [
-        'https://bucket.storage.invalid/full',
-        'http://minio:9000/bucket/full',
-        's3://bucket/full',
-      ]) {
-        await run('full', 'ok', 1, target);
-        await tick();
-        expect(hours(), target).toEqual({ full: 30, decisions: 2 });
-      }
-      // The age keeps rising while the database cannot be read.
-      failing = true;
-      clock += 4 * 3_600_000;
-      await sampler.tick();
-      expect(hours()).toEqual({ full: 34, decisions: 6 });
     } finally {
       sampler.stop();
       reset();

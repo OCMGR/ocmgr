@@ -1,4 +1,3 @@
-import { Field, TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { useAddTag } from './use-add-tag.js';
@@ -26,14 +25,16 @@ export function AddTag({
       }}
       width="max-w-[480px]"
     >
-      <Field label="Tag name">
-        <TextInput
+      <label className="flex flex-col gap-1.5">
+        <span className="text-base text-muted">Tag name</span>
+        <input
           disabled={busy}
           value={tag}
           onChange={(e) => setTag(e.target.value)}
           placeholder="champion"
+          className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
         />
-      </Field>
+      </label>
       <p className="text-fine text-muted">
         A name nobody has used yet creates the tag. <code className="font-mono">team</code> is
         reserved: it marks somebody as one of your own, and takes them out of the community counts.

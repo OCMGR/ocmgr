@@ -1,8 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { Checkbox } from '../ui/Checkbox.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -46,15 +44,18 @@ export function DevCollection({
           if (!save.isPending) save.mutate();
         }}
       >
-        <Checkbox
-          label="Sync daily"
-          checked={enabled}
-          disabled={save.isPending}
-          onChange={(event) => {
-            setEnabled(event.target.checked);
-            save.reset();
-          }}
-        />
+        <label className="flex gap-2 text-base">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={save.isPending}
+            onChange={(event) => {
+              setEnabled(event.target.checked);
+              save.reset();
+            }}
+          />
+          Sync daily
+        </label>
         <p className="text-fine text-muted">
           Rechecks members, published articles and comments, including replies on older articles.
           Large organizations take longer. Run now is always available.
@@ -62,7 +63,7 @@ export function DevCollection({
         <Control type="submit" disabled={save.isPending || enabled === saved}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Control>
-        <ErrorLine>{save.error?.message}</ErrorLine>
+        {save.error && <p role="alert">{save.error.message}</p>}
         {save.isSuccess && <p role="status">Daily sync {saved ? 'on' : 'off'}.</p>}
       </form>
     </section>

@@ -13,7 +13,6 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.scripts.json",
     "test": "vitest run",
     "fixtures": "tsx scripts/fixture-server.ts",
-    "test:operations": "vite build && playwright test --config visual/playwright.config.ts",
     "shoot": "tsx scripts/shoot.ts"
   },
   "dependencies": {

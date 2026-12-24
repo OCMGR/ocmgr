@@ -4,15 +4,13 @@ import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { runQuery } from './analytics.js';
-import { QueryInput, QueryResult, validateBindings } from './analytics-guard.js';
+import { boundQuery, QueryInput, QueryResult } from './analytics-guard.js';
 import { renderChart, validateChart } from './charts.js';
 import { csvCell } from './csv.js';
 import { runDescription } from './default-report-descriptions.js';
 import { isCurrentDefaultReport } from './default-report-sql.js';
 import { AnalyticsQueryError, CHART_HINT, ReportNotFoundError } from './errors.js';
 
-import { outcomeParams, outcomeSource, outcomeTrend } from './outcome-trend.js';
-import { outcomeSummary } from './outcomes.js';
 import { getSegment } from './segment-store.js';
 import { reportSegmentReference } from './segment-usage.js';
 
@@ -134,12 +132,6 @@ export const RunReportInput = ReportId.extend({
     ),
 });
 export const RunReportOutput = QueryResult.extend({
-  outcome: outcomeTrend
-    .omit({ source: true, chart: true, rows: true })
-    .optional()
-    .describe(
-      'Matched counts, 95% difference interval and projected final rates for a saved outcome trend. Rates and bounds are fractions.',
-    ),
   report: ReportOutput,
   caption: z
     .string()
@@ -293,12 +285,15 @@ async function checkPins(tx: TenantTx, pin: boolean, wasPinned = false) {
  * Only a parameter the SQL casts to a date or time changes; an empty text
  * parameter is still a value.
  */
-function savedParams(source: string, params: z.infer<typeof Params>, allowArraySelect: boolean) {
-  if (source === outcomeSource) {
-    outcomeParams.parse(params);
-    return params;
-  }
-  return validateBindings(source, params, { allowArraySelect, blankDatesAsNull: true }).params;
+function savedParams<T extends Record<string, string | number | boolean | null>>(
+  source: string,
+  params: T,
+): T {
+  const dated = (key: string) =>
+    new RegExp(`[$]${key}\\s*::\\s*(?:timestamptz|timestamp|date)\\b`, 'i').test(source);
+  return Object.fromEntries(
+    Object.entries(params).map(([key, value]) => [key, value === '' && dated(key) ? null : value]),
+  ) as T;
 }
 /** Caller-created reports never supply server provenance. */
 export async function createReport(
@@ -328,10 +323,10 @@ async function insertReport(
   viaAgent = false,
 ): Promise<z.infer<typeof ReportOutput>> {
   const parsed = CreateReportInput.parse(raw);
-  const input = {
-    ...parsed,
-    params: savedParams(parsed.sql, parsed.params, isCurrentDefaultReport(parsed.sql, defaultKey)),
-  };
+  const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
+  boundQuery(input.sql, input.params, {
+    allowArraySelect: isCurrentDefaultReport(input.sql, defaultKey),
+  });
   await lockWorkspace(tx, 'exclusive', 'reports.create');
   await checkPins(tx, input.pinned);
   const [row] = await tx
@@ -400,14 +395,11 @@ export async function updateReport(
     ...patch,
     tags,
   });
-  const input = {
-    ...parsed,
-    params: savedParams(
-      parsed.sql,
-      parsed.params,
-      parsed.sql === before.sql && isCurrentDefaultReport(before.sql, before.default_key),
-    ),
-  };
+  const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
+  boundQuery(input.sql, input.params, {
+    allowArraySelect:
+      input.sql === before.sql && isCurrentDefaultReport(before.sql, before.default_key),
+  });
   await checkPins(tx, input.pinned, before.pinned);
   const [row] = await tx
     .update(schema.reports)
@@ -453,72 +445,29 @@ export async function deleteReport(
 export function resultCsv(result: z.infer<typeof QueryResult>): string {
   return `${[result.columns.map((c) => csvCell(c.name)).join(','), ...result.rows.map((r) => result.columns.map((c) => csvCell(r[c.name])).join(','))].join('\n')}\n`;
 }
-// Built-in outcome reports use the same visibility checks and aggregation as
-// get_outcome_report. Never expose case records or extend the analyst SQL role.
-async function runOutcome(
-  db: TenantDb,
-  workspaceId: string,
-  params: z.infer<typeof Params>,
-  admin: boolean,
-) {
-  const start = performance.now();
-  const { 1: id, 2: revision, 3: days } = outcomeParams.parse(params);
-  const { trend } = await db.tenant(workspaceId, (tx) =>
-    outcomeSummary(tx, { id, revision, days }, admin),
-  );
-  const columns = Object.entries({
-    deadline: 'timestamptz',
-    series: 'text',
-    rate: 'float8',
-    met: 'int4',
-    measured: 'int4',
-    lower: 'float8',
-    upper: 'float8',
-    current: 'bool',
-  }).map(([name, type]) => ({ name, type }));
-  return {
-    outcome: {
-      candidate: trend.candidate,
-      baseline: trend.baseline,
-      difference: trend.difference,
-      forecast: trend.forecast,
-      end: trend.end,
-      settling: trend.settling,
-    },
-    rows: trend.rows,
-    columns,
-    truncated: false,
-    duration_ms: Math.round(performance.now() - start),
-    sql: outcomeSource,
-  };
-}
-
 export async function runReport(
   db: TenantDb,
   workspaceId: string,
   raw: z.input<typeof RunReportInput>,
-  privacy: { agentPseudonymous?: boolean; adminEnabled?: boolean } = {},
+  privacy: { agentPseudonymous?: boolean } = {},
   actor?: Actor,
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
   const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id, actor));
-  const params = { ...report.params, ...input.params };
+  const params = savedParams(report.sql, { ...report.params, ...input.params });
   // MCP renders alternate themes and the web shows the header from this
   // caption. `report` stays the saved definition, so a client that copies it
   // into update_report cannot freeze one run's dates into the description.
   const caption = runDescription(report, params);
-  const result =
-    report.sql === outcomeSource
-      ? await runOutcome(db, workspaceId, params, privacy.adminEnabled === true)
-      : await runQuery(
-          db,
-          workspaceId,
-          {
-            sql: report.sql,
-            params,
-          },
-          { ...privacy, defaultReport: report.default_key },
-        );
+  const result = await runQuery(
+    db,
+    workspaceId,
+    {
+      sql: report.sql,
+      params,
+    },
+    { ...privacy, defaultReport: report.default_key },
+  );
   const out: z.infer<typeof RunReportOutput> = {
     ...result,
     report,

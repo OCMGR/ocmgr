@@ -1,25 +1,7 @@
-diff --git a/dist/index-CndkJEsk.d.mts b/dist/index-CndkJEsk.d.mts
-index f81f3ba..bb152ee 100644
---- a/dist/index-CndkJEsk.d.mts
-+++ b/dist/index-CndkJEsk.d.mts
-@@ -320,6 +320,12 @@ interface SSOProviderMutationGuardContext {
-   database: DBTransactionAdapter;
- }
- interface SSOOptions {
-+  /** Instance transport for every server-side OIDC endpoint. */
-+  oidcFetch?: typeof fetch;
-+  /** Validates IdP endpoints independently of browser CSRF trust. */
-+  isTrustedOidcEndpoint?: (url: string) => boolean;
-+  /** Provision only from the configured IdP when false. */
-+  provisionOnSocialCallback?: boolean;
-   /**
-    * Resolve a verified provider identity to a Better Auth user.
-    *
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 0cdb772..50beebb 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -346,7 +346,7 @@ async function discoverOIDCConfig(params) {
+@@ -357,7 +357,7 @@
  	const { issuer, existingConfig, timeout = DEFAULT_DISCOVERY_TIMEOUT } = params;
  	const discoveryUrl = params.discoveryEndpoint || existingConfig?.discoveryEndpoint || computeDiscoveryUrl(issuer);
  	validateDiscoveryUrl(discoveryUrl, params.isTrustedOrigin);
@@ -28,7 +10,7 @@ index 0cdb772..50beebb 100644
  	validateDiscoveryDocument(discoveryDoc, issuer);
  	const normalizedDoc = normalizeDiscoveryUrls(discoveryDoc, issuer, params.isTrustedOrigin);
  	const tokenEndpointAuth = selectTokenEndpointAuthMethod(normalizedDoc, existingConfig?.tokenEndpointAuthentication);
-@@ -529,12 +529,13 @@ function throwRedirectError(name, endpoint, status, location) {
+@@ -540,12 +540,13 @@
  * checks and redirect handling stay consistent across discovery, token, and
  * userinfo calls.
  */
@@ -43,7 +25,7 @@ index 0cdb772..50beebb 100644
  		redirect: "manual",
  		onError: async (context) => {
  			if (isHttpRedirectStatus(context.response.status)) redirectLocation = context.response.headers.get("location");
-@@ -548,9 +549,9 @@ async function fetchOIDCEndpoint(name, endpoint, options, isTrustedOrigin) {
+@@ -559,9 +560,9 @@
  * Native-fetch variant for libraries that require a `fetch` implementation,
  * such as jose's remote JWKS loader.
  */
@@ -55,18 +37,18 @@ index 0cdb772..50beebb 100644
  		...init,
  		redirect: "manual"
  	});
-@@ -565,8 +566,8 @@ function assertOIDCAuthorizedParty(payload, clientId) {
+@@ -576,8 +577,8 @@
  * Validate an OIDC ID token using the same endpoint fetch policy as the rest of
  * the SSO OIDC flow.
  */
 -async function validateOIDCIdToken(token, jwksEndpoint, options, isTrustedOrigin) {
--	const jwks = createRemoteJWKSet(new URL(jwksEndpoint), { [customFetch]: (url, init) => fetchOIDCEndpointResponse("jwksEndpoint", url, init, isTrustedOrigin) });
+-	const verified = await jwtVerify(token, createRemoteJWKSet(new URL(jwksEndpoint), { [customFetch]: (url, init) => fetchOIDCEndpointResponse("jwksEndpoint", url, init, isTrustedOrigin) }), {
 +async function validateOIDCIdToken(token, jwksEndpoint, options, isTrustedOrigin, oidcFetch) {
-+	const jwks = createRemoteJWKSet(new URL(jwksEndpoint), { [customFetch]: (url, init) => fetchOIDCEndpointResponse("jwksEndpoint", url, init, isTrustedOrigin, oidcFetch) });
- 	const verified = await verifyIdToken(token, {
- 		jwks,
++	const verified = await jwtVerify(token, createRemoteJWKSet(new URL(jwksEndpoint), { [customFetch]: (url, init) => fetchOIDCEndpointResponse("jwksEndpoint", url, init, isTrustedOrigin, oidcFetch) }), {
  		audience: options.audience,
-@@ -583,12 +584,12 @@ async function validateOIDCIdToken(token, jwksEndpoint, options, isTrustedOrigin
+ 		issuer: options.issuer
+ 	});
+@@ -592,12 +593,12 @@
  * @returns The parsed discovery document
  * @throws DiscoveryError on network errors, timeouts, or invalid responses
  */
@@ -81,7 +63,7 @@ index 0cdb772..50beebb 100644
  		if (response.error) {
  			const { status } = response.error;
  			if (status === 404) throw new DiscoveryError("discovery_not_found", "Discovery endpoint not found", {
-@@ -756,12 +757,13 @@ function needsRuntimeDiscovery(config) {
+@@ -765,12 +766,13 @@
  * endpoints, and merges the hydrated fields back into the config.
  * Throws if discovery fails.
  */
@@ -96,7 +78,7 @@ index 0cdb772..50beebb 100644
  			isTrustedOrigin
  		});
  		resolved = {
-@@ -1450,6 +1452,10 @@ function validateSAMLResponseBinding(samlContent, options) {
+@@ -1470,6 +1472,10 @@
  	const response = getResponseNode(parsed);
  	const assertion = getAssertionNode(parsed, response);
  	validateAudienceRestrictions(assertion, expectedAudiences);
@@ -107,7 +89,7 @@ index 0cdb772..50beebb 100644
  	validateBearerRecipient(assertion, expectedRecipients);
  	validateResponseDestination(response, expectedRecipients);
  }
-@@ -1496,6 +1502,8 @@ async function validateInResponseTo(c, ctx) {
+@@ -1517,6 +1523,8 @@
  			});
  			throw c.redirect(errorRedirectUrl(ctx.redirectUrl, "invalid_saml_response", "Unknown or expired request ID"));
  		}
@@ -116,20 +98,20 @@ index 0cdb772..50beebb 100644
  		if (storedRequest.providerId !== ctx.providerId) {
  			c.context.logger.error("SAML InResponseTo validation failed: provider mismatch", {
  				inResponseTo,
-@@ -2624,7 +2632,7 @@ const verifyDomain = (options) => {
- 	});
+@@ -2628,7 +2636,7 @@
  };
- // src/saml-state.ts
+ //#endregion
+ //#region src/saml-state.ts
 -async function generateRelayState(c, link, providerReference) {
 +async function generateRelayState(c, link, providerReference, ttl) {
  	const callbackURL = c.body.callbackURL;
  	if (!callbackURL) throw new APIError("BAD_REQUEST", { message: "callbackURL is required" });
  	const stateData = {
-@@ -2636,12 +2644,12 @@ async function generateRelayState(c, link, providerReference) {
+@@ -2640,12 +2648,12 @@
  		/**
  		* This is the actual expiry time of the state
  		*/
--		expiresAt: Date.now() + 6e5,
+-		expiresAt: Date.now() + 600 * 1e3,
 +		expiresAt: Date.now() + ttl,
  		requestSignUp: c.body.requestSignUp,
  		serverContext: providerReference ? { [SSO_PROVIDER_STATE_KEY]: providerReference } : void 0
@@ -140,7 +122,7 @@ index 0cdb772..50beebb 100644
  	} catch (error) {
  		c.context.logger.error("Failed to create verification for relay state", error);
  		throw new APIError("INTERNAL_SERVER_ERROR", {
-@@ -2657,11 +2665,7 @@ async function parseRelayState(c) {
+@@ -2661,11 +2669,7 @@
  	try {
  		parsedData = await parseGenericState(c, state, {
  			cookieName: "relay_state",
@@ -153,15 +135,15 @@ index 0cdb772..50beebb 100644
  		});
  	} catch (error) {
  		c.context.logger.error("Failed to parse relay state", error);
-@@ -2872,6 +2876,7 @@ async function processSAMLResponse(ctx, params, options) {
+@@ -2887,6 +2891,7 @@
+ 			metadata: idp.entityMeta,
  			signatureAlgorithm: idp.entitySetting.requestSignatureAlgorithm
  		});
- 		validateSAMLResponseBinding(samlBindingContent, {
 +			clockSkew: options?.saml?.clockSkew,
+ 		validateSAMLResponseBinding(samlBindingContent, {
  			expectedAudiences,
  			expectedRecipients
- 		});
-@@ -2961,10 +2966,12 @@ async function processSAMLResponse(ctx, params, options) {
+@@ -2977,10 +2982,12 @@
  		const value = attributes[key];
  		return Array.isArray(value) ? value[0] : value;
  	};
@@ -173,9 +155,9 @@ index 0cdb772..50beebb 100644
 -		email: (attr(mapping.email || "email") || extract.nameID || "").toLowerCase(),
 +		email: (attr(mapping.email || "email") || emailNameId || "").toLowerCase(),
  		name: [attr(mapping.firstName || "givenName"), attr(mapping.lastName || "surname")].filter(Boolean).join(" ") || attr(mapping.name || "displayName") || extract.nameID,
- 		emailVerified: options?.trustEmailVerified && mapping.emailVerified ? parseStringBoolean(attr(mapping.emailVerified)) ?? false : false
+ 		emailVerified: options?.trustEmailVerified && mapping.emailVerified ? parseProviderEmailVerified(attr(mapping.emailVerified)) : false
  	};
-@@ -2975,7 +2982,10 @@ async function processSAMLResponse(ctx, params, options) {
+@@ -2991,7 +2998,10 @@
  			hasNameId: Boolean(userInfo.id),
  			hasEmail: Boolean(userInfo.email)
  		});
@@ -187,7 +169,7 @@ index 0cdb772..50beebb 100644
  	}
  	const providerUserAttributes = Object.fromEntries(Object.entries(userInfo).filter(([key]) => key !== "id"));
  	const providerUser = {
-@@ -3381,6 +3391,7 @@ const registerSSOProvider = (options) => {
+@@ -3398,6 +3408,7 @@
  		if (body.oidcConfig && !body.oidcConfig.skipDiscovery) try {
  			hydratedOIDCConfig = await discoverOIDCConfig({
  				issuer: body.issuer,
@@ -195,7 +177,7 @@ index 0cdb772..50beebb 100644
  				existingConfig: {
  					discoveryEndpoint: body.oidcConfig.discoveryEndpoint,
  					authorizationEndpoint: body.oidcConfig.authorizationEndpoint,
-@@ -3389,7 +3400,7 @@ const registerSSOProvider = (options) => {
+@@ -3406,7 +3417,7 @@
  					userInfoEndpoint: body.oidcConfig.userInfoEndpoint,
  					tokenEndpointAuthentication: body.oidcConfig.tokenEndpointAuthentication
  				},
@@ -204,7 +186,7 @@ index 0cdb772..50beebb 100644
  			});
  		} catch (error) {
  			if (error instanceof DiscoveryError) throw mapDiscoveryErrorToAPIError(error);
-@@ -3705,7 +3716,7 @@ const signInSSO = (options) => {
+@@ -3695,7 +3706,7 @@
  		if (provider.oidcConfig && body.providerType !== "saml") {
  			let config = provider.oidcConfig;
  			try {
@@ -213,7 +195,7 @@ index 0cdb772..50beebb 100644
  			} catch (error) {
  				if (error instanceof DiscoveryError) throw mapDiscoveryErrorToAPIError(error);
  				throw error;
-@@ -3744,14 +3755,16 @@ const signInSSO = (options) => {
+@@ -3734,14 +3745,16 @@
  			if (!parsedSamlConfig) throw new APIError("BAD_REQUEST", { message: "Invalid SAML configuration" });
  			if (parsedSamlConfig.authnRequestsSigned && !parsedSamlConfig.spMetadata?.privateKey && !parsedSamlConfig.privateKey) throw new APIError("BAD_REQUEST", { message: "authnRequestsSigned is enabled but no privateKey provided in spMetadata or samlConfig" });
  			const providerReference = await computeSSOProviderReference(provider);
@@ -232,8 +214,8 @@ index 0cdb772..50beebb 100644
  					id: loginRequest.id,
  					providerId: provider.providerId,
  					providerReference,
-@@ -3765,7 +3778,8 @@ const signInSSO = (options) => {
- 				})) throw APIError.from("INTERNAL_SERVER_ERROR", BASE_ERROR_CODES.FAILED_TO_CREATE_VERIFICATION);
+@@ -3755,7 +3768,8 @@
+ 				});
  			}
  			return ctx.json({
 -				url: loginRequest.context,
@@ -242,7 +224,7 @@ index 0cdb772..50beebb 100644
  				redirect: true
  			});
  		}
-@@ -3829,7 +3843,7 @@ async function handleOIDCCallback(ctx, options, providerId, stateData, parsedPro
+@@ -3817,7 +3831,7 @@
  	let config = provider.oidcConfig;
  	if (!config) return redirectOIDCError("invalid_provider", "provider not found");
  	try {
@@ -251,7 +233,7 @@ index 0cdb772..50beebb 100644
  	} catch (error) {
  		if (error instanceof DiscoveryError) return redirectOIDCError("discovery_failed", error.message);
  		return redirectOIDCError("discovery_failed", "unexpected_discovery_error");
-@@ -3883,7 +3897,7 @@ async function handleOIDCCallback(ctx, options, providerId, stateData, parsedPro
+@@ -3871,7 +3885,7 @@
  			method: "POST",
  			body,
  			headers
@@ -260,7 +242,7 @@ index 0cdb772..50beebb 100644
  		if (error) return redirectOIDCError("invalid_provider", getOIDCErrorDescription(error, "token_response_error"));
  		if (!data) throw new Error("Token endpoint returned an empty response");
  		return getOAuth2Tokens(data);
-@@ -3909,7 +3923,7 @@ async function handleOIDCCallback(ctx, options, providerId, stateData, parsedPro
+@@ -3896,7 +3910,7 @@
  		const verified = await validateOIDCIdToken(tokenResponse.idToken, jwksEndpoint, {
  			audience: config.clientId,
  			issuer: provider.issuer
@@ -269,7 +251,7 @@ index 0cdb772..50beebb 100644
  			if (error instanceof DiscoveryError) return redirectOIDCError("invalid_provider", error.message);
  			ctx.context.logger.error(error);
  			return null;
-@@ -3920,7 +3934,7 @@ async function handleOIDCCallback(ctx, options, providerId, stateData, parsedPro
+@@ -3907,7 +3921,7 @@
  	}
  	if (options?.resolveUser && !verifiedIdToken) return redirectOIDCError("invalid_provider", "id_token_required_for_user_resolution");
  	if (config.userInfoEndpoint) {
@@ -278,7 +260,7 @@ index 0cdb772..50beebb 100644
  			if (e instanceof DiscoveryError) return redirectOIDCError("invalid_provider", e.message);
  			throw e;
  		});
-@@ -4124,7 +4138,7 @@ async function bounceIfIdpInitiated(ctx, options, providerId) {
+@@ -4111,7 +4125,7 @@
  	if (!provider?.oidcConfig?.allowIdpInitiated) return;
  	let config = provider.oidcConfig;
  	try {
@@ -287,7 +269,7 @@ index 0cdb772..50beebb 100644
  	} catch (error) {
  		ctx.context.logger.error("IDP-initiated bounce skipped: OIDC discovery failed", {
  			providerId: provider.providerId,
-@@ -4604,7 +4618,7 @@ function sso(options) {
+@@ -4527,7 +4541,7 @@
  			}],
  			after: [{
  				matcher(context) {
@@ -296,3 +278,19 @@ index 0cdb772..50beebb 100644
  				},
  				handler: createAuthMiddleware(async (ctx) => {
  					const newSession = ctx.context.newSession;
+diff --git a/dist/index-sM6JWXeV.d.mts b/dist/index-sM6JWXeV.d.mts
+--- a/dist/index-sM6JWXeV.d.mts
++++ b/dist/index-sM6JWXeV.d.mts
+@@ -318,6 +318,12 @@
+   database: DBTransactionAdapter;
+ }
+ interface SSOOptions {
++  /** Instance transport for every server-side OIDC endpoint. */
++  oidcFetch?: typeof fetch;
++  /** Validates IdP endpoints independently of browser CSRF trust. */
++  isTrustedOidcEndpoint?: (url: string) => boolean;
++  /** Provision only from the configured IdP when false. */
++  provisionOnSocialCallback?: boolean;
+   /**
+    * Resolve a verified provider identity to a Better Auth user.
+    *

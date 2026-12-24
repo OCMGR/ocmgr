@@ -40,7 +40,7 @@ it('opens a fresh alias form from the phone menu after an alias removal was undo
   );
   const { user } = mountAt('/organisations/domain:lattice.com');
   await user.click(await screen.findByRole('button', { name: 'Organization actions' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Alias…' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Alias…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Alias to Lattice' });
   await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeEnabled());
   await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
@@ -55,7 +55,7 @@ it('opens a fresh alias form from the phone menu after an alias removal was undo
   expect(screen.queryByRole('dialog', { name: 'Alias to Lattice' })).toBeNull();
 
   await user.click(screen.getByRole('button', { name: 'Organization actions' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Alias…' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Alias…' }));
   const fresh = await screen.findByRole('dialog', { name: 'Alias to Lattice' });
   expect(within(fresh).queryByRole('button', { name: 'Alias company' })).toBeNull();
   expect(within(fresh).queryByText(/will count as Lattice/)).toBeNull();
@@ -81,7 +81,7 @@ it('offers neither alias nor exclusion in the phone menu once the organization i
   await screen.findByText('Agency');
   await user.click(screen.getByRole('button', { name: 'Organization actions' }));
   const menu = screen.getByRole('menu');
-  expect(within(menu).getByRole('menuitem', { name: 'Include team' })).toBeVisible();
-  expect(within(menu).queryByRole('menuitem', { name: 'Alias…' })).toBeNull();
-  expect(within(menu).queryByRole('menuitem', { name: 'Not an organization…' })).toBeNull();
+  expect(within(menu).getByRole('menuitemradio', { name: 'Include team' })).toBeVisible();
+  expect(within(menu).queryByRole('menuitemradio', { name: 'Alias…' })).toBeNull();
+  expect(within(menu).queryByRole('menuitemradio', { name: 'Not an organization…' })).toBeNull();
 });

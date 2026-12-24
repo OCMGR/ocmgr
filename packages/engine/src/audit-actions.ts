@@ -12,8 +12,6 @@ export const AUDIT_ACTIONS = [
   'connection.app_configured',
   'connection.app_created',
   'connection.connected',
-  'agent_link.allowed',
-  'agent_link.declined',
   'connection.created',
   'connection.reauth_required',
   'connection.reauth_resolved',

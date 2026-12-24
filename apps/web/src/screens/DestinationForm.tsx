@@ -14,11 +14,7 @@ import type { operations } from '../api/schema.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
 import { docsUrl } from '../lib/docs.js';
-import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Panel, Pill } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { Tooltip } from '../ui/Tooltip.js';
@@ -38,6 +34,8 @@ const fireUrlProblem = (value: string | undefined): string | null =>
   value === undefined || value === '' || FIRE_URL.test(value.trim())
     ? null
     : 'Paste the Fire URL from Claude: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire';
+const inputClass =
+  'w-full rounded-control border border-rule bg-ground px-3 py-2 text-cell text-ink';
 
 const ROUTINE_DOCS = docsUrl('events/claude-routine');
 export function RoutineHelp({ label, children }: { label: string; children: React.ReactNode }) {
@@ -87,7 +85,8 @@ function RoutineFilterControl({
       />
     );
   return (
-    <TextInput
+    <input
+      className={inputClass}
       id={`routine-${topic}-${field}`}
       aria-label={`${topic} ${field}`}
       disabled={busy}
@@ -100,7 +99,8 @@ type RoutineFilterProps = Parameters<typeof RoutineFilterControl>[0];
 function RoutineTagControl({ topic, field, value, busy, onChange }: RoutineFilterProps) {
   const tags = useAllTags();
   return (
-    <Select
+    <select
+      className={inputClass}
       id={`routine-${topic}-${field}`}
       aria-label={`${topic} ${field}`}
       disabled={busy || tags.isPending}
@@ -113,13 +113,14 @@ function RoutineTagControl({ topic, field, value, busy, onChange }: RoutineFilte
           {tag.name}
         </option>
       ))}
-    </Select>
+    </select>
   );
 }
 function RoutineSegmentControl({ topic, field, value, busy, onChange }: RoutineFilterProps) {
   const segments = useSegments();
   return (
-    <Select
+    <select
+      className={inputClass}
       id={`routine-${topic}-${field}`}
       aria-label={`${topic} ${field}`}
       disabled={busy || segments.isPending}
@@ -132,7 +133,7 @@ function RoutineSegmentControl({ topic, field, value, busy, onChange }: RoutineF
           {segment.name}
         </option>
       ))}
-    </Select>
+    </select>
   );
 }
 
@@ -206,48 +207,43 @@ export function DestinationForm({
             change={change}
           />
         );
-      if (field.type === 'checkbox')
-        return (
-          <Checkbox
-            key={field.key}
-            id={fieldId}
-            label={field.label}
-            disabled={busy}
-            checked={values[field.key] === 'true'}
-            onChange={(e) => change(String(e.target.checked))}
-          />
-        );
       return (
-        <Field
-          as="div"
+        <label
+          htmlFor={fieldId}
           key={`${group}-${field.key}`}
-          label={
-            <label htmlFor={fieldId} id={`${fieldId}-label`}>
-              {field.label}
-              {field.required && !existing ? ' *' : ''}
-              {field.sensitive ? ' · write-only' : ''}
-            </label>
-          }
-          hint={
-            !routine && existing && field.sensitive
-              ? 'Leave blank to keep the existing value.'
-              : undefined
-          }
+          className="flex flex-col gap-1 text-fine text-muted"
         >
+          <span id={`${fieldId}-label`}>
+            {field.label}
+            {field.required && !existing ? ' *' : ''}
+            {field.sensitive ? ' · write-only' : ''}
+          </span>
           {routine && field.key === 'instructions' ? (
-            <Textarea
+            <textarea
               id={fieldId}
               aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
+              rows={3}
               maxLength={4000}
               disabled={busy}
               value={values[field.key] ?? ''}
               onChange={(e) => change(e.target.value)}
             />
-          ) : field.type === 'select' ? (
-            <Select
+          ) : field.type === 'checkbox' ? (
+            <input
               disabled={busy}
               id={fieldId}
               aria-labelledby={`${fieldId}-label`}
+              type="checkbox"
+              checked={values[field.key] === 'true'}
+              onChange={(e) => change(String(e.target.checked))}
+            />
+          ) : field.type === 'select' ? (
+            <select
+              disabled={busy}
+              id={fieldId}
+              aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
               value={values[field.key] ?? ''}
               onChange={(e) => change(e.target.value)}
               required={field.required && !existing}
@@ -258,12 +254,14 @@ export function DestinationForm({
                   {o.label}
                 </option>
               ))}
-            </Select>
+            </select>
           ) : field.type === 'key_value_map' ? (
-            <Textarea
+            <textarea
               disabled={busy}
               id={fieldId}
               aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
+              rows={3}
               autoComplete="off"
               spellCheck={false}
               value={values[field.key] ?? ''}
@@ -271,10 +269,11 @@ export function DestinationForm({
               onChange={(e) => change(e.target.value)}
             />
           ) : (
-            <TextInput
+            <input
               disabled={busy}
               id={fieldId}
               aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
               type={field.sensitive ? 'password' : field.key === 'url' ? 'url' : 'text'}
               autoComplete="off"
               required={field.required && (!existing || !field.sensitive)}
@@ -286,9 +285,9 @@ export function DestinationForm({
             />
           )}
           {routine && field.key === 'url' && urlProblem !== null && (
-            <ErrorLine id={`${fieldId}-problem`} as="span">
+            <span id={`${fieldId}-problem`} role="alert" className="text-fine text-ink">
               {urlProblem}
-            </ErrorLine>
+            </span>
           )}
           {routine && (
             <RoutineHelp label={`About ${field.label}`}>
@@ -299,7 +298,10 @@ export function DestinationForm({
                   : 'Paste the Fire URL copied from Claude’s API trigger settings. Research preview.'}
             </RoutineHelp>
           )}
-        </Field>
+          {!routine && existing && field.sensitive && (
+            <span>Leave blank to keep the existing value.</span>
+          )}
+        </label>
       );
     });
   return (
@@ -370,7 +372,7 @@ export function DestinationForm({
           {existing ? 'Edit destination' : `New ${schema?.label.toLowerCase() ?? kind}`}
         </h3>
         {automation && <AutomationHelp kind={kind} />}
-        {types.error && <ErrorLine>{message(types.error)}</ErrorLine>}
+        {types.error && <p role="alert">{message(types.error)}</p>}
         {schema && (
           <div className="grid gap-3">
             {fields('config', schema.configFields)}
@@ -383,56 +385,66 @@ export function DestinationForm({
             Personal data is {topics.data?.includePersonalData ? 'included' : 'held back'} in event
             bodies.
           </p>
-          {topics.error && <ErrorLine>{message(topics.error)}</ErrorLine>}
+          {topics.error && <p role="alert">{message(topics.error)}</p>}
           {routine && (
-            <Checkbox
-              label="Only when a teammate sends someone (no automatic events)"
+            <label className="text-fine">
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={selected.length === 0}
+                onChange={(e) => {
+                  setDirty(true);
+                  setSelected(e.target.checked ? [] : ['member.created']);
+                }}
+              />{' '}
+              Only when a teammate sends someone (no automatic events)
+            </label>
+          )}
+          <label className="text-fine">
+            <input
               disabled={busy}
-              checked={selected.length === 0}
+              type="checkbox"
+              checked={selected.includes('*')}
               onChange={(e) => {
                 setDirty(true);
-                setSelected(e.target.checked ? [] : ['member.created']);
+                setSelected(e.target.checked ? ['*'] : []);
               }}
-            />
-          )}
-          <Checkbox
-            label="All topics, including future additions"
-            disabled={busy}
-            checked={selected.includes('*')}
-            onChange={(e) => {
-              setDirty(true);
-              setSelected(e.target.checked ? ['*'] : []);
-            }}
-          />
+            />{' '}
+            All topics, including future additions
+          </label>
           <div className="max-h-72 overflow-y-auto rounded-control border border-rule">
             {topics.data?.topics
               .filter((t) => !native || !t.topic.startsWith('commonroom.'))
               .map((t) => (
                 <div key={t.topic} className="border-b border-rule p-3 last:border-0">
-                  <Checkbox
-                    label={<span className="font-mono text-fine font-semibold">{t.topic}</span>}
-                    description={routine ? undefined : t.description}
-                    disabled={busy || selected.includes('*')}
-                    checked={selected.includes('*') || selected.includes(t.topic)}
-                    onChange={(e) => {
-                      setDirty(true);
-                      setSelected((v) =>
-                        e.target.checked ? [...v, t.topic] : v.filter((x) => x !== t.topic),
-                      );
-                    }}
-                  />
-                  {routine && (
-                    <div className="ml-5.5">
-                      <RoutineHelp label={`About ${t.topic}`}>{t.description}</RoutineHelp>
-                    </div>
-                  )}
-                  {!native && (
-                    <Disclosure title="Sample payload" inset={false} className="ml-5.5">
-                      <pre className="mt-1 overflow-auto rounded-control bg-wash p-2 text-fine text-muted">
-                        {JSON.stringify(t.sample, null, 2)}
-                      </pre>
-                    </Disclosure>
-                  )}
+                  <label className="flex items-start gap-2 text-fine">
+                    <input
+                      type="checkbox"
+                      disabled={busy || selected.includes('*')}
+                      checked={selected.includes('*') || selected.includes(t.topic)}
+                      onChange={(e) => {
+                        setDirty(true);
+                        setSelected((v) =>
+                          e.target.checked ? [...v, t.topic] : v.filter((x) => x !== t.topic),
+                        );
+                      }}
+                    />
+                    <span>
+                      <strong className="font-mono text-ink">{t.topic}</strong>
+                      <span className="mt-1 block text-muted" hidden={routine}>
+                        {t.description}
+                      </span>
+                      {routine && (
+                        <RoutineHelp label={`About ${t.topic}`}>{t.description}</RoutineHelp>
+                      )}
+                    </span>
+                  </label>
+                  <details className="ml-5 mt-1 text-fine text-muted" hidden={native}>
+                    <summary className="cursor-pointer">Sample payload</summary>
+                    <pre className="mt-2 overflow-auto rounded-control bg-wash p-2">
+                      {JSON.stringify(t.sample, null, 2)}
+                    </pre>
+                  </details>
                   {native &&
                     (selected.includes('*') || selected.includes(t.topic)) &&
                     Object.keys(
@@ -444,7 +456,12 @@ export function DestinationForm({
                           key !== 'skip_self' && key !== 'once_per_member' && key !== 'purpose',
                       )
                       .map((key) => (
-                        <Field key={key} label={key.replace(/_id$/, '').replaceAll('_', ' ')}>
+                        <label
+                          key={key}
+                          htmlFor={`routine-${t.topic}-${key}`}
+                          className="mt-2 flex flex-col gap-1 text-fine text-muted"
+                        >
+                          {key.replace(/_id$/, '').replaceAll('_', ' ')}
                           <RoutineFilterControl
                             topic={t.topic}
                             field={key}
@@ -463,7 +480,7 @@ export function DestinationForm({
                               }));
                             }}
                           />
-                        </Field>
+                        </label>
                       ))}
                 </div>
               ))}
@@ -489,7 +506,11 @@ export function DestinationForm({
             )}
           </div>
         )}
-        {error && <ErrorLine>{error}</ErrorLine>}
+        {error && (
+          <p role="alert" className="text-fine">
+            {error}
+          </p>
+        )}
         <div className="flex justify-end gap-2">
           <Control
             type="button"

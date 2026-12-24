@@ -23,10 +23,12 @@ import {
   useSlugCheck,
   useUpdateTrackedLink,
 } from '../api/links.js';
-import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, QrIcon, ShuffleIcon, TickIcon } from '../ui/primitives.js';
 import { QrCode } from '../ui/QrCode.js';
+
+const field =
+  'h-control w-full min-w-0 rounded-control border border-input-rule bg-ground px-3 text-base text-ink outline-none focus:border-accent disabled:text-muted';
 
 /** goto.community first when it is offered, then the order the server gave. */
 export function orderHosts(hosts: LinkHost[]): LinkHost[] {
@@ -182,19 +184,22 @@ export function LinkDialog({
       >
         <div className="flex flex-col gap-5 md:flex-row">
           <div className="flex min-w-0 grow flex-col gap-4">
-            <Field label="Destination URL">
-              <TextInput
+            <label className="flex flex-col gap-1.5">
+              <span className="text-base text-muted">Destination URL</span>
+              <input
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
                 disabled={busy || link !== undefined}
                 placeholder="https://"
                 inputMode="url"
+                // biome-ignore lint/a11y/noAutofocus: the dialog's first and only required field.
                 autoFocus={link === undefined}
+                className={field}
               />
-            </Field>
+            </label>
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-fine font-medium text-muted" id="short-link-label">
+              <span className="text-base text-muted" id="short-link-label">
                 Short link
               </span>
               <fieldset
@@ -260,40 +265,46 @@ export function LinkDialog({
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Channel">
-                <Select
+              <label className="flex flex-col gap-1.5">
+                <span className="text-base text-muted">Channel</span>
+                <select
                   value={channel}
                   disabled={busy}
                   onChange={(e) => setChannel(e.target.value as LinkChannel)}
+                  className={field}
                 >
                   {CHANNELS.map((c) => (
                     <option key={c.value} value={c.value}>
                       {c.label}
                     </option>
                   ))}
-                </Select>
-              </Field>
-              <Field label="Campaign">
-                <TextInput
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-base text-muted">Campaign</span>
+                <input
                   value={campaign}
                   disabled={busy}
                   onChange={(e) => setCampaign(e.target.value)}
                   placeholder="Optional"
                   maxLength={100}
+                  className={field}
                 />
-              </Field>
+              </label>
             </div>
 
-            <Field label="Note">
-              <Textarea
+            <label className="flex flex-col gap-1.5">
+              <span className="text-base text-muted">Note</span>
+              <textarea
                 value={note}
                 disabled={busy}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Optional, for your team"
                 maxLength={2000}
                 rows={2}
+                className={cx(field, 'h-auto resize-y py-2')}
               />
-            </Field>
+            </label>
           </div>
 
           {/* On a phone the preview shows only once there is a code to show. */}
@@ -303,7 +314,7 @@ export function LinkDialog({
               previewUrl === undefined ? 'hidden' : 'flex',
             )}
           >
-            <span className="self-start text-fine font-medium text-muted">QR code</span>
+            <span className="self-start text-base text-muted">QR code</span>
             <div
               className={cx(
                 'flex size-[180px] items-center justify-center rounded-panel border border-rule',

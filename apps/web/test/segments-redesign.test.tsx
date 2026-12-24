@@ -175,7 +175,7 @@ describe('approved segments list', () => {
     server.use(
       http.get('/v1/segments', () => HttpResponse.json({ segments: [segment], total: 1 })),
     );
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(segment.sentence)).toBeVisible();
   });
   it('refreshes an unevaluated row and keeps unknown sizes distinct from empty', async () => {

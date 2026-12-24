@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { Json200 } from '../api/client.js';
 import { useSinkDeliveries, useSinks } from '../api/queries.js';
 import { dayMonthYear } from '../lib/language.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { grouped } from '../ui/Shell.js';
 
@@ -39,7 +38,7 @@ export function SkippedDeliveries({ sinkId }: { sinkId: string }) {
   const [offset, setOffset] = useState(0);
   const page = useSinkDeliveries(sinkId, 'skipped', SKIPPED_SHOWN, undefined, offset);
   const skipped = page.data;
-  if (page.isError) return <ErrorLine>{message(page.error)}</ErrorLine>;
+  if (page.isError) return <p role="alert">{message(page.error)}</p>;
   if (!skipped) return <p role="status">Loading skipped deliveries…</p>;
   return (
     <section aria-label="Skipped deliveries" className="flex flex-col gap-3 text-base">

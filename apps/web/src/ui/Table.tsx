@@ -1,9 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
-import { LoadError } from './LoadError.js';
 import { cx, textTitle } from './primitives.js';
-
-/** The page gutter on a phone, for a table that runs edge to edge there. */
-export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4';
 
 /**
  * The one table (DESIGN.md, "Table"): a 36px header of 12px muted labels,
@@ -21,7 +17,6 @@ export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-c
 export function Table({
   label,
   framed = false,
-  columns = 'lanes',
   className,
   frameClassName,
   ...rest
@@ -29,12 +24,6 @@ export function Table({
   /** What a screen reader hears for the table: "Members". */
   label: string;
   framed?: boolean;
-  /**
-   * `lanes` have the widths the header gives them. `content` is for columns
-   * nobody can plan, such as a query's result: each is as wide as its values,
-   * and a framed table scrolls sideways when they do not fit.
-   */
-  columns?: 'lanes' | 'content';
   /** Extra classes for the wrapper when framed. */
   frameClassName?: string;
 }) {
@@ -42,24 +31,12 @@ export function Table({
     <table
       {...rest}
       aria-label={label}
-      className={cx(
-        'w-full border-collapse text-left',
-        columns === 'lanes' ? 'table-fixed' : 'table-auto',
-        className,
-      )}
+      className={cx('w-full table-fixed border-collapse text-left', className)}
     />
   );
   if (!framed) return table;
   return (
-    <div
-      className={cx(
-        // The frame closes the box, so the last row draws no line of its own.
-        'rounded-sheet border border-rule [&_tbody:last-child>tr:last-child]:border-b-0',
-        phoneGutter,
-        columns === 'lanes' ? 'overflow-clip' : 'overflow-x-auto',
-        frameClassName,
-      )}
-    >
+    <div className={cx('overflow-clip rounded-sheet border border-rule', frameClassName)}>
       {table}
     </div>
   );
@@ -90,7 +67,7 @@ export function Th({
   align?: 'left' | 'right';
   sorted?: 'ascending' | 'descending';
   /** A fixed lane: `w-[180px]`. Leave one column without it to take the slack. */
-  width?: string | undefined;
+  width?: string;
 }) {
   return (
     <th
@@ -108,72 +85,6 @@ export function Th({
       {children}
       {sorted && <span aria-hidden="true">{sorted === 'descending' ? ' ↓' : ' ↑'}</span>}
     </th>
-  );
-}
-
-/**
- * The header of a two-lane phone table: read out, never drawn. The first lane
- * is the name and its muted lines, the second a status over a time.
- */
-export function PhoneTableHead({
-  first,
-  second,
-  secondWidth = 'w-[140px]',
-}: {
-  first: string;
-  second: string;
-  secondWidth?: string;
-}) {
-  return (
-    <>
-      <colgroup>
-        <col />
-        <col className={secondWidth} />
-      </colgroup>
-      <thead className="sr-only">
-        <tr>
-          <th scope="col">{first}</th>
-          <th scope="col">{second}</th>
-        </tr>
-      </thead>
-    </>
-  );
-}
-
-/** What a table says in place of its rows while it loads, when it fails and when it is empty. */
-export function TableMessage({ colSpan, children }: { colSpan: number; children: ReactNode }) {
-  return (
-    <TableBody>
-      <tr>
-        <td colSpan={colSpan} className="px-4 py-6 text-base text-muted md:px-6">
-          {children}
-        </td>
-      </tr>
-    </TableBody>
-  );
-}
-
-/**
- * A read that failed, as a row of its table. When rows are already on screen
- * they stay: a failed refresh goes above them ("the latest deliveries"), a
- * failed next page below them ("more actions").
- */
-export function TableLoadError({
-  colSpan,
-  what,
-  reason,
-  onRetry,
-}: {
-  colSpan: number;
-  what: string;
-  /** The server's own sentence, for a read that can be refused. */
-  reason?: string | undefined;
-  onRetry: () => void;
-}) {
-  return (
-    <TableMessage colSpan={colSpan}>
-      <LoadError what={what} reason={reason} onRetry={onRetry} />
-    </TableMessage>
   );
 }
 
@@ -213,19 +124,13 @@ const KIND = {
   figure: 'text-row font-semibold tabular-nums text-ink',
   value: 'text-cell text-ink',
   meta: 'text-cell text-muted',
-  /** A number below zero, the one red a table spends. */
-  negative: 'text-cell text-danger',
 } as const;
 
-/**
- * A cell. Its text is one line and cut, never wrapped (rule 9). `wrap` is for
- * chips and counts, where a cut would hide one with no way to read it.
- */
+/** A cell. Its text is one line and cut, never wrapped (rule 9). */
 export function Td({
   kind = 'value',
   align = 'left',
   width,
-  wrap = false,
   className,
   children,
   ...rest
@@ -234,13 +139,11 @@ export function Td({
   align?: 'left' | 'right';
   /** Only for a table without a header; otherwise the `Th` sets the lane. */
   width?: string;
-  wrap?: boolean;
 }) {
   return (
     <td
       className={cx(
-        'px-0 pr-4 first:pl-6 last:pr-6',
-        wrap ? 'py-1.5 whitespace-normal' : 'truncate',
+        'truncate px-0 pr-4 first:pl-6 last:pr-6',
         KIND[kind],
         kind === 'meta' && 'tabular-nums',
         align === 'right' && 'text-right',
@@ -254,50 +157,27 @@ export function Td({
   );
 }
 
-/**
- * The name cell's content: an optional avatar or icon, the name, one muted
- * line. A table too narrow for its lanes passes what they held as `fold`: a
- * line each under the name, all of it wrapped and none of it cut.
- */
+/** The name cell's content: an optional avatar or icon, the name, one muted line. */
 export function CellAnchor({
   lead,
   children,
   secondary,
-  fold,
 }: {
   lead?: ReactNode;
   children: ReactNode;
   secondary?: ReactNode;
-  fold?: readonly ReactNode[] | false | undefined;
 }) {
-  const lines = fold || [];
-  const folded = !!fold;
-  const line = folded ? 'whitespace-normal wrap-anywhere' : 'truncate';
   return (
-    <span className={cx('flex min-w-0 gap-2.5', folded ? 'items-start' : 'items-center')}>
+    <span className="flex min-w-0 items-center gap-2.5">
       {lead}
       <span className="flex min-w-0 flex-col gap-0.5 [&_:focus-visible]:-outline-offset-2">
-        <span className={line} title={folded ? undefined : textTitle(children)}>
+        <span className="truncate" title={textTitle(children)}>
           {children}
         </span>
         {secondary !== undefined && secondary !== null && secondary !== '' && (
-          <span
-            className={cx('text-fine font-normal text-muted', line)}
-            title={folded ? undefined : textTitle(secondary)}
-          >
+          <span className="truncate text-fine font-normal text-muted" title={textTitle(secondary)}>
             {secondary}
           </span>
-        )}
-        {lines.map(
-          (item, index) =>
-            item != null &&
-            item !== false &&
-            item !== '' && (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one row never reorder.
-              <span key={index} className={cx('text-fine font-normal text-muted', line)}>
-                {item}
-              </span>
-            ),
         )}
       </span>
     </span>

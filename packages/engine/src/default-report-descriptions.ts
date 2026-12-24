@@ -61,10 +61,7 @@ export function runDescription(
   params: Record<string, unknown>,
 ): string | null {
   const { default_key: key, description, sql } = report;
-  // The two shipped parameters are date bounds. A cleared input uses the SQL fallback.
-  const from = params[1] === '' ? null : params[1];
-  const to = params[2] === '' ? null : params[2];
-  if (!key || !Object.hasOwn(REPORT_DESCRIPTIONS, key) || (from == null && to == null))
+  if (!key || !Object.hasOwn(REPORT_DESCRIPTIONS, key) || (params[1] == null && params[2] == null))
     return description;
   const text = REPORT_DESCRIPTIONS[key as DefaultReportKey];
   const previous = SUPERSEDED[key]?.find((v) => v.sql === sql);
@@ -76,8 +73,8 @@ export function runDescription(
     description !== VERBOSE_HOME_DESCRIPTIONS[key]
   )
     return description;
-  const start = boundLabel(from, 'rolling start');
-  const end = boundLabel(to, 'now');
+  const start = boundLabel(params[1], 'rolling start');
+  const end = boundLabel(params[2], 'now');
   const range = start && end ? `${start} to ${end} (exclusive), UTC` : 'Selected period';
   // Earlier versions may classify a partial month or a cohort differently.
   // Don't describe them with the current metric's rules before upgrade.

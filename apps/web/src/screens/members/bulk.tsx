@@ -20,7 +20,7 @@ import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, provider } from '../../lib/messaging.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
-import { Select, TextInput } from '../../ui/Field.js';
+import { Select } from '../../ui/Field.js';
 import { EXPORT_SELECTED_LIMIT, type MemberSelection } from '../../ui/MemberBulk.js';
 import {
   Menu,
@@ -378,12 +378,12 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
               }
             }}
           >
-            <TextInput
+            <input
               aria-label={remove ? 'Tag to take off' : 'New tag'}
               placeholder="Find or create a tag"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              className="w-full"
+              className="w-full rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink outline-none focus:border-accent"
             />
           </form>
           {tags.isPending && <p className="px-3 py-2 text-base text-muted">Loading…</p>}

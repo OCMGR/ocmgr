@@ -2,11 +2,7 @@
 
 An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case.
 
-For a missed contribution or activity, each live activity source where the member has an account must sync after the deadline. Slack exports match live Slack connections unless both workspace IDs are known and differ. With no matching account, one live activity source must sync after the deadline and none can have an error. A named goal source requires a sync on every live activity connection of that kind, or a newer import if it has only files. Team replies depend on the question’s own connection.
-
-Imports and polls must finish. For webhook-only pieces, confirming the subscription counts. Avatar updates, disabled polls, replays and webhooks queued for over an hour don’t count. When Slack leaves message history to events, only a fresh event counts. A case waits for the relevant active sources to process verified deliveries received by the deadline and activity held at the usage limit.
-
-Pausing or archiving stops enrolment. Pending entries still finish, and all results are kept. Resuming tracks new starts from that moment, and does not enrol what happened in between. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
+Pausing stops enrolment. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
 
 ## Interfaces
 
@@ -32,20 +28,6 @@ For a preview send only the definition wrapper. Edits require the plan ID, curre
 | webhooks list | list_signal_webhooks | GET /v1/signal-webhooks |
 | webhooks create | create_signal_webhook | POST /v1/signal-webhooks |
 | webhooks manage | manage_signal_webhook | POST /v1/signal-webhooks/manage |
-
-## Reading and reusing a trend
-
-Open an outcome and select a period and version. The candidate includes entries started in that rolling period. The baseline uses the preceding period of equal length, shifted forward on the deadline axis. The two headline rates compare completed windows at the same elapsed time. The baseline line can continue past today because those later results are already known for the earlier group. A success counts at its deadline, but a miss can wait up to a day for a source run to confirm it. Both rates leave out that recent stretch, and the page shows how many results it holds. The original `previous` total still covers the whole earlier period. People filters and pagination affect only the entry list.
-
-For plans with one entry per member, the difference uses a pointwise 95% Newcombe interval. An interval containing zero leaves the difference inconclusive. Repeated looks increase the chance of a false positive. This is an observational comparison and cannot establish that an action caused a change.
-
-The dashed line and 95% prediction band forecast the current cohort as pending windows close. New entrants are outside this forecast. It assumes independent outcomes at a stable rate. The model uses a beta-binomial distribution with a Jeffreys prior. Above 2,000 pending entries it uses a normal approximation only with at least ten successes and ten misses. The side panel reconstructs earlier estimates for the same final cohort size. Uncertainty typically shrinks as cases resolve. A changing mix of members can move or widen the range. Results left out while sources catch up count as pending in the forecast. Overdue pending cases suppress the forecast. Question and repeat-entry plans show descriptive comparisons only.
-
-Choose **Save to Reports** or **Pin to Home**. Opening the page alone creates nothing. A saved chart reruns for the same plan version and rolling period. A workflow plan still requires administrator access at run time. The shared report title for these plans omits the private plan name.
-
-For a dashboard, find the saved report with `list_reports` and call `run_report` with `format: "vega"`. Use the named rows, spec and theme config. The `outcome` field provides the summary and intervals as fractions. A direct `get_outcome_report` also returns the trend. To save one with `create_report`, pass `trend.source` unchanged as `sql`, `trend.chart` as `chart`, and parameters 1, 2 and 3 as the plan UUID, revision and rolling days. This fixed source is available only in Reports. It never grants analyst queries access to the underlying case table.
-
-Build the web app and install Playwright Chromium to check the end-to-end flow. Run `OCMGR_REQUIRE_DOCKER=1 OCMGR_OUTCOME_CHART_LIVE=1 pnpm exec vitest run apps/api/test/outcome-trend.test.ts` to exercise the results, pin and report views with a disposable database.
 
 ## Delivery and operations
 

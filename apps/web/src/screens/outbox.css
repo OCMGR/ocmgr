@@ -1,0 +1,385 @@
+.ob,
+.ob-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  font-size: 13px;
+  color: var(--color-ink);
+}
+.ob-main {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  position: relative;
+}
+.ob-list {
+  container-type: inline-size;
+}
+.ob-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.ob-tools,
+.ob-footer,
+.ob-tabs,
+.ob-app,
+.ob-btn,
+.ob-find,
+.ob-result {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ob-tools {
+  padding: 13px 20px;
+  flex-wrap: wrap;
+}
+.ob-more {
+  padding-top: 0;
+}
+.ob-tabs {
+  flex-wrap: wrap;
+  padding: 2px;
+  background: var(--color-wash);
+  border-radius: var(--radius-panel);
+  gap: 2px;
+  /* A fixed gap: an auto margin moved the next filter whenever the row's filters changed. */
+  margin-right: 6px;
+}
+/* The same look as the shared Segmented control (ui/LogTable.tsx). */
+.ob-tabs button {
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-base);
+  white-space: nowrap;
+  color: var(--color-muted);
+}
+.ob-tabs button:hover {
+  color: var(--color-ink);
+}
+.ob-tabs button[aria-pressed="true"] {
+  color: var(--color-ink);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-raised);
+  font-weight: 600;
+}
+.ob-tools select,
+.ob-find,
+.ob-btn {
+  background: var(--color-ground);
+  border: 1px solid var(--color-rule);
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 7px;
+  max-width: 140px;
+  text-overflow: ellipsis;
+}
+.ob-tools select[aria-label="Event"] {
+  width: 105px;
+}
+.ob-find {
+  color: var(--color-muted);
+  max-width: 150px;
+}
+.ob-find input {
+  min-width: 0;
+  flex: 1;
+  color: var(--color-ink);
+}
+.ob-refresh {
+  font-size: 19px;
+  width: 32px;
+  color: var(--color-muted);
+}
+.ob button,
+.ob select,
+.ob-receipt summary {
+  cursor: pointer;
+}
+.ob-grid,
+.ob-event {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  padding: 0 20px;
+  grid-template-columns: 145px 142px 1.1fr 1fr 2fr 65px 8px;
+  min-height: 34px;
+  border-bottom: 1px solid var(--color-rule);
+}
+.ob-event {
+  grid-template-columns: 145px 1fr 2fr 115px;
+}
+.ob-head,
+.ob-day {
+  color: var(--color-muted);
+  background: var(--color-wash);
+  font-size: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.ob-row:hover,
+.ob-event:hover {
+  background: var(--color-wash);
+}
+.ob-row[aria-pressed="true"] {
+  background: var(--color-accent-wash);
+  box-shadow: inset 3px 0 var(--color-accent);
+}
+.ob-roomy .ob-row {
+  min-height: 50px;
+  font-size: 14px;
+}
+.ob-grid > *:not(.ob-app, .ob-result),
+.ob-app > span,
+.ob-event > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ob strong,
+.ob-app {
+  font-weight: 550;
+}
+.ob-time,
+.ob-purpose {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.ob-time {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.ob-count {
+  text-align: center;
+}
+.ob-app {
+  min-width: 0;
+}
+.ob-purpose {
+  flex: 1;
+}
+.ob-app svg,
+.ob-app img {
+  flex: none;
+}
+.ob-result {
+  white-space: nowrap;
+}
+.ob-result:before {
+  content: "–";
+  color: var(--color-muted);
+}
+.ob-result:is([data-result="received"], [data-result="saved"]):before {
+  content: "";
+  border-radius: 50%;
+  background: #149655;
+  width: 6px;
+  height: 6px;
+}
+.ob-result:is([data-result="failed"], [data-result="rejected"], [data-result="uncertain"]):before {
+  content: "!";
+  border-radius: 50%;
+  color: var(--color-danger);
+  border: 1px solid;
+  height: 12px;
+  width: 12px;
+  text-align: center;
+  line-height: 11px;
+  font-size: 10px;
+}
+.ob-result:is([data-result="held"], [data-result="waiting"]):before {
+  content: "◷";
+}
+.ob-footer {
+  border-top: 1px solid var(--color-rule);
+  padding: 10px 20px;
+  color: var(--color-muted);
+  font-size: 12px;
+  gap: 18px;
+}
+.ob-footer span {
+  margin-right: auto;
+}
+.ob-footer button,
+.ob-more a {
+  color: var(--color-accent-text);
+}
+.ob-receipt {
+  width: min(42%, 480px);
+  padding: 22px;
+  overflow: auto;
+  border-left: 1px solid var(--color-rule);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  background: var(--color-ground);
+}
+.ob-receipt h2 {
+  font-weight: 600;
+  font-size: 19px;
+  margin: 22px 0 12px;
+}
+.ob-receipt p {
+  color: var(--color-muted);
+  line-height: 1.55;
+  margin-top: 10px;
+}
+/* One line each, with the same gap whichever of them a receipt has. */
+.ob-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 20px;
+}
+.ob-links > a {
+  width: fit-content;
+}
+.ob-links > p {
+  margin: 0;
+  line-height: inherit;
+}
+.ob-receipt dl {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 12px;
+  border-block: 1px solid var(--color-rule);
+  padding: 17px 0;
+  margin: 18px 0;
+}
+.ob-receipt dt {
+  color: var(--color-muted);
+}
+.ob-receipt dd {
+  min-width: 0;
+}
+.ob-receipt details {
+  margin-bottom: 24px;
+  font-size: 13px;
+}
+@container (min-width: 951px) {
+  .ob-tracked .ob-grid {
+    grid-template-columns: 140px 142px minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.8fr) 95px 8px;
+  }
+}
+@container (max-width: 950px) {
+  .ob-grid {
+    grid-template-columns: 130px 125px 1fr 1fr 1.15fr 8px;
+    gap: 8px;
+    padding: 0 14px;
+  }
+  .ob-count,
+  .ob-purpose {
+    display: none;
+  }
+}
+@container (max-width: 690px) {
+  .ob-grid {
+    grid-template-columns: 118px 124px 1fr 1fr;
+    gap: 6px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .ob-grid > :nth-child(4),
+  .ob-grid > :nth-child(7) {
+    display: none;
+  }
+}
+@media (min-width: 768px) and (max-width: 1120px) {
+  .ob-receipt {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 3;
+    width: min(85%, 430px);
+    box-shadow: -10px 0 25px #0001;
+  }
+}
+@media (max-width: 767px) {
+  .ob-tools {
+    padding: 10px 12px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .ob-tabs button {
+    padding: 6px 7px;
+  }
+  .ob-tools select {
+    padding: 0 4px;
+  }
+  .ob-grid,
+  .ob-event {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    min-height: 98px;
+    padding: 12px 17px;
+    font-size: 14px;
+  }
+  .ob-grid > :nth-child(4) {
+    display: flex;
+  }
+  .ob-grid > :nth-child(2) {
+    text-align: right;
+    font-size: 13px;
+  }
+  .ob-grid > :nth-child(5) {
+    grid-column: 1 / -1;
+  }
+  .ob-grid strong {
+    font-size: 16px;
+  }
+  .ob-grid .ob-result {
+    justify-content: flex-end;
+    font-size: 13px;
+  }
+  .ob-day {
+    padding: 7px 17px;
+    font-size: 13px;
+  }
+  .ob-event > *:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  .ob-receipt {
+    width: 100%;
+    padding: 0;
+    border: 0;
+  }
+  .ob-more {
+    gap: 10px;
+    padding: 10px 16px;
+  }
+  .ob-more > * {
+    flex: auto;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1240px) {
+  .ob-tools[data-expanded="false"]
+    > :is(.ob-find, select[aria-label="Destination"], select[aria-label="Event"]) {
+    display: none;
+  }
+  .ob-tools[data-expanded="true"]
+    > :is(.ob-find, select[aria-label="Destination"], select[aria-label="Event"]) {
+    order: 2;
+  }
+}
+@media (min-width: 768px) and (max-width: 900px) {
+  .ob-tools {
+    padding-inline: 10px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .ob-tools select,
+  .ob-btn {
+    padding-inline: 5px;
+  }
+  .ob-tabs button {
+    padding-inline: 6px;
+  }
+}

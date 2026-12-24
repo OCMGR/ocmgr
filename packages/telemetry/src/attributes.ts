@@ -12,10 +12,7 @@ export const TELEMETRY_TABLES = [
   'member_profiles',
   'audit_events',
 ] as const;
-/** The two dumps ADR 0014 schedules: nightly `full` and hourly `decisions`. */
-export const DUMP_KINDS = ['full', 'decisions'] as const;
 export const ATTRIBUTE_VALUES = {
-  dump_kind: DUMP_KINDS,
   sink_kind: SINK_KINDS,
   level: ['nowait', 'wait', 'exclusive'],
   reason: [

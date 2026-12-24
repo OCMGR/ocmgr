@@ -47,7 +47,7 @@ it('discovers events only on request, projects selection, and saves pairs withou
     }),
   );
   const { user, client } = mount();
-  await user.click(screen.getByText('Live-event attendance'));
+  await user.click(screen.getByText('Live-event attendance (optional)'));
   expect(discovers).toEqual([]);
   expect(screen.queryByRole('textbox')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Load events from Circle' }));
@@ -93,7 +93,7 @@ it('stops at 25 selected events and says why', async () => {
     spaceId: '20',
   }));
   const { user } = mount({ headlessMemberId: '2', attendanceEvents: saved });
-  await user.click(screen.getByText('Live-event attendance'));
+  await user.click(screen.getByText('Live-event attendance (optional)'));
   await user.click(screen.getByRole('button', { name: 'Load events from Circle' }));
   const first = await screen.findByRole('checkbox', { name: /Event 1/ });
   const second = screen.getByRole('checkbox', { name: /Event 2/ });
@@ -142,7 +142,7 @@ it('displays observation time as unknown occurrence, pages the roster and resets
       { eventId: '31', spaceId: '20' },
     ],
   });
-  await user.click(screen.getByText('Live-event attendance'));
+  await user.click(screen.getByText('Live-event attendance (optional)'));
   await user.click(screen.getByRole('button', { name: 'Read attendance' }));
   expect(await screen.findByRole('link', { name: 'Test member' })).toHaveAttribute(
     'href',
@@ -161,7 +161,7 @@ it('keeps provider errors out of the page and mutation cache', async () => {
     ),
   );
   const { user, client } = mount();
-  await user.click(screen.getByText('Live-event attendance'));
+  await user.click(screen.getByText('Live-event attendance (optional)'));
   await user.click(screen.getByRole('button', { name: 'Load events from Circle' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load Circle events');
   expect(
@@ -184,7 +184,7 @@ it('leaves a fixed admin that courses or chat still read as, and clears one only
   );
   const saved = { eventId: '30', spaceId: '20' };
   const shared = mount({ attendanceEvents: [saved], headlessMemberId: '2', courseIds: ['10'] });
-  await shared.user.click(screen.getByText('Live-event attendance'));
+  await shared.user.click(screen.getByText('Live-event attendance (optional)'));
   expect(screen.getByLabelText(/Admin community member ID/)).toBeDisabled();
   await shared.user.click(screen.getByRole('button', { name: 'Remove' }));
   await shared.user.click(screen.getByRole('button', { name: 'Save attendance events' }));
@@ -193,7 +193,7 @@ it('leaves a fixed admin that courses or chat still read as, and clears one only
   requests.length = 0;
 
   const alone = mount({ attendanceEvents: [saved], headlessMemberId: '2' });
-  await alone.user.click(screen.getByText('Live-event attendance'));
+  await alone.user.click(screen.getByText('Live-event attendance (optional)'));
   expect(screen.getByLabelText(/Admin community member ID/)).toBeEnabled();
   await alone.user.click(screen.getByRole('button', { name: 'Remove' }));
   await alone.user.click(screen.getByRole('button', { name: 'Save attendance events' }));
@@ -227,7 +227,7 @@ it('reads a deselected event by ID, with no selection left to pick from', async 
     }),
   );
   const { user } = mount();
-  await user.click(screen.getByText('Live-event attendance'));
+  await user.click(screen.getByText('Live-event attendance (optional)'));
   expect(screen.queryByRole('button', { name: 'Read attendance' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Read a deselected event' }));
   const read = screen.getByRole('button', { name: 'Read attendance' });
@@ -257,7 +257,7 @@ it('asks for a restart only when the save moved the fixed admin', async () => {
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
-  await user.click(screen.getByText('Live-event attendance'));
+  await user.click(screen.getByText('Live-event attendance (optional)'));
   await user.type(screen.getByLabelText(/Admin community member ID/), '2');
   await user.click(screen.getByRole('button', { name: 'Save attendance events' }));
   await waitFor(() => expect(onScopeChange).toHaveBeenCalledOnce());

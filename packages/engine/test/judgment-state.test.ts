@@ -230,14 +230,3 @@ it('keeps complete characters in a clipped account description', () => {
   const bio = 'x'.repeat(499);
   expect(accountState(identity([['bio', `${bio}🎉`]]))).toMatchObject({ bio });
 });
-
-it('sends the newest value when one timestamp has more fractional digits', () => {
-  const account = identity([
-    ['title', 'Engineer'],
-    ['title', 'Manager'],
-  ]);
-  const [older, newer] = account.observations as [Observation, Observation];
-  older.observedAt = '2026-10-02T00:00:00.123Z';
-  newer.observedAt = '2026-10-02T00:00:00.123456Z';
-  expect(accountState(account)).toMatchObject({ title: 'Manager' });
-});

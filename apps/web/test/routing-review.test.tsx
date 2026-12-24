@@ -203,6 +203,7 @@ it('returns focus to Add condition on Escape and keeps the sheet open', async ()
   const dialog = await screen.findByRole('dialog', { name: 'New rule' });
   const add = within(dialog).getByRole('button', { name: '+ Add condition' });
   await user.click(add);
+  await user.tab();
   expect(screen.getByRole('menuitem', { name: 'Activity tag' })).toHaveFocus();
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('menu')).toBeNull();
@@ -224,7 +225,7 @@ it('blocks a sample if the workspace cannot be verified', async () => {
   server.use(http.get('/v1/connections/:id/discover', () => HttpResponse.error()));
   const { user } = mountAt('/settings?section=routing');
   await user.click(
-    await screen.findByRole('button', { name: 'Actions for New issues → #support' }),
+    await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
   );
   await user.click(screen.getByRole('menuitem', { name: 'Send a test message' }));
   expect(await screen.findByText(/Could not verify the destination/)).toBeVisible();
@@ -238,7 +239,7 @@ it('distinguishes a saved colleague from a confirmed match on a partial roster',
   });
   const { user } = mountAt('/settings?section=routing');
   await user.click(
-    await screen.findByRole('button', { name: 'Actions for New issues → #support' }),
+    await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
   );
   await user.click(screen.getByRole('menuitem', { name: 'Send a test message' }));
   const dialog = await screen.findByRole('dialog', { name: 'Send a sample card?' });
@@ -262,7 +263,7 @@ it.each([true, false])(
       );
     const { user } = mountAt('/settings?section=routing');
     await user.click(
-      await screen.findByRole('button', { name: 'Actions for New issues → #support' }),
+      await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
     );
     await user.click(screen.getByRole('menuitem', { name: 'Send a test message' }));
     const dialog = await screen.findByRole('dialog', { name: 'Send a sample card?' });
@@ -276,7 +277,7 @@ it.each([true, false])(
 it.each(['escape', 'selection'])('restores row menu focus on %s', async (dismiss) => {
   const { user } = mountAt('/settings?section=routing');
   const more = await screen.findByRole('button', {
-    name: 'Actions for New issues → #support',
+    name: 'More actions for New issues → #support',
   });
   await user.click(more);
   const item = screen.getByRole('menuitem', { name: 'Send a test message' });
@@ -306,7 +307,7 @@ it.each([false, true])('recovers outside focus on Tab (shift=%s)', async (shift)
   expect(
     shift
       ? within(dialog).getByRole('button', { name: 'Create rule' })
-      : within(dialog).getByRole('button', { name: 'Close dialog' }),
+      : within(dialog).getByRole('button', { name: 'Close' }),
   ).toHaveFocus();
 });
 

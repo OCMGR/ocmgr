@@ -2,15 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap, type WorkspaceSettings } from '../../api/client.js';
 import { useWorkspaceSettings } from '../../api/queries.js';
-import { Checkbox } from '../../ui/Checkbox.js';
-import { ErrorLine } from '../../ui/FormMessage.js';
-import { LoadError } from '../../ui/LoadError.js';
 import { Control } from '../../ui/primitives.js';
 import { Refunded } from '../../ui/Refunded.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
-import { SettingsSection } from '../../ui/SettingsSection.js';
 import { useToast } from '../../ui/Toast.js';
+import { SettingRow } from './shared.js';
 
 export function Matching({ isOwner }: { isOwner: boolean }) {
   const settings = useWorkspaceSettings();
@@ -19,20 +16,20 @@ export function Matching({ isOwner }: { isOwner: boolean }) {
     queryFn: async () => unwrap(await api.GET('/v1/usage')),
   });
   return (
-    <section className="flex flex-col gap-7">
+    <section className="flex flex-col gap-8">
       <SettingsHeading
         title="Matching"
         description="Judgment and thread tone are included when enabled by your operator."
       />
       {settings.data ? (
         <>
-          <SettingsSection
+          <SettingRow
             title="Judgment and thread tone"
             description="Sends account descriptions and message text to TypeSafe. Datum keeps the tone label, never the message. Judgment only records what it would have decided: it never merges anyone or changes a score."
           >
             <JudgmentControl settings={settings.data} isOwner={isOwner} />
-          </SettingsSection>
-          <SettingsSection title="Usage">
+          </SettingRow>
+          <SettingRow title="Usage">
             {(['judgment', 'tone'] as const).map((purpose) => {
               const row = usage.data?.[purpose];
               const previous = usage.data?.months?.[1]?.[purpose];
@@ -70,12 +67,12 @@ export function Matching({ isOwner }: { isOwner: boolean }) {
                 ? `Tone evaluation recorded ${new Date(settings.data.toneEvaluatedAt).toLocaleDateString()}`
                 : 'Tone: uncalibrated'}
             </p>
-          </SettingsSection>
+          </SettingRow>
         </>
-      ) : settings.isError ? (
-        <LoadError what="settings" onRetry={() => void settings.refetch()} />
       ) : (
-        <p className="text-base text-muted">Reading settings…</p>
+        <p className="text-base text-muted">
+          {settings.isError ? 'Could not read settings.' : 'Reading settings…'}
+        </p>
       )}
     </section>
   );
@@ -113,20 +110,29 @@ function JudgmentControl({ settings, isOwner }: { settings: WorkspaceSettings; i
     >
       <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <div className="flex items-center justify-between gap-4">
-        <Checkbox
-          label="Allow judgment and thread tone"
-          checked={selected}
-          disabled={!isOwner || save.isPending}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
+        <label className="flex items-center gap-2 text-base text-ink">
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={!isOwner || save.isPending}
+            onChange={(e) => setEnabled(e.target.checked)}
+          />
+          Allow judgment and thread tone
+        </label>
         {isOwner && (
           <Control type="submit" variant="accent" disabled={!dirty || save.isPending}>
             Save
           </Control>
         )}
       </div>
-      {!isOwner && <p className="text-fine text-muted">Only an owner can change this setting.</p>}
-      <ErrorLine>{save.isError && 'Could not save judgment settings.'}</ErrorLine>
+      {!isOwner && (
+        <p className="mt-2 text-fine text-muted">Only an owner can change this setting.</p>
+      )}
+      {save.isError && (
+        <p role="alert" className="mt-3 text-fine text-ink">
+          Could not save judgment settings.
+        </p>
+      )}
     </form>
   );
 }

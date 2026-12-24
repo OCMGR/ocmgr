@@ -16,32 +16,11 @@ export function daysAgo(days: number, now: number = Date.now()): string {
   return at.toISOString();
 }
 
-// Interpret date filters in the same time zone as the displayed timestamps.
-export function localDate(at: Date) {
-  return `${String(at.getFullYear()).padStart(4, '0')}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
-}
-
 /** Convert a date input to the start of that local day or the following one.
  * Calendar days can be shorter or longer than 24 hours at a clock change. */
 export function localMidnight(day: string, next = false): string {
   const at = new Date(`${day}T00:00:00`);
   if (next) at.setHours(24, 0, 0, 0);
-  return at.toISOString();
-}
-
-/** Keep the wall time the user entered and require a four-digit UTC year. */
-export function localInstant(value: string): string | undefined {
-  if (!value || value.startsWith('0000')) return undefined;
-  const at = new Date(value);
-  const year = at.getUTCFullYear();
-  if (!Number.isFinite(year) || year < 1 || year > 9999) return undefined;
-  // Date silently advances through a spring clock change or an impossible day.
-  if (
-    localDate(at) !== value.slice(0, 10) ||
-    at.getHours() !== Number(value.slice(11, 13)) ||
-    at.getMinutes() !== Number(value.slice(14, 16))
-  )
-    return undefined;
   return at.toISOString();
 }
 
@@ -115,33 +94,3 @@ export function dayKey(iso: string, now: number = Date.now()): string {
     ...(at.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
   });
 }
-
-/** Rows under the day they happened on, in the order they came. */
-export function byDay<T>(rows: readonly T[], at: (row: T) => string): [string, T[]][] {
-  const days = new Map<string, T[]>();
-  for (const row of rows) {
-    const day = dayKey(at(row));
-    const group = days.get(day);
-    if (group) group.push(row);
-    else days.set(day, [row]);
-  }
-  return [...days];
-}
-
-/** The time of day a log row happened, to the second. */
-export const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString(undefined, {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-
-/** The reader's time zone, for a log's Time header: "GMT". */
-export const zone = () =>
-  new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
-    .formatToParts(new Date())
-    .find((part) => part.type === 'timeZoneName')?.value ?? 'local';
-
-/** The same zone by name, for a log's footer: "Europe/London". */
-export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');

@@ -23,7 +23,8 @@ import { AnalyticsSinkConfig, isMemberWarehouse } from '@ocmgr/connector-catalog
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   api,
   type Connection,
@@ -59,22 +60,17 @@ import {
   toBuilderRoot,
   toFilter,
 } from '../lib/segment-filter.js';
-import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
-import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { Field, Select, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
+import { inputClass } from '../ui/Field.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, cx, Panel } from '../ui/primitives.js';
+import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import { DotPill, type DotTone } from '../ui/StatusDot.js';
-import { Switch } from '../ui/Switch.js';
-import { Tile } from '../ui/Tile.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { usePopover } from '../ui/usePopover.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
 import { FilterBuilder, problemsOffTheRows } from './FilterBuilder.js';
 import { HubspotConflictRecovery } from './HubspotConflictRecovery.js';
@@ -87,6 +83,149 @@ const message = (err: unknown): string =>
 // The row layout and menus both kinds of destination share
 // ---------------------------------------------------------------------------
 
+export type MenuAction = {
+  label: string;
+  onSelect: () => void;
+  disabled?: boolean;
+  title?: string;
+  docsHref?: string;
+  /** A small label drawn above this item, to start a group. */
+  heading?: string;
+};
+
+/**
+ * A menu of actions, as opposed to `Menu`'s pick-one list: its rows are
+ * `menuitem`s with no tick, because nothing in it is a current choice.
+ * Arrow keys move between enabled actions; dismissal restores focus except
+ * on an outside click. Tab leaves the menu for the trigger's neighbour.
+ */
+export function ActionMenu({
+  label,
+  ariaLabel,
+  items,
+  triggerClassName,
+}: {
+  label: ReactNode;
+  ariaLabel?: string;
+  items: MenuAction[];
+  triggerClassName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const position = usePopover(open, trigger, menu, () => setOpen(false), 'right', 'below', {
+    anchorParent: true,
+    viewport: 'phone',
+  });
+  useEffect(() => {
+    if (open) menu.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+  }, [open]);
+  return (
+    <div className="relative shrink-0">
+      <button
+        ref={trigger}
+        type="button"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((o) => !o)}
+        className={triggerClassName}
+      >
+        {label}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menu}
+            role="menu"
+            onKeyDown={(e) => {
+              if (e.key === 'Tab') {
+                e.stopPropagation();
+                // Let the browser's Tab move from the trigger to its neighbour.
+                setOpen(false);
+                trigger.current?.focus();
+                return;
+              }
+              const items = Array.from(
+                menu.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [],
+              );
+              const index = items.indexOf(document.activeElement as HTMLButtonElement);
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const step = e.key === 'ArrowDown' ? 1 : -1;
+                items[(index + step + items.length) % items.length]?.focus();
+              } else if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+              }
+            }}
+            style={{ ...position, '--popover-origin': 'top right' } as CSSProperties}
+            className="popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[200px] flex-col rounded-panel bg-ground py-1"
+          >
+            {items.map((item) => {
+              const button = (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled && !item.title}
+                  aria-disabled={item.disabled || undefined}
+                  onClick={() => {
+                    if (item.disabled) return;
+                    setOpen(false);
+                    trigger.current?.focus();
+                    item.onSelect();
+                  }}
+                  className="px-3 py-1.5 text-left text-base text-ink hover:bg-wash disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent"
+                >
+                  {item.label}
+                </button>
+              );
+              return (
+                <div key={item.label} className="flex flex-col">
+                  {item.heading !== undefined && (
+                    <p className="px-3 pt-2 pb-1 text-fine text-muted">{item.heading}</p>
+                  )}
+                  {item.title ? (
+                    <Tooltip
+                      content={item.title}
+                      docsHref={
+                        item.docsHref ?? docsUrl('events/destinations', 'when-delivery-is-off')
+                      }
+                      list={menu}
+                    >
+                      {button}
+                    </Tooltip>
+                  ) : (
+                    button
+                  )}
+                </div>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+/** The `···` that holds a row's actions. */
+export function RowMenu({ name, items }: { name: string; items: MenuAction[] }) {
+  return (
+    <ActionMenu
+      label="···"
+      ariaLabel={`Actions for ${name}`}
+      items={items}
+      triggerClassName="min-h-0! w-6 rounded-control py-0.5 text-center text-row text-muted hover:bg-wash hover:text-ink"
+    />
+  );
+}
+
 /**
  * A delivery that is failing, in the danger colour: the last-delivery words
  * and the Failing dot. Both files of this screen spend it through here, so
@@ -97,16 +236,24 @@ export const toneText = (tone: 'muted' | 'danger'): string =>
 
 export type RowStatus = 'active' | 'failing' | 'off' | 'unverified' | 'archived';
 
-const STATUS: Record<RowStatus, { label: string; tone: DotTone }> = {
-  active: { label: 'Active', tone: 'healthy' },
-  failing: { label: 'Failing', tone: 'danger' },
-  off: { label: 'Off', tone: 'quiet' },
-  unverified: { label: 'Not verified', tone: 'quiet' },
-  archived: { label: 'Archived', tone: 'quiet' },
+const STATUS: Record<RowStatus, { label: string; dot: string }> = {
+  active: { label: 'Active', dot: 'bg-healthy' },
+  failing: { label: 'Failing', dot: 'bg-danger' },
+  off: { label: 'Off', dot: 'bg-faint' },
+  unverified: { label: 'Not verified', dot: 'bg-faint' },
+  archived: { label: 'Archived', dot: 'bg-faint' },
 };
 
-export function DestinationStatus({ status }: { status: RowStatus }) {
-  return <DotPill tone={STATUS[status].tone}>{STATUS[status].label}</DotPill>;
+export function StatusPill({ status }: { status: RowStatus }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-pill border border-rule px-2 py-0.5 text-fine text-ink">
+      <span
+        aria-hidden="true"
+        className={cx('size-1.5 shrink-0 rounded-[3px]', STATUS[status].dot)}
+      />
+      {STATUS[status].label}
+    </span>
+  );
 }
 
 const glyph = (children: ReactNode) => (
@@ -143,6 +290,14 @@ export const WarehouseIcon = () =>
     </>,
   );
 
+export function IconTile({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-wash text-ink">
+      {children}
+    </span>
+  );
+}
+
 /**
  * One destination of either kind: icon, name, a mono line saying what it
  * carries, the last delivery, a status pill and a `···`.
@@ -177,7 +332,7 @@ export function DestinationListRow({
 }) {
   return (
     <div className="relative flex items-center gap-3.5 border-b border-rule px-4 py-3.5 last:border-b-0 hover:bg-panel">
-      <Tile>{icon}</Tile>
+      <IconTile>{icon}</IconTile>
       <div className="flex min-w-0 grow flex-col gap-0.5">
         <Link
           to="/destinations"
@@ -198,7 +353,7 @@ export function DestinationListRow({
         {last}
       </span>
       <span className="flex w-[100px] shrink-0 justify-end">
-        <DestinationStatus status={status} />
+        <StatusPill status={status} />
       </span>
       <span className="flex w-6 shrink-0 justify-center">{menu}</span>
       {children}
@@ -499,6 +654,10 @@ const sinkSubLine = (sink: Sink): string =>
     audienceOf(sink),
   ].join(' · ');
 
+/** The field style every Settings form uses; written inline, as they all are. */
+const field =
+  'rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent';
+
 /**
  * What one sink's row says about its deliveries.
  *
@@ -640,7 +799,6 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
     : !sink.enabled
       ? 'Switch it on first'
       : undefined;
-  const setupDocs = docsUrl('sinks/crm-and-warehouse', 'switching-a-sink-on');
   const actions: MenuAction[] = [
     {
       label: verify.isPending ? 'Verifying…' : 'Verify',
@@ -650,13 +808,12 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
     {
       label: backfill.isPending ? 'Starting…' : 'Backfill',
       disabled: backfillBlocked !== undefined || backfill.isPending,
-      ...(backfillBlocked ? { title: backfillBlocked, docsHref: setupDocs } : {}),
+      ...(backfillBlocked ? { title: backfillBlocked } : {}),
       onSelect: () => setConfirming('backfill'),
     },
     {
       label: sink.enabled ? 'Switch off' : 'Switch on',
       disabled: (!verified && !sink.enabled) || update.isPending,
-      ...(!verified && !sink.enabled ? { title: 'Verify it first', docsHref: setupDocs } : {}),
       onSelect: () =>
         sink.enabled
           ? update.mutate(
@@ -909,14 +1066,12 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
             ? 'Only a workspace owner can change destinations.'
             : !sink.verifiedAt
               ? 'Verify this sink before switching it on, so records are matched on our key property.'
-              : toggle?.disabled
-                ? 'Saving the last change.'
-                : undefined
+              : undefined
       }
       onToggle={() => toggle?.onSelect()}
       menu={
         isOwner ? (
-          <ActionMenu
+          <RowMenu
             name={sink.name}
             items={[
               ...actions,
@@ -959,7 +1114,10 @@ function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
   if (page.isPending) return null;
   if (page.isError)
     return (
-      <ErrorLine onRetry={() => void page.refetch()}>Could not load erasure requests.</ErrorLine>
+      <div role="alert">
+        Could not load erasure requests.{' '}
+        <Control onClick={() => void page.refetch()}>Try again</Control>
+      </div>
     );
   const { deliveries, total } = page.data;
   if (total === 0) return null;
@@ -1113,22 +1271,24 @@ function CloseErasure({
     >
       <div className="flex flex-col gap-4">
         {preview.isPending && <p role="status">Checking this delivery…</p>}
-        <ErrorLine>{preview.error?.message}</ErrorLine>
+        {preview.error && <p role="alert">{preview.error.message}</p>}
         {preview.data && <p className="text-base">{preview.data.warning}</p>}
         {preview.data?.delivery.deletion?.confirmation && (
           <p className="text-base break-all">
             User IDs: {(preview.data.delivery.deletion.confirmation.userIds ?? []).join(', ')}
           </p>
         )}
-        <Field label="Request or ticket reference (no personal details)">
-          <TextInput
+        <label className="flex flex-col gap-1 text-base">
+          Request or ticket reference (no personal details)
+          <input
             value={reason}
             maxLength={500}
             disabled={close.isPending}
             onChange={(event) => setReason(event.target.value)}
+            className="rounded-control border border-input-rule bg-ground px-3 py-2"
           />
-        </Field>
-        <ErrorLine>{close.error?.message}</ErrorLine>
+        </label>
+        {close.error && <p role="alert">{close.error.message}</p>}
         <div className="flex justify-end gap-2">
           <Control variant="ghost" disabled={close.isPending} onClick={onClose}>
             Cancel
@@ -1222,7 +1382,7 @@ export function DeliveryCard({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2 max-md:-my-[5px] xl:col-start-5 xl:row-start-1 xl:justify-end">
+        <div className="flex shrink-0 items-center gap-2 xl:col-start-5 xl:row-start-1 xl:justify-end">
           <Tooltip
             content={
               disabledReason ??
@@ -1238,19 +1398,24 @@ export function DeliveryCard({
             )}
             disabledReason={disabled}
           >
-            <Switch
-              on={enabled}
+            <button
+              type="button"
+              role="switch"
               aria-label={`Enabled ${name}`}
+              aria-checked={enabled}
               disabled={disabled}
-              onChange={onToggle}
-            />
+              onClick={onToggle}
+              className={SWITCH_TRACK(enabled)}
+            >
+              <span className={SWITCH_KNOB} />
+            </button>
           </Tooltip>
           {menu}
         </div>
       </div>
       {status !== undefined && (
         <div className="flex min-w-0 items-center gap-2 xl:col-start-2 xl:row-start-1 xl:items-start xl:flex-col xl:gap-1">
-          <DestinationStatus status={status} />
+          <StatusPill status={status} />
           {last !== undefined && (
             <span
               className={cx('max-w-full truncate text-fine', toneText(last.tone))}
@@ -1381,7 +1546,7 @@ export function SinkPage({ id, isOwner }: { id: string; isOwner: boolean }) {
         {warehouse ? '← Destinations' : '← All destinations'}
       </Link>
       {sinks.error ? (
-        <ErrorLine>{message(sinks.error)}</ErrorLine>
+        <p role="alert">{message(sinks.error)}</p>
       ) : sinks.isPending ? (
         <p className="text-muted">Checking…</p>
       ) : sink === undefined ? (
@@ -1412,30 +1577,17 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       {stoppedConnection(connection) && <span className="text-danger"> · needs reconnecting</span>}
     </>
   );
-  const actionButton = (action: MenuAction) => {
-    const button = (
-      <Control
-        key={action.label}
-        variant={action.label === 'Archive' ? 'ghost' : 'outline'}
-        disabled={action.disabled}
-        onClick={action.onSelect}
-      >
-        {action.label}
-      </Control>
-    );
-    return action.title ? (
-      <Tooltip
-        key={action.label}
-        content={action.title}
-        disabledReason={!!action.disabled}
-        {...(action.docsHref && { docsHref: action.docsHref })}
-      >
-        {button}
-      </Tooltip>
-    ) : (
-      button
-    );
-  };
+  const actionButton = (action: MenuAction) => (
+    <Control
+      key={action.label}
+      variant={action.label === 'Archive' ? 'ghost' : 'outline'}
+      disabled={action.disabled}
+      title={action.title}
+      onClick={action.onSelect}
+    >
+      {action.label}
+    </Control>
+  );
   return (
     <>
       {warehouse ? (
@@ -1450,7 +1602,7 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
                   <h2 title={sink.name} className="truncate text-hero font-semibold">
                     {sink.name}
                   </h2>
-                  <DestinationStatus status={summary.status} />
+                  <StatusPill status={summary.status} />
                 </div>
                 <p className="truncate text-cell text-muted">
                   {mappingLabel(sink.mapping)}
@@ -1470,19 +1622,19 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       ) : (
         <Panel className="gap-3 p-4">
           <div className="flex items-center gap-3.5">
-            <Tile>
+            <IconTile>
               <SourceIcon
                 decorative
                 kind={sinkSourceKind(sink.mapping)}
                 name={sink.name}
                 size={20}
               />
-            </Tile>
+            </IconTile>
             <div className="flex min-w-0 grow flex-col gap-0.5">
               <h3 className="truncate text-row leading-5 font-semibold text-ink">{sink.name}</h3>
               <span className="truncate font-mono text-fine text-muted">{sinkSubLine(sink)}</span>
             </div>
-            <DestinationStatus status={summary.status} />
+            <StatusPill status={summary.status} />
           </div>
           <p className={cx('text-fine', toneText(summary.lastTone))}>{summary.last}</p>
           {summary.detail}
@@ -1690,13 +1842,17 @@ export function SinkForm({
   // or the audience control. Only the detail page has a fixed destination.
   const warehouseDetail = sink !== undefined && memberWarehouse;
   const title = sink === undefined ? `New ${FAMILY_LABEL[family]}` : 'Edit sink';
+  const fieldLayout = warehouseDetail ? 'flex min-w-0 flex-col gap-1.5' : 'flex flex-col gap-1';
+  const formField = warehouseDetail ? cx(inputClass, 'min-w-0 w-full disabled:bg-panel') : field;
   const audience = (
-    <Field label="About">
-      <Select
+    <label className={fieldLayout}>
+      <span className="text-fine text-muted">About</span>
+      <select
         disabled={busy}
         value={segmentId}
         aria-label="About"
         onChange={(e) => setSegmentId(e.target.value)}
+        className={formField}
       >
         {savedFilter && <option value={SAVED_FILTER}>a saved filter</option>}
         <option value="">
@@ -1715,27 +1871,29 @@ export function SinkForm({
             {s.name}
           </option>
         ))}
-      </Select>
-    </Field>
+      </select>
+    </label>
   );
   const fields = (
     <div
       className={warehouseDetail ? 'grid gap-4 @min-[480px]:grid-cols-2' : 'flex flex-wrap gap-3'}
     >
-      <Field label="Call it">
-        <TextInput
+      <label className={fieldLayout}>
+        <span className="text-fine text-muted">Call it</span>
+        <input
           disabled={busy}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={`Champions → ${vendorLabel(mapping)}`}
           aria-label="Call it"
-          className={warehouseDetail ? undefined : 'w-[240px]'}
+          className={warehouseDetail ? formField : cx(field, 'w-[240px]')}
         />
-      </Field>
+      </label>
 
       {warehouseDetail && audience}
-      <Field label="Write to">
-        <Select
+      <label className={fieldLayout}>
+        <span className="text-fine text-muted">Write to</span>
+        <select
           value={mapping}
           aria-label="Write to"
           disabled={busy || sink !== undefined}
@@ -1767,24 +1925,27 @@ export function SinkForm({
             )
               setSegmentId('');
           }}
+          className={formField}
         >
           {offered.map((id) => (
             <option key={id} value={id}>
               {MAPPINGS[id].label}
             </option>
           ))}
-        </Select>
-      </Field>
+        </select>
+      </label>
 
       {unavailable ? (
-        <Field label="Through" as="div">
+        <div className={fieldLayout}>
+          <span className="text-fine text-muted">Through</span>
           <p role="status" className="max-w-[360px] py-2 text-base text-ink">
             {vendorLabel(mapping)} isn’t available on this instance: its network transport isn’t
             allowed by the instance’s security policy.
           </p>
-        </Field>
+        </div>
       ) : noConnection ? (
-        <Field label="Through" as="div">
+        <div className={fieldLayout}>
+          <span className="text-fine text-muted">Through</span>
           <p role="status" className="py-2 text-base text-ink">
             No {vendorLabel(mapping)} connection yet.{' '}
             <Link
@@ -1795,10 +1956,11 @@ export function SinkForm({
               Connect {vendorLabel(mapping)} →
             </Link>
           </p>
-        </Field>
+        </div>
       ) : (
-        <Field label="Through">
-          <Select
+        <label className={fieldLayout}>
+          <span className="text-fine text-muted">Through</span>
+          <select
             value={connectionId}
             aria-label="Through"
             disabled={busy || sink !== undefined}
@@ -1807,6 +1969,7 @@ export function SinkForm({
               setMarkMerges(false);
               setConnectionId(e.target.value);
             }}
+            className={formField}
           >
             <option value="">Choose a connection</option>
             {usable.map((c) => (
@@ -1814,8 +1977,8 @@ export function SinkForm({
                 {c.name}
               </option>
             ))}
-          </Select>
-        </Field>
+          </select>
+        </label>
       )}
 
       {!warehouseDetail && audience}
@@ -1828,17 +1991,27 @@ export function SinkForm({
         className={warehouseDetail ? 'mt-2 flex flex-wrap gap-x-4 gap-y-3' : 'flex flex-wrap gap-3'}
       >
         {topicsFor(subject, mapping).map((topic) => (
-          <Checkbox
+          <label
             key={topic.id}
-            label={topic.label}
-            disabled={busy}
-            checked={topics.includes(topic.id)}
-            onChange={(e) =>
-              setTopics((current) =>
-                e.target.checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
-              )
+            className={
+              warehouseDetail
+                ? 'flex items-center gap-2 text-cell'
+                : 'flex items-center gap-1 text-fine text-ink'
             }
-          />
+          >
+            <input
+              className={warehouseDetail ? 'size-[15px] shrink-0 accent-accent' : undefined}
+              disabled={busy}
+              type="checkbox"
+              checked={topics.includes(topic.id)}
+              onChange={(e) =>
+                setTopics((current) =>
+                  e.target.checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
+                )
+              }
+            />
+            {topic.label}
+          </label>
         ))}
       </div>
     </fieldset>
@@ -1904,7 +2077,7 @@ export function SinkForm({
                 : `${grouped(preview.count)} organizations match.`}
             </p>
           )}
-          {previewProblem && <ErrorLine>{previewProblem}</ErrorLine>}
+          {previewProblem && <p role="alert">{previewProblem}</p>}
         </fieldset>
       )}
 
@@ -1925,35 +2098,45 @@ export function SinkForm({
       )}
 
       {mapping.endsWith('-activities') && (
-        <Checkbox
-          label="Include activity titles"
-          description="Titles travel only when this option and Include personal data in events are on. Message text never travels."
-          checked={analytics.include_titles}
-          disabled={busy || !personal}
-          onChange={(e) => setAnalytics((a) => ({ ...a, include_titles: e.target.checked }))}
-        />
+        <label className="text-cell">
+          <input
+            type="checkbox"
+            checked={analytics.include_titles}
+            disabled={busy || !personal}
+            onChange={(e) => setAnalytics((a) => ({ ...a, include_titles: e.target.checked }))}
+          />{' '}
+          Include activity titles
+          <p className="text-muted">
+            Titles travel only when this option and Include personal data in events are on. Message
+            text never travels.
+          </p>
+        </label>
       )}
       {isAnalytics && (
         <fieldset className="flex flex-col gap-3 text-fine">
           <legend>{mappingLabel(mapping)} settings</legend>
-          <Field label="Project region">
-            <Select
+          <label>
+            Project region{' '}
+            <select
               aria-label={`${mappingLabel(mapping)} region`}
               value={region ?? connectionRegion}
               disabled={busy || !connectionReady}
               onChange={(e) => setConnectionDraft({ ...connectionDraft, region: e.target.value })}
+              className={field}
             >
               <option value="us">United States</option>
               <option value="eu">European Union</option>
               {mapping === 'mixpanel' && <option value="in">India</option>}
               {mapping === 'posthog' && <option value="custom">Self-hosted</option>}
-            </Select>
-          </Field>
+            </select>
+          </label>
           {mapping === 'posthog' && (
             <>
               {(region ?? connectionRegion) === 'custom' && (
-                <Field label="Custom HTTPS origin">
-                  <TextInput
+                <label>
+                  Custom HTTPS origin{' '}
+                  <input
+                    className={field}
                     aria-label="PostHog host"
                     value={host ?? String(analyticsConnection.data?.config.host ?? '')}
                     disabled={busy || !connectionReady}
@@ -1962,10 +2145,12 @@ export function SinkForm({
                     }
                     placeholder="https://posthog.example.com"
                   />
-                </Field>
+                </label>
               )}
-              <Field label="Project ID">
-                <TextInput
+              <label>
+                Project ID{' '}
+                <input
+                  className={field}
                   aria-label="PostHog project ID"
                   value={projectId ?? String(analyticsConnection.data?.config.projectId ?? '')}
                   disabled={busy || !connectionReady}
@@ -1973,12 +2158,14 @@ export function SinkForm({
                     setConnectionDraft({ ...connectionDraft, projectId: e.target.value })
                   }
                 />
-              </Field>
+              </label>
             </>
           )}
           {mapping === 'segment' && (
-            <Field label="Deletion scope">
-              <Select
+            <label>
+              Deletion scope{' '}
+              <select
+                className={field}
                 value={
                   regulationType ??
                   String(analyticsConnection.data?.config.regulationType ?? 'DELETE_ONLY')
@@ -1990,20 +2177,22 @@ export function SinkForm({
               >
                 <option value="DELETE_ONLY">Segment and supported destinations</option>
                 <option value="DELETE_INTERNAL">Segment only</option>
-              </Select>
-            </Field>
+              </select>
+            </label>
           )}
           <p className="text-muted">
             Region belongs to the connection. Changing it requires verification again for sinks
             using that connection.
           </p>
           {connectionId && analyticsConnection.isError && (
-            <ErrorLine onRetry={() => void analyticsConnection.refetch()}>
-              Could not load the connection settings.
-            </ErrorLine>
+            <p role="alert">
+              Could not load the connection settings.{' '}
+              <Control onClick={() => void analyticsConnection.refetch()}>Try again</Control>
+            </p>
           )}
-          <Field label="User ID">
-            <Select
+          <label>
+            User ID{' '}
+            <select
               aria-label={`${mappingLabel(mapping)} user key`}
               value={analytics.user_key.startsWith('custom_field:') ? 'custom' : analytics.user_key}
               onChange={(e) =>
@@ -2013,21 +2202,24 @@ export function SinkForm({
                     e.target.value === 'custom' ? 'custom_field:product_id' : e.target.value,
                 }))
               }
+              className={field}
             >
               <option value="verified_email">Verified primary email</option>
               <option value="member_id">Datum member ID</option>
               <option value="custom">Custom field</option>
-            </Select>
-          </Field>
+            </select>
+          </label>
           {analytics.user_key.startsWith('custom_field:') && (
-            <Field label="Custom field key">
-              <TextInput
+            <label>
+              Custom field key{' '}
+              <input
+                className={field}
                 value={analytics.user_key.slice(13)}
                 onChange={(e) =>
                   setAnalytics((a) => ({ ...a, user_key: `custom_field:${e.target.value}` }))
                 }
               />
-            </Field>
+            </label>
           )}
           {analytics.user_key === 'verified_email' && (
             <p className="text-muted">
@@ -2054,8 +2246,10 @@ export function SinkForm({
                   ? 'Verification checks the personal key and project access; it does not test capture. Group Analytics is a paid add-on. Custom hosts must be HTTPS origins; hosted egress refuses private destinations.'
                   : 'Groups require the paid Accounts add-on.'}
           </p>
-          <Field label="Event format">
-            <Select
+          <label>
+            Event format{' '}
+            <select
+              className={field}
               value={analytics.event_format}
               disabled={busy}
               onChange={(e) =>
@@ -2067,8 +2261,8 @@ export function SinkForm({
             >
               <option value="descriptive">Descriptive</option>
               <option value="classic">Classic</option>
-            </Select>
-          </Field>
+            </select>
+          </label>
           <p className="text-muted">
             {analytics.event_format === 'descriptive' ? (
               <>
@@ -2092,13 +2286,15 @@ export function SinkForm({
             )}
           </p>
           {sink && analytics.event_format !== (sink.config?.event_format ?? 'classic') && (
-            <ErrorLine>
+            <p role="alert">
               Changing the format affects newly queued events only. Update saved charts to include
               both sets of names.
-            </ErrorLine>
+            </p>
           )}
-          <Field label="Missing user ID">
-            <Select
+          <label>
+            Missing user ID{' '}
+            <select
+              className={field}
               value={analytics.missing_key}
               onChange={(e) =>
                 setAnalytics((a) => ({ ...a, missing_key: e.target.value as 'skip' | 'member_id' }))
@@ -2106,8 +2302,8 @@ export function SinkForm({
             >
               <option value="skip">Skip the member</option>
               <option value="member_id">Use Datum member ID</option>
-            </Select>
-          </Field>
+            </select>
+          </label>
           {(
             [
               ['lowercase_email', 'Lowercase email IDs'],
@@ -2116,13 +2312,15 @@ export function SinkForm({
               ['segment_events', 'Track segment entries and departures'],
             ] as const
           ).map(([key, label]) => (
-            <Checkbox
-              key={key}
-              label={label}
-              checked={analytics[key]}
-              disabled={busy || (key === 'include_titles' && !personal)}
-              onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
-            />
+            <label key={key} className="flex gap-2">
+              <input
+                type="checkbox"
+                checked={analytics[key]}
+                disabled={busy || (key === 'include_titles' && !personal)}
+                onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
+              />
+              {label}
+            </label>
           ))}
           {!personal && (
             <p className="text-muted">
@@ -2285,13 +2483,13 @@ export function SinkForm({
             <span className="text-fine text-muted">Test delivery</span>
           </Tooltip>
           <div className="flex flex-wrap items-center gap-2">
-            <TextInput
+            <input
               disabled={busy}
               value={member}
               onChange={(e) => setMember(e.target.value)}
               placeholder={testIdLabel}
               aria-label={testIdLabel}
-              className="w-[280px] max-w-full"
+              className={warehouseDetail ? cx(formField, 'max-w-[280px]') : cx(field, 'w-[280px]')}
             />
             <Control
               disabled={member === '' || test.isPending}

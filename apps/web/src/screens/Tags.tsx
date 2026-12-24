@@ -32,13 +32,12 @@ import { useSegments } from '../api/segments.js';
 import { type TagRow, useAllTags, useCreateTag, useDeleteTag } from '../api/tags.js';
 import { shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
-import { Field, SearchInput, Textarea, TextInput } from '../ui/Field.js';
+import { Field, inputClass, SearchInput, Textarea } from '../ui/Field.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, MenuItem, MoreMenu } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
-import { Skeleton } from '../ui/Skeleton.js';
-import { Table, TableHead, Th } from '../ui/Table.js';
+import { Table } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { TagsEmpty } from './empty-states.js';
 
@@ -200,29 +199,23 @@ export function Tags() {
               label="The workspace’s tags, with what each is for, how many members carry it, and when it was first used."
               className="max-md:table-auto"
             >
-              <TableHead className="hidden md:table-header-group">
-                <Th width="w-[280px]">Tag</Th>
-                <Th>What it is for</Th>
-                <Th align="right" width="w-[110px]">
-                  Activity
-                </Th>
-                <Th align="right" width="w-[110px]">
-                  Members
-                </Th>
-                <Th align="right" width="w-[130px]">
-                  Organizations
-                </Th>
-                <Th align="right" width="w-[120px]">
-                  {archived ? 'Archived' : 'First used'}
-                </Th>
-                <Th width="w-[150px]" />
-              </TableHead>
+              <thead className="hidden md:table-header-group">
+                <tr className="h-thead border-b border-rule text-left">
+                  <Th className="w-[280px] pl-6">Tag</Th>
+                  <Th>What it is for</Th>
+                  <Th className="w-[110px] text-right">Activity</Th>
+                  <Th className="w-[110px] text-right">Members</Th>
+                  <Th className="w-[130px] text-right">Organizations</Th>
+                  <Th className="w-[120px] text-right">{archived ? 'Archived' : 'First used'}</Th>
+                  <Th className="w-[150px] pr-6" />
+                </tr>
+              </thead>
               <tbody>
                 {(tags.isPending || (tags.isFetching && !rows.length)) &&
                   SKELETON_ROWS.map((row) => (
                     <tr key={row} className="h-row border-b border-rule">
                       <td className="pl-6" colSpan={7}>
-                        <Skeleton className="h-3.5 w-64" />
+                        <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
                       </td>
                     </tr>
                   ))}
@@ -350,6 +343,17 @@ function ArchiveConsequences({ tag }: { tag: TagRow }) {
   );
 }
 
+function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
+  return (
+    <th
+      scope="col"
+      className={cx('whitespace-nowrap pr-4 text-fine font-normal text-muted', className)}
+    >
+      {children}
+    </th>
+  );
+}
+
 function Row({
   tag,
   onArchive,
@@ -398,19 +402,19 @@ function Row({
               );
             }}
           >
-            <TextInput
+            <input
               disabled={update.isPending}
               aria-label="Tag name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-[200px]"
+              className={cx(inputClass, 'w-[200px]')}
             />
-            <TextInput
+            <input
               disabled={update.isPending}
               aria-label="What it is for"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full md:min-w-[240px] grow"
+              className={cx(inputClass, 'w-full min-w-0 md:min-w-[240px] grow')}
             />
             <Control
               type="submit"
@@ -631,15 +635,17 @@ function NewTag({
       }}
       width="max-w-[520px]"
     >
-      <Field label="Name">
-        <TextInput
+      <label className="flex flex-col gap-1.5">
+        <span className="text-base text-muted">Name</span>
+        <input
           disabled={create.isPending}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="champion"
           aria-label="Tag name"
+          className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
         />
-      </Field>
+      </label>
       {known !== undefined && (
         <div className="flex flex-col gap-2">
           <p className="text-fine text-muted">

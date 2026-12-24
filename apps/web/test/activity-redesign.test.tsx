@@ -495,17 +495,6 @@ it('applies the displayed threads scope to counts and export, restoring Everyone
   expect(exported().get('team')).toBe('false');
 });
 
-it('keeps an old upper bound without adding a later start to the feed or CSV', async () => {
-  mountAt('/activity?view=all&until=2020-02-29');
-  const link = (await screen.findByRole('link', { name: 'Export CSV' })) as HTMLAnchorElement;
-  const feed = () => calls.find((c) => c.url.searchParams.get('include')?.includes('actor'));
-  await waitFor(() => expect(feed()).toBeDefined());
-  for (const params of [feed()?.url.searchParams, new URL(link.href).searchParams]) {
-    expect(params?.get('until')).toBe(new Date('2020-03-01T00:00:00').toISOString());
-    expect(params?.has('since')).toBe(false);
-  }
-});
-
 // QA 2026-12-13 #7: a range older than the strip read "Showing 14 Nov – 14 Nov".
 it('says an off-strip range in its own dates and selects no bars', async () => {
   const fmt = (date: string) =>

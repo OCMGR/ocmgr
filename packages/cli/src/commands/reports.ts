@@ -265,7 +265,7 @@ export function registerReports(program: Command) {
               palette: opts.palette,
               compact: opts.compact,
             }),
-            { adminEnabled: true },
+            {},
             terminalActor(),
           );
           if (opts.out) {

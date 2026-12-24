@@ -2,10 +2,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useScreenRequest } from '../api/screen-request.js';
-import { Checkbox } from '../ui/Checkbox.js';
-import { Disclosure } from '../ui/Disclosure.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -84,12 +80,10 @@ export function CircleCourses({
     },
   );
   return (
-    <Disclosure
-      title="Course quiz results"
-      meta="Optional"
-      inset={false}
-      className="rounded-sheet border border-rule px-4 py-2.5"
-    >
+    <details className="rounded-control border border-rule p-4">
+      <summary className="cursor-pointer text-base font-semibold">
+        Course quiz results (optional)
+      </summary>
       <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <form
         className="mt-3 flex flex-col items-start gap-3"
@@ -102,43 +96,52 @@ export function CircleCourses({
           Latest results for selected courses. Requires Headless access using one admin account; no
           answers, grades or completion history.
         </p>
-        <Checkbox
-          label="Import quiz results"
-          checked={enabled}
-          disabled={save.isPending}
-          onChange={(event) => {
-            setEnabled(event.target.checked);
-            if (!event.target.checked) setToken('');
-          }}
-        />
+        <label className="flex gap-2 text-base">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={save.isPending}
+            onChange={(event) => {
+              setEnabled(event.target.checked);
+              if (!event.target.checked) setToken('');
+            }}
+          />
+          Import quiz results
+        </label>
         {enabled && (
           <>
-            <Field label="Headless Auth token" className="w-full">
-              <TextInput
+            <label className="w-full text-base">
+              Headless Auth token
+              <input
                 type="password"
                 autoComplete="off"
                 value={token}
                 disabled={save.isPending}
                 onChange={(event) => setToken(event.target.value)}
                 placeholder="Leave empty to keep the saved token"
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Field label="Admin community member ID" className="w-full">
-              <TextInput
+            </label>
+            <label className="w-full text-base">
+              Admin community member ID
+              <input
                 value={member}
                 inputMode="numeric"
                 disabled={save.isPending}
                 onChange={(event) => setMember(event.target.value)}
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
-            <Field label="Course IDs" className="w-full">
-              <TextInput
+            </label>
+            <label className="w-full text-base">
+              Course IDs
+              <input
                 value={courses}
                 disabled={save.isPending}
                 onChange={(event) => setCourses(event.target.value)}
                 placeholder="Comma-separated IDs, up to 25"
+                className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
               />
-            </Field>
+            </label>
             <p className="text-fine text-muted">
               Only this admin account uses Headless MAU allowance. Its last-seen snapshot is
               excluded from presence while Headless access is configured.
@@ -149,13 +152,13 @@ export function CircleCourses({
           Save course settings
         </Control>
         {/* Both messages are written here: the request's own error never reaches this. */}
-        <ErrorLine>{save.error?.message}</ErrorLine>
+        {save.error && <p role="alert">{save.error.message}</p>}
         {save.status === 'success' && (
           <p role="status">
             Course settings saved. Verify the connection, then import to refresh results.
           </p>
         )}
       </form>
-    </Disclosure>
+    </details>
   );
 }

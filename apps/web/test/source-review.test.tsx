@@ -106,6 +106,7 @@ it.each(['overview', 'settings', 'runs'])(
     const { user } = mountAt(`/sources/c1?tab=${tab}`);
     const trigger = await screen.findByRole('button', { name: 'Actions for Slack' });
     await user.click(trigger);
+    await user.tab();
     expect(document.activeElement).toHaveTextContent('Check again');
     await user.keyboard('{Enter}');
     try {
@@ -149,7 +150,8 @@ it.each(['Escape', 'Enter'])('returns source actions focus after %s', async (key
   const { user } = mountAt('/sources/c1?tab=settings');
   const trigger = await screen.findByRole('button', { name: 'Actions for Slack' });
   await user.click(trigger);
-  expect(screen.getByRole('menuitem', { name: 'Check again' })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Check again' })).toHaveFocus();
   await user.keyboard(`{${key}}`);
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(trigger).toHaveFocus();

@@ -25,7 +25,6 @@ import { activeWorkspace, useSession } from './api/session.js';
 import { importRouteChunk } from './lib/chunk-reload.js';
 import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
 import { settingsSection } from './lib/settings.js';
-import { localDate } from './lib/since.js';
 import { SOURCE_TABS } from './lib/source-tabs.js';
 import { Activity } from './screens/Activity.js';
 import { Attention } from './screens/Attention.js';
@@ -249,66 +248,46 @@ function uuidReference(value: string): string {
     : value;
 }
 
-// URL values can also be JSON arrays. A single-element array stringifies to
-// the same spelling as its element, but is never a valid menu selection.
-function isChoice(value: unknown, choices: readonly string[]): value is string {
-  return typeof value === 'string' && choices.includes(value);
-}
-
 const attentionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/attention',
   component: Attention,
-  validateSearch: discarding(
-    ['area', 'kind', 'state', 'assignee', 'service', 'preferences'],
-    (search: Record<string, unknown>) => ({
-      ...uuidParam(search, 'item'),
-      ...uuidParam(search, 'connection_id'),
-      ...(isChoice(search.area, ['sources', 'automations', 'deliveries', 'access'])
-        ? { area: search.area }
-        : {}),
-      ...(isChoice(search.kind, ['issue', 'request']) ? { kind: search.kind } : {}),
-      ...(isChoice(search.state, ['active', 'closed', 'open', 'in_progress', 'needs_input'])
-        ? { state: search.state }
-        : {}),
-      ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
-      ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
-      ...(search.preferences === true ? { preferences: true } : {}),
-    }),
-  ),
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'item'),
+    ...uuidParam(search, 'connection_id'),
+    ...(['sources', 'automations', 'deliveries', 'access'].includes(String(search.area))
+      ? { area: String(search.area) }
+      : {}),
+    ...(['issue', 'request'].includes(String(search.kind)) ? { kind: String(search.kind) } : {}),
+    ...(['active', 'closed', 'open', 'in_progress', 'needs_input'].includes(String(search.state))
+      ? { state: String(search.state) }
+      : {}),
+    ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
+    ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+    ...(search.preferences === true ? { preferences: true } : {}),
+  }),
 });
 const automationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/automations',
   component: screen(() => import('./screens/Automations.js').then((m) => m.Automations)),
-  validateSearch: discarding(
-    ['view', 'workflow', 'executor', 'since', 'until', 'origin', 'state'],
-    (search: Record<string, unknown>) => ({
-      ...uuidParam(search, 'dispatch'),
-      ...uuidParam(search, 'run'),
-      ...uuidParam(search, 'item'),
-      ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
-      ...(text(search.workflow)?.trim()
-        ? { workflow: text(search.workflow)?.trim().slice(0, 128) }
-        : {}),
-      ...(text(search.executor)?.trim()
-        ? { executor: text(search.executor)?.trim().slice(0, 256) }
-        : {}),
-      ...dayRange(search),
-      ...(isChoice(search.origin, ['datum', 'slack']) ? { origin: search.origin } : {}),
-      ...(isChoice(search.state, [
-        'running',
-        'waiting',
-        'failed',
-        'completed',
-        'skipped',
-        'unknown',
-        'no_update',
-      ])
-        ? { state: search.state }
-        : {}),
-    }),
-  ),
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'run'),
+    ...uuidParam(search, 'item'),
+    ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
+    ...(text(search.workflow) ? { workflow: text(search.workflow)?.slice(0, 128) } : {}),
+    ...(text(search.executor) ? { executor: text(search.executor)?.slice(0, 256) } : {}),
+    ...(calendarDay(search.since) ? { since: search.since } : {}),
+    ...(calendarDay(search.until) ? { until: search.until } : {}),
+    ...(['datum', 'slack'].includes(String(search.origin))
+      ? { origin: String(search.origin) }
+      : {}),
+    ...(['running', 'waiting', 'failed', 'completed', 'skipped', 'unknown', 'no_update'].includes(
+      String(search.state),
+    )
+      ? { state: String(search.state) }
+      : {}),
+  }),
 });
 const outboxSearch = discarding(
   ['destination', 'view', 'event', 'item', 'delivery', 'kind', 'state', 'assignee', 'service'],
@@ -364,9 +343,7 @@ const hooksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/destinations/webhooks',
   component: screen(() => import('./screens/Webhooks.js').then((m) => m.Webhooks)),
-  validateSearch: discarding(['issues'], (s: Record<string, unknown>) =>
-    s.issues === true ? { issues: true } : {},
-  ),
+  validateSearch: (s: Record<string, unknown>) => (s.issues === true ? { issues: true } : {}),
 });
 const hookHistoryRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -670,19 +647,12 @@ function discarding<T extends object>(
  * `Date` quietly reads as 2 March.
  */
 function calendarDay(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000'))
-    return false;
-  // The numeric Date constructor interprets 00–99 as 1900–1999.
-  return localDate(new Date(`${value}T00:00:00`)) === value;
-}
-
-// Both screens send the midnight *after* the last day as an exclusive
-// bound. It must still fit a four-digit year. A reversed pair is unusable.
-function dayRange({ since, until }: Record<string, unknown>): { since?: string; until?: string } {
-  const range: { since?: string; until?: string } = {};
-  if (calendarDay(since)) range.since = since;
-  if (calendarDay(until) && until < '9999-12-31') range.until = until;
-  return range.since && range.until && range.since > range.until ? {} : range;
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match === null) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const at = new Date(year, month - 1, day);
+  return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === day;
 }
 
 /**
@@ -747,7 +717,7 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
   const title = text(search.title);
   const connection = text(search.connection);
   return {
-    ...(isChoice(search.tone, ['positive', 'neutral', 'negative', 'mixed', 'unclear'])
+    ...(['positive', 'neutral', 'negative', 'mixed', 'unclear'].includes(String(search.tone))
       ? { tone: search.tone as ShownTone }
       : {}),
     // A UUID or nothing, as the routing draft reads it: a malformed id would
@@ -772,16 +742,17 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
     ...(search.sort === 'oldest' || search.sort === 'newest'
       ? { sort: search.sort as 'oldest' | 'newest' }
       : {}),
-    ...dayRange(search),
+    ...(calendarDay(search.until) ? { until: search.until } : {}),
     ...(source !== undefined ? { source } : {}),
     // Triage: the unanswered questions, a type, a day, and a title's words.
     ...(search.reply === true ? { reply: true as const } : {}),
     ...(type !== undefined ? { type } : {}),
+    ...(calendarDay(search.since) ? { since: search.since } : {}),
     ...(title !== undefined ? { title } : {}),
     // Contributions is the default and is spelled by its absence: `/activity`
     // is the feed, and only the other view needs saying.
     ...uuidParam(search, 'item'),
-    ...(isChoice(search.view, ['presence', 'milestones', 'threads', 'reply', 'first', 'all'])
+    ...(['presence', 'milestones', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
       ? { view: search.view as 'presence' | 'milestones' | 'threads' | 'reply' | 'first' | 'all' }
       : {}),
     // Presence's range and source: a preset, or a custom pair of days.

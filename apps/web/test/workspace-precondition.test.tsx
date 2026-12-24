@@ -71,7 +71,7 @@ it('namespaces query lookups by workspace and user while retaining prefix invali
 it('removes the old workspace while the new session context is still loading', async () => {
   setAuth({ workspaces: WORKSPACES });
   const { user, queryClient, reload } = mountAt('/settings');
-  await screen.findByRole('textbox', { name: 'Team email domains' });
+  await screen.findByLabelText('Team email domains');
   const context = queryClient.getQueryData<AuthContext>(SESSION_KEY);
   const pending = deferredResponse();
   const started = deferredResponse();
@@ -86,9 +86,7 @@ it('removes the old workspace while the new session context is still loading', a
     await user.click(screen.getByRole('button', { name: /Lattice Community/ }));
     await user.click(screen.getByRole('menuitemradio', { name: /Second Community/ }));
     await started.promise;
-    await waitFor(() =>
-      expect(screen.queryByRole('textbox', { name: 'Team email domains' })).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByLabelText('Team email domains')).toBeNull());
     expect(queryClient.getQueryData(SESSION_KEY)).toBeUndefined();
     expect(queryClient.getQueryData(['workspace-settings'])).toBeUndefined();
   } finally {
@@ -100,7 +98,7 @@ it('removes the old workspace while the new session context is still loading', a
 it('binds a stale settings draft to its original workspace and discards it on conflict refresh', async () => {
   setAuth({ workspaces: WORKSPACES });
   const { user, queryClient, reload } = mountAt('/settings');
-  const domains = await screen.findByRole('textbox', { name: 'Team email domains' });
+  const domains = await screen.findByLabelText('Team email domains');
   await waitFor(() => expect(domains).toHaveValue('lattice.dev'));
   fireEvent.change(domains, { target: { value: 'old-draft.example' } });
   const download = membersExportHref({});
@@ -139,7 +137,7 @@ it('binds a stale settings draft to its original workspace and discards it on co
     user: 'user-1',
     body: { team_domains: ['old-draft.example'] },
   });
-  expect(screen.queryByRole('textbox', { name: 'Team email domains' })).toBeNull();
+  expect(screen.queryByLabelText('Team email domains')).toBeNull();
   expect(screen.getByRole('status')).toHaveTextContent('Your session changed');
   expect(queryClient.getQueryData(['workspace-settings'])).toBeUndefined();
   // Even a workflow surviving React unmount cannot silently adopt workspace B
@@ -154,22 +152,20 @@ it('binds a stale settings draft to its original workspace and discards it on co
 it('gates old drafts and clears tenant caches when a background session refresh detects drift', async () => {
   setAuth({ workspaces: WORKSPACES });
   const { queryClient, reload } = mountAt('/settings');
-  const domains = await screen.findByRole('textbox', { name: 'Team email domains' });
+  const domains = await screen.findByLabelText('Team email domains');
   await waitFor(() => expect(domains).toHaveValue('lattice.dev'));
   fireEvent.change(domains, { target: { value: 'discard-me.example' } });
   queryClient.setQueryData(['private-tenant-data'], { secret: 'workspace-A' });
   setAuth({ activeWorkspaceId: 'ws-2' });
   await act(() => queryClient.refetchQueries({ queryKey: SESSION_KEY }));
   expect(reload).toHaveBeenCalledOnce();
-  await waitFor(() =>
-    expect(screen.queryByRole('textbox', { name: 'Team email domains' })).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByLabelText('Team email domains')).toBeNull());
   expect(queryClient.getQueryData(['private-tenant-data'])).toBeUndefined();
 });
 
 it('also discards drafts when another person signs in to the same workspace', async () => {
   const { user, queryClient, reload } = mountAt('/settings');
-  await screen.findByRole('textbox', { name: 'Team email domains' });
+  await screen.findByLabelText('Team email domains');
   const context = queryClient.getQueryData<AuthContext>(SESSION_KEY);
   server.use(
     http.get('/auth/context', () =>
@@ -183,13 +179,11 @@ it('also discards drafts when another person signs in to the same workspace', as
       );
     }),
   );
-  fireEvent.change(screen.getByRole('textbox', { name: 'Team email domains' }), {
+  fireEvent.change(screen.getByLabelText('Team email domains'), {
     target: { value: 'draft.example' },
   });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() =>
-    expect(screen.queryByRole('textbox', { name: 'Team email domains' })).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByLabelText('Team email domains')).toBeNull());
   expect(reload).toHaveBeenCalledOnce();
 });
 
@@ -197,7 +191,7 @@ it.each(['demotion', 'removal'])(
   'clears the previous role’s cached data after %s',
   async (change) => {
     const { queryClient, reload } = mountAt('/settings');
-    await screen.findByRole('textbox', { name: 'Team email domains' });
+    await screen.findByLabelText('Team email domains');
     queryClient.setQueryData(['private-owner-data'], { client: 'another member’s agent' });
     setAuth(change === 'demotion' ? { role: 'member' } : { workspaces: [] });
     await act(() => queryClient.refetchQueries({ queryKey: SESSION_KEY }));
@@ -208,7 +202,7 @@ it.each(['demotion', 'removal'])(
 
 it('binds sign-out to the displayed account and workspace', async () => {
   mountAt('/settings');
-  await screen.findByRole('textbox', { name: 'Team email domains' });
+  await screen.findByLabelText('Team email domains');
   server.use(
     http.post('/auth/sign-out', ({ request }) =>
       HttpResponse.json({
@@ -225,7 +219,7 @@ it('rechecks the cookie on a peer session change while the current tab’s sessi
   const peer = new LocalChannel('ocmgr-session');
   try {
     const { queryClient, reload } = mountAt('/settings');
-    await screen.findByRole('textbox', { name: 'Team email domains' });
+    await screen.findByLabelText('Team email domains');
     const changed = vi.fn();
     peer.onmessage = changed;
     notifySessionChange(queryClient);
@@ -241,7 +235,7 @@ it('rechecks the cookie on a peer session change while the current tab’s sessi
 
 it('binds passkey and factor management to the displayed account without sending it off-site', async () => {
   mountAt('/settings');
-  await screen.findByRole('textbox', { name: 'Team email domains' });
+  await screen.findByLabelText('Team email domains');
   for (const path of ['/passkey/update-passkey', '/two-factor/generate-backup-codes']) {
     server.use(
       http.post(`/auth${path}`, ({ request }) =>

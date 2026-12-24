@@ -111,7 +111,6 @@ describe.skipIf(databaseUrl() === null)(
     });
     beforeEach(() => {
       provider.mockReset();
-      onNativeIngest.mockClear();
     });
     afterAll(async () => {
       vi.unstubAllGlobals();
@@ -641,23 +640,7 @@ describe.skipIf(databaseUrl() === null)(
       );
       expect(row?.config).toMatchObject({ teamId: 'T123', botUserId: 'U123', app_id: 'A123' });
     });
-    // Each webhook test needs its own installed connection and delivery history.
-    async function installedSlack() {
-      const connection = await h.t.db.tenant(h.workspaceId, (tx) =>
-        createConnection(
-          tx,
-          {
-            kind: 'slack',
-            config: { teamId: 'T123', botUserId: 'U123', pacing: 0 },
-            credentials: { signingSecret: 'slack-hook', access_token: 'xoxb-installed' },
-          },
-          slackApiConnector as never,
-        ),
-      );
-      return connection.id;
-    }
     it('ingests signed Slack activity once across retries and refuses another team', async () => {
-      const slack = await installedSlack();
       provider.mockImplementation(async (url) => {
         const method = new URL(String(url)).pathname.split('/').at(-1);
         if (method === 'auth.test') return Response.json({ ok: true, team_id: 'T123' });
@@ -1052,7 +1035,6 @@ describe.skipIf(databaseUrl() === null)(
       expect(activities).toHaveLength(1);
     });
     it('keeps committed source data if background processing is unavailable', async () => {
-      const slack = await installedSlack();
       provider.mockImplementation(async (url) => {
         const method = new URL(String(url)).pathname.split('/').at(-1);
         if (method === 'auth.test') return Response.json({ ok: true, team_id: 'T123' });
@@ -1094,8 +1076,7 @@ describe.skipIf(databaseUrl() === null)(
           .from(schema.activityEvents)
           .where(eq(schema.activityEvents.connectionId, slack)),
       );
-      expect(onNativeIngest).toHaveBeenCalledTimes(1);
-      expect(rows).toHaveLength(1);
+      expect(rows).toHaveLength(2);
     });
   },
 );

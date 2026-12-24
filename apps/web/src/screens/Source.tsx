@@ -21,7 +21,15 @@ import {
   useRouter,
   useSearch,
 } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { connectionStartHref } from '../api/browser-session.js';
 import { ApiError, api, type Connection, type Json200, unwrap } from '../api/client.js';
 import { useConnections } from '../api/queries.js';
@@ -47,29 +55,19 @@ import {
 } from '../lib/source-health.js';
 import type { SourceTab } from '../lib/source-tabs.js';
 import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
-import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { CopyButton } from '../ui/Copy.js';
-import { DetailHero } from '../ui/DetailHero.js';
-import { Disclosure } from '../ui/Disclosure.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
-import { Field, TextInput } from '../ui/Field.js';
-import { ErrorLine } from '../ui/FormMessage.js';
-import { LoadError } from '../ui/LoadError.js';
-import { LogCell, LogRow, LogTable } from '../ui/LogTable.js';
+import { LogCell, LogRow, LogTable, ResultDot, type ResultTone } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { SetupGuide } from '../ui/OwnAppSteps.js';
-import { Control, cx, MenuItem, MoreMenu, menuRow } from '../ui/primitives.js';
-import { SectionHeading } from '../ui/SectionHeading.js';
+import { Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { DETAIL_TABS, grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import type { DotTone } from '../ui/StatusDot.js';
-import { DotPill, ResultDot } from '../ui/StatusDot.js';
 import { StatusWord } from '../ui/StatusWord.js';
-import { Switch } from '../ui/Switch.js';
 import { tabClass } from '../ui/Tabs.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { usePopover } from '../ui/usePopover.js';
 import { BettermodeSettings } from './BettermodeSettings.js';
 import { CircleAttendance } from './CircleAttendance.js';
 import { CircleChatCheck } from './CircleChatCheck.js';
@@ -388,11 +386,12 @@ function ConnectionScreen({
         <Header area={area} name={connections.isPending ? '' : 'Not found'} />
         <div className="px-4 md:px-6 py-6 text-base text-muted">
           {connections.error ? (
-            <ErrorLine onRetry={() => void connections.refetch()}>
+            <p role="alert">
               {connections.error instanceof ApiError && connections.error.code === 'DATABASE'
                 ? "Can't reach the database. Try again shortly."
-                : connections.error.message}
-            </ErrorLine>
+                : connections.error.message}{' '}
+              <Control onClick={() => void connections.refetch()}>Retry</Control>
+            </p>
           ) : connections.isPending ? (
             <SourceSkeleton />
           ) : (
@@ -499,11 +498,11 @@ function ConnectionScreen({
   );
   const sourceMenu =
     isOwner && !archivedJudgment ? (
-      <MoreMenu label={`Actions for ${name}`}>
+      <ActionsMenu label={`Actions for ${name}`}>
         {(close) => (
           <>
             {kind !== 'slack-export' && (
-              <MenuItem
+              <Control
                 disabled={verify.isPending}
                 onClick={() => {
                   checkAgain();
@@ -511,15 +510,15 @@ function ConnectionScreen({
                 }}
               >
                 Check again
-              </MenuItem>
+              </Control>
             )}
             {reconnect && (
-              <a href={reconnect} role="menuitem" className={menuRow}>
+              <a href={reconnect} className="p-1 text-base text-accent-text">
                 Reconnect
               </a>
             )}
             {webhook && (
-              <MenuItem
+              <Control
                 disabled={prepare.isPending}
                 onClick={() => {
                   prepareWebhook();
@@ -527,13 +526,13 @@ function ConnectionScreen({
                 }}
               >
                 Webhook URL
-              </MenuItem>
+              </Control>
             )}
             {/* Only a reconnect makes a connection that cannot
                         authenticate active again; the API refuses Pause and
                         Resume on it. */}
             {!stopped && (
-              <MenuItem
+              <Control
                 disabled={pause.isPending}
                 onClick={() => {
                   pause.mutate(c);
@@ -541,11 +540,11 @@ function ConnectionScreen({
                 }}
               >
                 {c.status === 'paused' ? 'Resume' : 'Pause'}
-              </MenuItem>
+              </Control>
             )}
           </>
         )}
-      </MoreMenu>
+      </ActionsMenu>
     ) : null;
 
   return (
@@ -601,107 +600,109 @@ function ConnectionScreen({
             · {issue.assigned ? 'Assigned' : 'Unassigned'} · View issue →
           </Link>
         ))}
-        <div data-testid="source-summary" className="shrink-0">
-          <DetailHero
-            lead={
-              <span className="flex size-14 items-center justify-center rounded-panel border border-rule bg-wash">
-                <SourceIcon kind={kind} name={name} size={25} />
-              </span>
-            }
-            name={name}
-            status={
-              <DotPill
-                tone={
+        <div className="flex shrink-0 flex-wrap items-center gap-4 px-4 py-6 md:px-7">
+          <span className="flex size-16 md:size-12 shrink-0 items-center justify-center rounded-panel border border-rule bg-wash">
+            <SourceIcon kind={kind} name={name} size={25} />
+          </span>
+          <div className="min-w-0 flex-1" data-testid="source-summary">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="break-words text-hero md:text-head font-semibold text-ink">{name}</h2>
+              <span
+                className={cx(
+                  'inline-flex items-center gap-1.5 rounded-chip px-2 py-0.5 text-fine font-medium',
                   archivedJudgment
-                    ? 'quiet'
+                    ? 'bg-wash text-muted'
                     : stopped || health.state === 'attention'
-                      ? 'danger'
+                      ? 'bg-danger/10 text-danger'
                       : health.state === 'healthy'
-                        ? 'healthy'
-                        : 'waiting'
-                }
+                        ? 'bg-healthy/10 text-healthy'
+                        : 'bg-wash text-ink',
+                )}
               >
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
                 {stateLabel}
-              </DotPill>
-            }
-            meta={
-              <>
-                {/* First, so a long URL after it cannot cut it off. */}
-                {!stopped && missing > 0 && (
+              </span>
+            </div>
+            <p className="mt-1 text-base text-muted">
+              {phone
+                ? typeof config.data?.config.baseUrl === 'string'
+                  ? config.data.config.baseUrl
+                  : metadata
+                : metadata}
+              {!stopped && missing > 0 && (
+                <>
+                  {' '}
+                  ·{' '}
                   <span>
                     {missing} {missing === 1 ? 'capability' : 'capabilities'} missing
                   </span>
-                )}
-                {!stopped && missing > 0 && ' · '}
-                {phone && typeof config.data?.config.baseUrl === 'string'
-                  ? config.data.config.baseUrl
-                  : metadata}
-              </>
-            }
-            end={
-              <>
-                {phone && isOwner && runnable && !stopped && kind !== 'slack-export' && (
-                  <Control
-                    disabled={run.isPending || followingRun || health.state === 'ingesting'}
-                    onClick={() => run.mutate(c)}
-                  >
-                    Run now
-                  </Control>
-                )}
-                {archivedJudgment && isOwner && (
-                  <Link
-                    to="/settings"
-                    search={{ section: 'matching' }}
-                    className="pressable rounded-control border border-rule px-3 py-1.5 text-base hover:bg-wash"
-                  >
-                    Matching settings
-                  </Link>
-                )}
-                {!archivedJudgment && !stopped && kind !== 'slack-export' && isOwner && (
-                  <Tooltip
-                    content={`Re-checks the token and its scopes with ${connector?.name ?? kind} and updates this list.`}
-                  >
-                    <Control disabled={lastVerify?.status === 'pending'} onClick={checkAgain}>
-                      {lastVerify?.status === 'pending' ? 'Checking…' : 'Verify now'}
-                    </Control>
-                  </Tooltip>
-                )}
-                {isOwner && c.status === 'paused' && (
-                  <Control disabled={pause.isPending} onClick={() => pause.mutate(c)}>
-                    Resume
-                  </Control>
-                )}
-                {isOwner && !archivedJudgment && stopped && reconnect && (
-                  <a
-                    href={reconnect}
-                    className="pressable shrink-0 rounded-control border border-rule px-3 py-1.5 text-base text-ink hover:bg-wash"
-                  >
-                    Reconnect
-                  </a>
-                )}
-                {isOwner && stopped && tokenRepair && !repairing && (
-                  <Control
-                    variant="bare"
-                    className="shrink-0 bg-ink font-medium text-ground"
-                    onClick={async () => {
-                      await navigate({
-                        to: path,
-                        params: { id },
-                        search: { tab: 'settings' },
-                      });
-                      document
-                        .querySelector<HTMLElement>(
-                          '#credentials summary, #credentials input[type="password"]',
-                        )
-                        ?.focus({ preventScroll: true });
-                    }}
-                  >
-                    Replace token
-                  </Control>
-                )}
-              </>
-            }
-          />
+                </>
+              )}
+            </p>
+          </div>
+          {phone && isOwner && runnable && !stopped && kind !== 'slack-export' && (
+            <Control
+              disabled={run.isPending || followingRun || health.state === 'ingesting'}
+              onClick={() => run.mutate(c)}
+            >
+              Run now
+            </Control>
+          )}
+          {archivedJudgment && isOwner && (
+            <Link
+              to="/settings"
+              search={{ section: 'matching' }}
+              className="pressable ml-auto rounded-control border border-rule px-3 py-1.5 text-base hover:bg-wash"
+            >
+              Matching settings
+            </Link>
+          )}
+          {!archivedJudgment && !stopped && kind !== 'slack-export' && isOwner && (
+            <Tooltip
+              content={`Re-checks the token and its scopes with ${connector?.name ?? kind} and updates this list.`}
+            >
+              <Control
+                className="ml-auto"
+                disabled={lastVerify?.status === 'pending'}
+                onClick={checkAgain}
+              >
+                {lastVerify?.status === 'pending' ? 'Checking…' : 'Verify now'}
+              </Control>
+            </Tooltip>
+          )}
+          {isOwner && c.status === 'paused' && (
+            <Control disabled={pause.isPending} onClick={() => pause.mutate(c)}>
+              Resume
+            </Control>
+          )}
+          {isOwner && !archivedJudgment && stopped && reconnect && (
+            <a
+              href={reconnect}
+              className="pressable ml-auto shrink-0 rounded-control border border-rule px-3 py-1.5 text-base text-ink hover:bg-wash"
+            >
+              Reconnect
+            </a>
+          )}
+          {isOwner && stopped && tokenRepair && !repairing && (
+            <Control
+              variant="bare"
+              className="ml-auto shrink-0 bg-ink font-medium text-ground"
+              onClick={async () => {
+                await navigate({
+                  to: path,
+                  params: { id },
+                  search: { tab: 'settings' },
+                });
+                document
+                  .querySelector<HTMLElement>(
+                    '#credentials summary, #credentials input[type="password"]',
+                  )
+                  ?.focus({ preventScroll: true });
+              }}
+            >
+              Replace token
+            </Control>
+          )}
         </div>
 
         <nav
@@ -733,9 +734,9 @@ function ConnectionScreen({
           </p>
         )}
         {lastVerify?.status === 'error' && (
-          <ErrorLine className="px-4 md:px-6 py-3">
+          <p role="alert" className="border-b border-rule px-4 md:px-6 py-3 text-base">
             {lastVerify.error ? uiErrorMessage(lastVerify.error) : null}
-          </ErrorLine>
+          </p>
         )}
         {lastVerify?.status === 'success' && lastVerify.data?.details.retryable === true && (
           <p role="status" className="border-b border-rule px-4 md:px-6 py-3 text-base">
@@ -956,19 +957,20 @@ function ConnectionScreen({
           <div className="px-4 pt-6">{recentActivity}</div>
         )}
         {!archivedJudgment && inHistoryTab && (
-          <Disclosure
+          <details
             key={tab}
-            inset={false}
-            title={tab === 'settings' ? 'Connection settings' : 'Source details and activity'}
-            defaultOpen={
+            open={
               prepare.status === 'success' ||
               (!repairing &&
                 !(phone && tab === 'overview') &&
                 (tab === 'settings' ||
                   (!stopped && (health.state !== 'healthy' || !!missing || !!setupNeedsAttention))))
             }
-            className="mt-3 [&>summary]:mx-4 md:[&>summary]:mx-7"
+            className="mt-3"
           >
+            <summary className="mx-4 w-fit cursor-pointer py-2 text-base text-muted hover:text-ink md:mx-7">
+              {tab === 'settings' ? 'Connection settings' : 'Source details and activity'}
+            </summary>
             {!stopped && (
               <div className="px-4 md:px-6 pt-5">
                 <ConnectionReadiness
@@ -1019,7 +1021,7 @@ function ConnectionScreen({
                     )}
                   >
                     <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule pb-2">
-                      <h3 className="text-section font-semibold text-ink">
+                      <h3 className="text-title font-semibold text-ink">
                         {stopped ? 'Capabilities at the last check' : 'What this connection can do'}
                       </h3>
                       <p className="text-fine text-muted">
@@ -1129,9 +1131,7 @@ function ConnectionScreen({
                     ) : isCompletedCsv(c) ? (
                       <span className="text-base">{health.sentence}</span>
                     ) : (
-                      <span className="shrink-0">
-                        <StatusWord family="source" state={health.state} />
-                      </span>
+                      <StatusWord family="source" state={health.state} />
                     )}
                   </div>
                   {isOwner &&
@@ -1166,7 +1166,7 @@ function ConnectionScreen({
                     <div className="flex items-center gap-3">
                       <a
                         href={reconnect}
-                        className="pressable inline-flex shrink-0 items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
+                        className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
                       >
                         Reconnect
                       </a>
@@ -1175,7 +1175,7 @@ function ConnectionScreen({
                       </span>
                     </div>
                   )}
-                  <ErrorLine>{setup.error?.message}</ErrorLine>
+                  {setup.error && <p role="alert">{setup.error.message}</p>}
                 </SettingsSection>
 
                 {setup.data?.ownApp && (
@@ -1349,7 +1349,7 @@ function ConnectionScreen({
                 </footer>
               </div>
             )}
-          </Disclosure>
+          </details>
         )}
         {tab === 'runs' && (
           <div className="px-4 md:px-6 py-6">
@@ -1423,6 +1423,85 @@ function Header({
   );
 }
 
+/** The `···` beside Run now: the same popover the Sources rows use. */
+export function ActionsMenu({
+  label,
+  children,
+  bare = false,
+}: {
+  label: string;
+  bare?: boolean;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const position = usePopover(
+    open,
+    trigger,
+    menu,
+    () => setOpen(false),
+    'right',
+    up ? 'above' : 'below',
+    { anchorParent: true, viewport: 'phone' },
+  );
+  const close = useCallback(() => {
+    setOpen(false);
+    ref.current?.querySelector<HTMLButtonElement>(':scope > button')?.focus();
+  }, []);
+  /*
+   * Open upward when there is more room above the trigger than below within
+   * its scroll container, so the table does not clip the last rows' menus.
+   */
+  const toggle = () => {
+    if (!open && ref.current) {
+      const trigger = ref.current.getBoundingClientRect();
+      let box: Element | null = ref.current.parentElement;
+      while (box && !/(auto|scroll|hidden)/.test(getComputedStyle(box).overflowY))
+        box = box.parentElement;
+      const bounds = box?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+      const below = bounds.bottom - trigger.bottom;
+      setUp(below < 180 && trigger.top - bounds.top > below);
+    }
+    setOpen(!open);
+  };
+  return (
+    <div className="relative" ref={ref}>
+      <Control
+        ref={trigger}
+        variant={bare ? 'ghost' : 'outline'}
+        aria-label={label}
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        ···
+      </Control>
+      {open &&
+        createPortal(
+          <div
+            ref={menu}
+            // Plain buttons, not menu items, as before it was portalled.
+            data-testid="source-actions-panel"
+            style={
+              {
+                ...position,
+                '--popover-origin': up ? 'bottom right' : 'top right',
+              } as CSSProperties
+            }
+            className={cx(
+              'popover-enter floating fixed z-40 max-md:overflow-y-auto flex w-40 flex-col gap-1 rounded-control bg-ground p-2 text-left',
+            )}
+          >
+            {children(close)}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 function Fact({
   label,
   children,
@@ -1448,7 +1527,6 @@ function Fact({
 function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3" aria-label={title}>
-      {/* Not `SectionHeading`: theme.css puts only a direct h3 in the left lane. */}
       <h3 className="text-section font-semibold text-ink">{title}</h3>
       {children}
     </section>
@@ -1851,7 +1929,11 @@ function Capabilities({
           );
         })}
       </ul>
-      <ErrorLine className="py-2">{pin.error?.message}</ErrorLine>
+      {pin.error && (
+        <p role="alert" className="py-2 text-cell">
+          {pin.error.message}
+        </p>
+      )}
       {repin && (
         <Confirm
           title={`Change this connection from ${configured} to ${team}?`}
@@ -1878,16 +1960,18 @@ function Capabilities({
             }}
             className="flex flex-col gap-4"
           >
-            <Field label="App configuration token">
-              <TextInput
+            <label className="text-base">
+              App configuration token
+              <input
                 type="password"
                 autoComplete="off"
                 value={configToken}
                 onChange={(e) => setConfigToken(e.target.value)}
+                className="mt-2 w-full rounded-control border border-input-rule bg-ground p-2"
                 required
               />
-            </Field>
-            <ErrorLine>{renew.error?.message}</ErrorLine>
+            </label>
+            {renew.error && <p role="alert">{renew.error.message}</p>}
             <div className="flex justify-end gap-2">
               <Control
                 onClick={() => {
@@ -1967,7 +2051,7 @@ function SourceStats({ connection: c }: { connection: Connection }) {
   return (
     <section aria-label="What it fed">
       <div className="flex items-baseline justify-between gap-2 border-b border-rule pb-2">
-        <h3 className="text-section font-semibold text-ink">What it fed</h3>
+        <h3 className="text-title font-semibold">What it fed</h3>
         <span className="text-fine text-muted">
           {empty
             ? 'nothing read yet'
@@ -1976,7 +2060,12 @@ function SourceStats({ connection: c }: { connection: Connection }) {
         </span>
       </div>
       {stats.error ? (
-        <LoadError what="these figures" onRetry={() => void stats.refetch()} className="py-3" />
+        <p role="alert" className="py-3 text-base">
+          Couldn't load these figures.{' '}
+          <button type="button" className="text-accent-text" onClick={() => void stats.refetch()}>
+            Retry
+          </button>
+        </p>
       ) : (
         <div className="grid grid-cols-4 border-b border-rule max-md:grid-cols-2">
           {cells.map((cell) => (
@@ -2084,7 +2173,12 @@ function Runs({
         )}
       </div>
       {runs.error && !unsupported ? (
-        <LoadError what="runs" onRetry={() => void runs.refetch()} />
+        <p role="alert" className="text-base">
+          Couldn't load runs.{' '}
+          <button type="button" className="text-accent-text" onClick={() => void runs.refetch()}>
+            Retry
+          </button>
+        </p>
       ) : (
         <LogTable
           phoneRows
@@ -2181,7 +2275,7 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
       ? `${kindLabel} · ${run.status === 'deferred' ? 'waiting to retry' : run.status}`
       : runSummary(run, run.kind === 'presence' ? kindLabel : undefined);
   const error = run.status === 'failed' && 'error' in run && run.error ? run.error : undefined;
-  const tone: DotTone =
+  const tone: ResultTone =
     run.status === 'failed'
       ? 'attention'
       : run.status === 'running' || run.status === 'completed' || run.status === 'succeeded'
@@ -2463,9 +2557,12 @@ function ConnectorOptions({ connection: c, config, onImport, importing }: Connec
     return config ? <StackoverflowSettings connectionId={c.id} config={config} /> : null;
   if (kind === 'luma')
     return (
-      <Disclosure title="Replace calendar API key">
-        <LumaCredentials connectionId={c.id} />
-      </Disclosure>
+      <details className="text-base">
+        <summary className="cursor-pointer text-accent-text">Replace calendar API key</summary>
+        <div className="mt-3">
+          <LumaCredentials connectionId={c.id} />
+        </div>
+      </details>
     );
   if (kind === 'slack-export')
     return (
@@ -2554,8 +2651,10 @@ function AccessSettings({
           void save.run();
         }}
       >
-        <Field label={file ? 'Import path' : tokenSource?.label} className="w-full">
-          <TextInput
+        <label className="w-full text-base">
+          {file ? 'Import path' : tokenSource?.label}
+          <input
+            className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
             type={file ? 'text' : 'password'}
             autoComplete="off"
             required
@@ -2570,7 +2669,7 @@ function AccessSettings({
             }
             onChange={(e) => (file ? setPath(e.target.value) : setToken(e.target.value))}
           />
-        </Field>
+        </label>
         {kind === 'slack' && (
           <p className="text-fine text-muted">
             Find the bot token under OAuth &amp; Permissions in your Slack app.
@@ -2606,7 +2705,7 @@ function AccessSettings({
             </Control>
           )}
         </div>
-        <ErrorLine>{save.error?.message}</ErrorLine>
+        {save.error && <p role="alert">{save.error.message}</p>}
         {save.data && !('status' in save.data) && (
           <p role="status">
             {save.data.ok ? 'Token verified' : 'Token saved · verification failed'}
@@ -2661,35 +2760,34 @@ function PresenceSettings({
         }}
       >
         {kindOf(c) === 'piece:posthog' && (
-          <Field label="Community hostname">
-            <TextInput
+          <label className="text-base">
+            Community hostname
+            <input
               required
               placeholder="forum.example.com"
               value={host}
               onChange={(e) => setHost(e.target.value)}
+              className="ml-2 rounded-control border border-input-rule bg-ground p-2"
             />
-          </Field>
+          </label>
         )}
-        <Checkbox
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-          label={
-            <Tooltip
-              content="Records who was active each day. Missing days mean unknown, not absent."
-              docsHref={docsUrl('activity/presence')}
-            >
-              {kindOf(c) === 'slack' ? 'Accept presence imports' : 'Collect presence'}
-            </Tooltip>
-          }
-        />
+        <label className="flex items-center gap-2 text-base">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <Tooltip
+            content="Records who was active each day. Missing days mean unknown, not absent."
+            docsHref={docsUrl('activity/presence')}
+          >
+            {kindOf(c) === 'slack' ? 'Accept presence imports' : 'Collect presence'}
+          </Tooltip>
+        </label>
         <Control type="submit" disabled={save.isPending || existing.isPending || existing.isError}>
           Save presence settings
         </Control>
       </form>
       {existing.error && (
-        <ErrorLine>Could not load presence settings: {existing.error.message}</ErrorLine>
+        <p role="alert">Could not load presence settings: {existing.error.message}</p>
       )}
-      <ErrorLine>{save.error?.message}</ErrorLine>
+      {save.error && <p role="alert">{save.error.message}</p>}
       {save.isSuccess && (
         <p role="status">{save.data.enabled ? 'Presence enabled.' : 'Presence paused.'}</p>
       )}
@@ -2730,10 +2828,12 @@ function SlackSigningSecret({ connectionId }: { connectionId: string }) {
       }}
     >
       <SettingsLeaveGuard dirty={Boolean(secret)} pending={save.isPending} />
-      <Field label="Slack signing secret" className="w-full">
-        <TextInput
+      <label className="w-full text-base">
+        Slack signing secret
+        <input
           type="password"
           autoComplete="off"
+          className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
           value={secret}
           disabled={save.isPending}
           onChange={(event) => {
@@ -2741,7 +2841,7 @@ function SlackSigningSecret({ connectionId }: { connectionId: string }) {
             save.reset();
           }}
         />
-      </Field>
+      </label>
       <p className="text-fine text-muted">
         Copy from your Slack app’s Basic Information → App Credentials.
       </p>
@@ -2751,7 +2851,7 @@ function SlackSigningSecret({ connectionId }: { connectionId: string }) {
       {save.status === 'success' && (
         <p role="status">Signing secret saved. Prepare the webhook URL next.</p>
       )}
-      <ErrorLine>{save.error?.message}</ErrorLine>
+      {save.error && <p role="alert">{save.error.message}</p>}
     </form>
   );
 }
@@ -2766,6 +2866,8 @@ function WebhookSettings({
   state: ReturnType<typeof usePrepareConnectionWebhook>;
   onPrepare: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [rotationIntent, setRotationIntent] = useState<'start' | 'finish'>();
   // A dry run writes nothing, so opening Settings can offer rotation and show a
@@ -2806,6 +2908,8 @@ function WebhookSettings({
         <Control
           disabled={state?.status === 'pending' || rotate.isPending}
           onClick={() => {
+            setCopied(false);
+            setCopyError(false);
             setRevealed(false);
             rotate.reset();
             onPrepare();
@@ -2837,12 +2941,14 @@ function WebhookSettings({
       )}
       {result?.deliveryTokenRotation !== 'pending' &&
         preview.data?.deliveryTokenRotation === 'pending' && (
-          <ErrorLine>{safeStatus(preview.data.hint)}</ErrorLine>
+          <p role="alert" className="text-fine text-muted">
+            {safeStatus(preview.data.hint)}
+          </p>
         )}
       {rotate.error && (
-        <ErrorLine>
+        <p role="alert">
           Could not complete rotation. Refresh the webhook URL to check its status, then retry.
-        </ErrorLine>
+        </p>
       )}
       {rotationIntent && (
         <Confirm
@@ -2864,12 +2970,12 @@ function WebhookSettings({
         </Confirm>
       )}
       {state?.status === 'error' && (
-        <ErrorLine>
+        <p role="alert" className="text-base">
           {safeStatus(
             state.error?.message ??
               'Could not prepare the webhook URL. Retry, or ask the instance operator to check webhook configuration.',
           )}
-        </ErrorLine>
+        </p>
       )}
       {result && (
         <div className="flex min-w-0 flex-col gap-3 rounded-panel border border-rule p-3">
@@ -2892,34 +2998,30 @@ function WebhookSettings({
           </div>
           {result.url && (
             <>
-              <Field
-                label={
-                  <>
-                    Webhook URL
-                    {secret && (
-                      <>
-                        {' '}
-                        ·{' '}
-                        <Tooltip
-                          content="Treat this URL as a credential; keep it private."
-                          docsHref={docsUrl('sources/connect')}
-                        >
-                          Secret URL
-                        </Tooltip>
-                      </>
-                    )}
-                  </>
-                }
-              >
-                <TextInput
+              <label className="flex min-w-0 flex-col gap-1 text-fine text-muted">
+                <span>
+                  Webhook URL
+                  {secret && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      <Tooltip
+                        content="Treat this URL as a credential; keep it private."
+                        docsHref={docsUrl('sources/connect')}
+                      >
+                        Secret URL
+                      </Tooltip>
+                    </>
+                  )}
+                </span>
+                <input
                   readOnly
-                  mono
                   aria-label={`Webhook URL for ${c.name}`}
                   value={secret && !revealed ? maskWebhookUrl(result.url) : result.url}
                   onFocus={(event) => event.currentTarget.select()}
-                  className="w-full"
+                  className="w-full rounded-control border border-input-rule bg-ground p-2 font-mono text-fine text-ink"
                 />
-              </Field>
+              </label>
               <div className="flex gap-2">
                 {secret && (
                   <Control
@@ -2929,18 +3031,26 @@ function WebhookSettings({
                     {revealed ? 'Hide' : 'Reveal'}
                   </Control>
                 )}
-                <CopyButton
-                  value={result.url}
-                  label={`Copy webhook URL for ${c.name}`}
-                  failed={
-                    secret && !revealed
-                      ? 'Could not copy. Reveal the URL and copy it by hand.'
-                      : undefined
-                  }
+                <Control
+                  aria-label={`${copied ? 'Copied' : 'Copy'} webhook URL for ${c.name}`}
+                  onClick={async () => {
+                    try {
+                      if (result.url) await navigator.clipboard.writeText(result.url);
+                      setCopied(true);
+                      setCopyError(false);
+                    } catch {
+                      setCopyError(true);
+                    }
+                  }}
                 >
-                  Copy URL
-                </CopyButton>
+                  {copied ? 'Copied' : 'Copy URL'}
+                </Control>
               </div>
+              {copyError && (
+                <p role="status" className="text-fine">
+                  Couldn't copy the URL.
+                </p>
+              )}
             </>
           )}
         </div>
@@ -2998,12 +3108,22 @@ function PresenceToggle({
             content="Records who was active each day. Missing days mean unknown, not absent."
             docsHref={docsUrl('activity/presence')}
           >
-            <Switch
-              on={on}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={on}
               aria-label={kindOf(c) === 'slack' ? 'Accept presence imports' : 'Collect presence'}
               disabled={sources.isPending || sources.isError || save.isPending}
-              onChange={(next) => save.mutate(next)}
-            />
+              onClick={() => save.mutate(!on)}
+              className={SWITCH_TRACK(on)}
+              style={on ? { backgroundColor: 'var(--color-solid)' } : undefined}
+            >
+              <span
+                aria-hidden="true"
+                className={SWITCH_KNOB}
+                style={{ backgroundColor: 'var(--color-solid-ink)' }}
+              />
+            </button>
           </Tooltip>
         )}
       </Fact>
@@ -3020,7 +3140,11 @@ function PresenceToggle({
         {source?.lastSuccessAt &&
           ` · last ${source.mode === 'push' ? 'pushed' : 'synced'} ${when(source.lastSuccessAt)}`}
       </p>
-      <ErrorLine>{save.error?.message}</ErrorLine>
+      {save.error && (
+        <p role="alert" className="text-fine text-ink">
+          {save.error.message}
+        </p>
+      )}
     </div>
   );
 }
@@ -3038,19 +3162,16 @@ function RecentDeliveries({ connectionId, onAll }: { connectionId: string; onAll
   if (events.length === 0) return null;
   return (
     <section className="flex flex-col gap-2.5" aria-label="Recent deliveries">
-      <SectionHeading
-        as="h3"
-        title="Recent deliveries"
-        action={
-          <button
-            type="button"
-            onClick={onAll}
-            className="text-base text-accent-text hover:underline"
-          >
-            Intake log →
-          </button>
-        }
-      />
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-title font-semibold text-ink">Recent deliveries</h3>
+        <button
+          type="button"
+          onClick={onAll}
+          className="text-base text-accent-text hover:underline"
+        >
+          Intake log →
+        </button>
+      </div>
       {events.map((event) => (
         <div
           key={event.id}

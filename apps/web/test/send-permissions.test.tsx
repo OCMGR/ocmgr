@@ -23,10 +23,10 @@ describe.each([false, true])('send permissions (phone: %s)', (phone) => {
     expect(screen.queryByRole('button', { name: 'Send to…' })).toBeNull();
     await user.click(actions);
     const menu = screen.getByRole('menu');
-    expect(within(menu).queryByRole('menuitem', { name: 'Send to…' })).toBeNull();
+    expect(within(menu).queryByRole('menuitemradio', { name: 'Send to…' })).toBeNull();
     // The write role keeps ordinary edits, even though sends need admin scope.
     if (role === 'member')
-      expect(within(menu).getByRole('menuitem', { name: 'Add tag' })).toBeVisible();
+      expect(within(menu).getByRole('menuitemradio', { name: 'Add tag' })).toBeVisible();
   });
 
   it.each(['member', 'viewer'] as const)(

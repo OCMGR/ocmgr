@@ -59,14 +59,9 @@ function withValuesInserts(tx: TenantTx, source: string): TenantTx {
         legacy.rows = undefined;
         const text = dialect.sqlToQuery(query).sql;
         if (/^insert into observations\s/.test(text)) {
-          const rows = input as (Omit<typeof schema.observations.$inferInsert, 'observedAt'> & {
-            observedAt: string;
-          })[];
           return target
             .insert(schema.observations)
-            .values(
-              rows.map((row) => ({ ...row, observedAt: sql`${row.observedAt}::timestamptz` })),
-            );
+            .values(input as (typeof schema.observations.$inferInsert)[]);
         }
         if (/^insert into activity_contexts\s/.test(text)) {
           return target
@@ -190,10 +185,7 @@ describe.skipIf(databaseUrl() === null)('set-based ingest insert equivalence', (
           field: 'title',
           value: `  Rôle\u0000 雪 😀 ${i}  `,
           verified: i % 2 === 0,
-          observedAt:
-            i === 0
-              ? '2026-01-01T01:00:00.1239999+01:00'
-              : new Date(Date.parse('2026-01-01T00:00:00.123Z') + i).toISOString(),
+          observedAt: new Date(Date.parse('2026-01-01T00:00:00.123Z') + i).toISOString(),
         }));
         const activities: ActivityEvent[] = Array.from({ length: 503 }, (_, i) => ({
           connectionId,
@@ -236,9 +228,6 @@ describe.skipIf(databaseUrl() === null)('set-based ingest insert equivalence', (
         const first = await ingest(tx, structuredClone(input));
         expect(first.activityEvents).toBe(503);
         expect(first.observations).toBe(503);
-        const times = await tx.execute(sql`select 1 from observations
-          where observed_at = timestamptz '2026-01-01T00:00:00.123999Z'`);
-        expect(times.rows).toHaveLength(1);
         expect(first.activityEventIds).toHaveLength(503);
         const before = await snapshot(tx);
         for (const rows of Object.values(before)) expect(rows).toHaveLength(503);
