@@ -46,6 +46,8 @@ export function docsUrl(page: DocsPage, anchor?: string): string {
  */
 export const GUIDE_PAGES: Readonly<Record<string, string>> = {
   slack: docsUrl('sources/slack', 'connect-the-slack-app'),
+  'slack-workflows': docsUrl('sources/slack-workflows', 'connect-slack-workflows'),
+  teams: docsUrl('routing/teams', 'connect-the-team'),
   'slack-export': docsUrl('sources/slack', 'add-an-export-for-history'),
   github: docsUrl('sources/github', 'connect-the-github-app'),
   discourse: docsUrl('sources/discourse', 'connect-discourse'),
@@ -76,11 +78,17 @@ export const GUIDE_PAGES: Readonly<Record<string, string>> = {
   tightknit: docsUrl('sources/tightknit', 'connect-tightknit'),
   'piece:salesforce': docsUrl('sinks/crm-and-warehouse'),
   'piece:snowflake': docsUrl('sinks/crm-and-warehouse', 'snowflake-tables-and-permission-checks'),
+  bigquery: docsUrl('sinks/crm-and-warehouse', 'bigquery'),
+  amplitude: docsUrl('sinks/analytics', 'add-the-connection'),
+  segment: docsUrl('sinks/analytics', 'add-the-connection'),
+  mixpanel: docsUrl('sinks/analytics', 'add-the-connection'),
+  'posthog-analytics': docsUrl('sinks/analytics', 'add-the-connection'),
   'piece:postgres': docsUrl('sinks/crm-and-warehouse'),
   'piece:s3': docsUrl('sinks/crm-and-warehouse'),
   'piece:google-sheets': docsUrl('sinks/crm-and-warehouse'),
 };
 
 export function setupGuideUrl(kind: string): string {
-  return GUIDE_PAGES[kind] ?? docsUrl('sources');
+  const guide = GUIDE_PAGES[kind];
+  return typeof guide === 'string' ? guide : docsUrl('sources');
 }

@@ -5,7 +5,9 @@ import {
   type Connector,
   type ConnectorContext,
   type ConnectorSetup,
+  compareInstants,
   DiscoveryOptions,
+  instantMillis,
   verificationFailure,
 } from '@ocmgr/core';
 import { z } from 'zod';
@@ -96,10 +98,12 @@ export const SETTLE_DAYS = 14;
 const completeKey = (eventId: string) => `${eventId}:complete`;
 const DAY = 86_400_000;
 const settlesAt = (event: CommunityEvent) =>
-  Date.parse(event.endsAt ?? event.startsAt) + SETTLE_DAYS * DAY;
+  instantMillis(event.endsAt ?? event.startsAt) + SETTLE_DAYS * DAY;
 /** Whether `event` starts at or after `from` and had settled by `through`. */
 function inBand(event: CommunityEvent, from: string, through: string): boolean {
-  return Date.parse(event.startsAt) >= Date.parse(from) && settlesAt(event) <= Date.parse(through);
+  return (
+    instantMillis(event.startsAt) >= Date.parse(from) && settlesAt(event) <= Date.parse(through)
+  );
 }
 /**
  * Whether a completed walk already gave this event its final guest pass: the
@@ -141,12 +145,10 @@ function defaultWindowStart(now: string): number {
 }
 /** The earliest start the event listing asks Luma for. */
 function windowStart(ctx: ConnectorContext<LumaConfig>): number {
-  return ctx.config.since
-    ? Date.parse(new Date(ctx.config.since).toISOString())
-    : defaultWindowStart(ctx.now());
+  return ctx.config.since ? instantMillis(ctx.config.since) : defaultWindowStart(ctx.now());
 }
 function inEventWindow(ctx: ConnectorContext<LumaConfig>, event: CommunityEvent): boolean {
-  const start = Date.parse(event.startsAt);
+  const start = instantMillis(event.startsAt);
   return start >= windowStart(ctx) && start <= Date.parse(ctx.now()) + 90 * DAY;
 }
 /**
@@ -233,7 +235,7 @@ function coveredWhenComplete(c: LumaCursor, event: CommunityEvent): boolean {
     c.cycleStart !== null &&
     c.cycleFrom !== null &&
     settlesAt(event) <= Date.parse(c.cycleStart) &&
-    Date.parse(event.startsAt) >= Date.parse(c.cycleFrom)
+    instantMillis(event.startsAt) >= Date.parse(c.cycleFrom)
   );
 }
 /**
@@ -658,9 +660,9 @@ export function createLumaConnector(
       for (const raw of data.entries) {
         const guest = Guest.parse(raw);
         const at = c.stream === 'registered_at' ? guest.registered_at : checkedInAt(guest);
-        if (at && (!highWater || Date.parse(at) > Date.parse(highWater))) highWater = at;
+        if (at && (!highWater || compareInstants(at, highWater) > 0)) highWater = at;
         // Inclusive boundary replay avoids losing tied timestamps across page boundaries.
-        if (at && c.previous && Date.parse(at) < Date.parse(c.previous)) {
+        if (at && c.previous && instantMillis(at) < instantMillis(c.previous)) {
           // Luma exposes no joined_at sort. Online attendance must inspect the
           // null checked_in_at tail to recover join-link clicks after registration.
           if (c.stream === 'registered_at' || event.venue === 'in_person') {

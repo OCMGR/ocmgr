@@ -55,6 +55,14 @@ it('allowlists every fragment and payload field; prefers the earliest check-in o
     ),
   ).toBe(true);
 });
+it('uses the first ticket check-in even when two tickets share a millisecond', () => {
+  const first = '2026-09-21T19:00:00.000101+01:00';
+  const guest = guestRow('g', {
+    event_tickets: [{ checked_in_at: '2026-09-21T18:00:00.000302Z' }, { checked_in_at: first }],
+  });
+  const parsed = parseGuest(ctx(), communityEvent(eventRow('e')), guest);
+  expect(parsed.activities.find((a) => a.type === 'event_attended')?.occurredAt).toBe(first);
+});
 it("maps Luma's location_type to a venue as Luma defines it: unknown is online, missing is unknown", () => {
   // EventForManage.location_type: `unknown` is an online event whose meeting
   // link Luma does not recognise; `missing` has no location at all.

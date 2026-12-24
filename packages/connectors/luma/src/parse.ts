@@ -1,8 +1,10 @@
-import type {
-  ActivityEvent,
-  CommunityEvent,
-  ConnectorContext,
-  IdentityFragment,
+import {
+  type ActivityEvent,
+  type CommunityEvent,
+  type ConnectorContext,
+  compareInstants,
+  type IdentityFragment,
+  instantMillis,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import type { LumaConfig } from './config.js';
@@ -89,13 +91,13 @@ export function communityEvent(raw: unknown): CommunityEvent {
  */
 export function registrationKey(guest: Pick<Guest, 'id' | 'registered_at'>): string | null {
   return guest.registered_at
-    ? `guest:${guest.id}:${new Date(guest.registered_at).toISOString()}`
+    ? `guest:${guest.id}:${new Date(instantMillis(guest.registered_at)).toISOString()}`
     : null;
 }
 export function checkedInAt(guest: Pick<Guest, 'event_tickets'>): string | undefined {
   return guest.event_tickets
     .flatMap((t) => (t.checked_in_at ? [t.checked_in_at] : []))
-    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    .sort(compareInstants)[0];
 }
 export function parseGuest(
   ctx: ConnectorContext<LumaConfig>,

@@ -60,6 +60,9 @@ it('parses quoted DONE, FAILED, None and missing timestamps without returning pr
     beginTime: undefined,
     endTime: undefined,
   });
+  expect(
+    parseBackupInfo('status=DONE\nend_time=2026-02-30 03:00:00+00:00').endTime,
+  ).toBeUndefined();
   expect(parseBackupInfo('status=DONE\nend_time=not-a-date').endTime).toBeUndefined();
   expect(() => parseBackupInfo('status=DONE\nstatus=FAILED')).toThrow('Duplicate catalog field');
   expect(() => parseBackupInfo('status=None')).toThrow();

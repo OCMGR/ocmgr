@@ -14,6 +14,7 @@
  */
 import {
   eventFilter,
+  filterInstant,
   preciseIsoTimestamp,
   type SegmentDefinition,
   segmentDefinitionTree,
@@ -372,7 +373,13 @@ export class InvalidEventCursorError extends Error {
 }
 
 const ListSince = z.object({
-  since: z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'not an ISO 8601 instant'),
+  // Use the same calendar checks and UTC default as activity and segment filters.
+  since: z.string().transform((value, ctx) => {
+    const instant = filterInstant(value);
+    if (instant) return instant.text;
+    ctx.addIssue({ code: 'custom', message: 'not an ISO 8601 instant' });
+    return z.NEVER;
+  }),
 });
 
 type EventRow = typeof outboundEvents.$inferSelect & { seq: string; cursorAt: string };

@@ -43,6 +43,10 @@ describe('the activity Type filter', () => {
     expect(historyVerb('issue')).toBe('Opened issue');
   });
 
+  it('ignores unfamiliar sources even when they share a name with an object property', () => {
+    expect(typeOptions(['constructor', '__proto__'])).toEqual([]);
+  });
+
   it('offers GitHub’s own word for a pull request', () => {
     const github = typeOptions(['github']);
     expect(github).toContainEqual({ value: 'pr', label: 'Opened a pull request' });

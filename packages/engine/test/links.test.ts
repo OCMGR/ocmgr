@@ -141,6 +141,18 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
   });
   afterAll(async () => t?.close());
 
+  it('refuses invalid cursor dates and IDs before casting them in PostgreSQL', async () => {
+    for (const pair of [
+      ['2026-02-30T00:00:00.000000Z', randomUUID()],
+      ['0000-01-01T00:00:00.000000Z', randomUUID()],
+      ['2026-02-28T00:00:00.000000Z', '-'.repeat(36)],
+    ]) {
+      const cursor = Buffer.from(JSON.stringify(pair)).toString('base64url');
+      const error = await refusal(t.db.tenant(a, (tx) => listTrackedLinks(tx, { cursor }, on)));
+      expect(error.code).toBe('USAGE');
+    }
+  });
+
   it('refuses every link call with CONFIG while the switch is off', async () => {
     const calls: Promise<unknown>[] = [
       createTrackedLink(

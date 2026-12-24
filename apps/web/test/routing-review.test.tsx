@@ -554,3 +554,42 @@ it('offers an edit for a DM skipped because the colleague is no longer in the ro
     plainFailure('Slack user U0ABC is not anybody this workspace has ingested, so ocmgr cannot'),
   ).toMatchObject({ fix: 'edit' });
 });
+
+it('keeps a custom event name containing a comma as one activity when creating a rule', async () => {
+  const { user } = mountAt('/activity?source=generic&type=order%2Cpaid');
+  await user.click(await screen.findByRole('button', { name: 'Send these to Slack…' }));
+  await user.type(await screen.findByLabelText('Name'), 'Payments');
+  await pickSlackTarget(user, 'C0WINS');
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({ event_types: ['order,paid'] }),
+  );
+});
+
+it('preserves custom event names when editing an existing activity rule', async () => {
+  const eventTypes = ['order,paid', 'segment.synced', ' custom '];
+  serveRule({ source: 'generic', eventTypes });
+  const { user } = await edit();
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
+      event_types: eventTypes,
+    }),
+  );
+});
+
+it('still accepts a comma-separated list when typing types for CSV activity', async () => {
+  serveRule({ source: 'csv', eventTypes: ['old'] });
+  const { user } = await edit();
+  const types = screen.getByLabelText('Event type');
+  await user.clear(types);
+  await user.type(types, 'one, two');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
+      event_types: ['one', 'two'],
+    }),
+  );
+});

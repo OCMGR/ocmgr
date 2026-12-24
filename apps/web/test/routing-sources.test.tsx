@@ -30,6 +30,13 @@ const conn = (kind: string, name: string, rest: Partial<Connection> = {}): Conne
   }) as Connection;
 
 describe('routing source options', () => {
+  it('displays unknown source names literally when they overlap object properties', () => {
+    for (const kind of ['constructor', 'toString', '__proto__']) {
+      const { other } = routingSourceGroups([], kind);
+      expect(other.find((o) => o.value === kind)?.label).toBe(kind);
+    }
+  });
+
   it('offers the generic push under its connections’ names, and leaves sinks out', () => {
     const options = connectedSources([
       conn('generic', 'Product webhooks', { identityCount: 40 }),
