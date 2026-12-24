@@ -164,27 +164,32 @@ function wantsHtml(accept: string | undefined): boolean {
  */
 const HASHED = /-[A-Za-z0-9_-]{8,}\.[a-z0-9]+(\.map)?$/;
 
-// A wildcard alone may come from a proxy. Only use explicitly accepted
-// variants, preferring Brotli at equal quality. Each sibling must pass the
+// A wildcard alone may come from a proxy. Prefer explicit encodings unless
+// identity is forbidden. Prefer Brotli on ties. Each sibling must pass the
 // same real-path containment check as the original file.
 function compressedAsset(root: string, path: string, file: string, accept: string | undefined) {
   if (!accept) return;
-  const quality = { br: 0, gzip: 0, identity: 0 };
+  const quality: Partial<Record<'br' | 'gzip' | 'identity' | '*', number>> = {};
   for (const part of accept.split(',')) {
     const [token, ...params] = part.split(';');
     const encoding = token?.trim().toLowerCase();
-    if (encoding !== 'br' && encoding !== 'gzip' && encoding !== 'identity') continue;
+    if (encoding !== 'br' && encoding !== 'gzip' && encoding !== 'identity' && encoding !== '*')
+      continue;
     const q = params.find((p) => /^\s*q\s*=/i.test(p));
     const weight = q === undefined ? 1 : Number(q.split('=')[1]);
     if (weight >= 0 && weight <= 1) quality[encoding] = weight;
   }
-  const order = quality.gzip > quality.br ? (['gzip', 'br'] as const) : (['br', 'gzip'] as const);
+  const identityAllowed = (quality.identity ?? quality['*']) !== 0;
+  const fallback = identityAllowed ? 0 : (quality['*'] ?? 0);
+  const weights = { br: quality.br ?? fallback, gzip: quality.gzip ?? fallback };
+  const order = weights.gzip > weights.br ? (['gzip', 'br'] as const) : (['br', 'gzip'] as const);
   for (const encoding of order) {
-    if (!quality[encoding] || quality[encoding] < quality.identity) continue;
+    if (!weights[encoding] || weights[encoding] < (quality.identity ?? 0)) continue;
     const suffix = encoding === 'br' ? '.br' : '.gz';
     const variant = fileIn(root, path + suffix);
     if (variant === file + suffix) return { file: variant, encoding };
   }
+  if (!identityAllowed) return null;
 }
 
 export interface StaticOptions {
@@ -240,6 +245,13 @@ export function mountWebUi(app: Hono<ApiEnv>, options: StaticOptions): void {
     const compressed = compressible
       ? compressedAsset(root, path, file, c.req.header('accept-encoding'))
       : undefined;
+    if (compressed === null)
+      return c.body(null, 406, {
+        ...SECURITY_HEADERS,
+        ...transportSecurityHeaders(options.publicUrl),
+        vary: 'Accept-Encoding',
+        'cache-control': 'no-store',
+      });
     const headers = {
       ...SECURITY_HEADERS,
       ...(compressible ? { vary: 'Accept-Encoding' } : {}),

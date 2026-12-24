@@ -76,6 +76,8 @@ describe('SPA fallback confinement', () => {
       ['br;q=0, gzip', 'gzip', gzip],
       ['br;q=0, gzip;q=0, *', null, body],
       ['br;q=0.5, identity', null, body],
+      ['identity;q=0, br;q=0, *', 'gzip', gzip],
+      ['*;q=0, identity', null, body],
     ] as const) {
       for (const method of ['GET', 'HEAD']) {
         const response = await app.request('/bundle-abcdefgh.js', {
@@ -88,6 +90,24 @@ describe('SPA fallback confinement', () => {
         expect(Buffer.from(await response.arrayBuffer())).toEqual(
           method === 'HEAD' ? Buffer.alloc(0) : bytes,
         );
+      }
+    }
+  });
+  it('rejects an unavailable encoding when the client forbids the original', async () => {
+    const root = directory();
+    writeFileSync(join(root, 'index.html'), 'app');
+    writeFileSync(join(root, 'bundle-abcdefgh.js'), 'export default 42;');
+    const app = appFor(root);
+    for (const accept of ['br, identity;q=0', '*;q=0']) {
+      for (const method of ['GET', 'HEAD']) {
+        const response = await app.request('/bundle-abcdefgh.js', {
+          method,
+          headers: { 'accept-encoding': accept },
+        });
+        expect(response.status).toBe(406);
+        expect(response.headers.get('vary')).toBe('Accept-Encoding');
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(await response.text()).toBe('');
       }
     }
   });
