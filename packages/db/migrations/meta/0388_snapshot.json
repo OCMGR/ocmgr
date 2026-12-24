@@ -15792,6 +15792,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "verdicts": {
+          "name": "verdicts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

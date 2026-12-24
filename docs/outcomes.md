@@ -59,11 +59,11 @@ A group can use any enabled Claude routine, ChatGPT workspace agent, n8n or Zapi
 }
 ```
 
-`test` in the report holds the result. Its status stays `collecting` until the planned number of people finish. The verdict then reads those first people only, so later arrivals cannot change it. A group wins when its result is clearly above every other group. Rates count everyone in a group, even when its workflow did not reach them. Results from the last day can wait while sources confirm the misses.
+`test` in the report holds the result. Its status stays `collecting` until the planned number of people finish. Datum uses those first results for the verdict and keeps it once reached. A group wins when its result is clearly above every other group. Rates count everyone in a group, even when its workflow did not reach them. Results from the last day can wait while sources confirm the misses.
 
 The result leaves out people already in the target segment, people whose accounts were merged across groups or into another profile, and people whose sources could not be checked. Once somebody joins, the definition is fixed. Pause the outcome to stop the test. To end it and use one workflow for everyone, save a single group without `change` and `people`. Datum does not start the same workflow twice for one person.
 
-Datum queues each start with the entry, and `routine.sweep` delivers it within a minute with the usual retries. A Claude routine accepts 30 runs an hour. The run has the trigger `outcome.started` and the ID `outcome_` followed by the entry ID. Erasure removes a queued start and its history.
+Datum queues each start with the entry, and `routine.sweep` delivers it within a minute with the usual retries. A Claude routine accepts 30 runs an hour. The run has the trigger `outcome.started` and the ID `outcome_` followed by the entry ID. Erasing a member stops a queued start and removes its workflow history. As with a member sent by hand, the delivery receipt stays for up to 30 days after delivery finishes.
 
 ## Reading and reusing a trend
 

@@ -288,7 +288,10 @@ export function SizeCheck({
   const quicker = sizes.find((s) => s.change > change && s.days !== null && s.days <= longTest);
   const long = !size?.days || size.days > longTest;
   const rows = size && [
-    ['People needed', `${size.people}, or ${size.people / count} in each group`],
+    [
+      'People needed',
+      `${size.people.toLocaleString()}, or ${(size.people / count).toLocaleString()} in each group`,
+    ],
     ['Time for them to join', size.joinDays === null ? '—' : span(size.joinDays)],
     ['Then wait for the last person', duration(d.hours)],
   ];
@@ -300,7 +303,8 @@ export function SizeCheck({
           : 'Nobody has qualified in the last 60 days'}
       </p>
       <p className="text-fine text-muted">
-        {!!monthly && `${monthly} ${monthly === 1 ? 'person' : 'people'} a month qualify. `}
+        {!!monthly &&
+          `${monthly.toLocaleString()} ${monthly === 1 ? 'person' : 'people'} a month qualify. `}
         {baseline === null
           ? 'Too few have finished to know how many succeed, so this assumes half.'
           : `${Math.round(baseline * 100)}% succeed today.`}

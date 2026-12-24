@@ -31089,7 +31089,7 @@ export interface operations {
               [key: string]: string;
             };
           };
-          /** @description Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only. */
+          /** @description Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic. */
           topics?:
             | '*'
             | (
@@ -31392,7 +31392,7 @@ export interface operations {
             | 'aws_s3'
             | 'aws_eventbridge'
             | 'cloudflare_queues';
-          /** @description Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only. */
+          /** @description Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic. */
           topics:
             | '*'
             | (

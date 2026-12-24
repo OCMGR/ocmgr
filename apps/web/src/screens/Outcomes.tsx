@@ -809,10 +809,13 @@ function Results({
               options={
                 test
                   ? [
-                      { value: 'all', label: `All ${test.measured + test.waiting + left}` },
-                      { value: 'measured', label: `Finished ${test.measured}` },
-                      { value: 'waiting', label: `Waiting ${test.waiting}` },
-                      { value: 'left', label: `Left out ${left}` },
+                      {
+                        value: 'all',
+                        label: `All ${(test.measured + test.waiting + left).toLocaleString()}`,
+                      },
+                      { value: 'measured', label: `Finished ${test.measured.toLocaleString()}` },
+                      { value: 'waiting', label: `Waiting ${test.waiting.toLocaleString()}` },
+                      { value: 'left', label: `Left out ${left.toLocaleString()}` },
                     ]
                   : [
                       { value: 'all', label: `All ${every + c.excluded}` },

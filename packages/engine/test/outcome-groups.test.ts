@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { TenantTx } from '@ocmgr/db';
-import { createRoutine, deliverRoutine, enableRoutine, sweepRoutines } from '@ocmgr/events';
+import {
+  createRoutine,
+  deliverRoutine,
+  enableRoutine,
+  sweepRoutines,
+  updateRoutine,
+} from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +20,7 @@ import {
 import { mergeMembers } from '../src/merge-members.js';
 import {
   enrolActivities,
+  evaluateOutcomes,
   listOutcomePlans,
   outcomeDefinition,
   outcomeReport,
@@ -22,6 +29,7 @@ import {
   saveOutcomeInput,
 } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
+import { unmergeLink } from '../src/unmerge.js';
 
 const token = 'outcome-token-marker';
 
@@ -146,6 +154,130 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     });
   });
 
+  it('drops an enrolment that read the old revision during an edit', async () => {
+    const ws = await workspace();
+    const plan = await t.db.tenant(ws, async (tx) =>
+      save(tx, definition([{}, { workflow: await routine(tx) }])),
+    );
+    let joining: Promise<string[]> | undefined;
+    await t.db.tenant(ws, async (tx) => {
+      await save(tx, { ...plan.definition, hours: 48 }, { id: plan.id, revision: 1 });
+      let pid = 0;
+      joining = t.db.tenant(ws, async (other) => {
+        pid =
+          (await other.execute<{ pid: number }>(sql`select pg_backend_pid() pid`)).rows[0]?.pid ??
+          0;
+        return join(other, plan.id, 1);
+      });
+      await expect
+        .poll(
+          async () => {
+            const { rows } = await tx.execute<{ blocked: boolean }>(
+              sql`select pg_backend_pid()=any(pg_blocking_pids(${pid}::int)) blocked`,
+            );
+            return rows[0]?.blocked;
+          },
+          { timeout: 10000 },
+        )
+        .toBe(true);
+    });
+    await joining;
+    expect(await t.db.tenant(ws, (tx) => entries(tx, plan.id))).toEqual([]);
+  });
+
+  it('skips a queued start when the workflow is retargeted', async () => {
+    const ws = await workspace();
+    const actor = { type: 'user' } as const;
+    await t.db.tenant(ws, async (tx) => {
+      const {
+        destination: { id },
+      } = await createRoutine(
+        tx,
+        {
+          type: 'chatgpt_workspace_agent',
+          topics: ['member.created'],
+          config: { workflow: 'Welcome', channel: 'agtch_first' },
+          credentials: { token },
+        },
+        actor,
+      );
+      const plan = await save(tx, definition([{ workflow: id }]));
+      await join(tx, plan.id, 1);
+      await updateRoutine(tx, id, { config: { channel: 'agtch_second' } }, actor);
+    });
+    const due = await t.db.tenant(ws, (tx) => sweepRoutines(tx));
+    expect(due).toHaveLength(1);
+    const fetch = vi.fn(async () => new Response('{}'));
+    for (const { id } of due) await deliverRoutine((fn) => t.db.tenant(ws, fn), id, { fetch });
+    expect(fetch).not.toHaveBeenCalled();
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (await tx.execute(sql`select status,error_code from routine_deliveries`)).rows,
+      ).toEqual([{ status: 'skipped', error_code: 'route_changed' }]);
+    });
+  });
+
+  it.each([false, true])(
+    'leaves no backlog while a workflow is off (archived=%s)',
+    async (archive) => {
+      const ws = await workspace();
+      await t.db.tenant(ws, async (tx) => {
+        const flows = [await routine(tx), await routine(tx, 'INVITE')];
+        const plan = await save(tx, definition(flows.map((workflow) => ({ workflow }))));
+        for (const id of flows) await enableRoutine(tx, id, false, { type: 'user' }, archive);
+        await join(tx, plan.id, 1);
+        for (const id of flows) await enableRoutine(tx, id, true, { type: 'user' });
+        expect(await sweepRoutines(tx)).toEqual([]);
+        expect((await tx.execute(sql`select id from routine_deliveries`)).rows).toEqual([]);
+        expect(await entries(tx, plan.id)).toMatchObject([{ workflow_state: 'skipped' }]);
+        expect((await report(tx, plan.id)).test?.groups.map((g) => g.failed).sort()).toEqual([
+          0, 1,
+        ]);
+      });
+    },
+  );
+
+  it('finds a previous start two merges back', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const plan = await save(tx, definition([{ workflow: await routine(tx) }]));
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection);
+      const b = await seedIdentity(tx, connection, { activity: 1 });
+      const c = await seedIdentity(tx, connection, { activity: 2 });
+      await enter(tx, plan.id, [a.memberId]);
+      await mergeMembers(tx, { memberId: b.memberId, otherMemberId: a.memberId });
+      const merged = await mergeMembers(tx, { memberId: c.memberId, otherMemberId: b.memberId });
+      expect(merged.memberId).toBe(c.memberId);
+      await enter(tx, plan.id, [c.memberId]);
+      expect(await entries(tx, plan.id)).toHaveLength(2);
+      expect((await tx.execute(sql`select member_id from routine_deliveries`)).rows).toEqual([
+        { member_id: a.memberId },
+      ]);
+    });
+  });
+
+  it('starts the winner for someone whose earlier start was skipped', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const flows = [await routine(tx), await routine(tx, 'INVITE')];
+      const plan = await save(tx, definition(flows.map((workflow) => ({ workflow }))));
+      const people = await join(tx, plan.id, 1);
+      const [first] = await entries(tx, plan.id);
+      await tx.execute(sql`update routine_deliveries set status='skipped',finished_at=now()`);
+      const workflow = flows[first?.group_index ?? -1];
+      if (!workflow) throw new Error('Missing workflow');
+      await save(tx, definition([{ workflow }]), {
+        id: plan.id,
+        revision: 1,
+      });
+      await enter(tx, plan.id, people);
+      expect(await entries(tx, plan.id)).toContainEqual(
+        expect.objectContaining({ revision: 2, workflow_state: 'pending' }),
+      );
+    });
+  });
+
   it('delivers the workflow with the member, and records whether it arrived', async () => {
     const ws = await workspace();
     const { plan, welcome } = await t.db.tenant(ws, async (tx) => {
@@ -237,6 +369,84 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     });
   });
 
+  it('keeps the verdict through a correction, an older entry, a merge and erasure', async () => {
+    const ws = await workspace();
+    const { id, erase, verdict } = await t.db.tenant(ws, async (tx) => {
+      const { id } = await save(
+        tx,
+        definition([{}, { workflow: await routine(tx) }], { people: 20 }),
+      );
+      await results(tx, id, [
+        [0, 8],
+        [9, 9],
+      ]);
+      const connection = await seedConnection(tx);
+      const late = await seedIdentity(tx, connection);
+      const a = await seedIdentity(tx, connection);
+      const b = await seedIdentity(tx, connection);
+      await enter(tx, id, [late.memberId, a.memberId, b.memberId]);
+      await tx.execute(sql`update outcome_cases set started_at=now()-interval '3 days',deadline=now()-interval '2 days',
+        group_index=case when member_id=${b.memberId} then 1 else 0 end,
+        state=case when member_id=${b.memberId} then 'met' else 'missed' end,
+        next_check=case when member_id=${late.memberId} then now() end where state='pending'`);
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at)
+        values (${connection},'poll','succeeded',now(),now())`);
+      expect(await evaluateOutcomes(tx)).toBe(1);
+      const { test } = await report(tx, id);
+      expect(test).toMatchObject({ status: 'winner', winner: 1, finished: 20, measured: 20 });
+      const verdict = {
+        status: test?.status,
+        winner: test?.winner,
+        finished: test?.finished,
+        ended: test?.ended,
+        groups: test?.groups.map(({ met, finished, likely, difference }) => ({
+          met,
+          finished,
+          likely,
+          difference,
+        })),
+      };
+      const stored = await tx.execute(sql`select verdicts from outcome_plans where id=${id}`);
+      expect(stored.rows).toEqual([
+        {
+          verdicts: {
+            1: {
+              groups: [
+                { met: 0, measured: 10 },
+                { met: 10, measured: 10 },
+              ],
+              ended: test?.ended,
+            },
+          },
+        },
+      ]);
+      expect((await listOutcomePlans(tx, true)).plans[0]).not.toHaveProperty('verdicts');
+      await tx.execute(sql`insert into activity_events(identity_id,connection_id,type,occurred_at,external_id)
+        values(${late.id},${connection},'post',now()-interval '60 hours','late')`);
+      await tx.execute(
+        sql`update outcome_cases set next_check=now() where member_id=${late.memberId}`,
+      );
+      await evaluateOutcomes(tx);
+      const corrected = await report(tx, id);
+      expect(corrected.entries.find((e) => e.member === late.memberId)?.state).toBe('met');
+      expect(corrected.test).toMatchObject(verdict);
+      await results(tx, id, [[1, 1]]);
+      expect((await report(tx, id)).test).toMatchObject({ ...verdict, measured: 21 });
+      await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
+      expect((await report(tx, id)).test).toMatchObject({
+        ...verdict,
+        measured: 19,
+        leftOut: { merged: 2 },
+      });
+      return { id, erase: late.memberId, verdict };
+    });
+    await redactMember(t.db, ws, { memberId: erase, reason: 'erasure request' });
+    await t.db.tenant(ws, async (tx) => {
+      expect((await report(tx, id)).test).toMatchObject({ ...verdict, measured: 18 });
+      expect((await listOutcomePlans(tx, true)).tests[0]).toMatchObject(verdict);
+    });
+  });
+
   it('says when the groups end up alike', async () => {
     const ws = await workspace();
     await t.db.tenant(ws, async (tx) => {
@@ -295,7 +505,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       const placed = await entries(tx, plan.id);
       const [a, b] = [0, 1].map((g) => placed.find((e) => e.group_index === g)?.member_id);
       if (!a || !b) throw new Error('Both groups need someone.');
-      await mergeMembers(tx, { memberId: a, otherMemberId: b });
+      const merged = await mergeMembers(tx, { memberId: a, otherMemberId: b });
       const { test, entries: rows } = await report(tx, plan.id);
       expect(test).toMatchObject({ joined: 10, leftOut: { merged: 2 } });
       expect(
@@ -305,6 +515,46 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
           .sort(),
       ).toEqual([a, b].sort());
       expect((await report(tx, plan.id, { measured: 'no' })).entries).toHaveLength(2);
+      if (!merged.linkId) throw new Error('Expected a merge');
+      await unmergeLink(tx, merged.linkId, {
+        by: { type: 'user' },
+        reason: 'Two people',
+        allowPinned: true,
+      });
+      const restored = await report(tx, plan.id);
+      expect(restored.test).toMatchObject({ joined: 11, leftOut: { merged: 1 } });
+      expect(restored.entries.find((e) => e.member === merged.memberId)?.merged).toBe(false);
+    });
+  });
+
+  it('allows edits when everyone was excluded before the draw', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const goalSegment = randomUUID();
+      await tx.execute(sql`insert into segments(id,name) values(${goalSegment},'Regulars')`);
+      const who = (await seedIdentity(tx, await seedConnection(tx))).memberId;
+      await tx.execute(
+        sql`insert into segment_memberships(segment_id,member_id) values(${goalSegment},${who})`,
+      );
+      const d = definition([{}, { workflow: await routine(tx) }], { goal: 'segment', goalSegment });
+      const plan = await save(tx, d);
+      await enter(tx, plan.id, [who]);
+      expect(await entries(tx, plan.id)).toMatchObject([{ group_index: null }]);
+      expect(await save(tx, { ...d, hours: 48 }, { id: plan.id, revision: 1 })).toMatchObject({
+        revision: 2,
+      });
+    });
+  });
+
+  it('can activate a workflow past the first 200', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const last = await routine(tx, 'ZZZZZZ');
+      await tx.execute(sql`insert into routine_destinations(id,url,topics,token_enc)
+        select 'cr_'||gen_random_uuid(),replace(url,'ZZZZZZ',lpad(i::text,6,'0')),topics,token_enc
+        from routine_destinations cross join generate_series(1,200) i where id=${last}`);
+      expect((await listOutcomePlans(tx, true)).starts[200]?.id).toBe(last);
+      expect(await save(tx, definition([{ workflow: last }]))).toMatchObject({ state: 'active' });
     });
   });
 
@@ -365,15 +615,12 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         await post(identityId, 10);
         if (i < 6) await post(identityId, 9.5);
       }
-      const preview = await previewOutcome(
-        tx,
-        {
-          definition: outcomeDefinition.parse(
-            definition([{}, { workflow: quiet }, { workflow: busy }]),
-          ),
-        },
-        false,
-      );
+      const spec = definition([{}, { workflow: quiet }, { workflow: busy }]);
+      const input = { definition: outcomeDefinition.parse(spec) };
+      expect((await previewOutcome(tx, input)).forecast?.baseline).toBeNull();
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,started_at,finished_at)
+        values (${connection},'poll','succeeded',now(),now())`);
+      const preview = await previewOutcome(tx, input);
       expect(preview.eligible).toBe(20);
       expect(preview.forecast).toMatchObject({
         baseline: 0.3,
@@ -386,6 +633,17 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         joinDays: 1125,
         days: 1126,
       });
+      const goalSegment = randomUUID();
+      await tx.execute(
+        sql`insert into segments(id,name,evaluated_at) values(${goalSegment},'Regulars',now())`,
+      );
+      await tx.execute(sql`insert into segment_memberships(segment_id,member_id,kind,entered_at)
+        select ${goalSegment},member_id,'filter',now()-interval '9 days 12 hours' from identities`);
+      const segment = await previewOutcome(tx, {
+        definition: outcomeDefinition.parse({ ...spec, goal: 'segment', goalSegment }),
+      });
+      // A segment entry in the starting post's transaction cannot be a return.
+      expect(segment.forecast?.baseline).toBe(0);
       const plain = await previewOutcome(tx, {
         definition: outcomeDefinition.parse({ start: 'first', goal: 'contribution', hours: 24 }),
       });

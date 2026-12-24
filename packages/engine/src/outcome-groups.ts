@@ -32,7 +32,7 @@ export async function outcomeStarts(tx: TenantTx, enabled = true) {
       (select plan->>'name' from workflow_definitions f where f.subscription_id=r.id order by revision desc limit 1),
       'Claude routine'||case when count(*) over(partition by r.provider)>1 then ' '||right(split_part(r.url,'/',7),6) else '' end) as name
     from routine_destinations r where ${enabled ? sql`r.disabled_at is null and r.archived_at is null` : sql`true`}
-    order by name,r.id limit 200`);
+    order by name,r.id`);
   return rows;
 }
 
@@ -157,6 +157,7 @@ export const outcomeTest = z.object({
 });
 type Row = {
   plan: string;
+  verdict: { groups: { met: number; measured: number }[]; ended: string } | null;
   group: number | null;
   joined: number;
   finished: number;
@@ -185,9 +186,13 @@ const early = sql`state='pending' or state='incomplete' and next_check<=deadline
  */
 export const testEntries = (scope: ReturnType<typeof sql>) => sql`entries as materialized (
     select c.* from outcome_cases c where c.member_id is not null and ${scope}
+  ), holders as not materialized (
+    select m.id,coalesce(i.member_id,m.merged_into) merged_into from members m
+    left join identities i on m.status='tombstone' and i.id=m.anchor_identity_id
   ), chain as (
-    select m.id as member,m.id,m.merged_into from members m where m.id in (select member_id from entries)
-    union select h.member,m.id,m.merged_into from chain h join members m on m.id=h.merged_into
+    select m.id as member,m.id,m.merged_into from holders m where m.id in (select member_id from entries)
+    -- UNION stops a cycle without limiting the depth of a merge.
+    union select h.member,m.id,m.merged_into from chain h join holders m on m.id=h.merged_into
   ), held as materialized (
     select e.*,e.group_index is not null and (h.id is distinct from e.member_id
       or min(e.group_index) over w<>max(e.group_index) over w) merged
@@ -224,7 +229,8 @@ export async function outcomeTests(
   ), ${testEntries(sql`c.workspace_id=${tx.workspaceId} and (c.plan_id,c.revision) in (select id,revision from asked)`)}, ranked as (
     select *,case when bucket='finished' then row_number() over(partition by plan_id,bucket order by started_at,id) end pos from counted
   )
-  select r.plan_id as plan,group_index as "group",
+  select q.id as plan,group_index as "group",
+    (select verdicts->q.revision::text from outcome_plans where id=q.id) verdict,
     count(*) filter(where group_index is not null and not merged)::int joined,
     count(*) filter(where pos<=q.people)::int finished,
     count(*) filter(where pos<=q.people and state='met')::int met,
@@ -238,20 +244,22 @@ export async function outcomeTests(
     to_char(min(started_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
     to_char(max(deadline) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
     to_char(max(deadline) filter(where pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ended
-  from ranked r join asked q on q.id=r.plan_id group by 1,2`);
+  from asked q left join ranked r on q.id=r.plan_id group by 1,2,q.revision`);
   for (const t of tests) {
     const mine = rows.filter((r) => r.plan === t.id);
-    const sum = (
-      key: 'joined' | 'finished' | 'measured' | 'waiting' | 'already' | 'merged' | 'unmeasured',
-    ) => mine.reduce((n, r) => n + r[key], 0);
+    const sum = (key: 'joined' | 'measured' | 'waiting' | 'already' | 'merged' | 'unmeasured') =>
+      mine.reduce((n, r) => n + r[key], 0);
     const groups = t.definition.groups ?? [];
     const people = t.definition.people ?? 0;
     const z = zFor(groups.length);
-    const samples = groups.map((_, i) => {
-      const r = mine.find((row) => row.group === i);
-      return { met: r?.met ?? 0, measured: r?.finished ?? 0 };
-    });
-    const finished = sum('finished');
+    const verdict = mine[0]?.verdict;
+    const samples =
+      verdict?.groups ??
+      groups.map((_, i) => {
+        const r = mine.find((row) => row.group === i);
+        return { met: r?.met ?? 0, measured: r?.finished ?? 0 };
+      });
+    const finished = samples.reduce((n, s) => n + s.measured, 0);
     const done = people > 0 && finished >= people;
     const beats = (a: number, b: number) => {
       const [x, y] = [samples[a], samples[b]];
@@ -271,12 +279,14 @@ export async function outcomeTests(
       waiting: sum('waiting'),
       leftOut: { already: sum('already'), merged: sum('merged'), unmeasured: sum('unmeasured') },
       started,
-      ended: done
-        ? (mine
-            .map((r) => r.ended ?? '')
-            .sort()
-            .at(-1) ?? null)
-        : null,
+      ended:
+        verdict?.ended ??
+        (done
+          ? (mine
+              .map((r) => r.ended ?? '')
+              .sort()
+              .at(-1) ?? null)
+          : null),
       expected: done
         ? null
         : expectedAt({

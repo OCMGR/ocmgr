@@ -1,6 +1,6 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
-import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
@@ -288,7 +288,13 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
       await tx
         .select({ id: cases.id })
         .from(cases)
-        .where(and(eq(cases.planId, old.id), eq(cases.revision, old.revision)))
+        .where(
+          and(
+            eq(cases.planId, old.id),
+            eq(cases.revision, old.revision),
+            isNotNull(cases.groupIndex),
+          ),
+        )
         .limit(1)
     ).length
   )
@@ -397,17 +403,17 @@ export async function previewOutcome(
   const settings = await getWorkspaceSettings(tx);
   const start =
     d.start === 'workflow'
-      ? sql`select coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id) member_id,r.created_at at_time
+      ? sql`select coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id) member_id,r.created_at at_time,null::uuid activity_id
         from workflow_runs r join workflow_dispatches w on w.id=r.dispatch_id
         left join outbound_events e on e.id=${triggerId} and e.redacted_at is null
         left join routine_deliveries rd on w.tenant='routine' and rd.id=w.transport_id and not rd.test
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
         where w.destination_id=${d.workflow}`
       : d.start === 'segment'
-        ? sql`select member_id,entered_at at_time from segment_memberships where segment_id=${d.startSegment}`
+        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
         : d.start === 'question'
-          ? sql`select i.member_id,r.created_at at_time from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
-          : sql`select i.member_id,i.id identity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
+          ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
+          : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
   const test = isTest(d);
   // How often people reached the goal lately, for those whose time is up.
   const [segment] =
@@ -419,13 +425,13 @@ export async function previewOutcome(
         ).rows
       : [];
   const window = sql`make_interval(hours=>${d.hours}::int)`;
-  const finished = test
-    ? sql`, finished as (
-      select member_id,at_time started_at,at_time+${window} deadline,null::uuid activity_id,null::uuid connection_id,
+  const decisions = test
+    ? sql`, due as materialized (
+      select n id,null::uuid anchor_id,member_id,at_time started_at,at_time+${window} deadline,activity_id,null::uuid connection_id,
         ${tx.workspaceId}::uuid workspace_id,${d.goal}::text goal,${d.source ?? null}::text source,
         ${JSON.stringify({ ...d, segmentVersion: segment?.version })}::jsonb definition
       from classified where reason='included' and at_time+${window}<=now()
-    )`
+    ), ${decisionsSql(tx, await evidenceSql(tx, settings))}`
     : sql.empty();
   const [result] = (
     await tx.execute<{
@@ -466,7 +472,7 @@ export async function previewOutcome(
     ), periods_by_member as materialized (
       select holder,id,kind,range_agg(tstzrange(entered_at,left_at,'[)')) spans from intervals group by holder,id,kind
     ), tests as (
-      select m.n,m.member_id,m.holder,m.at_time,c.ord,c.exclude <> case
+      select m.n,m.member_id,m.holder,m.at_time,m.activity_id,c.ord,c.exclude <> case
         when c.type='everyone' or s.spans @> m.at_time then true
         when c.type='segment' or m.at_time>=outcome_history_since() or t.created_at>m.at_time then false
         else p.topic='member.tagged' end ok
@@ -477,13 +483,13 @@ export async function previewOutcome(
         and p.occurred_at<=m.at_time and (p.until_at is null or p.until_at>m.at_time)
       where (select count(*) from matches)<=5000
     ), checked as materialized (
-      select m.member_id,m.at_time,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
+      select m.member_id,m.at_time,m.activity_id,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
         case when bool_or(ok) then true when count(ok)=count(*) then false end
         else case when not bool_and(ok) then false when count(ok)=count(*) then true end end as audience_ok,
        ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.holder and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`} goal_ok
-      from tests m group by m.n,m.member_id,m.holder,m.at_time
+      from tests m group by m.n,m.member_id,m.holder,m.at_time,m.activity_id
     ), classified as (
-      select member_id,at_time,n,case
+      select member_id,at_time,activity_id,n,case
       -- With "any", an excluded match failed every condition, so naming the
       -- first one would misattribute it.
       when not audience_ok then case when ${d.match === 'any' && d.audience.length > 1} then 'unmatched' else 'condition:'||(failed-1)::text end
@@ -493,10 +499,10 @@ export async function previewOutcome(
       else 'included' end reason from checked
     ), ranked as materialized (
       select *,row_number() over(partition by reason order by at_time desc,member_id,n) pos from classified
-    )${finished}
+    )${decisions}
  select ${
    test
-     ? sql`(select count(*)::int from finished) measured,(select count(*)::int from finished c where exists(${await evidenceSql(tx, settings)})) met,`
+     ? sql`(select count(*)::int from decisions where decision in ('met','missed')) measured,(select count(*)::int from decisions where decision='met') met,`
      : sql.empty()
 } (select count(*)::int from matches) candidates,count(*) filter(where reason='included')::int eligible,
  count(*) filter(where reason='unknown')::int uncertain,
@@ -612,22 +618,10 @@ async function evidenceSql(
  ) evidence order by at_time,ref limit 1`;
 }
 
-// Evaluate once at the deadline. Recheck missing evidence after one and
-// seven days, so the cost does not scale with the observation window.
-export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
-  const { rows } = await tx.execute<{ id: string }>(
-    sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
-  );
-  if (!rows.length) return 0;
-  const settings = await getWorkspaceSettings(tx);
-  const evidence = await evidenceSql(tx, settings);
-
+function decisionsSql(tx: TenantTx, evidence: SQL) {
   // Look up reads once per batch. The floor on `started_at` keeps a source that
   // has stopped reading from costing its whole history. Imports can take longer.
-  await tx.execute(sql`with due as materialized (
- select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
- where id in (select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid) and member_id is not null
- ), waiting as materialized (
+  return sql`waiting as materialized (
  select connection_id,min(received_at) since,bool_or(adapter='usage-deferred') held
  from inbound_events where workspace_id=${tx.workspaceId} and status='received' and verified
    and (received_at <= (select max(deadline) from due) or adapter='usage-deferred')
@@ -680,7 +674,24 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  left join lateral (
  ${evidence}
  ) x on true
- )
+ )`;
+}
+
+// Evaluate once at the deadline. Recheck missing evidence after one and
+// seven days, so the cost does not scale with the observation window.
+export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
+  const { rows } = await tx.execute<{ id: string }>(
+    sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
+  );
+  if (!rows.length) return 0;
+  const settings = await getWorkspaceSettings(tx);
+  const evidence = await evidenceSql(tx, settings);
+
+  const ids = sql`select jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.id))}::jsonb)::uuid`;
+  await tx.execute(sql`with due as materialized (
+ select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
+ where id in (${ids}) and member_id is not null
+ ), ${decisionsSql(tx, evidence)}
  update outcome_cases c set state=d.decision,observed_id=d.ref,observed_at=d.at_time,
  reason=case when d.decision='incomplete' then 'Coverage or segment history unavailable' end,
  action_at=coalesce(c.action_at,d.posted_at), action_state=case when d.posted_at is not null then 'sent' else c.action_state end,
@@ -689,6 +700,24 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  when c.deadline>now()-interval '1 day' then c.deadline+interval '1 day'
  when c.deadline>now()-interval '7 days' then c.deadline+interval '7 days' end
  from decisions d where c.id=d.id`);
+
+  const tests = await tx.execute<{
+    id: string;
+    revision: number;
+    definition: z.infer<typeof outcomeDefinition>;
+  }>(sql`
+    select distinct on (c.plan_id,c.revision) c.plan_id id,c.revision,c.definition
+    from outcome_cases c join outcome_plans p on p.id=c.plan_id
+    where c.id in (${ids}) and c.member_id is not null and jsonb_array_length(c.definition->'groups')>=2
+      and p.verdicts->c.revision::text is null`);
+  for (const plan of tests.rows) {
+    const test = (await outcomeTests(tx, [plan], new Map())).get(plan.id);
+    if (!test || test.status === 'collecting') continue;
+    const groups = test.groups.map(({ met, finished }) => ({ met, measured: finished }));
+    const verdict = JSON.stringify({ [plan.revision]: { groups, ended: test.ended } });
+    await tx.execute(sql`update outcome_plans set verdicts=coalesce(verdicts,'{}'::jsonb)||${verdict}::jsonb
+      where id=${plan.id} and verdicts->${String(plan.revision)}::text is null`);
+  }
   return rows.length;
 }
 
@@ -755,7 +784,10 @@ export async function outcomeSummary(
   q: Pick<z.infer<typeof outcomeReportInput>, 'id' | 'days' | 'revision'>,
   admin: boolean,
 ) {
-  const [p] = await tx.select().from(plans).where(eq(plans.id, q.id));
+  const [p] = await tx
+    .select({ id: plans.id, revision: plans.revision, definition: plans.definition })
+    .from(plans)
+    .where(eq(plans.id, q.id));
   if (!p) return unavailable();
   const revision = q.revision ?? p.revision;
   const scope = sql`plan_id=${p.id} and revision=${revision} and member_id is not null`;

@@ -454,12 +454,16 @@ function attemptView(row: typeof deliveries.$inferSelect): AttemptView {
     nextAttemptAt: row.status === 'pending' ? row.nextAttemptAt.toISOString() : null,
   };
 }
-export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
+const visibleAttempt = (admin: boolean) =>
+  admin ? undefined : sql`not starts_with(${deliveries.eventId},${ROUTINE_OUTCOME_EVENT_PREFIX})`;
+
+export async function routineAttempts(tx: TenantTx, query: AttemptQuery, admin = false) {
   const rows = await tx
     .select()
     .from(deliveries)
     .where(
       and(
+        visibleAttempt(admin),
         query.destinationId ? eq(deliveries.destinationId, query.destinationId) : undefined,
         query.eventId ? eq(deliveries.eventId, query.eventId) : undefined,
         query.status ? eq(deliveries.status, query.status) : undefined,
@@ -481,12 +485,18 @@ export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
     ...(rows.length > 20 && rows[19] ? { nextCursor: rows[19].id } : {}),
   };
 }
-export async function routineAttempt(tx: TenantTx, id: string, destinationId?: string) {
+export async function routineAttempt(
+  tx: TenantTx,
+  id: string,
+  destinationId?: string,
+  admin = false,
+) {
   const [row] = await tx
     .select()
     .from(deliveries)
     .where(
       and(
+        visibleAttempt(admin),
         eq(deliveries.id, id),
         destinationId ? eq(deliveries.destinationId, destinationId) : undefined,
       ),

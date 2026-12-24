@@ -69,7 +69,7 @@ const DestinationFields = z.strictObject({
     'Delivery transport; list_destination_types gives supported types and their fields.',
   ),
   topics: DestinationTopics.describe(
-    'Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only.',
+    'Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic.',
   ),
   config: z
     .record(z.string(), z.union([z.string(), z.record(z.string(), z.string())]))

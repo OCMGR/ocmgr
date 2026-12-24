@@ -18076,7 +18076,7 @@
               }
             }
           ],
-          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only."
+          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic."
         },
         "config": {
           "description": "Transport settings. custom_headers accepts a string-to-string JSON object or a JSON-encoded string. Sensitive values are write-only.",
@@ -18201,7 +18201,7 @@
               }
             }
           ],
-          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Only Claude routines accept [] for sending by hand only."
+          "description": "Subscribed catalogue topics, or * for all current and future native Datum topics. Common Room topics require explicit subscription. Use [] to turn off event triggers for a Claude routine or an existing automation. New automations need at least one topic."
         },
         "config": {
           "description": "Transport settings. custom_headers accepts a string-to-string JSON object or a JSON-encoded string. Sensitive values are write-only.",

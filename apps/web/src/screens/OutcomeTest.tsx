@@ -103,7 +103,9 @@ function leftOut(test: Test, d: Definition, o: Options) {
   const some = parts.filter(([n]) => n);
   return {
     total: already + merged + unmeasured,
-    note: some.map(([n, why]) => (some.length > 1 ? `${n} ${why}` : why)).join(' · '),
+    note: some
+      .map(([n, why]) => (some.length > 1 ? `${n.toLocaleString()} ${why}` : why))
+      .join(' · '),
   };
 }
 
@@ -156,7 +158,7 @@ export function TestResults({
     const provider = o.starts.find((s) => s.id === g.workflow)?.provider;
     return [
       provider && (automationNames[provider] ?? 'Claude routine'),
-      g.failed && `${g.failed} didn’t start`,
+      g.failed && `${g.failed.toLocaleString()} didn’t start`,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -180,7 +182,7 @@ export function TestResults({
                 <span className="flex justify-between gap-3 text-base text-muted">
                   People finished
                   <span className="tabular-nums text-ink">
-                    {test.finished} of {test.people}
+                    {test.finished.toLocaleString()} of {test.people.toLocaleString()}
                   </span>
                 </span>
                 <Meter
@@ -210,8 +212,16 @@ export function TestResults({
                     }
                   : {})}
               />
-              <Fact label="Joined" value={test.joined} note={`${test.people} needed`} />
-              <Fact label="Waiting" value={test.waiting} note={`up to ${duration(d.hours)}`} />
+              <Fact
+                label="Joined"
+                value={test.joined.toLocaleString()}
+                note={`${test.people.toLocaleString()} needed`}
+              />
+              <Fact
+                label="Waiting"
+                value={test.waiting.toLocaleString()}
+                note={`up to ${duration(d.hours)}`}
+              />
             </>
           ) : (
             <>
@@ -220,11 +230,19 @@ export function TestResults({
                 value={span(Math.max(1, daysBetween(test.started, test.ended)))}
                 note={`${day(test.started)} to ${day(test.ended)}`}
               />
-              <Fact label="Finished" value={test.finished} note={`${test.people} needed`} />
+              <Fact
+                label="Finished"
+                value={test.finished.toLocaleString()}
+                note={`${test.people.toLocaleString()} needed`}
+              />
               <Fact label="Looking for" value={points(d.change ?? 0)} note="or more" />
             </>
           )}
-          <Fact label="Left out" value={out.total} {...(out.note ? { note: out.note } : {})} />
+          <Fact
+            label="Left out"
+            value={out.total.toLocaleString()}
+            {...(out.note ? { note: out.note } : {})}
+          />
         </FactStrip>
       </div>
       <div ref={box} className="border-t border-rule contain-inline-size">
@@ -258,7 +276,9 @@ export function TestResults({
           )}
           <TableBody>
             {test.groups.map((g, i) => {
-              const met = g.finished ? `${g.met} of ${g.finished}` : 'None yet';
+              const met = g.finished
+                ? `${g.met.toLocaleString()} of ${g.finished.toLocaleString()}`
+                : 'None yet';
               const rate = g.rate === null ? '—' : `${percent(g.rate)}%`;
               const against = <Against group={g} first={i === 0} test={test} />;
               const more = i > 0 && g.difference && `Likely difference ${gap(g)}`;
@@ -270,7 +290,7 @@ export function TestResults({
                       fold={
                         (phone || !wide) && [
                           about(g),
-                          phone && `${g.joined} joined · ${met}`,
+                          phone && `${g.joined.toLocaleString()} joined · ${met}`,
                           (phone || !medium) && g.likely && `Likely range ${likely(g)}`,
                           more,
                         ]
@@ -289,9 +309,10 @@ export function TestResults({
                   ) : (
                     <>
                       <Td kind="meta" align="right">
-                        {g.joined}
+                        {g.joined.toLocaleString()}
                       </Td>
                       <Td
+                        wrap
                         kind={g.finished ? 'value' : 'meta'}
                         align="right"
                         className="tabular-nums"

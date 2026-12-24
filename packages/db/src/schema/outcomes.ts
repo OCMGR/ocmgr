@@ -35,6 +35,7 @@ export const outcomePlans = pgTable(
     state: text('state').notNull(),
     since: writeStamp('since'),
     key: text('request_key').notNull(),
+    verdicts: jsonb('verdicts'),
   },
   (t) => [
     tenantPolicy(),

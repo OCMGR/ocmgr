@@ -1,14 +1,20 @@
 ALTER TABLE "outcome_cases" ADD COLUMN "group_index" integer;--> statement-breakpoint
 ALTER TABLE "outcome_cases" ADD COLUMN "workflow_state" text;--> statement-breakpoint
+ALTER TABLE "outcome_plans" ADD COLUMN "verdicts" jsonb;--> statement-breakpoint
 -- Same as 0379, plus groups. The group is a hash of the plan and the member,
 -- so it is random across people, fixed for each person and unchanged by an
 -- edit. Someone already in the target segment is left out before the draw.
 CREATE OR REPLACE FUNCTION public.enrol_outcome_for_holder(p outcome_plans,who uuid,anchor uuid,activity uuid,conn uuid,start_at timestamptz,holder uuid)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 DECLARE eligible boolean; excluded boolean:=false; ends timestamptz;
- arms integer:=coalesce(jsonb_array_length(p.definition->'groups'),0); slot integer; flow text; entry uuid;
+ arms integer:=coalesce(jsonb_array_length(p.definition->'groups'),0); slot integer; flow text; route integer; delivery text; entry uuid;
 BEGIN
  IF who IS NULL OR start_at<p.since THEN RETURN; END IF;
+ IF arms>0 THEN
+   PERFORM FROM outcome_plans o WHERE o.id=p.id AND o.revision=p.revision
+     AND o.state='active' AND o.since<=start_at FOR KEY SHARE;
+   IF NOT FOUND THEN RETURN; END IF;
+ END IF;
  eligible:=outcome_audience_at(holder,p.definition,start_at);
  -- A missing historical decision must not consume a once-only enrolment.
  IF eligible IS NOT TRUE THEN RETURN; END IF;
@@ -21,10 +27,14 @@ BEGIN
    slot:=mod(('x'||substr(md5(p.id::text||':'||who::text),1,15))::bit(60)::bigint,arms);
    -- Never start the same workflow twice for one person, including after the
    -- test ends and its winner goes to everyone.
-   SELECT r.id INTO flow FROM routine_destinations r
-    WHERE r.id=p.definition->'groups'->slot->>'workflow' AND r.archived_at IS NULL
-    AND NOT EXISTS(SELECT FROM outcome_cases c WHERE c.member_id=who AND c.plan_id=p.id
-      AND c.workflow_state IS NOT NULL AND c.definition->'groups'->c.group_index->>'workflow'=r.id);
+   SELECT r.id,r.route_version,case when r.disabled_at is null and r.archived_at is null then 'pending' else 'skipped' end
+    INTO flow,route,delivery FROM routine_destinations r
+    WHERE r.id=p.definition->'groups'->slot->>'workflow' AND NOT EXISTS(
+      WITH RECURSIVE profiles(id) AS (
+        SELECT who UNION SELECT m.id FROM members m JOIN profiles h ON m.merged_into=h.id
+      )
+      SELECT FROM outcome_cases c JOIN profiles h ON h.id=c.member_id WHERE c.plan_id=p.id
+      AND c.workflow_state<>'skipped' AND c.definition->'groups'->c.group_index->>'workflow'=r.id);
  END IF;
  ends:=start_at+make_interval(hours=>(p.definition->>'hours')::integer);
  INSERT INTO outcome_cases(plan_id,revision,definition,member_id,anchor_id,activity_id,connection_id,started_at,deadline,next_check,state,reason,group_index,workflow_state)
@@ -32,14 +42,14 @@ BEGIN
    case when not excluded then ends end,
    case when excluded then 'excluded' else 'pending' end,
    case when excluded then 'Already in target segment' end,
-   slot,case when flow is not null then 'pending' end)
+   slot,delivery)
  ON CONFLICT DO NOTHING RETURNING id INTO entry;
  -- The routine sweep picks this up within a minute, with its usual retries,
  -- hourly allowance and usage hold. Erasure follows member_id as it does for a
  -- member sent by hand.
- IF entry IS NOT NULL AND flow IS NOT NULL THEN
-   INSERT INTO routine_deliveries(id,destination_id,event_id,member_id)
-   VALUES('rd_'||gen_random_uuid(),flow,'outcome_'||entry,who);
+ IF entry IS NOT NULL AND delivery='pending' THEN
+   INSERT INTO routine_deliveries(id,destination_id,event_id,member_id,route_version)
+   VALUES('rd_'||gen_random_uuid(),flow,'outcome_'||entry,who,route);
  END IF;
 END $$;
 --> statement-breakpoint

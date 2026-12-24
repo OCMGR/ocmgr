@@ -449,6 +449,7 @@ export function Builder({
 }) {
   const phone = usePhone();
   const [name, rename] = useState(plan?.name ?? examples.find((e) => e[0] === template)?.[4] ?? '');
+  const [editing] = useState(plan && { id: plan.id, revision: plan.revision });
   const [naming, setNaming] = useState(!name);
   const [base, set] = useState<Definition>(() => plan?.definition ?? preset(template, o));
   const [draft, stage] = useState<Definition>();
@@ -504,7 +505,7 @@ export function Builder({
               ? { ...matching, change: d.change ?? usualChange, ...(people ? { people } : {}) }
               : base,
             request_key: crypto.randomUUID(),
-            ...(plan ? { id: plan.id, revision: plan.revision } : {}),
+            ...editing,
           },
         }),
       ),

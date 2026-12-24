@@ -230,6 +230,8 @@ export function outboxStatement(query: Query, scope: Scope) {
     )
       continue;
     const checks: SQL[] = [sql`d.workspace_id=${scope.workspace}::uuid`, sql`${b.at}>=${since}`];
+    if (source === 'routine' && !scope.webhookReports)
+      checks.push(sql`not starts_with(d.event_id,${ROUTINE_OUTCOME_EVENT_PREFIX})`);
     const enabled = process.env.OCMGR_WORKFLOWS !== 'off';
     const tracked = (remote || (source === 'routine' && scope.webhookReports === true)) && enabled;
     if (

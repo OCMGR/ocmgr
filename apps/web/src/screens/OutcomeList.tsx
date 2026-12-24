@@ -280,8 +280,10 @@ export function OutcomeList({
             const counting = best ? [best] : (test?.groups ?? []);
             const total = test ? counting.reduce((n, g) => n + g.finished, 0) : measured(now);
             const hits = test ? counting.reduce((n, g) => n + g.met, 0) : (now?.met ?? 0);
-            const met = total ? `${hits} of ${total}` : 'None yet';
-            const pending = test ? test.waiting : (now?.pending ?? 0);
+            const met = total
+              ? `${hits.toLocaleString()} of ${total.toLocaleString()}`
+              : 'None yet';
+            const pending = (test ? test.waiting : (now?.pending ?? 0)).toLocaleString();
             // In place of a rate, and in the same lanes.
             const status = test && !best && testStatus(test, plan.state);
             return (
@@ -309,7 +311,8 @@ export function OutcomeList({
                           <span className="block truncate">{what}</span>
                           <span className="block truncate">{who}</span>
                           <span className="block truncate">
-                            {started(plan)} · {pending} pending{test && ` · ${count} groups`}
+                            {started(plan)} · {pending} pending
+                            {test && ` · ${count} groups`}
                           </span>
                           {status && <span className="block whitespace-normal">{status}</span>}
                         </>
@@ -324,7 +327,7 @@ export function OutcomeList({
                   </CellAnchor>
                 </Td>
                 {phone ? (
-                  <Td kind="figure" align="right">
+                  <Td wrap kind="figure" align="right">
                     {score === null ? '—' : `${score}%`}
                     <span className="block text-fine font-normal text-muted">
                       {met}
@@ -341,7 +344,7 @@ export function OutcomeList({
                       </Td>
                     )}
                     {roomy && <Td kind="meta">{started(plan)}</Td>}
-                    <Td kind={total ? 'value' : 'meta'} align="right" className="tabular-nums">
+                    <Td wrap kind={total ? 'value' : 'meta'} align="right" className="tabular-nums">
                       {met}
                     </Td>
                     {wide && (
@@ -393,7 +396,7 @@ export function OutcomeList({
             )
           }
         >
-          {rows.length} {rows.length === 1 ? 'outcome' : 'outcomes'}
+          {rows.length.toLocaleString()} {rows.length === 1 ? 'outcome' : 'outcomes'}
           {!!marks.length &&
             ` · the mark on each bar is ${[
               marks.some((r) => !r.test) && `the previous ${days} days`,

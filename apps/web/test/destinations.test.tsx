@@ -1012,6 +1012,53 @@ it('sets up a Claude routine with filters, volume advice and write-only credenti
   await waitFor(() => expect(screen.queryByLabelText('Token * · write-only')).toBeNull());
 });
 
+it('saves an existing automation with no event triggers', async () => {
+  const existing = {
+    ...destination,
+    id: 'cr_edit',
+    type: 'n8n',
+    topics: [],
+    config: { workflow: 'Hello' },
+  };
+  let received: unknown;
+  server.use(
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        types: [
+          {
+            type: 'n8n',
+            label: 'n8n',
+            credentialFields: [],
+            configFields: [
+              {
+                key: 'workflow',
+                label: 'Workflow',
+                type: 'text',
+                required: true,
+                sensitive: false,
+              },
+            ],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () => HttpResponse.json({ events: [] })),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.get('/v1/destinations/cr_edit', () => HttpResponse.json(existing)),
+    http.patch('/v1/destinations/cr_edit', async ({ request }) => {
+      received = await request.json();
+      return HttpResponse.json({ destination: existing });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations&destination=cr_edit');
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  await user.type(await screen.findByDisplayValue('Hello'), ' again');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(received).toMatchObject({ topics: [], config: { workflow: 'Hello again' } }),
+  );
+});
+
 it('keeps the stored token when an owner types then clears it while editing instructions', async () => {
   let received: unknown;
   server.use(

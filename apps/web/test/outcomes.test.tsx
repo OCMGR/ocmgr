@@ -612,7 +612,49 @@ it('selects issue events when following the setup link on the open webhook page'
   expect(create).toBeDisabled();
 });
 
-it('keeps forecasts empty before measurement and saves a rolling definition only on request', async () => {
+it('keeps the revision the editor opened on after a conflict and refresh', async () => {
+  const revisions: number[] = [];
+  server.use(
+    http.post('/v1/outcomes', async ({ request }) => {
+      revisions.push(((await request.json()) as { revision: number }).revision);
+      return HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'Tracking changed.' } },
+        { status: 409 },
+      );
+    }),
+    http.post('/v1/outcomes/preview', () =>
+      HttpResponse.json({ candidates: 0, eligible: 0, note: '' }),
+    ),
+  );
+  const { user, queryClient } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  const save = await screen.findByRole('button', { name: 'Save and track' });
+  await user.click(save);
+  expect(await screen.findByText('Tracking changed.')).toBeVisible();
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [{ ...options.plans[0], revision: 2 }],
+      }),
+    ),
+  );
+  await queryClient.invalidateQueries({ queryKey: ['outcomes'] });
+  await user.click(save);
+  await waitFor(() => expect(revisions).toEqual([1, 1]));
+});
+
+it.each(['neither', 'plan', 'result'])('pins a trend with groups on %s', async (groups) => {
+  const grouped = { ...definition, groups: [{ workflow: 'cr_hi' }] };
+  if (groups === 'plan')
+    server.use(
+      http.get('/v1/outcomes', () =>
+        HttpResponse.json({
+          ...options,
+          plans: [{ ...options.plans[0], definition: grouped }],
+        }),
+      ),
+    );
   const source = 'SELECT * FROM outcome_trend($1, $2, $3)';
   const none = { measured: 0, met: 0 };
   let saved: Record<string, unknown> | undefined;
@@ -621,7 +663,7 @@ it('keeps forecasts empty before measurement and saves a rolling definition only
       HttpResponse.json({
         revision: 1,
         revisions: [1],
-        definition,
+        definition: groups === 'result' ? grouped : definition,
         counts: { ...counts, met: 0, missed: 0 },
         previous: counts,
         entries: [],
@@ -650,6 +692,7 @@ it('keeps forecasts empty before measurement and saves a rolling definition only
   await user.click(await screen.findByRole('button', { name: 'Pin to Home' }));
   expect(await screen.findByRole('button', { name: 'Unpin from Home' })).toBeVisible();
   expect(saved).toMatchObject({
+    name: `${groups === 'neither' ? 'Become a regular' : 'Restricted outcome'} · v1 · 60 days`,
     sql: source,
     params: { 1: id, 2: 1, 3: 60 },
     pinned: true,
@@ -799,6 +842,32 @@ it('holds the verdict of a test in the list and on its page', async () => {
   await waitFor(() => expect(saved).toMatchObject({ state: 'paused', definition: tested }));
 });
 
+it('formats large counts and wraps the goal totals in the list and the groups', async () => {
+  comparing({
+    ...test,
+    people: 20000,
+    finished: 12000,
+    measured: 12000,
+    waiting: 2000,
+    joined: 14000,
+    groups: test.groups.map((g) => ({
+      ...g,
+      joined: 7000,
+      finished: 6000,
+      met: 3000,
+      waiting: 1000,
+    })),
+  });
+  const { user } = mountAt('/outcomes');
+  expect(await screen.findByText('6,000 of 12,000')).toHaveClass('whitespace-normal');
+  await user.click(screen.getByRole('link', { name: 'Become a regular' }));
+  expect(await screen.findByText('12,000 of 20,000')).toBeVisible();
+  for (const cell of screen.getAllByText('3,000 of 6,000'))
+    expect(cell).toHaveClass('whitespace-normal');
+  expect(screen.getByRole('button', { name: 'Finished 12,000' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Waiting 2,000' })).toBeVisible();
+});
+
 it('filters the people in a test by group and by where they are', async () => {
   comparing(test);
   const { user } = mountAt(`/outcomes?plan=${id}`);
@@ -865,9 +934,9 @@ it('sets up a test from the builder', async () => {
           ? {
               forecast: {
                 baseline: 0.3,
-                monthly: 20,
+                monthly: 2000,
                 sizes: [
-                  { change: 20, people: 186, joinDays: 279, days: 309 },
+                  { change: 20, people: 18600, joinDays: 279, days: 309 },
                   { change: 30, people: 84, joinDays: 126, days: 156 },
                 ],
                 clashes: patched ? [] : [{ workflow: 'cr_hi', topic: 'activity.created' }],
@@ -903,7 +972,8 @@ it('sets up a test from the builder', async () => {
   await user.selectOptions(screen.getByRole('combobox', { name: 'Group B' }), 'cr_hi');
   expect(await screen.findByText('You’d have an answer in about 10 months')).toBeVisible();
   expect(previewed).not.toHaveProperty('change');
-  expect(screen.getByText('186, or 93 in each group')).toBeVisible();
+  expect(screen.getByText('18,600, or 9,300 in each group')).toBeVisible();
+  expect(screen.getByText(/2,000 people a month qualify/)).toBeVisible();
   expect(screen.getByText(/Or look for a 30-point change/)).toHaveTextContent('about 5 months');
 
   await user.click(screen.getByRole('button', { name: 'Start it from this test' }));
