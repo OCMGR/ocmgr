@@ -787,6 +787,15 @@ async function listMembersPage(
     (totalCapped || broadSize > 500) &&
     broadSize >= workspaceEstimate * 0.8;
 
+  // For near-workspace activity sorts the candidate join before grouping
+  // repeats the filter and can spill a sort of every event. Apply it only
+  // to the ranked members. A capped count proves only its observed minimum.
+  const allActivity =
+    !smallSelection &&
+    !recoverJoins &&
+    workspaceEstimate !== undefined &&
+    observed >= workspaceEstimate * 0.9;
+
   // Live ranking (filtered or cold) needs scalar counts before choosing the
   // page. Warm unfiltered ranking uses the hourly index instead. Every sort
   // still scopes its exact twelve-week histogram to the chosen page ids.
@@ -872,7 +881,7 @@ async function listMembersPage(
         ? sql`activity_candidates as ${smallSelection ? sql`materialized` : sql`not materialized`} (
           select m.id from ${members} m left join ${memberProfiles} p on p.member_id = m.id
           where ${where}
-        ), act_all as (${activityCte(sql`(select id from activity_candidates)`, activityErasure, false, smallSelection)}),`
+        ), act_all as (${activityCte(allActivity ? null : sql`(select id from activity_candidates)`, activityErasure, false, smallSelection)}),`
         : sortsOnActivity && !rollupRank
           ? sql`act_all as (${activityCte(null, activityErasure, false)}),`
           : sql``;

@@ -1108,12 +1108,6 @@ export async function redactMember(
 
     const decidedAt = new Date();
     // The audit row records the erasure; it carries counts, never values.
-    // Inserting it also clears every Needs attention note in the workspace: a
-    // note is free text that does not record whom it is about, so none can be
-    // shown not to name this person (`erase_attention_notes`, migration 0385).
-    // `triage` writes notes under the shared graph fence, so none can commit
-    // behind this. It stays after the outbound redaction, which deletes workflow
-    // dispatches: retention locks those before attention rows too.
     const [audit] = await tx
       .insert(auditEvents)
       .values({

@@ -68,7 +68,7 @@ it.skipIf(databaseUrl() === null)(
           await tx.execute(sql`insert into identities(connection_id,source_kind,external_id,member_id)
           select case when n=1 then ${connection}::uuid else ${otherConnection}::uuid end,'github',id::text||':'||n,id from members cross join generate_series(1,2)n`);
           await tx.execute(sql`insert into activity_events(connection_id,external_id,identity_id,type,occurred_at)
-          select connection_id,id::text||':'||kind,id,kind,'2026-09-01' from identities cross join(values('comment'),('joined'))k(kind)`);
+          select connection_id,id::text||':'||kind,id,kind,'2026-09-01T00:00:00Z' from identities cross join(values('comment'),('joined'))k(kind)`);
           const [member, teamMember] = (
             await tx.execute<{ id: string }>(sql`select id from members order by id desc limit 2`)
           ).rows;

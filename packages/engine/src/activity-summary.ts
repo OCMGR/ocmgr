@@ -1,10 +1,10 @@
-import { postgresMicrosecondBound } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { notErasedActivitySql } from './erasedGuard.js';
+import { parseInstantBound } from './instant.js';
 import { resolveMemberId } from './member-resolution.js';
-import { activityFrom, activityWhere, underestimatedActivityRelations } from './query.js';
-import { getWorkspaceSettings } from './team-state.js';
+import { activityFrom, underestimatedActivityRelations } from './query.js';
 
 // The current date is the final calendar bucket, even for a partial day.
 const daysBack = (days: number, granularity?: string) => (granularity === 'day' ? days - 1 : days);
@@ -72,18 +72,23 @@ export async function activitySummary(
   const since = daily
     ? `${start.slice(0, 10)}T00:00:00.000Z`
     : `${start.slice(0, 19)}.${fraction}Z`;
-  const bucketEnd = postgresMicrosecondBound(until, 'floor');
+  const bucketEnd = parseInstantBound('until', until);
   const count = daily ? input.days : Math.ceil(input.days / 7);
   // Both expressions count backwards from the final bucket. Keep timestamp
   // bounds in the WHERE clause indexable, even for calendar dates.
+  // Subtracting instants gives elapsed days plus a sub-day remainder.
+  // Nonnegative integer division preserves exact seven-day boundaries
+  // without numeric epoch division for every event.
   const bucket = daily
     ? sql`${until.slice(0, 10)}::date - (a.occurred_at at time zone 'UTC')::date`
-    : sql`least(${count - 1}, floor(extract(epoch from (${bucketEnd}::timestamptz - a.occurred_at)) / 604800)::int)`;
-  const where = await activityWhere(
-    tx,
-    { memberId, since, until, untilInclusive: true },
-    await getWorkspaceSettings(tx),
-  );
+    : sql`least(${count - 1}, extract(day from (${bucketEnd}::timestamptz - a.occurred_at))::int / 7)`;
+  // This is an all-source, single-member read. The survivor is resolved
+  // above and no team filter needs workspace settings.
+  const erased = await notErasedActivitySql(tx);
+  const where = sql`i.member_id = ${memberId}::uuid
+    and a.occurred_at >= ${parseInstantBound('since', since)}::timestamptz
+    and a.occurred_at <= ${bucketEnd}::timestamptz
+    ${erased ? sql`and ${erased}` : sql``}`;
   const rows = (
     await tx.execute<{ source: string; bucket: number; count: number }>(sql`
     select i.source_kind as source,

@@ -1115,18 +1115,23 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
         'eve',
       ]);
 
-      const compiled = await t.db.tenant(ws, async (tx) => {
-        const predicate = await segmentPredicate(tx, {
-          filter: {
-            field: 'activity.count',
-            op: 'ne',
-            value: 0,
-            where: { source: 'github' },
-          },
+      const compile = (value: number) =>
+        t.db.tenant(ws, async (tx) => {
+          const predicate = await segmentPredicate(tx, {
+            filter: {
+              field: 'activity.count',
+              op: 'ne',
+              value,
+              where: { source: 'github' },
+            },
+          });
+          if (predicate === null) throw new Error('that definition compiled to nothing');
+          return new PgDialect().sqlToQuery(predicate).sql;
         });
-        if (predicate === null) throw new Error('that definition compiled to nothing');
-        return new PgDialect().sqlToQuery(predicate).sql;
-      });
+      const existence = await compile(0);
+      expect(existence).not.toContain('select count(*)');
+      expect(existence.match(/from "activity_events"/g) ?? []).toHaveLength(1);
+      const compiled = await compile(2);
       expect(compiled.match(/select count\(\*\)/g) ?? []).toHaveLength(1);
     });
 
