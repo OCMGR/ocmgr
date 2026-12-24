@@ -22,6 +22,15 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
   });
   afterAll(async () => t?.close());
 
+  const cause = (source: 'workflow' | 'sink') => ({
+    source,
+    key: 'failed',
+    service: 'Welcome',
+    reason: 'failed',
+    principal: 'workspace',
+    client: '',
+  });
+
   async function fixture(source: 'workflow' | 'sink') {
     const ws = await seedWorkspace(t.system);
     return t.db.tenant(ws, async (tx) => {
@@ -36,14 +45,7 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
         values (gen_random_uuid(), ${ws}, 'des_hook', ${event.id}, ${`tr_${event.id}`}) returning id`);
       const item = await openAttention(
         tx,
-        {
-          source,
-          key: 'failed',
-          service: 'Welcome',
-          reason: 'failed',
-          principal: 'workspace',
-          client: '',
-        },
+        cause(source),
         source === 'workflow'
           ? { operation: 'run', dispatchId: rows[0]?.id ?? '' }
           : { operation: 'sink:delivery:1', deliveryId: 'delivery' },
@@ -68,10 +70,16 @@ describe.skipIf(databaseUrl() === null)('Needs attention notes and member erasur
       )
     ).rows.map((r) => r.comment);
 
-  it('clears a note on an item of the member’s own workflow history', async () => {
+  it('clears a note on an item of the member’s own workflow history, also when the item stays', async () => {
     const f = await fixture('workflow');
+    // An unrelated occurrence keeps the item, so the note cannot go with it.
+    await t.db.tenant(f.ws, (tx) => openAttention(tx, cause('workflow'), { operation: 'other' }));
     await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'request' });
-    expect(await notes(f.ws)).toEqual([]);
+    const { rows } = await t.db.tenant(f.ws, (tx) =>
+      tx.execute(sql`select i.id, i.state, a.comment from attention_items i
+        join attention_activity a on a.item_id = i.id where a.action = 'comment'`),
+    );
+    expect(rows).toEqual([{ id: f.item, state: 'open', comment: null }]);
   });
 
   it('leaves a note once that workflow history has expired', async () => {

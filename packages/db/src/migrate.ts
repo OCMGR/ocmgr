@@ -29,9 +29,11 @@ export const MIGRATION_PRECONDITIONS: ReadonlyMap<
   { tag: string; run: (client: PoolClient) => Promise<undefined | 'skip'> }
 > = new Map([
   [1790541524431, { tag: '0129_analytics_months_from_days', run: populateDailyActivity }],
-  // It permanently cleared Needs attention notes written before past erasures.
-  // Erasure now leaves notes in place (0387), so an install that has not run it
-  // yet keeps them.
+  // 0385 made each erasure clear every Needs attention note in the workspace,
+  // and 0386 cleared the notes from before past ones. Erasure now leaves notes
+  // in place, so an install that has not run them never does: with 0385 alone,
+  // an erasure before 0387 commits would still clear them.
+  [1798026476580, { tag: '0385_attention_note_erasure', run: async () => 'skip' }],
   [1798028133910, { tag: '0386_attention_note_repair', run: async () => 'skip' }],
 ]);
 
