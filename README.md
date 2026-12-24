@@ -1,8 +1,8 @@
-![Datum — Open-source community data platform](docs/assets/datum-banner.png)
+![Datum — Open-source community ops platform](docs/assets/datum-banner.png)
 
 # Datum
 
-Datum is an open-source community data platform. Run it on your own infrastructure under the [Apache 2.0 licence](LICENSE).
+Datum is an open-source community ops platform. Run it on your own infrastructure under the [Apache 2.0 licence](LICENSE).
 
 [Explore Datum](https://ocmgr.com/) · [Self-hosting](#self-hosting) · [Documentation](https://ocmgr.com/docs)
 
