@@ -5,6 +5,7 @@ import {
   AnalyticsDeletionReceipt,
   type AnalyticsEvent,
   analyticsAdapter,
+  analyticsNotice,
   createAnalyticsBatcher,
 } from '../src/analytics.js';
 import { PostHogConnectionConfig } from '../src/analytics-vendors.js';
@@ -509,6 +510,19 @@ describe('reviewed analytics adapters', () => {
       }
     },
   );
+  it('names Datum as the sending integration on every Segment call', async () => {
+    const fetch = capture('segment');
+    const adapter = analyticsAdapter('segment');
+    await adapter.track(context(fetch), [event({ groups: { org: 'org-1' } })], { batch: true });
+    await adapter.identify(context(fetch), [{ userId: 'user-1', set: {}, unset: [] }]);
+    await adapter.group(context(fetch), [{ type: 'org', key: 'org-1', set: {} }]);
+    const integration = { name: 'datum', version: '1.0.0' };
+    expect([0, 1, 2].map((i) => payload(fetch, i).batch[0].context)).toEqual([
+      { groupId: 'org-1', integration },
+      { integration },
+      { integration },
+    ]);
+  });
   it('writes Segment traits and Mixpanel registered group properties', async () => {
     const fetch = capture('segment');
     const ctx = context(fetch);
@@ -597,6 +611,29 @@ describe('reviewed analytics adapters', () => {
 });
 
 describe('analytics deletion and read-only verification', () => {
+  it('runs Segment without a Public API token and says what that leaves undone', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const adapter = analyticsAdapter('segment');
+    const writeOnly = {
+      ...context(fetch),
+      config: { region: 'us' },
+      credentials: { writeKey: 'secret-write' },
+    };
+    const verified = await adapter.verify(writeOnly);
+    expect(verified.status).toBe('ok');
+    expect(analyticsNotice(verified)).toContain('cannot delete a person from Segment');
+    expect(await adapter.requestDeletion(writeOnly, ['user-123'])).toMatchObject({
+      status: 'skipped',
+      repairable: true,
+      reason: expect.stringContaining('publicApiToken'),
+    });
+    expect(await adapter.verify({ ...writeOnly, credentials: {} })).toMatchObject({
+      status: 'retry',
+      credentialRefused: true,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each(['segment', 'mixpanel', 'posthog'])(
     '%s persists deletion quota refusals separately from ingestion',
     async (id) => {

@@ -102,11 +102,19 @@ const groupKeys = (groups: AnalyticsEvent['groups']) =>
   Object.fromEntries(
     Object.entries(groups ?? {}).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
   );
+/** Segment's source spec asks every call to name the tool that sent it. */
+const segmentIntegration = { name: 'datum', version: '1.0.0' };
 const segmentItems = (ctx: AnalyticsContext, items: WireItem[]) =>
   sendAnalyticsItems({
     ctx,
     vendor: 'Segment',
-    items,
+    items: items.map((i) => ({
+      ...i,
+      body: {
+        ...i.body,
+        context: { ...record(i.body.context), integration: segmentIntegration },
+      },
+    })),
     maxItems: 2500,
     maxBytes: 500_000,
     itemBytes: 32_000,
@@ -465,6 +473,10 @@ const mixpanelDeletionPath = (ctx: AnalyticsContext, id = '') =>
   `${mixpanelHost(ctx, true)}/data-deletions/v3.0/${id ? encodeURIComponent(id) : ''}?token=${encodeURIComponent(ctx.credentials.projectToken ?? '')}`;
 const posthogPersons = (ctx: AnalyticsContext) =>
   `${posthogHost(ctx, true)}/api/projects/${PostHogConnectionConfig.parse(ctx.config).projectId}/persons/`;
+const SEGMENT_NO_DELETION_TOKEN =
+  'Segment needs a Public API token to delete this person. Add publicApiToken to the connection.';
+const SEGMENT_WRITE_ONLY_NOTICE =
+  'Segment write key saved but not checked: it cannot be verified without sending data. Without a Public API token, Datum cannot delete a person from Segment; those erasures wait until you add one.';
 async function requestDeletion(
   adapter: AnalyticsAdapter,
   ctx: AnalyticsContext,
@@ -475,6 +487,11 @@ async function requestDeletion(
   const remaining = [...new Set(ids)].filter((id) => !accepted.has(id));
   if (!remaining.length)
     return previous ? { status: 'ok', response: previous } : invalid(adapter.id);
+  // The token is optional. Without it nothing can be sent, but the erasure stays
+  // owed: `repairable` holds this one delivery and leaves the sink running,
+  // where a refused credential would stop every write on it.
+  if (adapter.id === 'segment' && !present(ctx.credentials.publicApiToken))
+    return { status: 'skipped', code: 400, repairable: true, reason: SEGMENT_NO_DELETION_TOKEN };
   const chunk = remaining.slice(0, adapter.deletionBudget.ids);
   const vendor =
     adapter.id === 'segment' ? 'Segment' : adapter.id === 'mixpanel' ? 'Mixpanel' : 'PostHog';
@@ -654,6 +671,12 @@ async function verify(
       : vendor === 'mixpanel'
         ? 'gdprToken'
         : 'personalApiKey';
+  if (
+    vendor === 'segment' &&
+    present(ctx.credentials.writeKey) &&
+    !present(ctx.credentials.publicApiToken)
+  )
+    return { status: 'ok', response: { notice: SEGMENT_WRITE_ONLY_NOTICE } };
   const url =
     vendor === 'segment'
       ? `${segmentHost(ctx, true)}/regulations?pagination.count=1`

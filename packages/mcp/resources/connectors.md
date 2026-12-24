@@ -1535,7 +1535,8 @@ asynchronous deletion requests. See [Analytics sinks](https://ocmgr.com/docs/sin
 These use the native analytics sink adapters, not Activepieces ingestion.
 Run `ocmgr connection setup segment --json`, `ocmgr connection setup mixpanel
 --json` or `ocmgr connection setup posthog-analytics --json` for the required
-vault inputs. Segment uses `writeKey`, `publicApiToken`, region us/eu and optional
+vault inputs. Segment uses `writeKey`, optional `publicApiToken` (without it, erasures wait
+until you add one), region us/eu and optional
 regulationType DELETE_ONLY/DELETE_INTERNAL. Mixpanel uses `projectToken`,
 `gdprToken`, region us/eu/in. PostHog Analytics uses `projectApiKey`,
 `personalApiKey`, projectId, region us/eu/custom and host for custom only.

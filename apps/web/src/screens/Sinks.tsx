@@ -1861,7 +1861,7 @@ export function SinkForm({
           <p className="text-muted">Member ID erasures run automatically.</p>
           <p className="text-muted">
             {mapping === 'segment'
-              ? 'Verification checks the Public API token only. The write key cannot be verified without sending data. A receipt means Segment accepted the request, not that each event was ingested.'
+              ? 'The Public API token is optional. Without it, erasures wait until you add one. Verification checks that token only. The write key cannot be verified without sending data. A receipt means Segment accepted the request, not that each event was ingested.'
               : mapping === 'mixpanel'
                 ? 'Verification checks GDPR endpoint access; it does not test ingestion. Register the group key in project settings before enabling groups. Group Analytics is a paid add-on.'
                 : mapping === 'posthog'

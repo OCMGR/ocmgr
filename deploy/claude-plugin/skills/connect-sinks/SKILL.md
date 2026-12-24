@@ -523,7 +523,7 @@ For each vendor, inspect setup and prove the stored configuration:
 
 ```sh
 $CF connection setup segment --json
-$CF connection setup segment --json      # writeKey, publicApiToken, region, regulationType
+$CF connection setup segment --json      # writeKey, optional publicApiToken, region, regulationType
 $CF connection create --kind segment --config '{"region":"eu","regulationType":"DELETE_ONLY"}' --secret writeKey=<write-key> --secret publicApiToken=<public-api-token> --json
 $CF connection show <segmentConnectionId> --json
 $CF connection verify <segmentConnectionId> --json

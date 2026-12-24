@@ -278,3 +278,10 @@ export function createAnalyticsBatcher(): AnalyticsDispatch {
       if (timer === undefined) timer = scheduleBatchFlush(flush, 'analytics.batch');
     });
 }
+
+/** What a passing check could not prove, in the adapter's own reviewed words. */
+export function analyticsNotice(outcome: SinkOutcome): string | undefined {
+  if (outcome.status !== 'ok') return undefined;
+  const notice = (outcome.response as { notice?: unknown } | null | undefined)?.notice;
+  return typeof notice === 'string' ? notice : undefined;
+}

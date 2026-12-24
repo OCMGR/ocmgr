@@ -12,7 +12,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { createConnection } from '../src/connections.js';
+import { createConnection, updateConnection } from '../src/connections.js';
 import { createTag, tagMember } from '../src/labels.js';
 import { redactMember } from '../src/redact.js';
 import {
@@ -46,7 +46,13 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     vi.unstubAllEnvs();
   });
 
-  async function fixture(config: Record<string, unknown> = { user_key: 'member_id' }) {
+  async function fixture(
+    config: Record<string, unknown> = { user_key: 'member_id' },
+    credentials: Record<string, string> = {
+      writeKey: 'test-write-key',
+      publicApiToken: 'test-public-token',
+    },
+  ) {
     const ws = await seedWorkspace(t.system);
     const connection = await t.db.tenant(ws, (tx) =>
       createConnection(
@@ -54,7 +60,7 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
         {
           kind: 'segment',
           config: { connector: 'segment', region: 'eu' },
-          credentials: { writeKey: 'test-write-key', publicApiToken: 'test-public-token' },
+          credentials,
         },
         connectorFor(),
       ),
@@ -205,6 +211,49 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     const result = await verifySink(t.db, f.ws, f.sink.id, f.runtime);
     expect(result.ok).toBe(true);
     expect(f.calls).toEqual([{ path: '/regulations', body: {} }]);
+  });
+
+  it('holds an erasure without a Public API token, keeps sending, and erases once one is added', async () => {
+    const f = await fixture(undefined, { writeKey: 'test-write-key' });
+    const verified = await verifySink(t.db, f.ws, f.sink.id, f.runtime);
+    expect(verified).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('Without a Public API token'),
+    });
+    expect(f.calls).toEqual([]);
+    await identify(f);
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'test erasure' });
+    const [erasure] = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    const deliveryId = erasure?.deliveryId as string;
+    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({
+      status: 'retry_after',
+      seconds: 3600,
+    });
+    const held = await t.db.tenant(f.ws, (tx) =>
+      listSinkDeliveries(tx, { sinkId: f.sink.id, heldErasures: true }),
+    );
+    expect(held.deliveries).toMatchObject([
+      { id: deliveryId, status: 'pending', lastError: expect.stringContaining('publicApiToken') },
+    ]);
+
+    // One person's waiting erasure must not stop everybody else's updates.
+    const other = await member(f.ws, f.connection.id);
+    await identify({ ...f, ...other });
+
+    await t.db.tenant(f.ws, async (tx) => {
+      await updateConnection(tx, {
+        connectionId: f.connection.id,
+        config: {},
+        credentials: { publicApiToken: 'test-public-token' },
+        connectorFor,
+      });
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ nextAttemptAt: null })
+        .where(eq(schema.sinkDeliveries.id, deliveryId));
+    });
+    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(f.calls.at(-1)?.path).toBe('/regulations');
   });
 
   it('isolates persisted cooldowns by adapter, connection and privacy scope', async () => {

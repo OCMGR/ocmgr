@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { lockWorkspace as lockGraph, readUsageLimit, schema, type TenantDb } from '@ocmgr/db';
 import {
   AMPLITUDE_CREDENTIAL_ERROR,
+  analyticsNotice,
   assertPieceEgress,
   describeSinkPropertyProblems,
   invokeSinkAction,
@@ -459,7 +460,8 @@ export async function verifySink(
   if (loaded.mapping.sink.kind === 'analytics') {
     const ok = outcome.status === 'ok';
     const message = ok
-      ? `${loaded.mapping.title} read-only credential check passed; no user created. See connector setup for what this proves.`
+      ? (analyticsNotice(outcome) ??
+        `${loaded.mapping.title} read-only credential check passed; no user created. See connector setup for what this proves.`)
       : `${loaded.mapping.title} credentials could not be verified. Check region and credentials in connector setup.`;
     await save({ verifiedAt: ok ? now() : null, lastError: ok ? null : message });
     await audit(ok, { message });
