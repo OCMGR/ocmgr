@@ -4,11 +4,11 @@ Outbox retains the HTTP receipt. Automations shows what happened afterwards. A c
 
 ## Edits and retries
 
-Before the first send, a queued delivery follows the destination’s current settings. Datum checks the topics and filters again. If you replace a Zap before the first send, the new Zap gets the event. While no Zap is paired, delivery is disabled.
+Before the first send, a queued delivery follows the destination’s current settings. Datum checks the topics and filters again. If you replace a Zap before the first send, the new Zap gets the event. While no Zap is paired, Datum skips the events that come due.
 
 If the destination changes while an automatic retry is waiting, the retry fails with `route_changed`. Check the previous workflow for a run before choosing **Retry**. Datum sends to the current destination and allows automatic retries there. Another edit stops them again.
 
-n8n, Zapier and Discourse must claim each delivery. If the worker stops during a send, Datum can retry after five minutes. The same destination must still be in place. The usual pace limits and eight attempts apply. A second claim returns `proceed: false`. Claude routines and ChatGPT workspace agents can start a second run, so check the provider after an interrupted send.
+n8n, Zapier and Discourse must claim each delivery. If the worker stops during a send, Datum can retry after five minutes. It does not repeat a connection test. The same destination must still be in place. The usual pace limits and eight attempts apply. A second claim returns `proceed: false`. Claude routines and ChatGPT workspace agents can start a second run, so check the provider after an interrupted send.
 
 For workflows that claim deliveries, choose **Retry** within 13 days of queuing. This leaves a day for automatic retries. Outbox returns `retryExpired: true` when that option closes. After 14 days the workflow cannot claim the delivery. Pending sends fail with `claim_expired`, even after a billing hold.
 

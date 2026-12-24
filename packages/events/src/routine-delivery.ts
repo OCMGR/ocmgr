@@ -234,6 +234,8 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
     .where(
       and(
         stalled,
+        // A test is never claimed, so a repeat could start a second run.
+        eq(d.test, false),
         isNull(d.consumedAt),
         sql`${d.attempts} < ${MAX_ATTEMPTS}`,
         sql`${d.createdAt} > ${claimCutoff(now)}`,

@@ -101,6 +101,7 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
           { ...stalled('exhausted', 'n8n'), attempts: 8 },
           { ...stalled('expired', 'n8n'), createdAt: new Date(+now - 14 * 24 * hour) },
           { ...stalled('claimed', 'n8n'), consumedAt: now },
+          { ...stalled('crashed_test', 'zapier'), test: true },
           { ...stalled('busy', 'n8n'), lastAttemptAt: new Date(+now - 299000) },
         ]);
     });
@@ -122,6 +123,7 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
       'disabled',
       'exhausted',
       'expired',
+      'crashed_test',
     ])
       expect(all.get(id)).toMatchObject({
         status: 'failed',
