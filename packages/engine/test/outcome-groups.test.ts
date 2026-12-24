@@ -1018,14 +1018,14 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
 
   it('does not tie a run to somebody already erased', async () => {
     const ws = await workspace();
-    const member = await t.db.tenant(ws, async (tx) => {
+    const { member, plan } = await t.db.tenant(ws, async (tx) => {
       const { memberId } = await seedIdentity(tx, await seedConnection(tx));
       await listen(tx, 'workflow.dispatched', 'workflow.started', 'workflow.subject_linked');
       const workflow = await routine(tx, 'CLEANUP', ['member.redacted']);
       await tx.execute(sql`insert into workflow_definitions(subscription_id,principal,plan,revision,enabled)
         values(${workflow},'user','{"name":"Clean up"}',1,true)`);
-      await save(tx, { start: 'workflow', workflow, goal: 'contribution', hours: 24 });
-      return memberId;
+      const plan = await save(tx, { start: 'workflow', workflow, goal: 'contribution', hours: 24 });
+      return { member: memberId, plan };
     });
     await redactMember(t.db, ws, { memberId: member, reason: 'erasure request' });
     await t.db.tenant(ws, async (tx) => {
@@ -1046,6 +1046,7 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         { topic: 'workflow.started', member_id: null, role: false },
       ]);
       expect((await tx.execute(sql`select id from outcome_cases`)).rows).toEqual([]);
+      expect(await previewOutcome(tx, plan)).toMatchObject({ candidates: 0, eligible: 0 });
     });
   });
 
@@ -1076,15 +1077,15 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       });
   });
 
-  it('clears a correction sent after a split when the account that left is erased', async () => {
+  it('clears a correction and workflow result sent after a split when the account that left is erased', async () => {
     const ws = await workspace();
     const split = await t.db.tenant(ws, async (tx) => {
       const connection = await seedConnection(tx);
       const a = await seedIdentity(tx, connection, { activity: 2 });
       const b = await seedIdentity(tx, connection);
       const merged = await linkPair(tx, a.id, b.id);
-      const plan = await save(tx, definition([{}, { workflow: await routine(tx) }]));
-      await listen(tx, 'outcome.revised');
+      const plan = await save(tx, definition([{ workflow: await routine(tx) }]));
+      await listen(tx, 'outcome.revised', 'workflow.finished');
       await enter(tx, plan.id, [a.memberId]);
       return { a, b, plan: plan.id, link: merged.linkId };
     });
@@ -1092,11 +1093,22 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       await unmergeLink(tx, split.link, { by: { type: 'user' }, reason: 'different people' });
     });
     const corrected = await t.db.tenant(ws, async (tx) => {
-      await outlastStart(tx);
       const { rows } = await tx.execute<{ member_id: string }>(
         sql`update outcome_cases set state='missed' where plan_id=${split.plan} returning member_id`,
       );
       await tx.execute(sql`update outcome_cases set state='met' where plan_id=${split.plan}`);
+      await tx.execute(sql`with d as (insert into workflow_definitions(subscription_id,principal,plan,revision,enabled)
+          select destination_id,'user','{"name":"Say hello"}',1,true from routine_deliveries returning id)
+        insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+        select d.id,'routine',r.destination_id,r.event_id,r.id from d,routine_deliveries r`);
+      await tx.execute(sql`insert into workflow_runs(dispatch_id,execution_key,principal,state)
+        select id,'first','user','completed' from workflow_dispatches`);
+      const [entry] = await entries(tx, split.plan);
+      expect(await sent(tx, 'workflow.finished')).toMatchObject([{ case_id: entry?.id }]);
+      await tx.execute(
+        sql`select queue_signal('workflow.finished',${split.a.memberId},'{"workflow_id":"other"}')`,
+      );
+      // Put both results and the unrelated signal beyond the split's clock margin.
       await tx.execute(sql`update signal_deliveries set created_at=now()+interval '1 hour'`);
       return rows[0]?.member_id;
     });
@@ -1116,6 +1128,12 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       const { rows } = await tx.execute(sql`select c.state as entry,d.state,d.member_id,d.data
         from outcome_cases c cross join signal_deliveries d where d.topic='outcome.revised'`);
       expect(rows).toEqual([{ entry: 'erased', state: 'erased', member_id: null, data: {} }]);
+      const finished = await tx.execute(sql`select state,member_id,data from signal_deliveries
+        where topic='workflow.finished' order by state`);
+      expect(finished.rows).toEqual([
+        { state: 'erased', member_id: null, data: {} },
+        { state: 'queued', member_id: split.a.memberId, data: { workflow_id: 'other' } },
+      ]);
     });
   });
 

@@ -1,4 +1,5 @@
--- Same as 0390, but a run never names somebody who has been erased.
+-- Keep erased members out of run signals and enrolments, and clear existing
+-- signals and entries for members with their own erasure marker.
 CREATE OR REPLACE FUNCTION public.capture_outcome_workflow() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 DECLARE p outcome_plans; d workflow_dispatches; who uuid; detail jsonb; run uuid; topic text;
 BEGIN
@@ -34,3 +35,33 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+--> statement-breakpoint
+-- FORCE RLS applies to the owner. As in 0377, only list tenants as the sweeper.
+DO $$
+DECLARE
+  ws uuid;
+  tenants uuid[];
+  erased uuid[];
+  previous_workspace text := current_setting('app.workspace_id', true);
+BEGIN
+  SET LOCAL ROLE ocmgr_sweeper;
+  tenants := ARRAY(SELECT id FROM public.workspaces);
+  RESET ROLE;
+  FOREACH ws IN ARRAY tenants LOOP
+    PERFORM set_config('app.workspace_id', ws::text, true);
+    erased := ARRAY(
+      SELECT DISTINCT (subjects->>'memberId')::uuid FROM audit_events
+      WHERE workspace_id = ws AND action = 'member.redacted'
+        AND pg_input_is_valid(subjects->>'memberId', 'uuid')
+    );
+    CONTINUE WHEN cardinality(erased) = 0;
+    UPDATE outcome_cases SET member_id=NULL, anchor_id=gen_random_uuid(), activity_id=NULL,
+      observed_id=NULL, observed_at=NULL, action_id=NULL, action_at=NULL, action_state=NULL,
+      next_check=NULL, state='erased'
+    WHERE workspace_id = ws AND member_id = ANY(erased);
+    UPDATE signal_deliveries SET member_id=NULL, related_members=NULL, data='{}', next_try=NULL, state='erased'
+    WHERE workspace_id = ws AND member_id = ANY(erased);
+  END LOOP;
+  PERFORM set_config('app.workspace_id', coalesce(previous_workspace, ''), true);
+END;
+$$;
