@@ -146,3 +146,11 @@ it.each([
   expect(sent(`/v1/${page}`)?.has('filter')).toBe(false);
   expect(screen.queryByRole('button', { name: 'Save as segment' })).toBeNull();
 });
+
+describe('an address no screen answers', () => {
+  it.each(['/nope', '/settings/nonsense'])('%s says so and offers a way back', async (path) => {
+    mountAt(path);
+    expect(await screen.findByText('There is no page at this address.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
+  });
+});

@@ -68,3 +68,19 @@ it('keeps the legend of a series a transform makes', () => {
   );
   expect(legendOf(spec)).toBeUndefined();
 });
+
+it('gives a measure that is zero in every row an axis from 0 to 1', () => {
+  const zero = rows.map((r) => ({ ...r, members: 0 }));
+  const y = (data: Record<string, unknown>[], own: object = {}) => {
+    const enc = encoding();
+    Object.assign(enc.y, own);
+    return (themedSpec({ mark: 'bar', encoding: enc }, data).encoding as { y: object }).y;
+  };
+  expect(y(zero, { axis: { format: '%' } })).toMatchObject({
+    scale: { domainMax: 1 },
+    axis: { format: '%', tickCount: 1 },
+  });
+  expect(y(rows)).toEqual({ field: 'members', type: 'quantitative' });
+  expect(y([])).toEqual({ field: 'members', type: 'quantitative' });
+  expect(y(zero, { scale: { domain: [0, 10] } })).toMatchObject({ scale: { domain: [0, 10] } });
+});

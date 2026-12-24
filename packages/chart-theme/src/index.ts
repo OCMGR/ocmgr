@@ -197,6 +197,23 @@ function marksOf(node: Record<string, unknown>): string[] {
     child && typeof child === 'object' ? marksOf(child as Record<string, unknown>) : [],
   );
 }
+/**
+ * A measure that is zero in every row gives Vega an axis from 0 to 0, whose one
+ * label reads `0.000000`. Such an axis runs from 0 to 1 instead.
+ */
+function openZeroAxis(
+  channel: Record<string, unknown> | undefined,
+  rows: Record<string, unknown>[],
+): void {
+  if (channel?.type !== 'quantitative' || typeof channel.field !== 'string') return;
+  const field = channel.field;
+  const scale = channel.scale as Record<string, unknown> | null | undefined;
+  if (scale === null || scale?.domain !== undefined || scale?.domainMax !== undefined) return;
+  const values = rows.map((r) => r[field]).filter((v) => v !== null && v !== undefined);
+  if (values.length === 0 || values.some((v) => Number(v) !== 0)) return;
+  channel.scale = { ...scale, domainMax: 1 };
+  if (channel.axis !== null) channel.axis = { ...((channel.axis as object) ?? {}), tickCount: 1 };
+}
 export function themedSpec(
   chart: Record<string, unknown>,
   rows: Record<string, unknown>[],
@@ -253,6 +270,8 @@ export function themedSpec(
         };
       }
     }
+    openZeroAxis(encoding?.x, rows);
+    openZeroAxis(encoding?.y, rows);
     const color = encoding?.color;
     if (color && typeof color.field === 'string') {
       const field = color.field;

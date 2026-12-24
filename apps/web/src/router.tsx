@@ -33,7 +33,7 @@ import { Home } from './screens/Home.js';
 import { AcceptInvitation, NoWorkspace, SignIn } from './screens/SignIn.js';
 import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
 import { WorkspacePicker } from './screens/WorkspacePicker.js';
-import { Boundary, ScreenFailure } from './ui/Boundary.js';
+import { Boundary, NoSuchScreen, ScreenFailure } from './ui/Boundary.js';
 import { useThemeSwitchGuard } from './ui/motion.js';
 import { Search } from './ui/Search.js';
 import { MobileBars, MobileShellProvider, Sidebar } from './ui/Shell.js';
@@ -222,7 +222,7 @@ function screen(load: () => Promise<ComponentType>) {
   };
 }
 
-const rootRoute = createRootRoute({ component: Frame });
+const rootRoute = createRootRoute({ component: Frame, notFoundComponent: NoSuchScreen });
 
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,

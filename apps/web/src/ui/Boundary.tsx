@@ -68,6 +68,20 @@ export function ScreenFailure({ reset }: { reset: () => void }) {
   );
 }
 
+/** An address no screen answers: a mistyped link, or one to a page that has gone. */
+export function NoSuchScreen() {
+  return (
+    <div className="flex grow flex-col items-center justify-center gap-4 px-8 py-16">
+      <p className="max-w-[52ch] text-center text-nav text-ink">
+        There is no page at this address.
+      </p>
+      <Link to="/">
+        <Control variant="solid">Go to Home</Control>
+      </Link>
+    </div>
+  );
+}
+
 /**
  * What a screen shows when a request returns 401 or 403.
  *
