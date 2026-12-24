@@ -441,7 +441,7 @@ export const REGISTRATIONS: Record<string, Registration> = {
     name: 'Segment',
     category: 'analytics',
     description: 'Community events and user properties in product analytics.',
-    credential: 'source write key and Public API token',
+    credential: 'source write key, and an optional Public API token for deletion',
     direction: 'sink',
   }),
   mixpanel: register(mixpanelConnector, {

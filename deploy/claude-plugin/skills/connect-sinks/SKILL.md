@@ -338,10 +338,9 @@ next sweep (a minute, on a pieces worker). Do this first for any `redact` or
 `dissolve`: those are erasures owed to the people in somebody else's CRM.
 
 **A held erasure** may await admin confirmation for analytics email/custom-field
-keys (see below), or be a `pending` redact or dissolve the vendor refused on its
-credentials or permissions. A credential refusal retries hourly, spends no
-attempt, and goes through
-once the credential is fixed, so fix that first. Close one only when the owner
+keys (see below), a reconnect, a missing Segment Public API token or a vendor
+repair. A missing token or credential refusal retries hourly without spending
+an attempt. Fix the credential first. Close one only when the owner
 says a repair is impossible, because closing erases nothing: tell them the record
 may remain at the destination and must be removed there by hand.
 
@@ -523,7 +522,7 @@ For each vendor, inspect setup and prove the stored configuration:
 
 ```sh
 $CF connection setup segment --json
-$CF connection setup segment --json      # writeKey, publicApiToken, region, regulationType
+$CF connection setup segment --json      # writeKey, optional publicApiToken, region, regulationType
 $CF connection create --kind segment --config '{"region":"eu","regulationType":"DELETE_ONLY"}' --secret writeKey=<write-key> --secret publicApiToken=<public-api-token> --json
 $CF connection show <segmentConnectionId> --json
 $CF connection verify <segmentConnectionId> --json
@@ -563,8 +562,10 @@ $CF sink show <sinkId> --json             # preview did not move the cursor
 
 Report preview.users, preview.events and preview.groups. When the user's
 instructions authorize backfill, use the backfill and proof commands in the
-Amplitude section. Verification is read-only: Segment verifies Public API
-access, not its write key; Mixpanel checks GDPR endpoint access with a
+Amplitude section. Verification is read-only. Segment requires a write key
+but cannot test it. It checks Public API access only when `publicApiToken`
+is present. Otherwise it returns a notice without making a request.
+Mixpanel checks GDPR endpoint access with a
 nonexistent task, not import; PostHog checks personal-key project read access,
 not capture or deletion permission. Do not describe it as an ingestion test.
 
@@ -576,10 +577,12 @@ paid Group Analytics. PostHog groups also require a paid add-on, while Segment
 groups do not. Groups stay off until requested. PostHog custom hosts require
 an HTTPS origin and obey the instance egress policy.
 
-After confirmation (or automatically for member-ID keys), report REQUESTED
-with Segment regulateId, Mixpanel task/tracking
-ID, or PostHog counts and distinct IDs. PostHog supplies no request ID;
-deletion_errors remain owed. Never equate a request receipt with completion.
+Without `publicApiToken`, Segment erasures stay pending even after confirmation.
+Add the token to the connection and verify the sink again. Report REQUESTED
+only for a recorded request receipt. Include the Segment regulateId, Mixpanel
+task/tracking ID or PostHog counts and distinct IDs when available.
+PostHog supplies no request ID. Deletions listed in `deletion_errors` remain
+owed. Never equate a request receipt with completion.
 See `https://ocmgr.com/docs/sinks/mappings` for exact hosts, limits and status interpretation.
 
 ## Warehouse activity tables and BigQuery

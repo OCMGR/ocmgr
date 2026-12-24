@@ -447,7 +447,7 @@ export const ListSinkDeliveriesInput = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'Only erasures awaiting admin confirmation, refused by the vendor, or needing a reconnect, the ones `close_sink_erasure` can close.',
+      'Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor refusal or a reconnect.',
     ),
   limit: z.int().min(1).max(200).optional().describe('How many to return, 1–200. Defaults to 25.'),
 });
@@ -594,7 +594,7 @@ export const SinkOpsView = z.object({
       total: z
         .int()
         .describe(
-          'Deliveries held because the sink’s connection needs reconnecting, because the vendor refused an erasure, or because analytics erasure awaits admin confirmation.',
+          'Deliveries held for a reconnect, a vendor refusal, a missing Segment Public API token or analytics erasure confirmation.',
         ),
       erasures: z
         .int()
@@ -607,7 +607,7 @@ export const SinkOpsView = z.object({
         .describe('How long the oldest held delivery has waited, or null when none is held.'),
     })
     .describe(
-      'Deliveries held for reconnect, vendor repair or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion.',
+      'Deliveries held for reconnect, vendor repair, a missing Segment Public API token or analytics admin confirmation. They spend no attempts. Only an explicit admin decision releases an awaiting_admin_confirmation erasure; reconnect and verify cannot approve deletion.',
     ),
 });
 

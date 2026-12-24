@@ -2,11 +2,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { lockWorkspace as lockGraph, readUsageLimit, schema, type TenantDb } from '@ocmgr/db';
 import {
   AMPLITUDE_CREDENTIAL_ERROR,
+  analyticsNotice,
   assertPieceEgress,
   describeSinkPropertyProblems,
   invokeSinkAction,
   missingSinkScopes,
   runSinkLiveCheck,
+  SEGMENT_NO_DELETION_TOKEN,
   type SinkAction,
   SinkLiveCheckOptions,
   type SinkMapping,
@@ -207,6 +209,9 @@ export async function verifySink(
               inArray(sinkDeliveries.lastError, [
                 SINK_UNVERIFIED_ERROR,
                 AMPLITUDE_CREDENTIAL_ERROR,
+                ...(loaded.mapping.id === 'segment' && ctx?.credentials.publicApiToken?.trim()
+                  ? [SEGMENT_NO_DELETION_TOKEN]
+                  : []),
                 SINK_APP_CREDENTIALS_ERROR,
                 // This verify passed the shared-table check for this sink.
                 SINK_SHARED_TABLE_ERROR,
@@ -459,7 +464,8 @@ export async function verifySink(
   if (loaded.mapping.sink.kind === 'analytics') {
     const ok = outcome.status === 'ok';
     const message = ok
-      ? `${loaded.mapping.title} read-only credential check passed; no user created. See connector setup for what this proves.`
+      ? (analyticsNotice(outcome) ??
+        `${loaded.mapping.title} read-only credential check passed; no user created. See connector setup for what this proves.`)
       : `${loaded.mapping.title} credentials could not be verified. Check region and credentials in connector setup.`;
     await save({ verifiedAt: ok ? now() : null, lastError: ok ? null : message });
     await audit(ok, { message });

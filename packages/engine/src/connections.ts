@@ -43,9 +43,9 @@ import {
   sameInstanceValue,
 } from '@ocmgr/core';
 import { lockWorkspace as lockGraph, schema, type TenantTx } from '@ocmgr/db';
-import { s3Partition } from '@ocmgr/pieces-host';
+import { SEGMENT_NO_DELETION_TOKEN, s3Partition } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, eq, exists, or, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { agentPrivacyMode } from './agent-privacy.js';
 import { connectionActivated, connectionNeedsReauth } from './connection-activation.js';
@@ -802,6 +802,23 @@ export async function updateConnection(
     changedCredentials = changedKeys(current, next);
     if (changedCredentials.length)
       await setCredentials(tx, row.id, credentials.length ? next : null);
+    if (connectorName === 'segment' && Object.keys(patch).length && next.publicApiToken?.trim()) {
+      // Cleanup remains due even while ordinary writes wait for sink verification.
+      const { sinkDeliveries, sinks } = schema;
+      await tx
+        .update(sinkDeliveries)
+        .set({ nextAttemptAt: null, lastError: null, updatedAt: now?.() ?? new Date() })
+        .where(
+          and(
+            eq(sinkDeliveries.status, 'pending'),
+            eq(sinkDeliveries.lastError, SEGMENT_NO_DELETION_TOKEN),
+            inArray(
+              sinkDeliveries.sinkId,
+              tx.select({ id: sinks.id }).from(sinks).where(eq(sinks.connectionId, row.id)),
+            ),
+          ),
+        );
+    }
     if (replacedOAuthApp) await connectionNeedsReauth(tx, row.id);
   }
 

@@ -2,6 +2,7 @@
 import type { Connector } from '@ocmgr/core';
 import {
   analyticsAdapter,
+  analyticsNotice,
   MixpanelConnectionConfig,
   PostHogConnectionConfig,
   SegmentConnectionConfig,
@@ -33,7 +34,8 @@ function connector<T extends Record<string, unknown>>(
         ok: result.status === 'ok',
         message:
           result.status === 'ok'
-            ? `${id} read-only access check passed. ${setup.verify.description}`
+            ? (analyticsNotice(result) ??
+              `${id} read-only access check passed. ${setup.verify.description}`)
             : analyticsVerificationFailure(adapter.connectionKind, result),
         details: {},
       };

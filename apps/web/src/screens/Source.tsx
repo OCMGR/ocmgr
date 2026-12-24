@@ -425,6 +425,7 @@ function ConnectionScreen({
     (input) =>
       input.kind === 'secret' &&
       ((auth?.kind === 'oauth2' && auth.tokenInputs?.includes(input.name)) ||
+        (kind === 'segment' && input.name === 'publicApiToken') ||
         ['apiKey', 'accessToken', 'token'].includes(input.name)),
   );
   // Config and credential edits clear the persisted check. The connection
@@ -2556,6 +2557,11 @@ function AccessSettings({
             onChange={(e) => (file ? setPath(e.target.value) : setToken(e.target.value))}
           />
         </Field>
+        {kind === 'segment' && (
+          <p className="text-fine text-muted">
+            After saving, verify the sink again to resume sending.
+          </p>
+        )}
         {kind === 'slack' && (
           <p className="text-fine text-muted">
             Find the bot token under OAuth &amp; Permissions in your Slack app.
@@ -2566,7 +2572,7 @@ function AccessSettings({
             content={
               file
                 ? 'Imports a staged file from the server import directory, starting at the first page.'
-                : 'Stores the replacement token securely and checks its permissions.'
+                : 'Stores the token securely and checks its permissions.'
             }
             docsHref={file ? docsUrl('sources/csv', 'two-ways-in') : setupGuideUrl(kind)}
           >
@@ -2574,7 +2580,7 @@ function AccessSettings({
               type="submit"
               variant={file ? 'outline' : 'bare'}
               className={file ? undefined : 'bg-ink font-medium text-ground'}
-              disabled={save.isPending || importing}
+              disabled={save.isPending || importing || (kind === 'segment' && !token.trim())}
             >
               {file ? 'Import newer export' : 'Save and verify'}
             </Control>

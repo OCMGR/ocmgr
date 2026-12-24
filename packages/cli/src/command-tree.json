@@ -6403,7 +6403,7 @@
           },
           {
             "flags": "--held-erasures",
-            "description": "Only erasures awaiting admin confirmation, a vendor repair or a reconnect"
+            "description": "Only erasures awaiting admin confirmation, a Segment Public API token, a vendor repair or a reconnect"
           },
           {
             "flags": "--since <iso>",

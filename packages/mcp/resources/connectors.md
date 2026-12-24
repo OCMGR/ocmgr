@@ -29,7 +29,7 @@ probabilistic tier and the human review queue.
 | **YouTube piece** (kind `piece:youtube`) | none — YouTube exposes no address | commenter channel URLs | channel avatars | comments and inline replies on the channel's uploads; backfill and hourly polling; words never stored | customer OAuth app |
 | **Typeform piece** (kind `piece:typeform`) | the one email answer the operator names, unverified | none | none | one activity per response by webhook and backfill; no answer text stored | customer OAuth app |
 | **Salesforce piece** (kind `piece:salesforce`) | none: sink-only | none | none | writes Contacts and Accounts | customer connected app |
-| **Segment** (kind `segment`) | none: sink-only | none | none | none — community events and user properties | source write key and Public API token |
+| **Segment** (kind `segment`) | none: sink-only | none | none | none — community events and user properties | source write key and optional Public API token |
 | **Mixpanel** (kind `mixpanel`) | none: sink-only | none | none | none — community events and user properties | project token and GDPR OAuth token |
 | **PostHog Analytics** (kind `posthog-analytics`) | none: sink-only | none | none | none — community events and user properties | project API key and personal API key |
 | **BigQuery** (kind `bigquery`) | none: sink-only | none | none | none — it writes members, organisations and activity tables for BI | service account JSON (vault only) |
@@ -1535,9 +1535,9 @@ asynchronous deletion requests. See [Analytics sinks](https://ocmgr.com/docs/sin
 These use the native analytics sink adapters, not Activepieces ingestion.
 Run `ocmgr connection setup segment --json`, `ocmgr connection setup mixpanel
 --json` or `ocmgr connection setup posthog-analytics --json` for the required
-vault inputs. Segment uses `writeKey`, `publicApiToken`, region us/eu and optional
-regulationType DELETE_ONLY/DELETE_INTERNAL. Mixpanel uses `projectToken`,
-`gdprToken`, region us/eu/in. PostHog Analytics uses `projectApiKey`,
+vault inputs. Segment uses `writeKey`, optional `publicApiToken`, region us/eu
+and optional regulationType DELETE_ONLY/DELETE_INTERNAL. Mixpanel uses
+`projectToken`, `gdprToken`, region us/eu/in. PostHog Analytics uses `projectApiKey`,
 `personalApiKey`, projectId, region us/eu/custom and host for custom only.
 There are no environment credential fallbacks. Verify with `ocmgr connection
 verify <connectionId> --json`; inspect with `ocmgr connection show
@@ -1545,8 +1545,13 @@ verify <connectionId> --json`; inspect with `ocmgr connection show
 
 The separate `posthog-analytics` kind avoids conflating capture/deletion keys
 with the existing `piece:posthog` ingest connector. All four are added from
-Destinations → Add destination → Analytics, not from Sources. Verification creates no data and only proves the documented
-read-only API access. See [analytics sinks](https://ocmgr.com/docs/sinks/mappings#segment-analytics) for
+Destinations → Add destination → Analytics, not from Sources. Verification
+creates no data. Segment requires a write key but cannot test it.
+It checks Public API access only when `publicApiToken` is present. Otherwise
+it returns a notice without making a request. Even confirmed erasures stay
+pending until you add the token. Verify the sink again after adding it.
+Report a deletion as requested only when there is a request receipt.
+See [analytics sinks](https://ocmgr.com/docs/sinks/mappings#segment-analytics) for
 regional hosts, verification limits, group setup, preview and batching.
 Email/custom-field erasures wait for admin confirmation; member-ID erasures
 run automatically. Confirming asks the selected vendor to delete everything
