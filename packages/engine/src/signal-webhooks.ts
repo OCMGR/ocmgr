@@ -77,6 +77,31 @@ export const webhookActionInput = z.strictObject({
   action: z.enum(['test', 'enable', 'disable', 'retry']),
 });
 export const webhookActionOutput = z.object({ id: z.uuid(), state: z.string() });
+// Every property a receiver may need to map, as sent for a person in a group.
+function outcomeSample(topic: string) {
+  const plan = randomUUID();
+  const start = new Date(Date.now() - 86_400_000).toISOString();
+  const end = new Date().toISOString();
+  const met = topic !== 'outcome.enrolled';
+  return {
+    subject_ref: signalSubject(randomUUID(), randomUUID()),
+    case_id: randomUUID(),
+    plan_id: plan,
+    revision: 1,
+    anchor_id: randomUUID(),
+    eligible_at: start,
+    deadline: end,
+    as_of: met ? end : start,
+    state: met ? 'met' : 'pending',
+    ...(met ? { observed_id: randomUUID(), observed_at: end } : {}),
+    outcome_name: 'Example outcome',
+    experiment_id: `${plan}-1`,
+    experiment_name: 'Example outcome',
+    variation_id: 'B',
+    variation_name: 'Example workflow',
+    variation_workflow_id: `cr_${randomUUID()}`,
+  };
+}
 const tenant = (id: string) => 'signal_' + id.replaceAll('-', '');
 type Run = <T>(f: (tx: TenantTx) => Promise<T>) => Promise<T>;
 export async function createSignalWebhook(
@@ -197,7 +222,9 @@ export async function changeSignalWebhook(tx: TenantTx, q: z.infer<typeof webhoo
               state: 'open',
               affected_count: 1,
             }
-          : { example: true },
+          : topic.startsWith('outcome.')
+            ? outcomeSample(topic)
+            : { example: true },
       })
       .returning();
     return { id: d?.id ?? unavailable(), state: 'queued' };
