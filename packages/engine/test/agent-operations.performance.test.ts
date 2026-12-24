@@ -499,6 +499,74 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       ]);
     });
   });
+  it('batches repeat failures and reopens once per issue, ignoring replayed operations', async () => {
+    const ws = await seedWorkspace(t.system);
+    const meter = measurePool(t.pool);
+    const db = createDb(meter.pool);
+    async function project(phase: string, expected: number) {
+      meter.statements.length = 0;
+      expect(await db.tenant(ws, projectAttention)).toBe(expected);
+      expect.soft(meter.statements.length, phase).toBeLessThan(25);
+    }
+    async function fail(page: number) {
+      await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state)
+          select 'remote',${page}::text||'-'||n,'hook'||n,'failed','open' from generate_series(1,50)n`),
+      );
+    }
+    await fail(1);
+    await project('first', 50);
+    await fail(2);
+    await project('more', 50);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update attention_signals set state='recovered',pending=true`),
+    );
+    await project('recover', 100);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update attention_signals set state='open',pending=true`),
+    );
+    await project('replay', 100);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select 1 from attention_items where state='resolved' and impact=0 and version=4 and episode=1`,
+          )
+        ).rows,
+      ).toHaveLength(50);
+    });
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Issues','test',array['attention.reopened'],'{}',true)`),
+    );
+    await fail(3);
+    await fail(4);
+    await project('reopen', 100);
+    await t.db.tenant(ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select 1 from attention_items where state='open' and impact=2 and version=6 and episode=2`,
+          )
+        ).rows,
+      ).toHaveLength(50);
+      // The notification records the first new occurrence, even though the
+      // second has already been folded into the stored impact and revision.
+      expect(
+        (
+          await tx.execute(sql`select 1 from signal_deliveries where topic='attention.reopened'
+        and data->>'episode'='2' and data->>'affected_count'='1' and data->>'revision'='5'`)
+        ).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from attention_activity where action='reopened'`)).rows,
+      ).toHaveLength(50);
+      expect(
+        (await tx.execute(sql`select 1 from issue_occurrences where state='open' and episode=2`))
+          .rows,
+      ).toHaveLength(100);
+    });
+  });
   it('keeps missing and private subscriptions out of workspace alerts in a mixed batch', async () => {
     const { ws, actor, sub } = await testSubscription();
     await t.db.tenant(ws, async (tx) => {
@@ -2291,6 +2359,8 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         );
         expect(page.runs).toHaveLength(40);
         expect(page.runs.every((run) => run.subject === `Profile ${run.id}`)).toBe(true);
+        expect(page.runs.every((run) => run.trigger === 'member.sent')).toBe(true);
+        expect(page.runs[0]).not.toHaveProperty('event_uuid');
         for (const run of page.runs) seen.add(run.id);
         cursor = page.nextCursor ?? undefined;
         if (i) durations.push(performance.now() - start);

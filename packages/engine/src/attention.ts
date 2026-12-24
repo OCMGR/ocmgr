@@ -237,9 +237,9 @@ export type NewIssue = Pick<
   occurrences: Occurrence[];
 };
 
-// Each group has one key within this source and distinct operations. The
-// caller holds the signal locks. Races and existing episodes still use the
-// ordinary locked lifecycle, including duplicate detection on replay.
+// Each group has one key within this source and distinct operations. Lock
+// any conflicting identities in a stable order before
+// advancing their episode, including items concurrently created by a worker.
 export async function openIssues(tx: TenantTx, source: string, groups: Map<string, NewIssue>) {
   if (!groups.size) return;
   const created = await tx
@@ -260,28 +260,69 @@ export async function openIssues(tx: TenantTx, source: string, groups: Map<strin
     .onConflictDoNothing()
     .returning();
   const fresh = new Set(created.map((item) => item.sourceKey));
-  if (created.length) {
-    await tx.insert(links).values(
-      created.flatMap((item) => {
+  const conflicts = Array.from(groups.values()).filter((group) => !fresh.has(group.key));
+  const existing = conflicts.length
+    ? await tx
+        .select()
+        .from(items)
+        .where(sql`source=${source} and (source_key, principal, client_id) in (
+        select * from unnest(${sql.param(conflicts.map((c) => c.key))}::text[],
+          ${sql.param(conflicts.map((c) => c.principal))}::text[],
+          ${sql.param(conflicts.map((c) => c.client))}::text[]))`)
+        .orderBy(items.id)
+        .for('update')
+    : [];
+  if (existing.length !== conflicts.length) return unavailable();
+  const added = await tx
+    .insert(links)
+    .values(
+      [...created, ...existing].flatMap((item) => {
         const group = groups.get(item.sourceKey) ?? unavailable();
-        return group.occurrences.map((o) => ({ ...o, itemId: item.id, episode: item.episode }));
+        const episode = item.episode + Number(!!item.closedAt);
+        return group.occurrences.map((o) => ({ ...o, itemId: item.id, episode }));
       }),
-    );
-    // The opening signal describes the first occurrence even when more
-    // deliveries in this page already increased the stored impact.
-    for (const silent of [false, true]) {
-      const entries = created
-        .filter((item) => !!groups.get(item.sourceKey)?.silent === silent)
-        .map((item) => ({
-          item: { ...item, impact: 1, version: 1 },
-          key: `opened-${item.episode}`,
-        }));
-      if (entries.length) await journalBatch(tx, entries, 'system', 'opened', undefined, silent);
-    }
+    )
+    .onConflictDoNothing()
+    .returning({ itemId: links.itemId });
+  // A replay on a closed item must neither reopen it nor count toward a
+  // later episode. Only advance by operations the unique index accepted.
+  const changed = new Set(added.map((row) => row.itemId));
+  if (existing.some((item) => changed.has(item.id))) {
+    await tx.execute(sql`update attention_items i set
+        episode=i.episode+(i.closed_at is not null)::int,
+        state=case when i.closed_at is null then i.state else 'open' end,
+        impact=case when i.closed_at is null then i.impact else 0 end+c.n,
+        version=i.version+c.n,closed_at=null,updated_at=clock_timestamp()
+      from (select id,count(*)::int n from unnest(${sql.param(added.map((row) => row.itemId))}::uuid[]) ids(id)
+        group by id) c
+      where i.id=c.id and i.id=any(${sql.param(existing.map((item) => item.id))}::uuid[])`);
   }
-  for (const group of groups.values()) {
-    if (!fresh.has(group.key))
-      await openDeliveryIssues(tx, { ...group, source }, group.occurrences);
+  // Opening notifications describe the first occurrence even if the same
+  // batch added several more to the stored impact.
+  const reopened = existing.filter((item) => item.closedAt && changed.has(item.id));
+  for (const [action, rows] of [
+    ['opened', created],
+    ['reopened', reopened],
+  ] as const) {
+    for (const silent of [false, true]) {
+      const entries = rows
+        .filter((item) => !!groups.get(item.sourceKey)?.silent === silent)
+        .map((item) => {
+          const episode = item.episode + Number(!!item.closedAt);
+          return {
+            item: {
+              ...item,
+              episode,
+              state: 'open',
+              closedAt: null,
+              impact: 1,
+              version: item.closedAt ? item.version + 1 : 1,
+            },
+            key: `opened-${episode}`,
+          };
+        });
+      if (entries.length) await journalBatch(tx, entries, 'system', action, undefined, silent);
+    }
   }
 }
 

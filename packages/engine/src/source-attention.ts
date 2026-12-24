@@ -1,12 +1,6 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import {
-  journal,
-  type NewSourceIssue,
-  openAttention,
-  openSourceIssues,
-  recoverAttention,
-} from './attention.js';
+import { journal, type NewSourceIssue, openSourceIssues, recoverAttention } from './attention.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import {
   type ConnectionHealthDescriptor,
@@ -154,28 +148,13 @@ export async function projectSources(
           return;
         }
         const operation = `source:${key}:${(old?.episode ?? 0) + 1}:${proof ?? ''}`;
-        if (!old) {
-          newIssues.push({
-            key,
-            reason: failed,
-            service: c.kind,
-            silent: initial.has(c.id),
-            operation,
-          });
-          return;
-        }
-        await openAttention(
-          tx,
-          {
-            source: 'source_connection',
-            key,
-            principal: 'workspace',
-            client: '',
-            reason: failed,
-            service: c.kind,
-          },
-          { operation },
-        );
+        newIssues.push({
+          key,
+          reason: failed,
+          service: c.kind,
+          silent: !old && initial.has(c.id),
+          operation,
+        });
       } else if (
         old &&
         !old.closed_at &&
