@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
-import { automationSecrets, routineRow, sealAutomation, zapTarget } from '@ocmgr/events';
+import { automationSecrets, claimId, routineRow, sealAutomation, zapTarget } from '@ocmgr/events';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -166,7 +166,7 @@ export async function automationCallback(
         eq(deliveries.routeVersion, route.routeVersion),
         eq(deliveries.test, false),
         q.delivery
-          ? eq(deliveries.id, q.delivery)
+          ? eq(deliveries.id, claimId(route.id, q.delivery))
           : eq(deliveries.providerRun, q.execution_id ?? unavailable()),
         sql`status in ('sending','success','pending','failed') and attempts>0 and created_at>now()-interval '14 days'`,
       ),

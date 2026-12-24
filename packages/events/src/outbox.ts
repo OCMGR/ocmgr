@@ -3,6 +3,7 @@ import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleWorkflowItem } from './attention-visibility.js';
+import { claimProviders, MANUAL_RETRY_DAYS } from './automation-providers.js';
 import { eventCutoff } from './event-cutoff.js';
 import { OUTCOME_STARTED_TRIGGER, ROUTINE_OUTCOME_EVENT_PREFIX } from './routine-store.js';
 
@@ -96,6 +97,10 @@ export const OutboxDelivery = z.object({
   code: z.string().nullable(),
   manual: z.boolean(),
   nextAttemptAt: instant.nullable(),
+  retryExpired: z
+    .boolean()
+    .optional()
+    .describe('True when the manual retry window for this automation delivery has closed.'),
 });
 export const OutboxPage = z.object({
   deliveries: z.array(OutboxDelivery),
@@ -335,7 +340,10 @@ export function outboxStatement(query: Query, scope: Scope) {
   if (!streams.length) return null;
   return sql`with page as materialized (select * from (${sql.join(streams, sql` union all `)}) as combined
  order by created desc,source desc,id desc limit ${limit})
- select p.*,to_char(p.created at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp,
+ select p.*,p.source='routine' and p.status in ('failed','uncertain')
+ and p.created<=now()-make_interval(days => ${MANUAL_RETRY_DAYS})
+ and exists(select from routine_destinations where id=p."destinationId" and provider in ${claimProviders}) as retry_expired,
+ to_char(p.created at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp,
  ${
    scope.memberNames
      ? sql`coalesce(p.member,a.member_id,
@@ -425,6 +433,7 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
             stamp: string;
             updated: Date;
             retry: Date | null;
+            retry_expired: boolean;
           }
         >(statement)
       ).rows
@@ -443,6 +452,7 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
     deliveries: page.map((row) => ({
       ...row,
       ...(process.env.OCMGR_WORKFLOWS !== 'off' ? deliveryResult(row) : {}),
+      ...(row.retry_expired ? { retryExpired: true } : {}),
       createdAt: row.stamp,
       updatedAt: new Date(row.updated).toISOString(),
       nextAttemptAt: row.retry ? new Date(row.retry).toISOString() : null,

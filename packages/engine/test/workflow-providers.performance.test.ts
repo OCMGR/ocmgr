@@ -10,6 +10,8 @@ import {
   listOutbox,
   providerSettings,
   recordEvent,
+  retryRoutine,
+  routineAttempt,
   routineAttempts,
   routineRow,
   sendProvider,
@@ -295,6 +297,344 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     expect(row).toBeDefined();
     return { ws, run, call, subscription, id: row?.id ?? '', key };
   }
+  const ok = async () => Response.json({ accepted: true });
+  const refused = async () => new Response(null, { status: 401 });
+  const claim = { action: 'claim', workflow_id: '71', execution_id: '501' };
+
+  it('uses the new endpoint and steps on the first send and keeps a consumed delivery on its revision', async () => {
+    const { run, id, subscription, call } = await setup('n8n');
+    const endpoint = 'https://flows.example.org/webhook/two';
+    await run((tx) =>
+      updateRoutine(
+        tx,
+        subscription,
+        {
+          credentials: { endpoint, token },
+          config: { steps: 'Welcome,Invite' },
+        },
+        actor,
+      ),
+    );
+    const send = vi.fn<typeof fetch>(ok);
+    await deliverRoutine(run, id, { fetch: send });
+    expect(send).toHaveBeenCalledExactlyOnceWith(endpoint, expect.anything());
+    expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body)).steps).toEqual(['step_1', 'step_2']);
+    const ref = { ...claim, delivery: id };
+    expect(await call(ref)).toMatchObject({ proceed: true });
+    const before = await run((tx) => routineAttempt(tx, id));
+    await run((tx) => updateRoutine(tx, subscription, { config: { steps: 'Invite' } }, actor));
+    await expect(call(ref)).rejects.toThrow();
+    await expect(
+      call({
+        ...ref,
+        action: 'checkpoint',
+        checkpoint_id: 'done',
+        state: 'completed',
+        step: 'step_1',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      run((tx) => retryRoutine(tx, subscription, before.eventId, actor)),
+    ).rejects.toThrow();
+    await deliverRoutine(run, id, { fetch: send });
+    expect(send).toHaveBeenCalledOnce();
+    expect(await run((tx) => routineAttempt(tx, id))).toEqual(before);
+    expect((await run((tx) => listAutomations(tx, owner, { limit: 1 }))).runs[0]?.revision).toBe(2);
+  });
+
+  it('rechecks topics on the first send after an edit', async () => {
+    const { run, id, subscription } = await setup('n8n');
+    await run((tx) => updateRoutine(tx, subscription, { topics: ['member.updated'] }, actor));
+    const send = vi.fn<typeof fetch>(ok);
+    await deliverRoutine(run, id, { fetch: send });
+    expect(send).not.toHaveBeenCalled();
+    expect((await run((tx) => routineAttempt(tx, id))).code).toBe('filtered');
+  });
+
+  it('moves a failed send once, rejects its old callback and keeps the original dispatch signal', async () => {
+    const { run, id, subscription, call } = await setup('n8n');
+    await run((tx) =>
+      tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+      values('History','test',array['workflow.dispatched','workflow.started'],'{}',true)`),
+    );
+    await deliverRoutine(run, id, { fetch: refused });
+    const { eventId } = await run((tx) => routineAttempt(tx, id));
+    await run((tx) =>
+      updateRoutine(tx, subscription, { config: { steps: 'Hello,Invite' } }, actor),
+    );
+    await run(async (tx) => {
+      await retryRoutine(tx, subscription, eventId, actor);
+      // An edit must wait for the retry to commit its choice of route.
+      const editable = await run((other) =>
+        other.execute(
+          sql`select id from routine_destinations where id=${subscription} for no key update skip locked`,
+        ),
+      );
+      expect(editable.rows).toEqual([]);
+    });
+    await expect(call({ ...claim, delivery: id })).rejects.toThrow();
+    const send = vi.fn<typeof fetch>(ok);
+    await deliverRoutine(run, id, { fetch: send });
+    expect(send).toHaveBeenCalledOnce();
+    const body = JSON.parse(String(send.mock.calls[0]?.[1]?.body));
+    expect(body.steps).toEqual(['step_1', 'step_2']);
+    await expect(call({ ...claim, delivery: id })).rejects.toThrow();
+    expect(await call({ ...claim, delivery: body.id })).toMatchObject({ proceed: true });
+    await expect(
+      call({
+        ...claim,
+        delivery: id,
+        action: 'checkpoint',
+        checkpoint_id: 'old',
+        state: 'waiting',
+        step: 'step_1',
+      }),
+    ).rejects.toThrow();
+    await run(async (tx) => {
+      const signals = await tx.execute(sql`select s.topic,f.revision from signal_deliveries s
+        join workflow_definitions f on f.id::text=s.data->>'definition_id'
+        join workflow_dispatches d on d.id::text=s.data->>'dispatch_id'
+        where d.transport_id=${id} order by s.topic`);
+      expect(signals.rows).toEqual([
+        { topic: 'workflow.dispatched', revision: 1 },
+        { topic: 'workflow.started', revision: 2 },
+      ]);
+    });
+  });
+
+  it('keeps a same-route late claim valid but stops automatic retries after another edit', async () => {
+    const { run, id, subscription, call } = await setup('n8n');
+    const attempt = () => run((tx) => routineAttempt(tx, id));
+    await deliverRoutine(run, id, { fetch: refused });
+    const { eventId } = await attempt();
+    const retry = () => run((tx) => retryRoutine(tx, subscription, eventId, actor));
+    await run((tx) => updateRoutine(tx, subscription, { config: { workflow: 'New' } }, actor));
+    await retry();
+    const send = vi.fn<typeof fetch>(async () => {
+      throw Error('timeout');
+    });
+    await deliverRoutine(run, id, { fetch: send });
+    expect(await attempt()).toMatchObject({ deliveryStatus: 'pending', attemptNumber: 2 });
+    const delivery = JSON.parse(String(send.mock.calls[0]?.[1]?.body)).id;
+    await run((tx) => updateRoutine(tx, subscription, { config: { workflow: 'Next' } }, actor));
+    await deliverRoutine(run, id, { now: new Date(Date.now() + 120000), fetch: send });
+    expect(send).toHaveBeenCalledOnce();
+    expect(await attempt()).toMatchObject({
+      deliveryStatus: 'failed',
+      code: 'route_changed',
+      reason: expect.stringContaining('previous workflow'),
+    });
+    await expect(call({ ...claim, delivery })).rejects.toThrow();
+    await retry();
+    const fail = vi.fn<typeof fetch>(refused);
+    await deliverRoutine(run, id, { fetch: fail });
+    const latest = JSON.parse(String(fail.mock.calls[0]?.[1]?.body)).id;
+    await retry();
+    expect(await call({ ...claim, delivery: latest })).toMatchObject({ proceed: true });
+    await deliverRoutine(run, id, { fetch: fail });
+    expect(fail).toHaveBeenCalledOnce();
+    expect((await attempt()).deliveryStatus).toBe('success');
+  });
+
+  it.each(['latest_run', 'run'] as const)(
+    'does not move a dispatch with an existing %s',
+    async (evidence) => {
+      const { run, id, subscription } = await setup('n8n');
+      await deliverRoutine(run, id, { fetch: refused });
+      await run(async (tx) => {
+        if (evidence === 'latest_run')
+          await tx.execute(
+            sql`update workflow_dispatches set latest_run=gen_random_uuid() where transport_id=${id}`,
+          );
+        else
+          await tx.execute(sql`insert into workflow_runs(dispatch_id,principal,execution_key)
+          select id,'test','initial' from workflow_dispatches where transport_id=${id}`);
+        await updateRoutine(tx, subscription, { config: { workflow: 'Edited' } }, actor);
+        await retryRoutine(tx, subscription, (await routineAttempt(tx, id)).eventId, actor);
+      });
+      const send = vi.fn<typeof fetch>(ok);
+      await deliverRoutine(run, id, { fetch: send });
+      expect(send).not.toHaveBeenCalled();
+      expect((await run((tx) => routineAttempt(tx, id))).code).toBe('reporter_unavailable');
+    },
+  );
+
+  it('only sends a waiting event to the newly paired Zap and accepts its new key', async () => {
+    const { run, ws, subscription, id, call } = await setup('zapier');
+    const key = randomUUID();
+    await t.superuser.query(
+      "insert into api_keys(id,workspace_id,name,prefix,secret_hash,scopes,created_by_type) values($1::uuid,$2,'Replacement',$1::uuid::text,repeat(replace($1::uuid::text,'-',''),2),'{}','user')",
+      [key, ws],
+    );
+    await run((tx) => updateRoutine(tx, subscription, { config: { reporter_key: key } }, actor));
+    expect((await run((tx) => routineRow(tx, subscription))).hookId).toBeNull();
+    const reporter = operationsAccess({ type: 'api', id: key }, false, false);
+    const hook_url = 'https://hooks.zapier.com/hooks/standard/123/another/';
+    await call({ action: 'subscribe', hook_url }, reporter);
+    const send = vi.fn<typeof fetch>(ok);
+    await deliverRoutine(run, id, { fetch: send });
+    expect(send).toHaveBeenCalledExactlyOnceWith(hook_url, expect.anything());
+    await expect(call({ action: 'claim', delivery: id })).rejects.toThrow();
+    expect(await call({ action: 'claim', delivery: id }, reporter)).toMatchObject({
+      proceed: true,
+    });
+  });
+
+  it('keeps an attempted delivery off a replacement Zap until Retry, even with the same key', async () => {
+    const { run, id, call, subscription } = await setup('zapier');
+    const hook = await run((tx) => routineRow(tx, subscription));
+    await deliverRoutine(run, id, { fetch: async () => new Response(null, { status: 503 }) });
+    await call({ action: 'unsubscribe', hook_id: hook.hookId });
+    const hook_url = 'https://hooks.zapier.com/hooks/standard/123/replacement/';
+    await call({ action: 'subscribe', hook_url });
+    const send = vi.fn<typeof fetch>(ok);
+    await deliverRoutine(run, id, { now: new Date(Date.now() + 60000), fetch: send });
+    expect(send).not.toHaveBeenCalled();
+    const failed = await run((tx) => routineAttempt(tx, id));
+    expect(failed).toMatchObject({ deliveryStatus: 'failed', code: 'route_changed' });
+    await run((tx) => retryRoutine(tx, subscription, failed.eventId, actor));
+    await deliverRoutine(run, id, { fetch: send });
+    expect(send).toHaveBeenCalledExactlyOnceWith(hook_url, expect.anything());
+    await expect(call({ action: 'claim', delivery: id })).rejects.toThrow();
+    const delivery = JSON.parse(String(send.mock.calls[0]?.[1]?.body)).id;
+    expect(await call({ action: 'claim', delivery })).toMatchObject({ proceed: true });
+  });
+
+  it('ignores a stalled sender that returns while the eighth attempt is sending', async () => {
+    const { run, id } = await setup('n8n');
+    await run((tx) => tx.execute(sql`update routine_deliveries set attempts=6 where id=${id}`));
+    const first = new Date(Date.now() + 1000);
+    const later = new Date(+first + 301000);
+    const attempt = () => run((tx) => routineAttempt(tx, id));
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = vi.fn(async () => {
+      await waiting;
+      return ok();
+    });
+    const stale = deliverRoutine(run, id, { now: first, fetch: send });
+    try {
+      await expect.poll(() => send.mock.calls.length).toBe(1);
+      expect(await run((tx) => sweepRoutines(tx, later))).toEqual([{ id }]);
+      await deliverRoutine(run, id, {
+        now: later,
+        fetch: async () => {
+          release();
+          await stale;
+          return new Response(null, { status: 503 });
+        },
+      });
+    } finally {
+      release();
+      await stale;
+    }
+    expect(await attempt()).toMatchObject({
+      deliveryStatus: 'failed',
+      attemptNumber: 8,
+      code: 'http_503',
+    });
+  });
+
+  it('never repeats an in-flight send across an edit or moves its unknown result until Retry', async () => {
+    const { run, id, subscription, call } = await setup('n8n');
+    const now = new Date(Date.now() + 1000);
+    const later = new Date(+now + 301000);
+    const send = vi.fn<typeof fetch>(async () => {
+      await run((tx) =>
+        updateRoutine(tx, subscription, { config: { workflow: 'Changed' } }, actor),
+      );
+      await run((tx) => sweepRoutines(tx, later));
+      return ok();
+    });
+    await deliverRoutine(run, id, { now, fetch: send });
+    await deliverRoutine(run, id, { now: later, fetch: send });
+    expect(send).toHaveBeenCalledOnce();
+    const failed = await run((tx) => routineAttempt(tx, id));
+    expect(failed).toMatchObject({ deliveryStatus: 'failed', code: 'outcome_unknown' });
+    await expect(call({ ...claim, delivery: id })).rejects.toThrow();
+    await run((tx) => retryRoutine(tx, subscription, failed.eventId, actor));
+    await deliverRoutine(run, id, { fetch: ok });
+    expect((await run((tx) => routineAttempt(tx, id))).deliveryStatus).toBe('success');
+  });
+
+  it('closes manual retry in Outbox after 13 days but still accepts a late claim on day 14', async () => {
+    const { run, id, subscription, ws, call } = await setup('n8n');
+    await deliverRoutine(run, id, { fetch: refused });
+    const { eventId } = await run((tx) => routineAttempt(tx, id));
+    const since = new Date(Date.now() - 20 * 86400000).toISOString();
+    const receipt = async () =>
+      (
+        await run((tx) =>
+          listOutbox(tx, { id, since }, { workspace: ws, agents: [], reader: owner }),
+        )
+      ).deliveries[0];
+    expect((await receipt())?.retryExpired).toBeUndefined();
+    await run((tx) =>
+      tx.execute(
+        sql`update routine_deliveries set created_at=now()-interval '13 days' where id=${id}`,
+      ),
+    );
+    expect(await receipt()).toMatchObject({ status: 'failed', retryExpired: true });
+    await expect(run((tx) => retryRoutine(tx, subscription, eventId, actor))).rejects.toThrow(
+      /13 days/,
+    );
+    expect(await call({ ...claim, delivery: id })).toMatchObject({ proceed: true });
+  });
+
+  it('expires a long Retry-After at send time, including a job queued before expiry', async () => {
+    const { run, id, call } = await setup('n8n');
+    const send = vi.fn<typeof fetch>(
+      async () => new Response(null, { status: 429, headers: { 'Retry-After': '1296000' } }),
+    );
+    await deliverRoutine(run, id, { fetch: send });
+    const row = await run((tx) => routineAttempt(tx, id));
+    await deliverRoutine(run, id, { now: new Date(row.nextAttemptAt ?? ''), fetch: send });
+    expect(send).toHaveBeenCalledOnce();
+    expect(await run((tx) => routineAttempt(tx, id))).toMatchObject({
+      deliveryStatus: 'failed',
+      code: 'claim_expired',
+      reason: expect.stringContaining('14 days'),
+    });
+    await run((tx) =>
+      tx.execute(
+        sql`update routine_deliveries set created_at=now()-interval '14 days' where id=${id}`,
+      ),
+    );
+    await expect(call({ ...claim, delivery: id })).rejects.toThrow();
+  });
+
+  it('shows the receipt time, then the claim time, and no time for an unconfirmed delivery', async () => {
+    const { run, id, call } = await setup('n8n');
+    const time = async () =>
+      (await run((tx) => listAutomations(tx, owner, { limit: 1 }))).runs[0]?.received_at;
+    const finished = new Date(Date.now() + 60000);
+    await deliverRoutine(run, id, { now: finished, fetch: ok });
+    expect(Date.parse((await time()) ?? '')).toBe(+finished);
+    await call({ ...claim, delivery: id });
+    await run((tx) =>
+      tx.execute(sql`update routine_deliveries set consumed_at='2026-01-03T11:00:00Z',
+      finished_at='2026-01-03T11:00:02Z' where id=${id}`),
+    );
+    expect(await time()).toBe('2026-01-03T11:00:00.000000Z');
+    await run((tx) =>
+      tx.execute(
+        sql`update routine_deliveries set consumed_at=null,status='failed' where id=${id}`,
+      ),
+    );
+    expect(await time()).toBeNull();
+    await run(async (tx) => {
+      await tx.execute(
+        sql`update workflow_dispatches set tenant='remote' where transport_id=${id}`,
+      );
+      await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+        select tenant,destination_id,event_key,transport_id,'2026-01-01','2026-01-02T12:00:00Z','received'
+        from workflow_dispatches where transport_id=${id}`);
+    });
+    expect(await time()).toBe('2026-01-02T12:00:00.000000Z');
+  });
+
   it('joins an accepted ChatGPT run, fences overlapping checks and surfaces failure', async () => {
     const { run, id, ws } = await setup('chatgpt_workspace_agent');
     await deliverRoutine(run, id, {
@@ -494,19 +834,28 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     );
     const row = await run((tx) => routineRow(tx, subscription));
     await run((tx) =>
-      updateRoutine(tx, subscription, { config: { ...row.providerConfig, steps: '' } }, actor),
+      updateRoutine(
+        tx,
+        subscription,
+        {
+          config: { ...row.providerConfig, steps: '' },
+          filters: { 'member.created': { source: 'slack' } },
+        },
+        actor,
+      ),
     );
-    // An edit skips what was already waiting. None of it reached Discourse.
+    // The new filter excludes the queued GitHub events. None reached Discourse.
     const send = vi.fn<typeof fetch>(async () => Response.json({ accepted: true }));
     const waiting = (
       await run((tx) => tx.execute<{ id: string }>(sql`select id from routine_deliveries`))
     ).rows;
     for (const r of waiting) await deliverRoutine(run, r.id, { fetch: send });
     expect(send).not.toHaveBeenCalled();
+    expect((await run((tx) => routineAttempt(tx, id))).code).toBe('filtered');
     await run((tx) =>
       recordEvent(tx, {
         topic: 'member.created',
-        data: { member_id: randomUUID(), sources: ['github'] },
+        data: { member_id: randomUUID(), sources: ['slack'] },
       }),
     );
     const now = new Date(Date.now() + 1000);

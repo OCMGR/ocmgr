@@ -267,6 +267,42 @@ it.each([
   expect(!!screen.queryByText('Retry delivery')).toBe(allowed);
 });
 
+it.each(['failed', 'uncertain'])(
+  'hides Retry for a %s receipt after the server closes the window',
+  async (status) => {
+    server.use(
+      http.get('/v1/destinations', () =>
+        HttpResponse.json({
+          configured: true,
+          destinations: [{ id: 'cr_flow', type: 'n8n', config: { workflow: 'Onboard' } }],
+        }),
+      ),
+      http.get('/v1/events/outbox', () =>
+        HttpResponse.json({
+          deliveries: [
+            { ...receipt, channel: 'routine', destinationId: 'cr_flow', status, subject: 'Recent' },
+            {
+              ...receipt,
+              channel: 'routine',
+              destinationId: 'cr_flow',
+              status,
+              subject: 'Expired',
+              id: 'r2',
+              retryExpired: true,
+            },
+          ],
+        }),
+      ),
+    );
+    const { user } = mountAt('/outbox');
+    await user.click(await screen.findByRole('row', { name: /Recent/ }));
+    expect(await screen.findByText('Retry delivery')).toBeVisible();
+    await user.click(screen.getByRole('row', { name: /Expired/ }));
+    expect(screen.queryByText('Retry delivery')).toBeNull();
+    expect(screen.getByText(/retry window has closed/)).toBeVisible();
+  },
+);
+
 it('omits receipt retry for disabled webhooks and shows the durable attempt status', async () => {
   server.use(
     http.get('/v1/destinations', () =>
