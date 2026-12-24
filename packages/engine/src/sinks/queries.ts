@@ -541,7 +541,13 @@ export async function recoverSinkDeliveries(
       )
       // created_at dates the transaction's start. Overlapping writers can insert
       // in the opposite order, and delivery claims wait for the lower sequence.
-      .orderBy(sinkDeliveries.sequence)
+      // Held heads go longest due first, with ones a repair just released ahead
+      // of them. By sequence, twenty old hourly refusals a minute would come due
+      // again before a later one was ever tried.
+      .orderBy(
+        ...(held ? [sql`${sinkDeliveries.nextAttemptAt} asc nulls first`] : []),
+        sinkDeliveries.sequence,
+      )
       .limit(size);
   const held = await page(true, Math.min(20, Math.floor(limit / 2)));
   const ordinary = await page(false, limit - held.length);

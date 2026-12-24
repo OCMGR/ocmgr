@@ -582,6 +582,44 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
     expect((await t.db.tenant(f.ws, sinkCounts)).heldForReconnect.erasures).toBe(205);
   });
 
+  it('retries the longest-due refusals first, after any a repair released', async () => {
+    const f = await fixture('hubspot', 'hubspot', 'member');
+    await f.deliver(http(400));
+    const held = await f.read();
+    const due = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+    const [overdue, released] = await t.db.tenant(f.ws, async (tx) => {
+      // The original row is the lowest sequence and the most recently due.
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ nextAttemptAt: due(1) })
+        .where(eq(schema.sinkDeliveries.id, f.row.id));
+      const ids: string[] = [];
+      for (const nextAttemptAt of [due(90), null]) {
+        const [member] = await tx
+          .insert(schema.members)
+          .values({ id: randomUUID() })
+          .returning({ id: schema.members.id });
+        const [row] = await tx
+          .insert(schema.sinkDeliveries)
+          .values({
+            memberId: member?.id as string,
+            eventId: randomUUID(),
+            sinkId: f.row.sinkId,
+            action: 'redact',
+            lastError: held.lastError,
+            nextAttemptAt,
+          })
+          .returning({ id: schema.sinkDeliveries.id });
+        ids.push(row?.id as string);
+      }
+      return ids;
+    });
+    const page = await t.db.tenant(f.ws, (tx) =>
+      recoverSinkDeliveries(tx, 200, new Date(Date.now() + 60_000)),
+    );
+    expect(page.map((row) => row.id)).toEqual([released, overdue, f.row.id]);
+  });
+
   it('holds a missing cleanup mapping and keeps it closable after verify wakes it', async () => {
     const f = await fixture('hubspot', 'hubspot', 'member');
     const result = await deliverSink(t.db, f.ws, f.row.id, {
