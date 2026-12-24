@@ -28,7 +28,13 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
   afterAll(async () => t?.close());
 
   it('keeps transaction setup bounded and resets role and settings on pooled reuse', async () => {
-    const pool = new pg.Pool({ connectionString: t.url, max: 1, application_name: 'ocmgr-worker' });
+    // A self-hosted server can default to any zone; ours is always UTC.
+    const pool = new pg.Pool({
+      connectionString: t.url,
+      max: 1,
+      application_name: 'ocmgr-worker',
+      options: '-c timezone=Australia/Sydney',
+    });
     const stopMetrics = installRegistry({ record() {}, observe: () => () => {} });
     const client = await pool.connect();
     const query = vi.spyOn(client, 'query');
@@ -85,8 +91,8 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
             defaultReadonly: 'on',
             workMem: '16MB',
             searchPath: 'analytics',
-            timezone: 'UTC',
           });
+        expect(row?.timezone).toBe('UTC');
         expect(row?.workspace ?? '').toBe(
           scope === 'sweeper' || scope === 'keyResolution' ? '' : workspaceId,
         );
@@ -96,11 +102,13 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
         const reset =
           await pool.query(`select current_setting('application_name') as application, current_user as role,
           current_setting('transaction_read_only') as readonly,
+          current_setting('TimeZone') as timezone,
           current_setting('app.workspace_id', true) as workspace`);
         expect(reset.rows[0]).toEqual({
           application: 'ocmgr-worker',
           role: 'ocmgr_migrator',
           readonly: 'off',
+          timezone: 'Australia/Sydney',
           workspace: '',
         });
       }

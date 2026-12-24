@@ -46,7 +46,7 @@ it.skipIf(databaseUrl() === null)(
     const options = { now: new Date('2026-10-15T00:00:00Z'), ttlMs: 86400000 };
     const seedOld = async (n: number) =>
       t.superuser.query(
-        "insert into auth_oauth_client(id,client_id,created_at)select 'old-'||n,'old-'||n,timestamptz '2026-10-14'-interval '1 millisecond' from generate_series(1,$1::int)n",
+        "insert into auth_oauth_client(id,client_id,created_at)select 'old-'||n,'old-'||n,timestamptz '2026-10-14T00:00:00Z'-interval '1 millisecond' from generate_series(1,$1::int)n",
         [n],
       );
     try {
@@ -67,7 +67,7 @@ it.skipIf(databaseUrl() === null)(
         [people],
       );
       await t.superuser.query(
-        "insert into auth_oauth_client(id,client_id,client_discovery_id,created_at)values('cimd','cimd','document','2026-10-01'),('boundary','boundary',null,'2026-10-14'),('fresh','fresh',null,'2026-10-15'),('null-user','null-user',null,'2026-10-01')",
+        "insert into auth_oauth_client(id,client_id,client_discovery_id,created_at)values('cimd','cimd','document','2026-10-01'),('boundary','boundary',null,'2026-10-14T00:00:00Z'),('fresh','fresh',null,'2026-10-15'),('null-user','null-user',null,'2026-10-01')",
       );
       await t.superuser.query(
         "insert into auth_oauth_consent(id,client_id,scopes)values('null-user-grant','null-user','[]'::jsonb)",
