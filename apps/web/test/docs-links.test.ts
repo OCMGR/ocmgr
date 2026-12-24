@@ -13,5 +13,18 @@ it('exports the guide links and Snowflake examples checked by the public docs bu
     '../../../docs/reference/public-site.json',
   );
   expect(JSON.parse(readFileSync(snapshot, 'utf8'))).toEqual(contract);
-  expect(setupGuideUrl('future-kind')).toBe(docsUrl('sources'));
+  for (const kind of ['future-kind', 'constructor', '__proto__']) {
+    expect(setupGuideUrl(kind)).toBe(docsUrl('sources'));
+  }
+});
+
+it('opens the relevant setup instructions for messaging, workflows and destinations', () => {
+  expect(setupGuideUrl('teams')).toBe(docsUrl('routing/teams', 'connect-the-team'));
+  expect(setupGuideUrl('slack-workflows')).toBe(
+    docsUrl('sources/slack-workflows', 'connect-slack-workflows'),
+  );
+  expect(setupGuideUrl('bigquery')).toBe(docsUrl('sinks/crm-and-warehouse', 'bigquery'));
+  for (const kind of ['amplitude', 'segment', 'mixpanel', 'posthog-analytics']) {
+    expect(setupGuideUrl(kind)).toBe(docsUrl('sinks/analytics', 'add-the-connection'));
+  }
 });

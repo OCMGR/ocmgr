@@ -53,7 +53,7 @@ function useDebounced<T>(value: T, ms: number): T {
  * medium that only followed the old channel is left to follow the new one, and
  * utm_content is left to follow the new slug.
  */
-export function duplicated(from: TrackedLink): Partial<CreateLinkBody> {
+export function duplicated(from: TrackedLink, target: string): Partial<CreateLinkBody> {
   return {
     ...(from.source !== from.channel ? { source: from.source } : {}),
     ...(from.content !== null ? { content: from.content } : {}),
@@ -61,7 +61,11 @@ export function duplicated(from: TrackedLink): Partial<CreateLinkBody> {
       ? { utm_medium: from.utm.medium }
       : {}),
     ...(from.utm.term !== null ? { utm_term: from.utm.term } : {}),
-    ...(from.communityEventId !== null ? { event_id: from.communityEventId } : {}),
+    // A changed destination may belong to a different event. Let the engine
+    // resolve it instead of explicitly pinning the old event to the new link.
+    ...(target === from.targetUrl && from.communityEventId !== null
+      ? { event_id: from.communityEventId }
+      : {}),
     utm_policy: from.utmPolicy,
     pass_click_token: from.passClickToken,
   };
@@ -143,7 +147,7 @@ export function LinkDialog({
         ...(custom ? { slug: wanted } : {}),
         ...(campaign.trim() !== '' ? { campaign: campaign.trim() } : {}),
         ...(note.trim() !== '' ? { note: note.trim() } : {}),
-        ...(from ? duplicated(from) : {}),
+        ...(from ? duplicated(from, target.trim()) : {}),
       };
       create.mutate(body, done);
       return;

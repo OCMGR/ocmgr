@@ -176,6 +176,8 @@ describe('large backup listings', () => {
               [`${full}.manifest.json`, '2026-10-01'],
               ['prod/ocmgr-20260930T235959Z.dump.age', '2026-10-04'],
               ['prod/ocmgr-decisions-20261002T000000Z.dump.age', '2026-10-02'],
+              ['prod/ocmgr-20261131T030000Z.dump.age', '2026-12-01'],
+              ['prod/ocmgr-20261131T030000Z.dump.age.manifest.json', '2026-12-01'],
               ['prod/ocmgr-20261002T000000Z.json', '2026-10-02'],
             ]
               .map(

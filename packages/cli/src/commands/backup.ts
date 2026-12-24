@@ -58,7 +58,7 @@ import { CliError } from '../errors.js';
 import { probeWritable } from '../fs-probe.js';
 import {
   backupName,
-  backupNamePattern,
+  backupNameMatcher,
   compareBackupNames,
   localDumpPublication,
 } from './backup-name.js';
@@ -629,7 +629,7 @@ export async function prune(
   label = '',
   now = Date.now(),
 ): Promise<string[]> {
-  const pattern = backupNamePattern(label);
+  const matches = backupNameMatcher(label);
   const entries = await readdir(dir);
   /*
    * A partial dump left by a process that died mid-write is the size of a dump
@@ -642,7 +642,7 @@ export async function prune(
     if (!name.endsWith(PARTIAL_SUFFIX)) continue;
     const staged = name.slice(0, -PARTIAL_SUFFIX.length);
     const final = staged.replace(/\.manifest\.json$/, '');
-    if (!pattern.test(final)) continue;
+    if (!matches(final)) continue;
     const at = await stat(join(dir, name)).then(
       (s) => s.mtimeMs,
       () => now,
@@ -650,7 +650,7 @@ export async function prune(
     if (now - at > STALE_PARTIAL_MS) await rm(join(dir, name), { force: true });
     else publishing.add(final);
   }
-  const names = entries.filter((n) => pattern.test(n) && !publishing.has(n));
+  const names = entries.filter((n) => matches(n) && !publishing.has(n));
   if (names.length <= keep) return [];
   let retained = 0;
   const doomed: string[] = [];

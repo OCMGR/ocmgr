@@ -33,8 +33,11 @@ const SOURCE_NAMES: Record<string, string> = {
  */
 const MANIFEST_NAMES: Record<string, { name: string } | undefined> = manifest.kinds;
 
-export const sourceName = (source: string): string =>
-  SOURCE_NAMES[source] ?? MANIFEST_NAMES[source]?.name ?? source;
+export function sourceName(source: string): string {
+  const label = SOURCE_NAMES[source];
+  if (typeof label === 'string') return label;
+  return Object.hasOwn(MANIFEST_NAMES, source) ? (MANIFEST_NAMES[source]?.name ?? source) : source;
+}
 
 /**
  * What one account is on, by its connection's name when the read carries one:
