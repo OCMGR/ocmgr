@@ -8,7 +8,7 @@ import { MIGRATIONS_FOLDER, runMigrations } from '../src/migrate.js';
 import { databaseUrl, freshDatabase, seedWorkspace, type TestDatabase } from './harness.js';
 
 it.skipIf(databaseUrl() === null)(
-  'clears the attention notes that earlier erasures left, and no others',
+  'keeps attention notes through an upgrade from before v0.3.6, and through an erasure after it',
   async () => {
     const folder = await mkdtemp(join(tmpdir(), 'ocmgr-attention-notes-'));
     let t: TestDatabase | undefined;
@@ -20,56 +20,36 @@ it.skipIf(databaseUrl() === null)(
       };
       const migration = journal.entries.find((e) => e.tag.endsWith('_attention_note_erasure'));
       if (!migration) throw new Error('Missing attention note erasure migration');
+      const total = journal.entries.length;
       journal.entries = journal.entries.filter((e) => e.idx < migration.idx);
       await writeFile(path, JSON.stringify(journal));
       t = await freshDatabase({ migrationsFolder: folder });
-      const erased = await seedWorkspace(t.system);
-      const untouched = await seedWorkspace(t.system);
-      for (const ws of [erased, untouched])
-        await t.db.tenant(ws, (tx) =>
-          tx.execute(sql`with item as (
-            insert into attention_items(principal, kind, source, source_key, service, reason)
-            values ('workspace', 'issue', 'sink', 'crm', 'CRM', 'failed') returning id)
-            insert into attention_activity(item_id, actor, action, key, comment, created_at)
-            select id, 'user:ana', 'comment', k, k, now() - age::interval
-            from item, (values ('before', '3 days'), ('margin', '47.5 hours'), ('since', '46.5 hours')) n(k, age)`),
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`with item as (
+          insert into attention_items(principal, kind, source, source_key, service, reason)
+          values ('workspace', 'issue', 'sink', 'crm', 'CRM', 'failed') returning id)
+          insert into attention_activity(item_id, actor, action, key, comment, created_at)
+          select id, 'user:ana', 'comment', 'note', 'kept', now() - interval '3 days' from item`),
+      );
+      // 0386 would have cleared a note from before this erasure.
+      const erase = () =>
+        t?.db.redactor(ws, (tx) =>
+          tx.execute(sql`insert into audit_events(actor_type, action, subjects)
+            values ('user', 'member.redacted', ${JSON.stringify({ memberId: randomUUID() })}::jsonb)`),
         );
-      await t.superuser.query(
-        `insert into audit_events(workspace_id, actor_type, action, subjects, created_at) values
-          ($1, 'user', 'member.redacted', '{}', now() - interval '5 days'),
-          ($1, 'user', 'member.redacted', '{}', now() - interval '2 days'),
-          ($2, 'user', 'member.merged', '{}', now())`,
-        [erased, untouched],
-      );
+      await erase();
       await runMigrations(t.pool);
-      const notes = async (ws: string) =>
-        (
-          await t?.db.tenant(ws, (tx) =>
-            tx.execute(sql`select key, comment from attention_activity order by created_at`),
-          )
-        )?.rows;
-      expect(await notes(erased)).toEqual([
-        { key: 'before', comment: null },
-        // Within the hour after the erasure's own time.
-        { key: 'margin', comment: null },
-        { key: 'since', comment: 'since' },
-      ]);
-      expect(await notes(untouched)).toEqual([
-        { key: 'before', comment: 'before' },
-        { key: 'margin', comment: 'margin' },
-        { key: 'since', comment: 'since' },
-      ]);
-      // An older redactor only writes the marker, which is enough.
-      await t.db.redactor(erased, (tx) =>
-        tx.execute(sql`insert into audit_events(actor_type, action, subjects)
-          values ('user', 'member.redacted', ${JSON.stringify({ memberId: randomUUID() })}::jsonb)`),
+      // 0385's trigger would have cleared it on this one.
+      await erase();
+      const { rows } = await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`select comment from attention_activity`),
       );
-      expect((await notes(erased))?.map((n) => n.comment)).toEqual([null, null, null]);
-      expect((await notes(untouched))?.map((n) => n.comment)).toEqual([
-        'before',
-        'margin',
-        'since',
-      ]);
+      expect(rows).toEqual([{ comment: 'kept' }]);
+      const applied = await t.superuser.query(
+        'select count(*)::int as n from drizzle.__drizzle_migrations',
+      );
+      expect(applied.rows[0]?.n).toBe(total);
     } finally {
       await t?.close();
       await rm(folder, { recursive: true, force: true });
