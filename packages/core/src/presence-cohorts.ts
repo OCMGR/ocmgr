@@ -1,5 +1,7 @@
 import type { SegmentFilter } from './segment-filter.js';
 
+export const PRESENCE_COHORT_LOOKBACK_DAYS = 44;
+
 /** Fixed workspace-wide windows, independent of the presence chart's range/source. */
 export const PRESENCE_COHORTS = {
   regulars: {
@@ -18,7 +20,11 @@ export const PRESENCE_COHORTS = {
   notObservedLately: {
     all: [
       { field: 'contact.last_visited', op: 'not_within_last', value: { days: 14 } },
-      { field: 'contact.last_visited', op: 'within_last', value: { days: 44 } },
+      {
+        field: 'contact.last_visited',
+        op: 'within_last',
+        value: { days: PRESENCE_COHORT_LOOKBACK_DAYS },
+      },
       { field: 'contact.is_team', op: 'is', value: false },
     ],
   },

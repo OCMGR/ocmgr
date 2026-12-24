@@ -74,7 +74,7 @@ import { verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { SegmentCycleError } from './errors.js';
 import { emailDomainSql } from './normalise.js';
-import { resolveOrganisationKey } from './organisation-alias-resolution.js';
+import { resolveOrganisationKeys } from './organisation-alias-resolution.js';
 import {
   COMMUNITY_MEMBER_COUNT,
   communityOrganisationMembershipFrom,
@@ -373,7 +373,16 @@ function membershipCondition(op: SegmentOperator, branches: SQL[]): SQL {
 // The compile context
 // ---------------------------------------------------------------------------
 
+/** The presence summary already groups observed days by current member. */
+interface PresenceFacts {
+  settings: WorkspaceSettingsView;
+  recovery: boolean;
+  lastVisited: SQL;
+  visitedDays30d: SQL;
+}
+
 interface CompileContext {
+  presence?: PresenceFacts | undefined;
   tx: TenantTx;
   /**
    * The workspace's settings, read at most once and only if something asks.
@@ -653,14 +662,16 @@ async function compileCondition(
     case 'contact.last_visited':
       return scalarCondition(
         'date',
-        sql`(select max(pd.day)::timestamp at time zone 'UTC' from presence_days pd join identities pi on pi.workspace_id=pd.workspace_id and pi.id=pd.identity_id where pi.workspace_id=m.workspace_id and pi.member_id=m.id and pd.redacted_at is null)`,
+        ctx.presence?.lastVisited ??
+          sql`(select max(pd.day)::timestamp at time zone 'UTC' from presence_days pd join identities pi on pi.workspace_id=pd.workspace_id and pi.id=pd.identity_id where pi.workspace_id=m.workspace_id and pi.member_id=m.id and pd.redacted_at is null)`,
         op,
         value,
       );
     case 'contact.visited_days_30d':
       return scalarCondition(
         'number',
-        sql`(select count(distinct pd.day) from presence_days pd join identities pi on pi.workspace_id=pd.workspace_id and pi.id=pd.identity_id where pi.workspace_id=m.workspace_id and pi.member_id=m.id and pd.redacted_at is null and pd.day between (now() at time zone 'UTC')::date-29 and (now() at time zone 'UTC')::date)`,
+        ctx.presence?.visitedDays30d ??
+          sql`(select count(distinct pd.day) from presence_days pd join identities pi on pi.workspace_id=pd.workspace_id and pi.id=pd.identity_id where pi.workspace_id=m.workspace_id and pi.member_id=m.id and pd.redacted_at is null and pd.day between (now() at time zone 'UTC')::date-29 and (now() at time zone 'UTC')::date)`,
         op,
         value,
       );
@@ -759,10 +770,27 @@ async function compileCondition(
       return compileSegmentMembership(ctx, condition, path);
     case 'activity.count': {
       const where = await activityWhereSql(ctx.tx, condition.where, ctx.settings);
-      // "One or more" is the filter people actually write, and as a count it is
-      // a scan; as an EXISTS it stops at the first row.
-      if ((op === 'gte' && value === 1) || (op === 'gt' && value === 0)) {
-        return sql`exists (select 1 ${activityFrom(where, await ctx.activityErasure())} ${(await ctx.boundedActivity()) ? sql`offset 0` : sql``})`;
+      // An activity count is a non-negative integer. Both existence and
+      // absence tests can stop at the first match, even inside a time window.
+      const none = (value === 0 && (op === 'eq' || op === 'lte')) || (op === 'lt' && value === 1);
+      if (none || (op === 'gte' && value === 1) || (value === 0 && (op === 'gt' || op === 'ne'))) {
+        const erasure = await ctx.activityErasure();
+        // During join recovery the inner join of a correlated EXISTS can
+        // hash the entire event history per member. Probe each account's
+        // composite index and stop after its first qualifying event.
+        const any =
+          ctx.presence?.recovery || (await ctx.boundedActivity())
+            ? sql`exists (
+            select 1 from ${identities} ai cross join lateral (
+              select 1 from ${activityEvents} a
+              where a.workspace_id=ai.workspace_id and a.identity_id=ai.id and ${where}
+              limit 1
+            ) hit
+            where ai.workspace_id=m.workspace_id and ai.member_id=m.id
+              ${erasure ? sql`and ${erasure}` : sql``} offset 0
+          )`
+            : sql`exists (select 1 ${activityFrom(where, erasure)})`;
+        return none ? sql`not ${any}` : any;
       }
       return scalarCondition(
         'number',
@@ -815,17 +843,14 @@ async function compileCondition(
        * could select somebody at acme.io and a different GitHub org when the
        * filter asks for "the `acme` GitHub org".
        */
-      // One at a time: the transaction is one client (pg 9 refuses a query
-      // sent while another is running on it).
-      const keys: string[] = [];
       for (const raw of value as string[]) {
         if (!/^(domain:|github:)/.test(raw) && !z.uuid().safeParse(raw).success)
           throw usage(
             `${path}.value`,
             `Organisation keys must start with domain: or github:, or use a UUID: "${raw}"`,
           );
-        keys.push(await resolveOrganisationKey(ctx.tx, raw));
       }
+      const keys = await resolveOrganisationKeys(ctx.tx, value as string[]);
       const list = sql`${sql.param(keys)}::text[]`;
       const has = sql`exists (${ORGANISATION_FROM} and (og.key = any(${list}) or og.id::text = any(${list})))`;
       return op === 'none_of' ? sql`not ${has}` : has;
@@ -1075,17 +1100,19 @@ async function compileDefinition(
 export async function segmentPredicate(
   tx: TenantTx,
   definition: SegmentDefinition | null | undefined,
+  presence?: PresenceFacts,
 ): Promise<SQL | null> {
   // Before anything reads the database: a segment with no filter at all is the
   // common case — every explicit-membership segment, on every write path the
   // membership materialiser hooks — and it must cost nothing.
   if (definition?.filter === undefined && legacyToFilter(definition) === null) return null;
-  let settings: WorkspaceSettingsView | undefined;
+  let settings = presence?.settings;
   let boundedActivity: boolean | undefined;
   let activityErasure: Promise<SQL | undefined> | undefined;
   let boundedEmail: boolean | undefined;
   const ctx: CompileContext = {
     tx,
+    presence,
     settings: async () => {
       settings ??= await getWorkspaceSettings(tx);
       return settings;

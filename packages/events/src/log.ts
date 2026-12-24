@@ -657,7 +657,7 @@ export async function pendingEventIds(
   const pending = and(
     isNull(outboundPublications.publishedAt),
     since === undefined
-      ? automaticDeliveryEligible
+      ? automaticDeliveryEligible(tx)
       : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
   );
   const select = (where: SQL | undefined, n: number) =>
@@ -697,7 +697,7 @@ export async function countPendingEvents(tx: TenantTx, since?: string): Promise<
       and(
         isNull(outboundPublications.publishedAt),
         since === undefined
-          ? automaticDeliveryEligible
+          ? automaticDeliveryEligible(tx)
           : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
       ),
     );
@@ -749,7 +749,7 @@ export async function pendingEventsAcrossWorkspaces(
   const rows = await tx
     .select({ workspaceId: outboundPublications.workspaceId, eventId: outboundPublications.id })
     .from(outboundPublications)
-    .where(and(automaticClaimable, automaticDeliveryEligible))
+    .where(and(automaticClaimable, automaticDeliveryEligible()))
     .orderBy(asc(outboundPublications.createdAt), asc(outboundPublications.id))
     .limit(limit);
   return rows;
@@ -807,7 +807,7 @@ export function selectPublishDrain(
       and(
         // Configuration-off releases stay manual; stale-owner releases retain provenance.
         automaticClaimable,
-        automaticDeliveryEligible,
+        automaticDeliveryEligible(tx, 'drain'),
         after
           ? sql`(${outboundPublications.createdAt}, ${outboundPublications.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`
           : undefined,
@@ -854,7 +854,7 @@ export function selectOwnedPublishDrain(tx: TenantTx, ownerJobId: string, after?
         eq(outboundPublications.publishJobId, ownerJobId),
         isNull(outboundPublications.publishedAt),
         isNull(outboundPublications.publishStoppedAt),
-        automaticDeliveryEligible,
+        automaticDeliveryEligible(tx),
         lt(outboundPublications.attempts, EVENT_PUBLISH_MAX_ATTEMPTS),
         after ? sql`${outboundPublications.id} > ${after}::uuid` : undefined,
       ),
@@ -913,7 +913,7 @@ export async function claimAutomaticPublish(tx: TenantTx, id: string, ownerJobId
       and(
         eq(outboundPublications.id, id),
         isNull(outboundPublications.publishedAt),
-        automaticDeliveryEligible,
+        automaticDeliveryEligible(tx),
         isNull(outboundPublications.publishStoppedAt),
         lt(outboundPublications.attempts, EVENT_PUBLISH_MAX_ATTEMPTS),
         canClaimForOwner(ownerJobId),
@@ -943,7 +943,7 @@ export async function adoptPublishOwner(
         ),
         isNull(outboundPublications.publishedAt),
         isNull(outboundPublications.publishStoppedAt),
-        automaticDeliveryEligible,
+        automaticDeliveryEligible(tx),
         lt(outboundPublications.attempts, EVENT_PUBLISH_MAX_ATTEMPTS),
       ),
     )
@@ -964,7 +964,7 @@ export async function claimPublishBatch(tx: TenantTx, ids: string[], ownerJobId:
         canClaimForOwner(ownerJobId),
         isNull(outboundPublications.publishedAt),
         isNull(outboundPublications.publishStoppedAt),
-        automaticDeliveryEligible,
+        automaticDeliveryEligible(tx),
         lt(outboundPublications.attempts, EVENT_PUBLISH_MAX_ATTEMPTS),
       ),
     )
@@ -1246,6 +1246,7 @@ export async function markAttempted(
     .set(attemptUpdate(automaticJobId))
     .where(
       attemptPredicate(
+        tx,
         inArray(outboundPublications.id, tx.select({ id: locked.id }).from(locked)),
         automaticJobId,
         since,
@@ -1272,6 +1273,7 @@ function attemptUpdate(automaticJobId?: string) {
 }
 
 function attemptPredicate(
+  tx: TenantTx,
   ids: SQL,
   automaticJobId?: string,
   since?: string,
@@ -1283,7 +1285,7 @@ function attemptPredicate(
     ...(firstAttemptOnly ? [eq(outboundPublications.attempts, 0)] : []),
     ...(automaticJobId !== undefined
       ? [
-          automaticDeliveryEligible,
+          automaticDeliveryEligible(tx),
           isNull(outboundPublications.publishStoppedAt),
           lt(outboundPublications.attempts, EVENT_PUBLISH_MAX_ATTEMPTS),
           or(
@@ -1293,7 +1295,7 @@ function attemptPredicate(
         ]
       : [
           since === undefined
-            ? automaticDeliveryEligible
+            ? automaticDeliveryEligible(tx)
             : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
           // Rechecked under the row lock: a job that claimed the row after
           // recovery looked at it keeps it.
@@ -1365,6 +1367,7 @@ export async function attemptPublishChunk(tx: TenantTx, ids: string[], owner: st
         eq(locked.workspaceId, outboundPublications.workspaceId),
         eq(locked.id, outboundPublications.id),
         attemptPredicate(
+          tx,
           // FROM already proves locked membership; avoid a second CTE semijoin.
           sql`${outboundPublications.id} = any(${sql.param(ids)}::uuid[])`,
           owner,

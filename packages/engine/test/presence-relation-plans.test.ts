@@ -74,7 +74,7 @@ describe.skipIf(databaseUrl() === null)(
         await tx.execute(sql`insert into member_profiles(member_id,attrs) select id,
         jsonb_build_object('name','Person','email','private@example.test','location_city','London','location_country','United Kingdom') from members where id<>(select id from members order by id limit 1)`);
         await tx.execute(sql`insert into activity_events(connection_id,external_id,identity_id,type,occurred_at)
-        select connection_id,id::text,id,'comment','2026-09-01'::timestamptz from identities`);
+        select connection_id,id::text,id,'comment','2026-09-01T00:00:00Z'::timestamptz from identities`);
       });
       await t.superuser.query(
         "insert into presence_days(workspace_id,connection_id,identity_id,day,basis) select workspace_id,connection_id,id,day::date,'daily_active' from identities cross join(values('2026-09-01'),('2026-09-02'))d(day) where workspace_id=$1",
@@ -133,6 +133,8 @@ describe.skipIf(databaseUrl() === null)(
           { day: '2026-09-02', members: size },
         ]);
         expect(JSON.stringify(result)).not.toContain('private@example.test');
+        // Page and chart must share the daily activity and presence read.
+        expect(queries.filter((q) => text(q).includes('with daily as'))).toHaveLength(1);
         const snapshot = queries.find((q) => text(q).includes('select s.*,'));
         if (!snapshot || typeof snapshot === 'string') throw Error('Missing presence page');
         if (benchmark) {
