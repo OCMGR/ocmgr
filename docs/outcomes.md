@@ -37,7 +37,7 @@ For a preview send only the definition wrapper. Edits require the plan ID, curre
 
 By default an outcome tracks everyone who qualifies and compares periods. To test an action, give the outcome two to four groups. Each group gets one workflow or no action. Datum puts each person who qualifies in one group at random, with an even split, and starts that group’s workflow for them. A person stays in the same group for the life of the outcome.
 
-A group can use any enabled Claude routine, ChatGPT workspace agent, n8n or Zapier workflow in Destinations. `starts` in `ocmgr outcomes list` gives their IDs. Groups need a first contribution, activity or segment start, and count each person once. Only administrators can see an outcome with groups.
+A group can use any enabled Claude routine, ChatGPT workspace agent, n8n, Zapier or Discourse workflow in Destinations. `starts` in `ocmgr outcomes list` gives their IDs. Groups need a first contribution, activity or segment start, and count each person once. Only administrators can see an outcome with groups.
 
 1. Preview the definition with its `groups`. `forecast.sizes` gives the people and days needed for each size of change. The size uses 80% power and 95% confidence, shared between every pair of groups. With fewer than ten finished matches it assumes that half succeed.
 2. Look at `forecast.clashes`. It names each workflow that its own events would also start, for every group. Remove that event from the workflow in Destinations.
@@ -64,6 +64,37 @@ A group can use any enabled Claude routine, ChatGPT workspace agent, n8n or Zapi
 The result leaves out people already in the target segment, people whose accounts were merged across groups or into another profile, and people whose sources could not be checked. Once somebody joins, the definition is fixed. Pause the outcome to stop the test. To end it and use one workflow for everyone, save a single group without `change` and `people`. Datum does not start the same workflow twice for one person.
 
 Datum queues each start with the entry, and `routine.sweep` delivers it within a minute with the usual retries. A Claude routine accepts 30 runs an hour. The run has the trigger `outcome.started` and the ID `outcome_` followed by the entry ID. After a member is erased, Datum does not send a queued start and deletes the workflow history. The delivery record keeps only the member ID until it expires after 30 days.
+
+## Reporting a test in another tool
+
+An analytics webhook can send each result to a tool such as Amplitude. Choose the topics `outcome.enrolled`, `outcome.evaluated` and `outcome.revised`. Every event has `case_id`, `plan_id`, `revision`, `outcome_name`, `state` and `eligible_at`. When the person is in a group of a test, it also has these properties:
+
+| Property | Value |
+| --- | --- |
+| `experiment_id` | The outcome and its version. A new version is a new experiment |
+| `experiment_name` | The name of the outcome. It can change |
+| `variation_id` | `A`, `B`, `C` or `D`, in the order of `groups`. Use this to compare |
+| `variation_name` | The group's workflow, or `No action`. It can change |
+| `variation_workflow_id` | The ID of the group's workflow. Absent for no action |
+
+An event without `variation_id` is not part of a test. This includes people already in the target segment and everyone who joins after one workflow is used for all.
+
+A webhook body is not in the format of an analytics tool. Use a workflow or function between them to map it:
+
+| Tool | Event for `outcome.enrolled` | Experiment | Group |
+| --- | --- | --- | --- |
+| Amplitude | `$exposure` | `flag_key` from `plan_id`, `experiment_key` from `experiment_id` | `variant` from `variation_id` |
+| Mixpanel | `$experiment_started` | `Experiment name` from `experiment_id` | `Variant name` from `variation_id` |
+| PostHog | An event of your choice | The key in `$feature/<key>` | The value of `$feature/<key>`, from `variation_id` |
+| Segment | `Experiment Viewed` | `experiment_id`, `experiment_name` | `variation_id`, `variation_name` |
+
+1. Send an exposure only when `variation_id` is present. Use `eligible_at` as its time and `event_id` to remove duplicates.
+2. Use `subject_ref` as the user ID. It is stable for one webhook and does not match the user IDs that an analytics destination sends. The tool can compare the outcome between groups, but not your other events.
+3. Send `outcome.evaluated` and `outcome.revised` as your own result event. Keep the one with the latest `as_of` for each `case_id`. Count `met` as a success and `missed` as a miss. Leave out `incomplete` and `excluded`.
+
+Runs that an outcome starts carry the same properties and `case_id` on `workflow.dispatched`, `workflow.started` and `workflow.finished`. A test delivery for an outcome topic has example values, so you can map the properties before you enable the webhook.
+
+The figures in the tool can differ from the report. Datum leaves out people whose accounts were merged into another profile or across groups, and reads its verdict from the first `people` finished entries.
 
 ## Reading and reusing a trend
 

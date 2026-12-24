@@ -820,4 +820,105 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       });
     },
   );
+
+  it('names the group in webhooks, for analytics tools to compare', async () => {
+    const ws = await workspace();
+    const sent = (tx: TenantTx, topic: string) =>
+      tx
+        .execute<{ data: Record<string, unknown> }>(
+          sql`select data from signal_deliveries where topic=${topic} order by created_at,id`,
+        )
+        .then((r) => r.rows.map((x) => x.data));
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into signal_webhooks(name,destination,filters,topics,enabled)
+        values('Amplitude','des_1','{}',array['outcome.enrolled','outcome.evaluated','outcome.revised','workflow.dispatched'],true)`);
+      const welcome = await routine(tx);
+      const plan = await save(tx, definition([{}, { workflow: welcome }]));
+      await join(tx, plan.id, 12);
+      const people = await entries(tx, plan.id);
+      const arm = (e: { group_index: number | null }) => ({
+        outcome_name: 'Welcome',
+        experiment_id: `${plan.id}-1`,
+        experiment_name: 'Welcome',
+        ...(e.group_index
+          ? {
+              variation_id: 'B',
+              variation_name: 'Claude routine',
+              variation_workflow_id: welcome,
+            }
+          : { variation_id: 'A', variation_name: 'No action' }),
+      });
+      const enrolled = await sent(tx, 'outcome.enrolled');
+      expect(new Set(enrolled.map((d) => d.variation_id))).toEqual(new Set(['A', 'B']));
+      for (const e of people) {
+        const data = enrolled.find((d) => d.case_id === e.id);
+        expect(data).toMatchObject(arm(e));
+        expect(data).toHaveProperty('state', 'pending');
+        // The control has no workflow, and never an empty one.
+        if (!e.group_index) expect(data).not.toHaveProperty('variation_workflow_id');
+      }
+
+      // The result carries the same group, and so does a correction.
+      await tx.execute(sql`update outcome_cases set state='missed' where plan_id=${plan.id}`);
+      await tx.execute(
+        sql`update outcome_cases set state='met',observed_id=gen_random_uuid() where plan_id=${plan.id}`,
+      );
+      for (const topic of ['outcome.evaluated', 'outcome.revised'])
+        for (const e of people)
+          expect((await sent(tx, topic)).find((d) => d.case_id === e.id)).toMatchObject(arm(e));
+
+      // A run that the outcome started can be joined to the same person's entry.
+      const b = people.find((e) => e.group_index === 1);
+      await tx.execute(sql`with d as (insert into workflow_definitions(subscription_id,principal,plan,revision,enabled)
+          values(${welcome},'user','{"name":"Say hello"}',1,true) returning id)
+        insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+        select id,'routine',${welcome},'outcome_'||${b?.id}::text,'transport' from d`);
+      expect(await sent(tx, 'workflow.dispatched')).toMatchObject([
+        {
+          workflow_id: welcome,
+          case_id: b?.id,
+          plan_id: plan.id,
+          revision: 1,
+          experiment_id: `${plan.id}-1`,
+          variation_id: 'B',
+          variation_name: 'Say hello',
+        },
+      ]);
+
+      // Once the winner goes to everyone it is no longer an experiment.
+      const ended = await save(tx, definition([{ workflow: welcome }]), {
+        id: plan.id,
+        revision: plan.revision,
+      });
+      await join(tx, ended.id, 1);
+      const rollout = (await sent(tx, 'outcome.enrolled')).find((d) => d.revision === 2);
+      expect(rollout).toMatchObject({ outcome_name: 'Welcome', state: 'pending' });
+      expect(Object.keys(rollout ?? {}).join()).not.toMatch(/experiment|variation/);
+    });
+  });
+
+  it('puts nobody who was already in the target segment in a group', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into signal_webhooks(name,destination,filters,topics,enabled)
+        values('Amplitude','des_1','{}',array['outcome.enrolled'],true)`);
+      const segment = await createSegment(tx, { name: 'Champions' });
+      const connection = await seedConnection(tx);
+      const { memberId } = await seedIdentity(tx, connection);
+      await addToSegment(tx, { segment: segment.id, memberIds: [memberId] });
+      const plan = await save(
+        tx,
+        definition([{}, { workflow: await routine(tx) }], {
+          goal: 'segment',
+          goalSegment: segment.id,
+        }),
+      );
+      await enter(tx, plan.id, [memberId]);
+      const { rows } = await tx.execute<{ data: Record<string, unknown> }>(
+        sql`select data from signal_deliveries`,
+      );
+      expect(rows).toMatchObject([{ data: { state: 'excluded', outcome_name: 'Welcome' } }]);
+      expect(Object.keys(rows[0]?.data ?? {}).join()).not.toMatch(/experiment|variation/);
+    });
+  });
 });
