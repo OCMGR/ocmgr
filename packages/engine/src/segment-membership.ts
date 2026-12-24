@@ -57,6 +57,7 @@ import { recordMembersUpdated, recordMembersUpdatedByKind } from './events-hooks
 import { hourlySweepCutoff, SEGMENT_SWEEP_MINUTE } from './hourly-sweep.js';
 import { requireSegmentDefinitionWrite } from './ingest-transaction.js';
 import { parseInstantBound } from './instant.js';
+import { skipOutcomeOutsiders } from './outcome-outsiders.js';
 import { validCursorTimestamp } from './query-helpers.js';
 import { recordClearingDepartures } from './segment-clearing-events.js';
 import { segmentPredicate } from './segment-filter.js';
@@ -707,6 +708,7 @@ async function announce(
       },
     });
   }
+  await skipOutcomeOutsiders(tx, entered);
   await recordEvents(tx, events);
   // Built by iteration rather than by spreading two arrays into a third: at the
   // inline bound with fifty live segments this is a hundred thousand

@@ -165,10 +165,11 @@ export function usageRollupTenant(tx: Tx, workspaceId: string): Pick<TenantDb, '
   return {
     async tenant(id, run) {
       if (id !== workspaceId) throw new Error('Usage rollup cannot switch tenant');
-      // Both settings this changes are read first and put back exactly as they
-      // were found. `none` is the owner's usual role, but not the only one a
-      // caller can hold: resetting to it would hand back the session user's
-      // privileges to a caller that had narrowed them.
+      // The role and timeout are read first and put back exactly as they were
+      // found; the time zone stays on UTC, which every caller uses. `none` is
+      // the owner's usual role, but not the only one a caller can hold:
+      // resetting to it would hand back the session user's privileges to a
+      // caller that had narrowed them.
       const [previous] = (
         await tx.execute<{ role: string; timeout: string }>(
           sql`select current_setting('role') as role,

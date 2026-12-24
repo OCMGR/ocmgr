@@ -135,7 +135,9 @@ const ROLE = Symbol('ocmgr.planRole');
 
 /** Change role and probe namespace together. A timeout, and any other
  * transaction-local settings, share the same setup round trip; the role is
- * set first in the select list, before anything the caller runs next. */
+ * set first in the select list, before anything the caller runs next.
+ * The session is always on UTC here: weeks, months and zoneless dates in SQL
+ * must not follow the time zone a self-hosted server happens to be set to. */
 export async function setRole(
   tx: Tx,
   role: string,
@@ -152,7 +154,9 @@ export async function setRole(
     ...(applicationName ? { application_name: applicationName } : {}),
   }).map(([name, value]) => sql`, set_config(${name}, ${value}, true)`);
   await tx.execute(
-    withFreshPlan(sql`select set_config('role', ${role}, true)${timeout}${sql.join(extra, sql``)}`),
+    withFreshPlan(
+      sql`select set_config('role', ${role}, true), set_config('TimeZone', 'UTC', true)${timeout}${sql.join(extra, sql``)}`,
+    ),
   );
   // PostgreSQL's `none` restores the login owner, the handle's initial namespace.
   if (role === 'none') delete (tx as { [ROLE]?: string })[ROLE];
