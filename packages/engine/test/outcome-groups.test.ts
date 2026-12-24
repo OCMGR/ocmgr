@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TenantTx } from '@ocmgr/db';
+import { schema, type TenantTx } from '@ocmgr/db';
 import {
   createRoutine,
   deliverRoutine,
@@ -29,6 +29,7 @@ import {
   saveOutcomeInput,
 } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
+import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
 import { unmergeLink } from '../src/unmerge.js';
 
 const token = 'outcome-token-marker';
@@ -705,4 +706,76 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       expect(await entries(tx, plan.id)).toMatchObject([{ group_index: expect.any(Number) }]);
     });
   });
+
+  it.each(['by hand', 'by filter', 'by filter with 600 others'])(
+    'leaves out team members and bots who enter a starting segment %s',
+    async (how) => {
+      const ws = await workspace();
+      const others = how.endsWith('others') ? 600 : 0;
+      const { ada, staff, bot, segment, plans } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx, 'github');
+        const person = async (externalId: string) =>
+          (await seedIdentity(tx, connection, { externalId })).memberId;
+        const [ada, staff, bot] = [
+          await person('ada'),
+          await person('staff'),
+          await person('robot'),
+        ];
+        const [team, champion] = await tx
+          .insert(schema.tags)
+          .values([{ name: 'team' }, { name: 'champion' }])
+          .returning();
+        if (!team || !champion) throw new Error('No tags.');
+        await tx
+          .insert(schema.memberTags)
+          .values([
+            { memberId: staff, tagId: team.id },
+            ...[ada, staff, bot].map((memberId) => ({ memberId, tagId: champion.id })),
+          ]);
+        await tx.insert(schema.nonPersonAccounts).values({
+          connectionId: connection,
+          externalId: 'robot',
+          evidence: 'bot',
+          evidenceAt: new Date(),
+          classifiedAt: new Date(),
+        });
+        if (how.endsWith('others'))
+          await tx.execute(sql`with people as (insert into members select from generate_series(1,600) returning id)
+            insert into member_tags(member_id,tag_id) select id,${champion.id} from people`);
+        const segment = await createSegment(tx, { name: 'Champions' });
+        const start = { start: 'segment', startSegment: segment.id, startActivity: undefined };
+        const test = await save(tx, definition([{}, { workflow: await routine(tx) }], start));
+        const plain = await save(tx, {
+          ...start,
+          goal: 'contribution',
+          hours: 24,
+        });
+        return { ada, staff, bot, segment, plans: [test, plain] };
+      });
+      // Entries count from when the outcome started, so they come in a later transaction.
+      await t.db.tenant(ws, async (tx) => {
+        if (how === 'by hand')
+          await addToSegment(tx, { segment: segment.id, memberIds: [ada, staff, bot] });
+        else
+          await updateSegment(tx, {
+            segment: segment.id,
+            definition: {
+              filter: { all: [{ field: 'contact.tags', op: 'any_of', value: ['champion'] }] },
+            },
+          });
+        for (const plan of plans) {
+          const joined = (await entries(tx, plan.id)).map((e) => e.member_id);
+          expect(joined).toHaveLength(others + 1);
+          expect(joined).toContain(ada);
+          expect(joined).not.toContain(staff);
+          expect(joined).not.toContain(bot);
+        }
+        // The segment itself still holds everybody.
+        const { rows } = await tx.execute<{ n: number }>(
+          sql`select count(*)::int n from segment_memberships where segment_id=${segment.id} and left_at is null`,
+        );
+        expect(rows[0]?.n).toBe(others + 3);
+      });
+    },
+  );
 });

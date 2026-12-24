@@ -1,6 +1,6 @@
 # Outcomes and scoped webhooks
 
-An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case.
+An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case. Your team and bots never start one, including when they enter a segment.
 
 For a missed contribution or activity, each live activity source where the member has an account must sync after the deadline. Slack exports match live Slack connections unless both workspace IDs are known and differ. With no matching account, one live activity source must sync after the deadline and none can have an error. A named goal source requires a sync on every live activity connection of that kind, or a newer import if it has only files. Team replies depend on the question’s own connection.
 
