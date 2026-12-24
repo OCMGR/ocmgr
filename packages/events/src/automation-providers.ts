@@ -4,7 +4,12 @@ import { z } from 'zod';
 import { RoutineToken } from './claude-routine.js';
 import { DestinationConfigError, type DestinationTypeView } from './destinations.js';
 
-export const automationProviders = ['chatgpt_workspace_agent', 'n8n', 'zapier'] as const;
+export const automationProviders = [
+  'chatgpt_workspace_agent',
+  'n8n',
+  'zapier',
+  'discourse_workflows',
+] as const;
 export type AutomationProvider = (typeof automationProviders)[number];
 export function isAutomation(type: string): type is AutomationProvider {
   return automationProviders.some((p) => p === type);
@@ -49,6 +54,15 @@ export const AUTOMATION_TYPES: z.infer<typeof DestinationTypeView>[] = [
     configFields: [workflow, reporter, steps],
     credentialFields: [],
   },
+  {
+    type: 'discourse_workflows',
+    label: 'Discourse Workflows',
+    configFields: [workflow, field('workflow_id', 'Discourse workflow ID'), reporter, steps],
+    credentialFields: [
+      field('endpoint', 'Production webhook URL', true, true),
+      field('token', 'Webhook header secret', true, true),
+    ],
+  },
 ];
 const title = z
   .string()
@@ -67,6 +81,7 @@ const settings = {
   }),
   n8n: z.strictObject({ ...base, workflow_id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/) }),
   zapier: z.strictObject(base),
+  discourse_workflows: z.strictObject({ ...base, workflow_id: z.string().regex(/^[0-9]{1,30}$/) }),
 };
 export const zapTarget = z
   .string()
@@ -74,27 +89,28 @@ export const zapTarget = z
   .regex(
     /^https:\/\/hooks\.zapier\.com\/hooks\/(?:standard|catch)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$(?![\s\S])/,
   );
+/** A fixed HTTPS webhook whose path matches the shape the provider publishes. */
+const hook = (path: RegExp) =>
+  z
+    .url({ protocol: /^https$/ })
+    .max(2048)
+    .refine((s) => {
+      const u = new URL(s);
+      return !u.username && !u.password && !u.hash && !u.search && path.test(u.pathname);
+    });
 const credentials = {
   chatgpt_workspace_agent: z.strictObject({ token: RoutineToken }),
   n8n: z.strictObject({
     token: RoutineToken,
-    endpoint: z
-      .url({ protocol: /^https$/ })
-      .max(2048)
-      .refine((s) => {
-        const u = new URL(s);
-        return (
-          !u.username &&
-          !u.password &&
-          !u.hash &&
-          !u.search &&
-          u.pathname.startsWith('/webhook/') &&
-          u.pathname.length > 9
-        );
-      }),
+    endpoint: hook(/^\/webhook\/./),
     read_key: RoutineToken.optional(),
   }),
   zapier: z.strictObject({}),
+  // A forum can live in a subfolder, so the published path may have a prefix.
+  discourse_workflows: z.strictObject({
+    token: RoutineToken,
+    endpoint: hook(/^(?:\/[A-Za-z0-9_-]+)*\/workflows\/webhooks\/./),
+  }),
 };
 export function providerSettings(provider: AutomationProvider, config: unknown, secrets: unknown) {
   const c = settings[provider].safeParse(config),
@@ -219,6 +235,16 @@ export async function sendProvider(
       };
     }
     const accepted: ProviderResult = { outcome: 'success', code: null, retryAfter: null };
+    if (provider === 'discourse_workflows') {
+      // Discourse answers 200 even when its own limits skip the run. Only the
+      // workflow's reply after a claim (or a verified test) shows that it started.
+      const reply = z
+        .object({ accepted: z.literal(true) })
+        .safeParse(
+          await readJsonBounded(response, { maxBytes: 16384, timeoutMs: 5000 }).catch(() => null),
+        );
+      return reply.success ? accepted : { outcome: 'retry', code: 'not_started', retryAfter: '60' };
+    }
     if (!chat) {
       void response.body?.cancel().catch(() => undefined);
       return accepted;

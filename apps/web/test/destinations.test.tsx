@@ -111,6 +111,41 @@ it('offers native n8n setup without Outpost and downloads inactive templates wit
   expect(screen.getByRole('button', { name: 'Create destination' })).toBeDisabled();
 });
 
+it('offers Discourse Workflows with one template that also reports failures', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: false, hosted: false, destinations: [] }),
+    ),
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        configured: false,
+        webhooksOnly: true,
+        types: [
+          {
+            type: 'discourse_workflows',
+            label: 'Discourse Workflows',
+            configFields: [],
+            credentialFields: [],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () => HttpResponse.json({ events: [] })),
+  );
+  const { user } = mountAt('/destinations');
+  await user.click(await screen.findByRole('button', { name: 'Add destination' }));
+  await user.click(await screen.findByRole('button', { name: 'Discourse Workflows' }));
+  const link = await screen.findByRole('link', { name: /Download Discourse template/ });
+  expect(screen.queryByRole('link', { name: /Download error workflow/ })).toBeNull();
+  const href = link.getAttribute('href') ?? '';
+  const json = decodeURIComponent(href.slice(href.indexOf(',') + 1));
+  expect(json).toContain(`${window.location.origin}/v1/automations/callback`);
+  expect(json).not.toContain('datum.example.org');
+  expect(json).not.toContain('ocmgr_live_');
+  const types = JSON.parse(json).nodes.map((node: { type: string }) => node.type);
+  expect(types).toEqual(expect.arrayContaining(['trigger:webhook', 'trigger:error']));
+});
+
 it('opens a filtered destination grid from Sources and starts the selected mapping', async () => {
   const { user, router } = mountAt('/sources');
   await user.click(await screen.findByRole('link', { name: 'Destinations' }));

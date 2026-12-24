@@ -67,7 +67,7 @@ export async function automationCallback(
   );
   if (
     (route.archivedAt && q.action !== 'unsubscribe') ||
-    !['zapier', 'n8n', 'chatgpt_workspace_agent'].includes(route.provider)
+    !['zapier', 'n8n', 'discourse_workflows', 'chatgpt_workspace_agent'].includes(route.provider)
   )
     return unavailable();
   if (q.action === 'refresh') {
@@ -105,8 +105,15 @@ export async function automationCallback(
     operator: false,
     human: false,
   };
-  const steps = (route.providerConfig.steps?.split(',') ?? []).map((_, i) => `step_${i + 1}`);
-  if (q.action === 'verify') return { ok: true, steps };
+  // Cleared steps are saved as an empty string.
+  const labels = route.providerConfig.steps ? route.providerConfig.steps.split(',') : [];
+  const steps = labels.map((_, i) => `step_${i + 1}`);
+  if (q.action === 'verify') {
+    // A test that names its workflow also proves the ID real deliveries will be checked against.
+    if (q.workflow_id && q.workflow_id !== route.providerConfig.workflow_id)
+      return conflict('The workflow ID on this destination belongs to another workflow.');
+    return { ok: true, steps };
+  }
   const zap = route.provider === 'zapier';
   if (hook) {
     if (!zap) return unavailable();
@@ -185,7 +192,7 @@ export async function automationCallback(
         .limit(1);
       if (prior)
         return conflict(
-          'This execution number is already bound. After an n8n reset, pair a new destination.',
+          'This execution number is already bound. If the workflow tool was reset, pair a new destination.',
         );
     }
     await tx

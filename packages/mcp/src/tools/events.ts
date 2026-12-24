@@ -294,7 +294,7 @@ export const list_destination_types = defineTool({
     webhooksOnly: z
       .boolean()
       .describe(
-        'Whether this instance offers only the transports its delivery egress boundary covers: webhook, Claude routine, Hookdeck and RabbitMQ. It follows the operator switch OCMGR_QUEUE_DESTINATIONS (by default, every queue transport is offered unless private-network egress is denied); when true, only those transports are listed and accepted on every surface.',
+        'Whether this instance offers only the transports its delivery egress boundary covers: webhook, Claude routine and the other automations, Hookdeck and RabbitMQ. It follows the operator switch OCMGR_QUEUE_DESTINATIONS (by default, every queue transport is offered unless private-network egress is denied); when true, only those transports are listed and accepted on every surface.',
       ),
   }),
   annotations: READ('List destination types'),
@@ -1118,12 +1118,10 @@ export const send_destination_test = defineTool({
   privacy: TOOL_PRIVACY.send_destination_test,
   title: 'Send a destination test',
   description:
-    'Queue one clearly labelled test run at a Claude routine destination. It consumes Claude plan usage. Admin scope required. Inspect delivery attempts for the session link.',
+    'Queue one clearly labelled test at an automation destination. An n8n or Discourse workflow checks its connection. A Claude routine or ChatGPT agent starts a run and consumes plan usage. Admin scope required. Inspect delivery attempts for the result.',
   input: z.strictObject({ id: DestinationId }),
   output: z.object({
-    eventId: z
-      .string()
-      .describe('Test delivery identity; inspect its attempt for the session URL.'),
+    eventId: z.string().describe('Test delivery identity; inspect its attempt for the result.'),
   }),
   annotations: WRITE('Send a destination test', false),
   write: true,
@@ -1137,8 +1135,8 @@ export const send_destination_test = defineTool({
       if (!client) throw new OutpostNotConfiguredError();
       await client.destination(ctx.workspaceId, input.id);
       throw new DestinationConfigError(
-        'Send test is supported only for Claude routine destinations; webhooks have no test send.',
-        'Choose a Claude routine destination.',
+        'Send test is supported only for automation destinations. Webhooks have no test send.',
+        'Choose a Claude routine, ChatGPT agent, n8n or Discourse destination.',
       );
     }
     return ctx.run((tx) => testRoutine(tx, input.id, ctx.actor));

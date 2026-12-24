@@ -8,6 +8,7 @@ export const DestinationKind = z.enum([
   'chatgpt_workspace_agent',
   'n8n',
   'zapier',
+  'discourse_workflows',
   'webhook',
   'aws_sqs',
   'rabbitmq',
@@ -40,6 +41,7 @@ export const BOUNDARY_DESTINATION_KINDS: readonly z.infer<typeof DestinationKind
   'chatgpt_workspace_agent',
   'n8n',
   'zapier',
+  'discourse_workflows',
   'webhook',
   'hookdeck',
   'rabbitmq',
@@ -105,8 +107,9 @@ export const DestinationCreateInput = DestinationFields.refine(
   { path: ['topics'], message: 'Choose at least one topic for this destination type.' },
 ).refine(
   (input) =>
-    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier'].includes(input.type) ||
-    input.filters === undefined,
+    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier', 'discourse_workflows'].includes(
+      input.type,
+    ) || input.filters === undefined,
   {
     path: ['filters'],
     message: 'filters is supported only for automation destinations.',

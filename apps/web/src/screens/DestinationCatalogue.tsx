@@ -73,6 +73,11 @@ const copy: Record<string, [string, string, string]> = {
   ],
   n8n: ['n8n', 'Start an n8n workflow and report each step back to Datum.', 'Automation'],
   zapier: ['Zapier', 'Trigger a Zap and report its progress back to Datum.', 'Automation'],
+  discourse_workflows: [
+    'Discourse Workflows',
+    'Start a workflow in your Discourse forum and report each step back to Datum.',
+    'Automation',
+  ],
   webhook: ['Webhook', 'Send selected events as signed HTTP requests to your endpoint.', 'HTTP'],
   rabbitmq: ['RabbitMQ', 'Publish community events to a RabbitMQ exchange.', 'Message broker'],
   aws_sqs: ['Amazon SQS', 'Queue events for your workers to process at their own pace.', 'Queue'],

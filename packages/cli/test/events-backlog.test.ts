@@ -75,6 +75,7 @@ it.skipIf(databaseUrl() === null)(
           { type: 'chatgpt_workspace_agent' },
           { type: 'n8n' },
           { type: 'zapier' },
+          { type: 'discourse_workflows' },
         ],
       });
       const preview = JSON.parse((await run(['publish', '--dry-run'])).stdout);

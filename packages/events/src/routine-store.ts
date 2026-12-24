@@ -2,9 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { type AutomationProvider, isAutomation, providerSettings } from './automation-providers.js';
+import {
+  AUTOMATION_TYPES,
+  type AutomationProvider,
+  isAutomation,
+  providerSettings,
+} from './automation-providers.js';
 import {
   ROUTINE_TOPICS,
   RoutineConfig,
@@ -93,11 +98,9 @@ export async function routineDestination(tx: TenantTx, id: string): Promise<Dest
     lastAttemptStatus: last ? (last.status === 'success' ? 'success' : 'failed') : null,
     lastDeliveredAt: success?.time?.toISOString() ?? null,
     failureReason:
-      last?.status !== 'success' && last?.errorCode && isAutomation(row.provider)
-        ? 'Delivery failed. Check the automation connection and its permissions.'
-        : last?.status !== 'success'
-          ? routineFailureReason(last?.errorCode ?? null)
-          : null,
+      last?.status !== 'success'
+        ? routineFailureReason(last?.errorCode ?? null, row.provider)
+        : null,
   });
 }
 export async function listRoutineDestinations(tx: TenantTx) {
@@ -158,6 +161,17 @@ export async function sealAutomation(tx: TenantTx, id: string, secrets: Record<s
     Buffer.from(JSON.stringify(secrets)),
   );
 }
+/** The page for one execution, when the address is one a saved plan may link to. */
+function runLink(provider: AutomationProvider, host: string, endpoint = '', workflow = '') {
+  if (!['n8n', 'discourse_workflows'].includes(provider)) return {};
+  const url = new URL(endpoint);
+  if (!/^[a-z0-9.-]+$/.test(host) || url.port) return {};
+  if (provider === 'n8n') return { link: `https://${host}/workflow/${workflow}/executions/{id}` };
+  const folder = url.pathname.slice(0, url.pathname.indexOf('/workflows/webhooks/'));
+  const link = `https://${host}${folder}/admin/plugins/discourse-workflows/workflows/${workflow}/executions/{id}`;
+  // A saved plan holds at most 400 characters. A run without a link still reports.
+  return link.length > 400 ? {} : { link };
+}
 async function saveAutomation(
   tx: TenantTx,
   provider: AutomationProvider,
@@ -168,7 +182,7 @@ async function saveAutomation(
   if (provider !== 'chatgpt_workspace_agent' && process.env.OCMGR_WORKFLOWS === 'off')
     throw new DestinationConfigError(
       'Workflow reporting is off on this instance.',
-      'n8n and Zapier destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
+      'n8n, Zapier and Discourse destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
     );
   const id = row?.id ?? `cr_${randomUUID()}`;
   const old = row ? await automationSecrets(tx, row) : {};
@@ -176,11 +190,17 @@ async function saveAutomation(
   if (provider === 'chatgpt_workspace_agent' && fields.reporter_key === '')
     delete fields.reporter_key;
   const merged = { ...old, ...input.credentials };
-  if (provider === 'n8n' && row && merged.endpoint !== old.endpoint) {
+  if (
+    (provider === 'n8n' || provider === 'discourse_workflows') &&
+    row &&
+    merged.endpoint !== old.endpoint
+  ) {
     if (!input.credentials?.token)
       throw new DestinationConfigError(
         'Enter the webhook secret again.',
-        'Changing the URL requires a new secret. Supply a new execution key to continue checking runs.',
+        provider === 'n8n'
+          ? 'Changing the URL requires a new secret. Supply a new execution key to continue checking runs.'
+          : 'Changing the URL requires a new secret.',
       );
     delete merged.read_key;
     if (input.credentials.read_key) merged.read_key = input.credentials.read_key;
@@ -192,7 +212,7 @@ async function saveAutomation(
     provider === 'zapier' ? input.credentials : merged,
   );
   const selection = RoutineSelection.safeParse({
-    topics: input.topics ?? row?.topics,
+    topics: input.topics ?? (row?.topics.includes('*') ? '*' : row?.topics),
     filters: input.filters ?? row?.filters,
   });
   if (!selection.success || !selection.data.topics.length)
@@ -269,19 +289,15 @@ async function saveAutomation(
     enabled: provider !== 'chatgpt_workspace_agent' || config.track === 'true',
     plan: {
       name: config.workflow,
-      ...(provider === 'n8n' &&
-      /^[a-z0-9.-]+$/.test(values.url) &&
-      !new URL(secrets.endpoint ?? '').port
-        ? {
-            link: `https://${values.url}/workflow/${config.workflow_id}/executions/{id}`,
-          }
-        : {}),
+      ...runLink(provider, values.url, secrets.endpoint, config.workflow_id),
       agent:
         provider === 'chatgpt_workspace_agent'
           ? 'ChatGPT'
           : provider === 'zapier'
             ? 'Zapier'
-            : 'n8n',
+            : provider === 'discourse_workflows'
+              ? 'Discourse'
+              : 'n8n',
       steps,
       ...(key ? { webhook_key: key } : {}),
     },
@@ -411,8 +427,9 @@ export async function enableRoutine(
   );
   return routineDestination(tx, id);
 }
-export function routineFailureReason(code: string | null) {
+export function routineFailureReason(code: string | null, provider = 'claude_routine') {
   if (!code) return null;
+  if (isAutomation(provider)) return automationFailureReason(code, provider);
   if (code === 'http_401')
     return 'Token rejected or revoked. Replace the token, then retry this failed delivery.';
   if (code === 'http_403')
@@ -430,7 +447,43 @@ export function routineFailureReason(code: string | null) {
     return 'Still queued for 24 hours outside an observed usage-cap hold: Claude accepts 30 fires an hour per routine. Narrow the topics or filters.';
   return `Routine delivery: ${code}.`;
 }
-function attemptView(row: typeof deliveries.$inferSelect): AttemptView {
+function automationFailureReason(code: string, provider: AutomationProvider) {
+  const name = AUTOMATION_TYPES.find((type) => type.type === provider)?.label ?? 'the automation';
+  if (code === 'not_started')
+    return 'Discourse answered, but the workflow did not confirm that it started. Check that it is published, that its Datum steps succeed, and that Discourse is within its limits: 10 runs a minute for one workflow and 20 for the forum.';
+  if (code === 'http_401' || code === 'http_403')
+    return `Access denied by ${name}. Check the secret or token before retrying.`;
+  if (code === 'http_404')
+    return `Not found in ${name}. Check the address and whether the workflow is still published.`;
+  if (code === 'http_400')
+    return `Request rejected by ${name}. Check the workflow before retrying.`;
+  if (code === 'http_429')
+    return `${name} is limiting requests. Wait for its limit to reset before retrying.`;
+  if (/^http_5\d\d$/.test(code))
+    return `${name} had a problem and could not take the delivery. Check its status before retrying.`;
+  if (code === 'zap_not_paired')
+    return 'No Zap is connected. Turn on the Zap in Zapier before retrying.';
+  if (code === 'reporter_unavailable')
+    return 'The reporting key was revoked or changed, or reporting is off. Choose a report-only key on this destination.';
+  if (code === 'connection_failed')
+    return `Could not connect to ${name}. Check the network and the address.`;
+  if (code === 'outcome_unknown')
+    return `Datum could not confirm the outcome. Check ${name} for a run before retrying.`;
+  if (code === 'redacted') return 'Event was erased before delivery.';
+  if (code === 'backlog_expired')
+    return 'Still queued after 24 hours outside an observed usage-cap hold. Narrow the topics or filters.';
+  return `Delivery to ${name}: ${code}.`;
+}
+async function providersOf(tx: TenantTx, rows: { destinationId: string }[]) {
+  const ids = [...new Set(rows.map((row) => row.destinationId))];
+  if (!ids.length) return new Map<string, string>();
+  const found = await tx
+    .select({ id: destinations.id, provider: destinations.provider })
+    .from(destinations)
+    .where(inArray(destinations.id, ids));
+  return new Map(found.map((row) => [row.id, row.provider]));
+}
+function attemptView(row: typeof deliveries.$inferSelect, provider?: string): AttemptView {
   return {
     id: row.id,
     destinationId: row.destinationId,
@@ -445,7 +498,7 @@ function attemptView(row: typeof deliveries.$inferSelect): AttemptView {
     ...(row.memberId ? { memberId: row.memberId } : {}),
     ...(row.organisationId ? { organisationId: row.organisationId } : {}),
     ...(row.sessionUrl ? { sessionUrl: row.sessionUrl } : {}),
-    reason: routineFailureReason(row.errorCode),
+    reason: routineFailureReason(row.errorCode, provider),
     nextAttemptAt: row.status === 'pending' ? row.nextAttemptAt.toISOString() : null,
   };
 }
@@ -471,8 +524,9 @@ export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
       desc(deliveries.id),
     )
     .limit(21);
+  const providers = await providersOf(tx, rows);
   return {
-    attempts: rows.slice(0, 20).map(attemptView),
+    attempts: rows.slice(0, 20).map((row) => attemptView(row, providers.get(row.destinationId))),
     ...(rows.length > 20 && rows[19] ? { nextCursor: rows[19].id } : {}),
   };
 }
@@ -487,7 +541,7 @@ export async function routineAttempt(tx: TenantTx, id: string, destinationId?: s
       ),
     );
   if (!row) throw new DestinationError(404, true);
-  return attemptView(row);
+  return attemptView(row, (await providersOf(tx, [row])).get(row.destinationId));
 }
 export async function retryRoutine(tx: TenantTx, id: string, eventId: string, actor: Actor) {
   const destination = await routineRow(tx, id);

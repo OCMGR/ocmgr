@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
+import discourseWorkflow from '../../../../deploy/discourse/datum-workflow.json';
 import errorWorkflow from '../../../../deploy/n8n/datum-error.json';
 import workflow from '../../../../deploy/n8n/datum-workflow.json';
 import { api, unwrap } from '../api/client.js';
@@ -11,6 +12,7 @@ export const automationNames: Record<string, string> = {
   chatgpt_workspace_agent: 'ChatGPT workspace agent',
   n8n: 'n8n',
   zapier: 'Zapier',
+  discourse_workflows: 'Discourse Workflows',
 };
 export function Reporter({
   value,
@@ -57,6 +59,15 @@ export function AutomationHelp({ kind }: { kind: string }) {
           Select New Datum Event. Add Report Workflow Progress after each important action and
           Finish Workflow on each path. The destination starts when you enable the Zap.
         </>
+      ) : kind === 'discourse_workflows' ? (
+        <>
+          A Discourse admin turns on Workflows in Admin → Upcoming changes. Import the template into
+          a new workflow, change the webhook path and paste its production URL below. The workflow
+          ID is the number in its page address. In Discourse, create a Header Auth credential named
+          X-Datum-Secret for the webhook, and a Bearer Token credential with the report-only key for
+          the Datum requests. Replace the code step with your action, then publish. The template
+          also reports failed runs.
+        </>
       ) : (
         <>
           Import the workflow in n8n, set the webhook path and paste its production URL below. Set
@@ -65,7 +76,7 @@ export function AutomationHelp({ kind }: { kind: string }) {
           Optional status checks need an execution read key.
         </>
       )}
-      {kind === 'n8n' && <Templates />}
+      <Templates kind={kind} />
       <p>
         Step labels are shown in order. Use step_1, step_2 and so on when reporting them. Only
         report actions the workflow actually observed.
@@ -73,14 +84,29 @@ export function AutomationHelp({ kind }: { kind: string }) {
     </div>
   );
 }
-function Templates({ id }: { id?: string }) {
+const templates: Record<string, { label: string; file: string; template: { name: string } }[]> = {
+  n8n: [
+    { label: 'Download n8n template', file: 'datum-workflow.json', template: workflow },
+    { label: 'Download error workflow', file: 'datum-errors.json', template: errorWorkflow },
+  ],
+  discourse_workflows: [
+    {
+      label: 'Download Discourse template',
+      file: 'datum-discourse-workflow.json',
+      template: discourseWorkflow,
+    },
+  ],
+};
+function Templates({ kind, id }: { kind: string; id?: string }) {
+  const files = templates[kind];
+  if (!files) return null;
   return (
     <div className="flex flex-wrap gap-4">
-      {[workflow, errorWorkflow].map((template, i) => (
+      {files.map(({ label, file, template }) => (
         <a
-          key={template.name}
+          key={file}
           className="text-accent"
-          download={i ? 'datum-errors.json' : 'datum-workflow.json'}
+          download={file}
           href={
             'data:application/json;charset=utf-8,' +
             encodeURIComponent(
@@ -90,7 +116,7 @@ function Templates({ id }: { id?: string }) {
             )
           }
         >
-          {i ? 'Download error workflow' : 'Download n8n template'} ↓
+          {label} ↓
         </a>
       ))}
     </div>
@@ -103,7 +129,7 @@ export function AutomationLinks({ id, type, name }: { id: string; type: string; 
       <p className="text-fine">
         Destination ID · <code className="break-all">{id}</code>
       </p>
-      {type === 'n8n' && <Templates id={id} />}
+      <Templates kind={type} id={id} />
       {type === 'zapier' && (
         <p className="text-fine">
           Use this ID in the Zapier connection. If the Zap stops before reporting, check Zap History

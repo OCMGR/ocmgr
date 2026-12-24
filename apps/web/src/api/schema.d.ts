@@ -5085,7 +5085,7 @@ export interface paths {
     put?: never;
     /**
      * Send a destination test
-     * @description Queue one clearly labelled test run at a Claude routine destination. It consumes Claude plan usage. Admin scope required. Inspect delivery attempts for the session link.
+     * @description Queue one clearly labelled test at an automation destination. An n8n or Discourse workflow checks its connection. A Claude routine or ChatGPT agent starts a run and consumes plan usage. Admin scope required. Inspect delivery attempts for the result.
      *
      *     Needs the `admin` scope. The same capability is `send_destination_test` over MCP and `ocmgr events destination test` at a terminal.
      */
@@ -11611,7 +11611,15 @@ export interface operations {
           enabled: boolean;
           plan: {
             /** @enum {string} */
-            agent?: 'Hermes' | 'OpenClaw' | 'Claude' | 'Other' | 'ChatGPT' | 'Zapier' | 'n8n';
+            agent?:
+              | 'Hermes'
+              | 'OpenClaw'
+              | 'Claude'
+              | 'Other'
+              | 'ChatGPT'
+              | 'Zapier'
+              | 'n8n'
+              | 'Discourse';
             /** Format: uuid */
             webhook_key?: string;
             allow_trace_links?: boolean;
@@ -30445,7 +30453,7 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @description Test delivery identity; inspect its attempt for the session URL. */
+            /** @description Test delivery identity; inspect its attempt for the result. */
             eventId: string;
           };
         };
@@ -30674,6 +30682,7 @@ export interface operations {
                 | 'chatgpt_workspace_agent'
                 | 'n8n'
                 | 'zapier'
+                | 'discourse_workflows'
                 | 'webhook'
                 | 'aws_sqs'
                 | 'rabbitmq'
@@ -30734,7 +30743,7 @@ export interface operations {
                 }[];
               }[];
             }[];
-            /** @description Whether this instance offers only the transports its delivery egress boundary covers: webhook, Claude routine, Hookdeck and RabbitMQ. It follows the operator switch OCMGR_QUEUE_DESTINATIONS (by default, every queue transport is offered unless private-network egress is denied); when true, only those transports are listed and accepted on every surface. */
+            /** @description Whether this instance offers only the transports its delivery egress boundary covers: webhook, Claude routine and the other automations, Hookdeck and RabbitMQ. It follows the operator switch OCMGR_QUEUE_DESTINATIONS (by default, every queue transport is offered unless private-network egress is denied); when true, only those transports are listed and accepted on every surface. */
             webhooksOnly: boolean;
           };
         };
@@ -31205,6 +31214,7 @@ export interface operations {
             | 'chatgpt_workspace_agent'
             | 'n8n'
             | 'zapier'
+            | 'discourse_workflows'
             | 'webhook'
             | 'aws_sqs'
             | 'rabbitmq'

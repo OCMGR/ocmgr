@@ -45,6 +45,23 @@ export const ROUTINE_SCAN_PAGE = 500;
  */
 export const ROUTINE_FIRES_PER_HOUR = 30;
 /**
+ * Discourse starts at most 10 runs of a workflow a minute by default, and 20
+ * across the forum, then drops the rest. Half that leaves room for the error
+ * run a failure starts in the same workflow.
+ */
+export const DISCOURSE_RUNS_PER_MINUTE = 5;
+/**
+ * Attempts allowed per destination in a rolling window, retries and tests
+ * included. With `queueNext`, the sweep also queues the next batch for when the
+ * window clears: attempts made a few seconds after one minutely sweep would
+ * otherwise hold back the whole of the next one.
+ */
+const PACE = {
+  claude_routine: { limit: ROUTINE_FIRES_PER_HOUR, seconds: 3600, queueNext: false },
+  discourse_workflows: { limit: DISCOURSE_RUNS_PER_MINUTE, seconds: 60, queueNext: true },
+};
+const paced = (provider: string): provider is keyof typeof PACE => Object.hasOwn(PACE, provider);
+/**
  * A queued notice that has not been sent a day after it was queued is
  * skipped as `backlog_expired`, like routing's `held_too_long`: a run about a
  * day-old event is rarely what the owner wanted, and a topic busier than the
@@ -56,10 +73,10 @@ export const ROUTINE_BACKLOG_HOURS = 24;
 
 // Old rows have no per-attempt times: conservatively keep all their attempts
 // in the window of the last attempt until that hour passes.
-function recentAttempts(now: Date) {
+function recentAttempts(now: Date, seconds = 3600) {
   return sql`array(select attempted_at from unnest(
     coalesce(${d.attemptTimes}, case when ${d.status} = 'skipped' then array[]::timestamptz[] else array_fill(${d.lastAttemptAt}, array[${d.attempts}]) end)
-  ) as attempted_at where attempted_at > ${now}::timestamptz - interval '1 hour')`;
+  ) as attempted_at where attempted_at > ${now}::timestamptz - make_interval(secs => ${seconds}))`;
 }
 function backlogExpired(now: Date) {
   return and(
@@ -173,7 +190,7 @@ export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
   return { more };
 }
 
-/** One scan page, then the deliveries due now, at most the hourly allowance per destination. */
+/** One scan page, then the deliveries due now, or in `startAfter` seconds, within each allowance. */
 export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: BillingMode = 'off') {
   await scanRoutineEvents(tx, now);
   // Do not automatically repeat an HTTP call whose process died before recording its result.
@@ -196,31 +213,42 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
     .update(d)
     .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
     .where(and(eq(d.status, 'pending'), backlogExpired(now)));
-  const due = await tx.execute<{ id: string }>(sql`
-    with recent as (
-      select ${d.destinationId} as destination_id, sum(cardinality(${recentAttempts(now)}))::int as fired
+  const recent = Object.entries(PACE).map(
+    ([provider, { limit, seconds, queueNext }]) => sql`
+      select ${d.destinationId} as destination_id, ${limit}::int - sum(cardinality(${recentAttempts(now, seconds)}))::int as remaining,
+        ${queueNext ? sql`${limit}::int` : sql`null::int`} as next_batch,
+        ceil(extract(epoch from max(${d.lastAttemptAt}) - ${now}::timestamptz) + ${seconds}::int)::int as clears_in
       from ${d}
-      where ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'
-      and ${d.destinationId} in (select id from routine_destinations where provider='claude_routine')
-      group by ${d.destinationId}
-    ), ranked as (
+      where ${d.lastAttemptAt} > ${now}::timestamptz - make_interval(secs => ${seconds})
+      and ${d.destinationId} in (select id from routine_destinations where provider=${provider})
+      group by ${d.destinationId}`,
+  );
+  const limits = Object.entries(PACE).map(
+    ([provider, { limit }]) => sql`when ${provider} then ${limit}::int`,
+  );
+  const due = await tx.execute<{ id: string; start_after: number | null }>(sql`
+    with recent as (${sql.join(recent, sql` union all `)}), ranked as (
       select ${d.id} as id, ${d.nextAttemptAt} as next_attempt_at,
         row_number() over (
           partition by ${d.destinationId}
           order by ${d.test} desc, ${d.nextAttemptAt}, ${d.id}
         ) as position,
-        coalesce(recent.fired, 0) as fired,
-        (select provider from routine_destinations r where r.id=${d.destinationId}) provider
+        coalesce(recent.remaining, (select case provider ${sql.join(limits, sql` `)} end
+          from routine_destinations r where r.id=${d.destinationId})) as allowed,
+        recent.next_batch, recent.clears_in
       from ${d}
       left join recent on recent.destination_id = ${d.destinationId}
       where ${d.status} = 'pending' and ${d.nextAttemptAt} <= ${now}::timestamptz
         ${capped ? sql`and ${capped}` : sql``}
     )
-    select id from ranked
-    where provider<>'claude_routine' or position <= ${ROUTINE_FIRES_PER_HOUR} - fired
-    order by next_attempt_at, id
+    select id, case when position > allowed then clears_in end as start_after from ranked
+    where allowed is null or position <= greatest(allowed, next_batch)
+    order by start_after nulls first, next_attempt_at, id
     limit 500`);
-  return due.rows.map((row) => ({ id: row.id }));
+  return due.rows.map((row) => ({
+    id: row.id,
+    ...(row.start_after === null ? {} : { startAfter: row.start_after }),
+  }));
 }
 export function routineRetryAt(attempt: number, retryAfter: string | null, now: Date) {
   const exponential = Math.min(3600_000, 30_000 * 2 ** Math.min(20, Math.max(0, attempt - 1)));
@@ -237,7 +265,6 @@ export async function deliverRoutine(
   id: string,
   options: { fetch?: typeof fetch; now?: Date; billing?: BillingMode } = {},
 ) {
-  const now = options.now ?? new Date();
   const prepared = await run(async (tx) => {
     const [candidate] = await tx
       .select({ destinationId: d.destinationId })
@@ -248,18 +275,21 @@ export async function deliverRoutine(
     // stale/overlapping sweep results harmless, across processes as well as jobs.
     await lockVault(tx, 'shared');
     const destination = await routineRow(tx, candidate.destinationId, { lockForUpdate: true });
+    // Read after the lock, so an attempt is never timed earlier than it can be sent.
+    const now = options.now ?? new Date();
     const capped = await allowedByUsageCap(tx, options.billing ?? 'off', now);
     await updateUsageHolds(tx, now, capped, id);
     await tx
       .update(d)
       .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
       .where(and(eq(d.id, id), eq(d.status, 'pending'), backlogExpired(now)));
-    if (destination.provider === 'claude_routine') {
+    if (paced(destination.provider)) {
+      const { limit, seconds } = PACE[destination.provider];
       const usage = await tx.execute<{ fired: number }>(sql`
-      select coalesce(sum(cardinality(${recentAttempts(now)})), 0)::int as fired
+      select coalesce(sum(cardinality(${recentAttempts(now, seconds)})), 0)::int as fired
       from ${d} where ${d.destinationId} = ${destination.id}
-        and ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'`);
-      if ((usage.rows[0]?.fired ?? 0) >= ROUTINE_FIRES_PER_HOUR) return null;
+        and ${d.lastAttemptAt} > ${now}::timestamptz - make_interval(secs => ${seconds})`);
+      if ((usage.rows[0]?.fired ?? 0) >= limit) return null;
     }
     const [row] = await tx
       .update(d)
@@ -331,9 +361,12 @@ export async function deliverRoutine(
     }
     const provider = destination.provider;
     if (!isAutomation(provider) && provider !== 'claude_routine') return skip('invalid_url');
-    // n8n and Zapier must claim each delivery through the callback, which is refused
+    // n8n, Zapier and Discourse must claim each delivery through the callback, which is refused
     // while workflows are off. Sending anyway would only start runs that fail and retry.
-    if ((provider === 'n8n' || provider === 'zapier') && process.env.OCMGR_WORKFLOWS === 'off')
+    if (
+      ['n8n', 'zapier', 'discourse_workflows'].includes(provider) &&
+      process.env.OCMGR_WORKFLOWS === 'off'
+    )
       return skip('workflows_off');
     if (!row.test && provider === 'claude_routine')
       text += await routineReportContext(tx, destination.id, row.eventId, id);
@@ -342,13 +375,7 @@ export async function deliverRoutine(
     const token = vault
       .decrypt('routine_destinations', 'token_enc', destination.id, destination.tokenEnc)
       .toString();
-    await tx
-      .update(d)
-      .set({
-        routeVersion: destination.routeVersion,
-        attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)`,
-      })
-      .where(eq(d.id, id));
+    await tx.update(d).set({ routeVersion: destination.routeVersion }).where(eq(d.id, id));
     let send: ProviderSend | undefined;
     if (isAutomation(provider)) {
       const ref = row.test
@@ -383,6 +410,11 @@ export async function deliverRoutine(
         test: row.test,
       };
     }
+    // Only an attempt that is about to be sent uses the allowance.
+    await tx
+      .update(d)
+      .set({ attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)` })
+      .where(eq(d.id, id));
     return { url: destination.url, token, text, attempts: row.attempts, send };
   });
   if (!prepared) return;

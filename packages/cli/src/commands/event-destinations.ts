@@ -247,7 +247,9 @@ export function registerEventDestinations(events: Command): void {
     );
   destination
     .command('test <id>')
-    .description('Start one labelled Claude routine test run')
+    .description(
+      'Send one labelled test to an automation destination, such as a Claude routine or a workflow',
+    )
     .action(
       withOutput(async (out, opts: GlobalOptions, id: string) => {
         const input = TOOL_DEFINITIONS.send_destination_test.input.parse({ id });
