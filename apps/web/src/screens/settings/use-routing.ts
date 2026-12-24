@@ -16,6 +16,9 @@ import type { routingDraftSearch } from '../../lib/routing-draft.js';
 import { defaultRoutingSource } from '../../lib/routing-sources.js';
 import { useToast } from '../../ui/Toast.js';
 
+export const isSegmentEvent = (type: string) =>
+  type === 'segment.entered' || type === 'segment.left';
+
 /** What a rule fires on: a source's activity, or somebody entering or leaving a segment. */
 export type Trigger = 'activity' | 'segment';
 
@@ -25,15 +28,14 @@ export type ConditionKey = 'activityTag' | 'actorTag' | 'member' | 'tone';
 /**
  * The rule being written, as the sheet holds it.
  *
- * Tags stay as separate values: commas and whitespace can be part of a name.
- * Event types and tones use comma-joined text for the fixed-vocabulary selects.
+ * Tags and event types stay separate because custom names can contain commas.
  */
 export interface Draft {
   /** Empty means "use the generated name". */
   name: string;
   trigger: Trigger;
   source: string;
-  eventType: string;
+  eventTypes: string[];
   tone: string;
   activityTag: string[];
   actorTag: string[];
@@ -59,7 +61,7 @@ const blank = (): Draft => ({
   name: '',
   trigger: 'activity',
   source: 'github',
-  eventType: '',
+  eventTypes: [],
   tone: '',
   activityTag: [],
   actorTag: [],
@@ -87,7 +89,7 @@ function fromSearch(search: Search): Draft {
     ...blank(),
     trigger: search.segment ? 'segment' : 'activity',
     source: search.source ?? (search.segment || search.member ? '' : 'github'),
-    eventType: search.type ?? '',
+    eventTypes: search.type ? [search.type] : [],
     tone: search.tone ?? '',
     activityTag: search.tag === undefined ? [] : [search.tag],
     actorTag: search.actor_tag === undefined ? [] : [search.actor_tag],
@@ -107,7 +109,7 @@ function fromRule(rule: RoutingRule): Draft {
     trigger:
       rule.segment !== undefined || rule.filter.segment !== undefined ? 'segment' : 'activity',
     source: rule.source ?? '',
-    eventType: rule.eventTypes.filter((t) => !t.startsWith('segment.')).join(','),
+    eventTypes: [...rule.eventTypes],
     tone: (rule.filter.tone ?? []).join(','),
     activityTag: [...(rule.filter.activity_tags ?? [])],
     actorTag: [...(rule.filter.tags ?? [])],
@@ -242,7 +244,7 @@ export function useRoutingSettings({
       // a value, so an empty clause must block saving too.
       shownConditions.some((key) => key !== 'actorTag') ||
         draft.source ||
-        (draft.eventType && !draft.eventType.startsWith('segment.')) ||
+        draft.eventTypes.some((type) => !isSegmentEvent(type)) ||
         draft.tone ||
         draft.activityTag.some((tag) => tag !== '') ||
         draft.member ||
@@ -295,19 +297,10 @@ export function useRoutingSettings({
       ...(isSegment && draft.segment ? { segment: draft.segment } : {}),
     };
   };
-  const eventTypes = (): string[] => {
-    if (isSegment) {
-      // A segment rule made elsewhere may watch only one direction; keep it.
-      const held =
-        sheet?.mode === 'edit' ? sheet.rule.eventTypes.filter((t) => t.startsWith('segment.')) : [];
-      return held.length > 0
-        ? held
-        : draft.eventType
-          ? list(draft.eventType)
-          : ['segment.entered', 'segment.left'];
-    }
-    return list(draft.eventType);
-  };
+  const eventTypes = (): string[] =>
+    isSegment && draft.eventTypes.length === 0
+      ? ['segment.entered', 'segment.left']
+      : draft.eventTypes;
 
   return {
     search,

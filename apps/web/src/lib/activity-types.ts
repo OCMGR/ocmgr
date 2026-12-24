@@ -179,6 +179,9 @@ export const SOURCE_TYPES: Record<string, readonly string[]> = {
   ],
 };
 
+export const sourceEventTypes = (source: string): readonly string[] =>
+  Object.hasOwn(SOURCE_TYPES, source) ? (SOURCE_TYPES[source] ?? []) : [];
+
 /**
  * The types a person filters by, in the sentence the row uses for each: those
  * of the sources given — the one chosen, or every source this workspace has.
@@ -194,7 +197,7 @@ export const workspaceSources = (
 export function typeOptions(sources: readonly string[]): { value: string; label: string }[] {
   const by = new Map<string, string[]>();
   for (const source of sources)
-    for (const type of SOURCE_TYPES[source] ?? []) by.set(type, [...(by.get(type) ?? []), source]);
+    for (const type of sourceEventTypes(source)) by.set(type, [...(by.get(type) ?? []), source]);
   return [...by].map(([type, from]) => ({
     value: type,
     label:

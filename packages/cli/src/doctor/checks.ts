@@ -59,7 +59,7 @@ import {
 } from '../commands/backup.js';
 import { hasUsableIdentity } from '../commands/backup-identity.js';
 import { BackupManifestSchema } from '../commands/backup-manifest.js';
-import { backupNamePattern, backupSnapshotTime, newestLocalDump } from '../commands/backup-name.js';
+import { backupNameMatcher, backupSnapshotTime, newestLocalDump } from '../commands/backup-name.js';
 import {
   headObject,
   keyFor,
@@ -1548,7 +1548,7 @@ export async function backupTargetCheck(
    * not reach or a migration older than 0040.
    */
   const run = databaseUrl === undefined ? null : await newestBackupRun(databaseUrl, target, dir);
-  const full = backupNamePattern();
+  const isFull = backupNameMatcher();
   const localName = await newestLocalDump(dir, entries ?? []);
   const local = localName ? await stat(join(dir, localName)).catch(() => null) : null;
   const hasLocal = local?.isFile() === true && local.size > 0;
@@ -1564,7 +1564,7 @@ export async function backupTargetCheck(
   if (target !== null ? !run : !hasLocal) {
     return failed(
       'backup_target',
-      target === null && entries?.some((name) => full.test(name))
+      target === null && entries?.some((name) => isFull(name))
         ? `No completed full backup was found in ${dir}. Check the archive and its manifest.`
         : `No completed full backup was found for ${target === null ? dir : `s3://${target.bucket}/${target.prefix}`}.`,
       'Run `ocmgr backup --json` to create a full backup at this destination and check the worker’s scheduled backup runs.',
@@ -1589,7 +1589,7 @@ export async function backupTargetCheck(
   }
   if (target !== null && run) {
     try {
-      if (!run.file || !full.test(run.file) || !run.file.endsWith('.age'))
+      if (!run.file || !isFull(run.file) || !run.file.endsWith('.age'))
         throw new Error('The backup history does not identify an encrypted full dump.');
       const key = keyFor(target, run.file);
       const [archive, manifest] = await Promise.all([

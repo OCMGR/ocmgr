@@ -46,7 +46,13 @@ import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { PartialRecipientMintError, RequestRefusedError } from './errors.js';
 import { linkIconHost, linkIconHosts } from './link-icons.js';
 import { renderQr } from './link-qr.js';
-import { attributionPlanRecovery, cursorInstant, previousLinkClick } from './link-sql.js';
+import {
+  attributionPlanRecovery,
+  cursorInstant,
+  decodeLinkCursor,
+  encodeLinkCursor,
+  previousLinkClick,
+} from './link-sql.js';
 import { findSegmentRow } from './segment-store.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 
@@ -1047,27 +1053,6 @@ export async function getTrackedLink(
   return viewOf(tx, runtime.settings, input.id, input.team === true);
 }
 
-function encodeCursor(at: string, id: string): string {
-  return Buffer.from(JSON.stringify([at, id])).toString('base64url');
-}
-function decodeCursor(cursor: string): [string, string] {
-  try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    if (
-      Array.isArray(value) &&
-      value.length === 2 &&
-      typeof value[0] === 'string' &&
-      !Number.isNaN(Date.parse(value[0])) &&
-      typeof value[1] === 'string' &&
-      /^[0-9a-f-]{36}$/i.test(value[1])
-    )
-      return [value[0], value[1]];
-  } catch {
-    // fall through
-  }
-  throw new RequestRefusedError('USAGE', 'cursor is not one this list returned.');
-}
-
 export async function listTrackedLinks(
   tx: TenantTx,
   raw: z.input<typeof ListTrackedLinksInput>,
@@ -1077,7 +1062,7 @@ export async function listTrackedLinks(
   const input = ListTrackedLinksInput.parse(raw);
   const limit = input.limit ?? 50;
   const like = input.query ? `%${input.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : undefined;
-  const cursor = input.cursor ? decodeCursor(input.cursor) : undefined;
+  const cursor = input.cursor ? decodeLinkCursor(input.cursor) : undefined;
   const page = await tx.execute<{ id: string; at: string }>(sql`
     select l.id, ${cursorInstant(sql`l.created_at`)} as at from tracked_links l
     where true
@@ -1107,7 +1092,7 @@ export async function listTrackedLinks(
   const last = page.rows[limit - 1];
   return {
     links: await views(tx, runtime.settings, ordered, input.team === true),
-    nextCursor: page.rows.length > limit && last ? encodeCursor(last.at, last.id) : null,
+    nextCursor: page.rows.length > limit && last ? encodeLinkCursor(last.at, last.id) : null,
   };
 }
 
@@ -1120,7 +1105,7 @@ export async function listLinkClicks(
   const input = ListLinkClicksInput.parse(raw);
   await loadLink(tx, input.id);
   const limit = input.limit ?? 50;
-  const cursor = input.cursor ? decodeCursor(input.cursor) : undefined;
+  const cursor = input.cursor ? decodeLinkCursor(input.cursor) : undefined;
   const settings = await getWorkspaceSettings(tx);
   const rows = await tx.execute<{
     id: string;
@@ -1162,7 +1147,7 @@ export async function listLinkClicks(
           ? null
           : { memberId: row.member_id, ...(row.name ? { name: row.name } : {}) },
     })),
-    nextCursor: rows.rows.length > limit && last ? encodeCursor(last.at, last.id) : null,
+    nextCursor: rows.rows.length > limit && last ? encodeLinkCursor(last.at, last.id) : null,
   };
 }
 

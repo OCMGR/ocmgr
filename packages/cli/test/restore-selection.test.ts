@@ -54,6 +54,7 @@ it('automatically chooses a full dump but permits explicitly named decisions dum
     const full = join(dir, 'ocmgr-20261002T030000Z.dump.age');
     const decisions = join(dir, 'ocmgr-decisions-20261002T041700Z.dump.age');
     await writeFile(full, 'full');
+    await writeFile(join(dir, 'ocmgr-20261131T030000Z.dump.age'), 'invalid date');
     await writeFile(decisions, 'decisions');
     await utimes(full, new Date('2026-10-02T03:00:00Z'), new Date('2026-10-02T03:00:00Z'));
     await utimes(decisions, new Date('2026-10-02T04:17:00Z'), new Date('2026-10-02T04:17:00Z'));

@@ -42,7 +42,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CliError } from '../errors.js';
 import { parseBackupLocation, validBackupEndpoint } from './backup-location.js';
-import { backupNamePattern, compareBackupNames, isLegacyDump } from './backup-name.js';
+import { backupNameMatcher, compareBackupNames, isLegacyDump } from './backup-name.js';
 
 /** Above this a single PUT is refused by every S3 implementation. */
 export const MAX_SINGLE_PUT = 5 * 1024 * 1024 * 1024;
@@ -743,12 +743,12 @@ export async function downloadObject(
 
 /** The newest dump under the target's prefix, ignoring the manifests beside them. */
 export async function newestDump(target: S3Target): Promise<ObjectSummary | null> {
-  const full = backupNamePattern();
+  const isFull = backupNameMatcher();
   const prefix = keyFor(target, '');
   const objects = await listObjects(target);
   const nonempty = new Set(objects.filter((o) => o.bytes > 0).map((o) => o.key));
   const archives = objects
-    .filter((o) => o.bytes > 0 && o.key.startsWith(prefix) && full.test(o.key.slice(prefix.length)))
+    .filter((o) => o.bytes > 0 && o.key.startsWith(prefix) && isFull(o.key.slice(prefix.length)))
     .sort((a, b) => compareBackupNames(b.key, a.key));
   // A failed upload can leave the archive visible before the sidecar exists.
   const complete = archives.find((o) => nonempty.has(`${o.key}.manifest.json`));

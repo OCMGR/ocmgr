@@ -63,7 +63,13 @@ import { chunk } from './chunk.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { MemberNotFoundError, RequestRefusedError } from './errors.js';
 import { parseInstantBound } from './instant.js';
-import { attributionPlanRecovery, cursorInstant, previousLinkClick } from './link-sql.js';
+import {
+  attributionPlanRecovery,
+  cursorInstant,
+  decodeLinkCursor,
+  encodeLinkCursor,
+  previousLinkClick,
+} from './link-sql.js';
 import { finalUrl, linkBase } from './links.js';
 import { resolveMemberId } from './member-resolution.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
@@ -1176,33 +1182,6 @@ export async function getAttributionReport(
   };
 }
 
-type Order = 'newest' | 'oldest';
-
-/** `[at, id]` for newest-first pages; oldest-first pages say so, so a cursor keeps its order. */
-function encodeCursor(at: string, id: string, order: Order = 'newest'): string {
-  return Buffer.from(JSON.stringify(order === 'newest' ? [at, id] : [at, id, order])).toString(
-    'base64url',
-  );
-}
-function decodeCursor(cursor: string, order: Order = 'newest'): [string, string] {
-  try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    if (
-      Array.isArray(value) &&
-      value.length === (order === 'newest' ? 2 : 3) &&
-      (order === 'newest' || value[2] === order) &&
-      typeof value[0] === 'string' &&
-      !Number.isNaN(Date.parse(value[0])) &&
-      typeof value[1] === 'string' &&
-      /^[0-9a-f-]{36}$/i.test(value[1])
-    )
-      return [value[0], value[1]];
-  } catch {
-    // fall through
-  }
-  throw new RequestRefusedError('USAGE', 'cursor is not one this list returned.');
-}
-
 type StoredRow = {
   activity_id: string;
   type: string;
@@ -1267,8 +1246,8 @@ export async function listConversionAttributions(
   const limit = input.limit ?? 50;
   const ws = await getWorkspaceSettings(tx);
   const eventFilter = await eventActivityFilter(tx, input.event_id);
-  const order: Order = input.sort ?? 'newest';
-  const cursor = input.cursor === undefined ? null : decodeCursor(input.cursor, order);
+  const order = input.sort ?? 'newest';
+  const cursor = input.cursor === undefined ? null : decodeLinkCursor(input.cursor, order);
   const memberId = input.member_id ? await attributionMember(tx, input.member_id) : undefined;
   if (memberId === null) return { conversions: [], nextCursor: null };
   const rows = await tx.execute<StoredRow>(sql`${storedSelect}
@@ -1294,7 +1273,7 @@ export async function listConversionAttributions(
     conversions: page.map((r) => storedView(settings, r)),
     nextCursor:
       rows.rows.length > limit && last
-        ? encodeCursor(last.occurred_at, last.activity_id, order)
+        ? encodeLinkCursor(last.occurred_at, last.activity_id, order)
         : null,
   };
 }

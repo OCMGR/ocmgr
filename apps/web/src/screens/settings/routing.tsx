@@ -17,7 +17,7 @@ import {
   useDiscoveredTargets,
 } from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
-import { eventVerb, SOURCE_TYPES } from '../../lib/activity-types.js';
+import { eventVerb, SOURCE_TYPES, sourceEventTypes } from '../../lib/activity-types.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
 import { messagingLabel, provider, readableRuleName } from '../../lib/messaging.js';
@@ -53,7 +53,13 @@ import { Tooltip } from '../../ui/Tooltip.js';
 import { AgentRules } from './agent-rules.js';
 import { message } from './shared.js';
 import '../plumbing-mobile.css';
-import { type ConditionKey, type Draft, list, useRoutingSettings } from './use-routing.js';
+import {
+  type ConditionKey,
+  type Draft,
+  isSegmentEvent,
+  list,
+  useRoutingSettings,
+} from './use-routing.js';
 
 const TONES = ['positive', 'neutral', 'negative', 'mixed'] as const;
 
@@ -329,8 +335,8 @@ function generatedName(
       ? `${ctx.segmentName ?? 'Segment'} joins and leaves`
       : draft.source === ''
         ? 'Member activity'
-        : list(draft.eventType).length > 0
-          ? `${sourceName(draft.source)} · ${list(draft.eventType).map(eventVerb).join(', ')}`
+        : draft.eventTypes.length > 0
+          ? `${sourceName(draft.source)} · ${draft.eventTypes.map(eventVerb).join(', ')}`
           : `${sourceName(draft.source)} activity`;
   return ctx.destination !== undefined ? `${what} → ${ctx.destination}` : what;
 }
@@ -735,7 +741,7 @@ export function Routing({
                   const rule = template.rule;
                   openCreate({
                     source: 'source' in rule ? rule.source : '',
-                    eventType: 'event_types' in rule ? rule.event_types.join(',') : '',
+                    eventTypes: 'event_types' in rule ? [...rule.event_types] : [],
                     ...('organisation_tags' in rule.filter
                       ? { organisationTags: [...rule.filter.organisation_tags] }
                       : {}),
@@ -1543,6 +1549,7 @@ function RuleSheet({
 
   const sourceGroups = routingSourceGroups(state.connections, draft.source);
 
+  const sourceTypes = sourceEventTypes(draft.source);
   const typeOptions = (() => {
     /*
      * With any source, offer each event type once, using connected sources
@@ -1555,11 +1562,10 @@ function RuleSheet({
     const sourcesOf = new Map<string, string[]>();
     if (draft.source === '')
       for (const kind of anySourceKinds)
-        for (const t of SOURCE_TYPES[kind] ?? [])
+        for (const t of sourceEventTypes(kind))
           sourcesOf.set(t, [...(sourcesOf.get(t) ?? []), sourceName(kind)]);
-    const types =
-      draft.source === '' ? [...sourcesOf.keys()] : [...(SOURCE_TYPES[draft.source] ?? [])];
-    const held = list(draft.eventType);
+    const types = draft.source === '' ? [...sourcesOf.keys()] : sourceTypes;
+    const held = draft.eventTypes;
     const heldValue = held.join(',');
     const options = types
       .map((t) => {
@@ -1579,7 +1585,10 @@ function RuleSheet({
       options.unshift({ value: heldValue, label: orList(held.map(presentVerb)) });
     return options;
   })();
-  const freeTextType = draft.source !== '' && (SOURCE_TYPES[draft.source] ?? []).length === 0;
+  // A custom event may itself be called __segment. Keep the action distinct.
+  const segmentAction =
+    draft.eventTypes[0] === SEGMENT_TRIGGER ? '__switch_to_segment' : SEGMENT_TRIGGER;
+  const freeTextType = draft.source !== '' && sourceTypes.length === 0;
 
   const destinationFields = () =>
     draft.dmMe && state.session.data?.user
@@ -1724,6 +1733,12 @@ function RuleSheet({
           submit();
         }}
       >
+        {handedOff && search.segment && (
+          <p className="text-base text-muted">
+            Rules cannot filter activity by segment. A segment rule sends a notification when
+            someone joins or leaves the segment.
+          </p>
+        )}
         {handedOff && search.uncarried && (
           <p className="text-base text-muted">
             Not carried into this rule:{' '}
@@ -1758,6 +1773,7 @@ function RuleSheet({
                     if (v === SEGMENT_TRIGGER) return;
                     set({
                       trigger: 'activity',
+                      eventTypes: draft.eventTypes.filter((type) => !isSegmentEvent(type)),
                       segment: '',
                       source: draft.source || state.defaultSource,
                     });
@@ -1798,24 +1814,25 @@ function RuleSheet({
               <>
                 {freeTextType ? (
                   <TextInput
+                    key={draft.source}
                     aria-label="Event type"
-                    value={draft.eventType}
+                    defaultValue={draft.eventTypes.join(',')}
                     disabled={pending}
                     placeholder="any event type"
-                    onChange={(e) => set({ eventType: e.target.value })}
+                    onChange={(e) => set({ eventTypes: list(e.target.value) })}
                     className="w-[160px]"
                   />
                 ) : (
                   <Token
                     label="Event type"
-                    value={draft.eventType}
+                    value={draft.eventTypes.join(',')}
                     disabled={pending}
                     onChange={(v) => {
-                      if (v === SEGMENT_TRIGGER) {
-                        set({ trigger: 'segment', source: '', eventType: '' });
+                      if (v === segmentAction) {
+                        set({ trigger: 'segment', source: '', eventTypes: [] });
                         return;
                       }
-                      set({ eventType: v });
+                      set({ eventTypes: v ? [v] : [] });
                     }}
                   >
                     <option value="">does anything</option>
@@ -1825,7 +1842,7 @@ function RuleSheet({
                       </option>
                     ))}
                     {editing === undefined && (
-                      <option value={SEGMENT_TRIGGER}>joins or leaves a segment</option>
+                      <option value={segmentAction}>joins or leaves a segment</option>
                     )}
                   </Token>
                 )}
@@ -1837,7 +1854,7 @@ function RuleSheet({
                   title={editing !== undefined ? 'A saved rule keeps its source.' : undefined}
                   problemId={failure === SOURCE_PROBLEM ? 'routing-failure' : undefined}
                   onChange={(source) => {
-                    set({ source, eventType: '' });
+                    set({ source, eventTypes: [] });
                     if (failure === SOURCE_PROBLEM) setFailure(null);
                   }}
                 >
@@ -1887,10 +1904,10 @@ function RuleSheet({
             {/* `segment.entered` / `segment.left` are the trigger's own
                   direction ("joins"), not a leftover event type: only a
                   non-segment type is a conflict. */}
-            {isSegment && list(draft.eventType).some((type) => !type.startsWith('segment.')) && (
+            {isSegment && draft.eventTypes.some((type) => !isSegmentEvent(type)) && (
               <ConditionChip
-                label={`Event: ${orList(list(draft.eventType).map(pastVerb))}`}
-                onRemove={() => set({ eventType: '' })}
+                label={`Event: ${orList(draft.eventTypes.map(pastVerb))}`}
+                onRemove={() => set({ eventTypes: [] })}
                 conflict
               />
             )}
@@ -2376,7 +2393,7 @@ function CardPreview({
   segmentName?: string | undefined;
   segmentVerb: string;
 }) {
-  const types = list(draft.eventType);
+  const types = draft.eventTypes;
   const verb =
     draft.trigger === 'segment'
       ? `${segmentVerb} ${segmentName ?? 'the segment'}`
