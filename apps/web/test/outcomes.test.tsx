@@ -34,6 +34,8 @@ const options = {
   segments: [{ id, name: 'Regulars' }],
   rules: [],
   workflows: [],
+  starts: [],
+  tests: [],
   activities: [],
   sources: [],
 };
@@ -658,4 +660,285 @@ it('keeps forecasts empty before measurement and saves a rolling definition only
     'href',
     `/reports?open=${id}`,
   );
+});
+
+const test = {
+  status: 'collecting',
+  winner: null,
+  people: 186,
+  joined: 158,
+  finished: 66,
+  measured: 66,
+  waiting: 92,
+  leftOut: { already: 0, merged: 3, unmeasured: 0 },
+  started: '2026-11-03T12:00:00Z',
+  ended: null,
+  expected: '2027-02-01T12:00:00Z',
+  groups: [
+    {
+      workflow: null,
+      name: null,
+      joined: 79,
+      finished: 33,
+      met: 10,
+      waiting: 46,
+      reached: 0,
+      failed: 0,
+      rate: 10 / 33,
+      likely: { lower: 0.17, upper: 0.47 },
+      difference: null,
+    },
+    {
+      workflow: 'cr_hi',
+      name: 'Say hi',
+      joined: 79,
+      finished: 33,
+      met: 15,
+      waiting: 46,
+      reached: 77,
+      failed: 2,
+      rate: 15 / 33,
+      likely: { lower: 0.3, upper: 0.62 },
+      difference: { estimate: 0.15, lower: -0.08, upper: 0.36, clear: false },
+    },
+  ],
+};
+const won = {
+  ...test,
+  status: 'winner',
+  winner: 1,
+  finished: 186,
+  measured: 186,
+  joined: 186,
+  waiting: 0,
+  ended: '2026-12-20T12:00:00Z',
+  expected: null,
+  groups: [
+    test.groups[0],
+    {
+      ...test.groups[1],
+      rate: 0.5,
+      difference: { estimate: 0.2, lower: 0.05, upper: 0.34, clear: true },
+    },
+  ],
+};
+const tested = { ...definition, groups: [{}, { workflow: 'cr_hi' }], change: 20, people: 186 };
+const starts = [
+  { id: 'cr_hi', name: 'Say hi', provider: 'n8n' },
+  { id: 'cr_invite', name: 'Invite', provider: 'claude_routine' },
+];
+const comparing = (result: typeof test | typeof won) => {
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        starts,
+        plans: [{ ...options.plans[0], definition: tested }],
+        tests: [{ plan: id, ...result }],
+      }),
+    ),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        revisions: [1],
+        definition: tested,
+        test: result,
+        counts,
+        previous: counts,
+        entries: [
+          {
+            id: 'entry',
+            member: id,
+            name: 'Ada Chen',
+            state: 'met',
+            start: '2026-11-02T12:00:00Z',
+            deadline: '2026-12-02T12:00:00Z',
+            observed: '2026-11-19T12:00:00Z',
+            reason: null,
+            action: null,
+            actionAt: null,
+            timing: 'unreported',
+            group: 1,
+            workflow: 'failed',
+            merged: false,
+          },
+        ],
+        next: null,
+      }),
+    ),
+  );
+};
+
+it('holds the verdict of a test in the list and on its page', async () => {
+  comparing(test);
+  const { user } = mountAt('/outcomes');
+  const row = await screen.findByRole('row', { name: /Become a regular/ });
+  expect(row).toHaveTextContent('2 groups');
+  expect(row).toHaveTextContent('25 of 66');
+  expect(row).toHaveTextContent('Too early to say · answer around');
+  expect(within(row).getByTitle('Compares groups')).toBeVisible();
+  await user.click(within(row).getByRole('link', { name: 'Become a regular' }));
+  expect(await screen.findByRole('heading', { name: 'Too early to say' })).toBeVisible();
+  expect(screen.getByText('66 of 186')).toBeVisible();
+  const group = screen.getByRole('row', { name: /Group B: ?Say hi/ });
+  expect(group).toHaveTextContent('n8n · 2 didn’t start');
+  expect(group).toHaveTextContent('Too early');
+  expect(group).toHaveTextContent('−8 to +36 points');
+  expect(screen.getByRole('row', { name: /Ada Chen/ })).toHaveTextContent('B · Say hiNov 2Didn’t');
+  // Settings are fixed once people join, so the page offers to stop it instead.
+  expect(screen.queryByRole('button', { name: 'Edit tracking' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Use it for everyone' })).toBeNull();
+  let saved: { state?: string } = {};
+  server.use(
+    http.post('/v1/outcomes', async ({ request }) => {
+      saved = (await request.json()) as typeof saved;
+      return HttpResponse.json(options.plans[0]);
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Stop test' }));
+  await waitFor(() => expect(saved).toMatchObject({ state: 'paused', definition: tested }));
+});
+
+it('filters the people in a test by group and by where they are', async () => {
+  comparing(test);
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  await screen.findByRole('row', { name: /Ada Chen/ });
+  const asked: string[] = [];
+  server.use(
+    http.get('/v1/outcomes/:id', ({ request }) => {
+      asked.push(new URL(request.url).search);
+      return HttpResponse.json({
+        revision: 1,
+        revisions: [1],
+        definition: tested,
+        test,
+        counts,
+        previous: counts,
+        entries: [],
+        next: null,
+      });
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Left out 3' }));
+  await waitFor(() => expect(asked.at(-1)).toContain('measured=no'));
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Group' }), '1');
+  await waitFor(() => expect(asked.at(-1)).toContain('group=1'));
+});
+
+it('gives the winner of a test to everyone, once confirmed', async () => {
+  comparing(won);
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  expect(await screen.findByRole('heading', { name: 'Say hi won' })).toBeVisible();
+  expect(
+    screen.getByText('50% succeeded, against 30% with no action. Expect a gain of 5 to 34 points.'),
+  ).toBeVisible();
+  let saved: { definition?: Definition; state?: string } | undefined;
+  server.use(
+    http.post('/v1/outcomes', async ({ request }) => {
+      saved = (await request.json()) as typeof saved;
+      return HttpResponse.json(options.plans[0]);
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Use it for everyone' }));
+  const dialog = await screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'));
+  expect(saved).toBeUndefined();
+  await user.click(within(dialog).getByRole('button', { name: 'Use it for everyone' }));
+  await waitFor(() => expect(saved?.state).toBe('active'));
+  expect(saved?.definition).toEqual({ ...definition, groups: [{ workflow: 'cr_hi' }] });
+});
+
+it('sets up a test from the builder', async () => {
+  let previewed: Definition | undefined;
+  let saved: { definition?: Definition; state?: string } | undefined;
+  let patched: unknown;
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json({ ...options, starts })),
+    http.post('/v1/outcomes/preview', async ({ request }) => {
+      previewed = ((await request.json()) as { definition: Definition }).definition;
+      return HttpResponse.json({
+        candidates: 40,
+        eligible: 40,
+        breakdown: [],
+        examples: [],
+        note: '',
+        ...((previewed.groups?.length ?? 0) > 1
+          ? {
+              forecast: {
+                baseline: 0.3,
+                monthly: 20,
+                sizes: [
+                  { change: 20, people: 186, joinDays: 279, days: 309 },
+                  { change: 30, people: 84, joinDays: 126, days: 156 },
+                ],
+                clashes: patched ? [] : [{ workflow: 'cr_hi', topic: 'activity.created' }],
+              },
+            }
+          : {}),
+      });
+    }),
+    http.get('/v1/destinations/:id', () =>
+      HttpResponse.json({
+        id: 'cr_hi',
+        type: 'n8n',
+        topics: ['activity.created', 'member.created'],
+        filters: { 'activity.created': { source: 'slack' } },
+      }),
+    ),
+    http.patch('/v1/destinations/:id', async ({ request }) => {
+      patched = await request.json();
+      return HttpResponse.json({ id: 'cr_hi', type: 'n8n', topics: ['member.created'] });
+    }),
+    http.post('/v1/outcomes', async ({ request }) => {
+      saved = (await request.json()) as typeof saved;
+      return HttpResponse.json(options.plans[0]);
+    }),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: 'Track an outcome' }));
+  await user.click(screen.getByRole('button', { name: /Do newcomers become regulars/ }));
+  expect(await screen.findByText('40 people would have qualified')).toBeVisible();
+  await user.click(screen.getByRole('radio', { name: 'Compare groups' }));
+  // Nothing starts until every group has something chosen for it.
+  expect(screen.getByRole('button', { name: 'Start test' })).toBeDisabled();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Group B' }), 'cr_hi');
+  expect(await screen.findByText('You’d have an answer in about 10 months')).toBeVisible();
+  expect(previewed).not.toHaveProperty('change');
+  expect(screen.getByText('186, or 93 in each group')).toBeVisible();
+  expect(screen.getByText(/Or look for a 30-point change/)).toHaveTextContent('about 5 months');
+
+  await user.click(screen.getByRole('button', { name: 'Start it from this test' }));
+  const dialog = await screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'));
+  await user.click(within(dialog).getByRole('button', { name: 'Start it from this test' }));
+  await waitFor(() => expect(patched).toEqual({ topics: ['member.created'], filters: {} }));
+  await waitFor(() => expect(screen.queryByText('Group A would get it too.')).toBeNull());
+
+  // Choosing what another group has swaps the two.
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Group A' }), 'cr_hi');
+  expect(screen.getByRole('combobox', { name: 'Group B' })).toHaveValue('none');
+  await screen.findByText('You’d have an answer in about 10 months');
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Smallest change worth finding' }),
+    '30',
+  );
+  expect(screen.getByText('Starting the test runs the chosen workflow for group A.')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Start test' }));
+  await waitFor(() => expect(saved?.state).toBe('active'));
+  expect(saved?.definition).toMatchObject({
+    groups: [{ workflow: 'cr_hi' }, {}],
+    change: 30,
+    people: 84,
+  });
+});
+
+it('asks a question that fits what the groups get', () => {
+  const o = { ...options, starts } as unknown as Options;
+  expect(question(tested as Definition, o)).toBe(
+    'Does “Say hi” help members enter Regulars within 30 days of their first contribution?',
+  );
+  expect(
+    question(
+      { ...tested, groups: [{ workflow: 'cr_hi' }, { workflow: 'cr_invite' }] } as Definition,
+      o,
+    ),
+  ).toBe('Which action helps members enter Regulars within 30 days of their first contribution?');
 });

@@ -25,12 +25,22 @@ import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.j
 import { Tile } from '../ui/Tile.js';
 import { Toolbar } from '../ui/Toolbar.js';
 import {
+  EveryoneWorkflow,
+  GroupsField,
+  LearnChoice,
+  SizeCheck,
+  usualChange,
+} from './OutcomeGroups.js';
+import {
   audience,
+  canCompare,
   type Definition,
   duration,
   examples,
   goals,
+  isTest,
   label,
+  letter,
   type Option,
   type Options,
   type Plan,
@@ -409,6 +419,8 @@ function Audience({
         />
         {d.start === 'question' ? (
           <p className="text-base text-muted">Each flagged question counts separately.</p>
+        ) : d.groups ? (
+          <p className="text-base text-muted">Each person counts once.</p>
         ) : (
           <Checkbox
             label="Count each person only once"
@@ -461,20 +473,26 @@ export function Builder({
     (d.start !== 'question' || !!d.rule) &&
     (d.start !== 'activity' || !!d.startActivity) &&
     (d.goal !== 'segment' || !!d.goalSegment) &&
-    (d.goal !== 'activity' || !!d.goalActivity);
+    (d.goal !== 'activity' || !!d.goalActivity) &&
+    !d.groups?.some((g) => g.workflow === '');
+  const test = isTest(d);
+  // The size of change to look for does not change who would have qualified.
+  const { change: _change, people: _people, ...matching } = d;
   const [settled, settle] = useState<Definition>();
   useEffect(() => {
     const timer = setTimeout(() => settle(d), 450);
     return () => clearTimeout(timer);
   }, [d]);
   const preview = useQuery({
-    queryKey: ['outcome-preview', workspace, d],
+    queryKey: ['outcome-preview', workspace, matching],
     enabled: ready && settled === d,
     staleTime: 60000,
     retry: false,
     queryFn: async ({ signal }) =>
-      unwrap(await api.POST('/v1/outcomes/preview', { signal, body: { definition: d } })),
+      unwrap(await api.POST('/v1/outcomes/preview', { signal, body: { definition: matching } })),
   });
+  const forecast = test ? preview.data?.forecast : undefined;
+  const people = forecast?.sizes.find((s) => s.change === (d.change ?? usualChange))?.people;
   const save = useMutation({
     mutationFn: async (state: Plan['state']) =>
       unwrap(
@@ -482,7 +500,9 @@ export function Builder({
           body: {
             name,
             state,
-            definition: base,
+            definition: test
+              ? { ...matching, change: d.change ?? usualChange, ...(people ? { people } : {}) }
+              : base,
             request_key: crypto.randomUUID(),
             ...(plan ? { id: plan.id, revision: plan.revision } : {}),
           },
@@ -540,14 +560,19 @@ export function Builder({
   const missingAudience =
     template === 'regular' && !o.segments.some((v) => v.name.toLowerCase() === 'newcomers');
   const canSave = ready && !!name.trim() && !save.isPending;
+  const acting = (d.groups ?? []).flatMap((g, i) => (g.workflow ? [letter(i)] : []));
   const draftButton = (!plan || plan.state === 'draft') && (
     <Control disabled={!canSave} onClick={() => save.mutate('draft')}>
       Save draft
     </Control>
   );
   const saveButton = (
-    <Control variant="accent" disabled={!canSave} onClick={() => save.mutate('active')}>
-      {plan ? 'Save and track' : 'Start tracking'}
+    <Control
+      variant="accent"
+      disabled={!canSave || (test && !people)}
+      onClick={() => save.mutate('active')}
+    >
+      {test ? 'Start test' : plan ? 'Save and track' : 'Start tracking'}
     </Control>
   );
   const pair = 'grid gap-2 md:grid-cols-2';
@@ -571,6 +596,7 @@ export function Builder({
                 'rule',
                 'startActivity',
                 ...(start === 'question' ? ['follow' as const] : []),
+                ...(canCompare({ ...d, start }) ? [] : (['groups', 'change', 'people'] as const)),
               ],
             );
           }}
@@ -685,13 +711,19 @@ export function Builder({
       )}
       <span>{chosen ? `after ${startPoint(d, o)}` : 'after the start'}</span>
     </div>,
-    <div key="follow" className="flex flex-col gap-2">
-      {d.start === 'question' ? (
+    <div key="learn" className="flex flex-col gap-4">
+      <LearnChoice d={d} o={o} update={update} />
+      {test ? (
+        <GroupsField d={d} o={o} clashes={forecast?.clashes ?? []} update={update} />
+      ) : d.groups ? (
+        <EveryoneWorkflow d={d} o={o} update={update} />
+      ) : d.start === 'question' ? (
         <p className="text-base text-muted">
           Track alert delivery separately from the team’s reply.
         </p>
       ) : (
-        <>
+        <div className="flex flex-col gap-2">
+          <span className="text-fine text-muted">Action to follow · Optional</span>
           <div className={pair}>
             {pick('follow', o.workflows, 'No workflow')}
             {d.follow && (
@@ -714,7 +746,7 @@ export function Builder({
               ? `We’ll show ${d.action} reports alongside the results.`
               : 'You can link a workflow later.'}
           </p>
-        </>
+        </div>
       )}
     </div>,
   ];
@@ -723,9 +755,9 @@ export function Builder({
     'Who should we include?',
     'What counts as success?',
     'How long should we wait?',
-    'Which action should we follow?',
+    'What do you want to learn?',
   ];
-  const compact = ['Start', 'Audience', 'Success', 'Time allowed', 'Follow this action'];
+  const compact = ['Start', 'Audience', 'Success', 'Time allowed', 'What to learn'];
   const values = [
     chosen ? startText(d, o) : 'Choose a starting event',
     audience(d, o),
@@ -733,11 +765,21 @@ export function Builder({
       ? success(d, o) + (d.goal === 'segment' && !d.manual ? ' by meeting its rules' : '')
       : 'Choose a goal',
     duration(d.hours),
-    d.start === 'question' ? 'Alert delivery' : d.follow ? label(o.workflows, d.follow) : 'None',
+    test
+      ? `Compare ${d.groups?.length} groups`
+      : d.start === 'question'
+        ? 'Alert delivery'
+        : d.groups?.[0]?.workflow
+          ? `Start ${label(o.starts, d.groups[0].workflow)}`
+          : d.follow
+            ? `Follow ${label(o.workflows, d.follow)}`
+            : 'Track everyone',
   ];
   const previewPanel = (
     <>
-      {ready && preview.data ? (
+      {ready && forecast && !draft ? (
+        <SizeCheck forecast={forecast} d={d} update={update} />
+      ) : ready && preview.data ? (
         <Estimate data={preview.data} d={d} o={o} {...(draft ? {} : { review })} />
       ) : (
         <p className="text-fine text-muted">
@@ -897,7 +939,7 @@ export function Builder({
                       {i + 1}
                     </span>
                     <div className="flex min-w-0 grow flex-col gap-3">
-                      <SectionHeading title={title} {...(i === 4 ? { count: 'Optional' } : {})} />
+                      <SectionHeading title={title} />
                       {form[i]}
                     </div>
                   </li>
@@ -971,9 +1013,13 @@ export function Builder({
           ) : (
             <>
               <span className="mr-auto text-fine text-muted">
-                {phone
-                  ? 'No messages will be sent.'
-                  : 'Tracking starts when you activate this outcome. This won’t send anything.'}
+                {acting.length
+                  ? test
+                    ? `Starting the test runs the chosen workflow for group${acting.length > 1 ? 's' : ''} ${acting.join(', ').replace(/, (?=.$)/, ' and ')}.`
+                    : 'This runs the chosen workflow for everyone who qualifies.'
+                  : phone
+                    ? 'No messages will be sent.'
+                    : 'Tracking starts when you activate this outcome. This won’t send anything.'}
               </span>
               {!phone && <>{draftButton}</>}
               {saveButton}

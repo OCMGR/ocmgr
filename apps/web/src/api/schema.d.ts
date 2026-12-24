@@ -1144,7 +1144,7 @@ export interface paths {
     };
     /**
      * List outcome plans and available tracking options
-     * @description List outcome plans and available tracking options
+     * @description List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.
      *
      *     Needs the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.
      */
@@ -1152,7 +1152,7 @@ export interface paths {
     put?: never;
     /**
      * Save an outcome plan for future matches
-     * @description Save an outcome plan for future matches
+     * @description Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.
      *
      *     Needs the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.
      */
@@ -1174,7 +1174,7 @@ export interface paths {
     put?: never;
     /**
      * Estimate matches without enrolling members or sending messages
-     * @description Estimate matches without enrolling members or sending messages
+     * @description Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.
      *
      *     Needs the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.
      */
@@ -1194,7 +1194,7 @@ export interface paths {
     };
     /**
      * Review outcome evidence, pending cases and prior results
-     * @description Review outcome evidence, pending cases and prior results
+     * @description Review outcome evidence, pending cases and prior results. `test` holds the result of comparing groups: wait for its status to leave collecting before you name a winner.
      *
      *     Needs the `read` scope. The same capability is `get_outcome_report` over MCP and `ocmgr outcomes report` at a terminal.
      */
@@ -10626,6 +10626,15 @@ export interface operations {
                 action: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
                 /** @default true */
                 once: boolean;
+                /** @description Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone. */
+                groups?: {
+                  /** @description A destination ID from `starts` in list_outcomes. Leave out for no action. */
+                  workflow?: string;
+                }[];
+                /** @description Groups only: the smallest change worth finding, in percentage points. */
+                change?: number;
+                /** @description Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`. */
+                people?: number;
               };
               since: string;
             }[];
@@ -10656,6 +10665,61 @@ export interface operations {
             workflows: {
               id: string;
               name: string;
+            }[];
+            /** @description Workflows Datum can start for a group. */
+            starts: {
+              id: string;
+              name: string;
+              provider: string;
+            }[];
+            /** @description Results of each outcome that compares groups, for its current version. */
+            tests: {
+              /** @enum {string} */
+              status: 'collecting' | 'winner' | 'no_difference';
+              /** @description Position in `groups`, once a group beats every other. */
+              winner: number | null;
+              people: number;
+              joined: number;
+              /** @description People the verdict reads: the first `people` to finish. */
+              finished: number;
+              /** @description Everyone who has finished, even after the verdict. */
+              measured: number;
+              waiting: number;
+              leftOut: {
+                already: number;
+                merged: number;
+                unmeasured: number;
+              };
+              started: string | null;
+              /** @description When the last person in the verdict finished. */
+              ended: string | null;
+              /** @description When the answer is likely, at the current pace. */
+              expected: string | null;
+              groups: {
+                workflow: string | null;
+                name: string | null;
+                joined: number;
+                finished: number;
+                met: number;
+                waiting: number;
+                /** @description People whose workflow run was delivered. */
+                reached: number;
+                failed: number;
+                rate: number | null;
+                likely: {
+                  lower: number;
+                  upper: number;
+                } | null;
+                /** @description Against the first group. `clear` stays false until the test is done. */
+                difference: {
+                  lower: number;
+                  upper: number;
+                  estimate: number;
+                  clear: boolean;
+                } | null;
+              }[];
+              /** Format: uuid */
+              plan: string;
             }[];
             activities: {
               id: string;
@@ -10739,6 +10803,15 @@ export interface operations {
             action?: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
             /** @default true */
             once?: boolean;
+            /** @description Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone. */
+            groups?: {
+              /** @description A destination ID from `starts` in list_outcomes. Leave out for no action. */
+              workflow?: string;
+            }[];
+            /** @description Groups only: the smallest change worth finding, in percentage points. */
+            change?: number;
+            /** @description Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`. */
+            people?: number;
           };
         };
       };
@@ -10802,6 +10875,15 @@ export interface operations {
               action: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
               /** @default true */
               once: boolean;
+              /** @description Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone. */
+              groups?: {
+                /** @description A destination ID from `starts` in list_outcomes. Leave out for no action. */
+                workflow?: string;
+              }[];
+              /** @description Groups only: the smallest change worth finding, in percentage points. */
+              change?: number;
+              /** @description Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`. */
+              people?: number;
             };
             since: string;
           };
@@ -10873,6 +10955,15 @@ export interface operations {
             action?: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
             /** @default true */
             once?: boolean;
+            /** @description Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone. */
+            groups?: {
+              /** @description A destination ID from `starts` in list_outcomes. Leave out for no action. */
+              workflow?: string;
+            }[];
+            /** @description Groups only: the smallest change worth finding, in percentage points. */
+            change?: number;
+            /** @description Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`. */
+            people?: number;
           };
         };
       };
@@ -10900,6 +10991,27 @@ export interface operations {
             candidates: number | null;
             eligible: number | null;
             note: string;
+            /** @description Only when comparing groups. */
+            forecast?: {
+              /** @description Share of recent people who reached the goal. Null without enough history. */
+              baseline: number | null;
+              /** @description People who qualify in 30 days. */
+              monthly: number;
+              sizes: {
+                /** @description Smallest change to look for, in percentage points. */
+                change: number;
+                /** @description People to measure across every group. Save this as `people`. */
+                people: number;
+                joinDays: number | null;
+                /** @description Days until an answer, or null when nobody qualifies. */
+                days: number | null;
+              }[];
+              /** @description Workflows whose own events would start them for every group. */
+              clashes: {
+                workflow: string;
+                topic: string;
+              }[];
+            };
           };
         };
       };
@@ -10925,7 +11037,10 @@ export interface operations {
         revision?: number | null;
         member?: string;
         timing?: 'after' | 'before' | 'same' | 'unreported' | 'reported';
-        measured?: 'yes';
+        /** @description yes: met or missed. waiting: no result yet. no: left out of the result. */
+        measured?: 'yes' | 'waiting' | 'no';
+        /** @description Position in `groups`, from 0. */
+        group?: number | null;
         state?: 'met' | 'missed' | 'incomplete' | 'pending' | 'excluded';
         cursor?: string;
         limit?: number | null;
@@ -10992,6 +11107,15 @@ export interface operations {
               action: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
               /** @default true */
               once: boolean;
+              /** @description Two to four groups to compare. Each person is put in one at random, and its workflow starts for them. A single group starts its workflow for everyone. */
+              groups?: {
+                /** @description A destination ID from `starts` in list_outcomes. Leave out for no action. */
+                workflow?: string;
+              }[];
+              /** @description Groups only: the smallest change worth finding, in percentage points. */
+              change?: number;
+              /** @description Groups only: people to measure before the verdict. Use the number preview_outcome gives for `change`. */
+              people?: number;
             };
             counts: {
               met: number;
@@ -11070,10 +11194,62 @@ export interface operations {
               action: string | null;
               actionAt: string | null;
               timing: string;
+              group: number | null;
+              /** @description Delivery of the workflow this outcome started: pending, sending, success, failed or skipped. */
+              workflow: string | null;
+              /** @description Left out of a test because accounts were merged. */
+              merged: boolean;
               memberRef?: string;
               memberLabel?: string;
               memberResolvable?: string[];
             }[];
+            /** @description Results when the outcome compares groups, for its whole life. */
+            test: {
+              /** @enum {string} */
+              status: 'collecting' | 'winner' | 'no_difference';
+              /** @description Position in `groups`, once a group beats every other. */
+              winner: number | null;
+              people: number;
+              joined: number;
+              /** @description People the verdict reads: the first `people` to finish. */
+              finished: number;
+              /** @description Everyone who has finished, even after the verdict. */
+              measured: number;
+              waiting: number;
+              leftOut: {
+                already: number;
+                merged: number;
+                unmeasured: number;
+              };
+              started: string | null;
+              /** @description When the last person in the verdict finished. */
+              ended: string | null;
+              /** @description When the answer is likely, at the current pace. */
+              expected: string | null;
+              groups: {
+                workflow: string | null;
+                name: string | null;
+                joined: number;
+                finished: number;
+                met: number;
+                waiting: number;
+                /** @description People whose workflow run was delivered. */
+                reached: number;
+                failed: number;
+                rate: number | null;
+                likely: {
+                  lower: number;
+                  upper: number;
+                } | null;
+                /** @description Against the first group. `clear` stays false until the test is done. */
+                difference: {
+                  lower: number;
+                  upper: number;
+                  estimate: number;
+                  clear: boolean;
+                } | null;
+              }[];
+            } | null;
             next: string | null;
           };
         };

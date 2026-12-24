@@ -29,6 +29,10 @@ const deliveries = schema.routineDeliveries;
 export const ROUTINE_MEMBER_EVENT_PREFIX = 'member_';
 /** …and for an organisation sent by hand. */
 export const ROUTINE_ORGANISATION_EVENT_PREFIX = 'organisation_';
+/** …and for a workflow an outcome started, followed by the entry's id. */
+export const ROUTINE_OUTCOME_EVENT_PREFIX = 'outcome_';
+/** What Outbox and Automations call the trigger of such a delivery. */
+export const OUTCOME_STARTED_TRIGGER = 'outcome.started';
 /** A delivery somebody sent by hand, whose note was never kept. */
 export const isHandSentRoutineEvent = (eventId: string) =>
   eventId.startsWith(ROUTINE_MEMBER_EVENT_PREFIX) ||
@@ -195,7 +199,8 @@ async function saveAutomation(
     topics: input.topics ?? row?.topics,
     filters: input.filters ?? row?.filters,
   });
-  if (!selection.success || !selection.data.topics.length)
+  // An existing workflow may drop its last event and be started by an outcome alone.
+  if (!selection.success || (!row && !selection.data.topics.length))
     throw new DestinationConfigError(
       'Invalid automation events.',
       'Select at least one native topic.',

@@ -9,7 +9,7 @@ export const outcomeParams = z.strictObject({
   2: z.int().positive().max(2147483647),
   3: z.int().min(1).max(730),
 });
-const interval = z.object({ lower: z.number(), upper: z.number() });
+export const interval = z.object({ lower: z.number(), upper: z.number() });
 const sample = z.object({ met: z.number(), measured: z.number() });
 const point = sample.extend({
   deadline: z.string(),
@@ -51,20 +51,20 @@ type Bucket = {
   overdue: number;
 };
 const z95 = 1.95996398454;
-function wilson({ met, measured: n }: Sample) {
+export function wilson({ met, measured: n }: Sample, z = z95) {
   const p = met / n,
-    k = z95 ** 2 / n;
+    k = z ** 2 / n;
   const radius = Math.sqrt(k * (p * (1 - p) + k / 4));
   return { lower: (p + k / 2 - radius) / (1 + k), upper: (p + k / 2 + radius) / (1 + k) };
 }
 // Newcombe's independent proportions interval uses the variance recovery
 // from each Wilson bound. Keep full precision until presentation.
-function difference(a: Sample, b: Sample) {
+export function difference(a: Sample, b: Sample, z = z95) {
   if (!a.measured || !b.measured) return null;
   const p = a.met / a.measured,
     q = b.met / b.measured,
-    x = wilson(a),
-    y = wilson(b);
+    x = wilson(a, z),
+    y = wilson(b, z);
   return {
     estimate: p - q,
     lower: p - q - Math.hypot(p - x.lower, y.upper - q),

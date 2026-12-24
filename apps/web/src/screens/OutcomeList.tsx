@@ -6,6 +6,7 @@ import { useSessionScope } from '../api/screen-request.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Meter } from '../ui/Meter.js';
+import { SplitIcon, TrendIcon } from '../ui/primitives.js';
 import { usePhone } from '../ui/Shell.js';
 import { StatusWord } from '../ui/StatusWord.js';
 import {
@@ -20,14 +21,19 @@ import {
   Td,
   Th,
 } from '../ui/Table.js';
+import { Tile } from '../ui/Tile.js';
 import { useToast } from '../ui/Toast.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
 import { textLink } from './OutcomeBuilder.js';
+import { testStatus } from './OutcomeTest.js';
 import {
   audience,
   type Counts,
+  type Definition,
   goal,
+  groupName,
+  isTest,
   measured,
   type Options,
   type Plan,
@@ -75,21 +81,39 @@ export function useOutcomeActions() {
   const toast = useToast();
   const [archiving, setArchiving] = useState<Plan>();
   const save = useMutation({
-    mutationFn: async ({ plan, state }: { plan: Plan; state: Plan['state'] }) =>
+    mutationFn: async ({
+      plan,
+      state,
+      definition,
+    }: {
+      plan: Plan;
+      state: Plan['state'];
+      /** Set only when it changes, which starts a new version. */
+      definition?: Definition;
+    }) =>
       unwrap(
         await api.POST('/v1/outcomes', {
           body: {
             id: plan.id,
             revision: plan.revision,
             name: plan.name,
-            definition: plan.definition,
+            definition: definition ?? plan.definition,
             state,
             request_key: crypto.randomUUID(),
           },
         }),
       ),
-    onSuccess: (_, { state }) => {
-      if (current()) toast({ message: done[state] });
+    onSuccess: (_, { plan, state, definition }) => {
+      if (current())
+        toast({
+          message: definition
+            ? 'Test ended. Tracking everyone.'
+            : isTest(plan.definition) && state !== 'archived'
+              ? state === 'active'
+                ? 'Test started'
+                : 'Test stopped'
+              : done[state],
+        });
     },
     onError: (error) => {
       if (current()) toast({ tone: 'error', message: error.message });
@@ -100,7 +124,9 @@ export function useOutcomeActions() {
       if (current()) return cache.invalidateQueries({ queryKey: ['outcomes'] });
     },
   });
-  const menu = (plan: Plan) => {
+  /** `shown` is a change the page already has a button for. */
+  const menu = (plan: Plan, shown?: Plan['state']) => {
+    const test = isTest(plan.definition);
     const to = (label: string, state: Plan['state']) => ({
       label,
       disabled: save.isPending,
@@ -108,17 +134,20 @@ export function useOutcomeActions() {
     });
     const items = [
       plan.state === 'active'
-        ? to('Pause', 'paused')
+        ? to(test ? 'Stop test' : 'Pause', 'paused')
         : // An archived outcome can be a draft that never ran, so nothing to resume.
-          to(plan.state === 'paused' ? 'Resume tracking' : 'Start tracking', 'active'),
-    ];
-    if (plan.state !== 'archived')
+          to(
+            `${plan.state === 'paused' ? 'Resume' : 'Start'} ${test ? 'test' : 'tracking'}`,
+            'active',
+          ),
+    ].filter(() => shown !== (plan.state === 'active' ? 'paused' : 'active'));
+    if (plan.state !== 'archived' && shown !== 'archived')
       items.push({
         label: 'Archive',
         disabled: save.isPending,
         onSelect: () => setArchiving(plan),
       });
-    return <ActionMenu name={plan.name} items={items} />;
+    return items.length > 0 && <ActionMenu name={plan.name} items={items} />;
   };
   const dialog = archiving && (
     <Confirm
@@ -133,7 +162,7 @@ export function useOutcomeActions() {
         : 'It moves to Archived and takes no new entries. Pending entries still finish, and all results are kept. You can start tracking it again later.'}
     </Confirm>
   );
-  return { menu, dialog };
+  return { menu, dialog, save, archive: setArchiving };
 }
 
 export type OutcomeSort = 'started' | 'rate';
@@ -166,7 +195,19 @@ export function OutcomeList({
   const rows = plans
     .map((plan) => {
       const now = counted(plan.id, true);
-      return { plan, now, score: rate(now), last: rate(counted(plan.id, false)) };
+      const test = o.tests.find((t) => t.plan === plan.id);
+      if (!test) return { plan, now, score: rate(now), last: rate(counted(plan.id, false)) };
+      // A test shows no rate until it has a winner, then that group's against group A's.
+      const best = test.winner === null ? undefined : test.groups[test.winner];
+      const share = (v: number | null | undefined) => (v == null ? null : Math.round(100 * v));
+      return {
+        plan,
+        test,
+        best,
+        now: undefined,
+        score: share(best?.rate),
+        last: test.winner ? share(test.groups[0]?.rate) : null,
+      };
     })
     .sort(
       (a, b) =>
@@ -184,7 +225,7 @@ export function OutcomeList({
     });
   };
   const columns = phone ? 2 : 3 + (roomy ? 2 : 0) + (wide ? 2 : 0) + Number(owner);
-  const marked = !phone && medium && rows.some((r) => r.score !== null && r.last !== null);
+  const marks = rows.filter((r) => !phone && medium && r.score !== null && r.last !== null);
   return (
     <div ref={box} className="contain-inline-size">
       <Table label="Outcomes" ref={rowLinks} className={phoneGutter}>
@@ -230,22 +271,35 @@ export function OutcomeList({
           </TableHead>
         )}
         <TableBody>
-          {rows.map(({ plan, now, score, last }) => {
+          {rows.map(({ plan, now, score, last, test, best }) => {
             const who = audience(plan.definition, o);
-            const what = goal(plan.definition, o);
-            const total = measured(now);
-            const met = total ? `${now?.met ?? 0} of ${total}` : 'None yet';
-            const pending = now?.pending ?? 0;
+            const count = plan.definition.groups?.length;
+            const what = test
+              ? `${best ? `${groupName(best)} won` : goal(plan.definition, o)}${phone ? '' : ` · ${count} groups`}`
+              : goal(plan.definition, o);
+            const counting = best ? [best] : (test?.groups ?? []);
+            const total = test ? counting.reduce((n, g) => n + g.finished, 0) : measured(now);
+            const hits = test ? counting.reduce((n, g) => n + g.met, 0) : (now?.met ?? 0);
+            const met = total ? `${hits} of ${total}` : 'None yet';
+            const pending = test ? test.waiting : (now?.pending ?? 0);
+            // In place of a rate, and in the same lanes.
+            const status = test && !best && testStatus(test, plan.state);
             return (
               <TableRow key={plan.id} className="cursor-pointer">
                 <Td kind="anchor" wrap={!phone && !wide} className="max-md:py-2.5">
                   <CellAnchor
+                    lead={
+                      <span title={test ? 'Compares groups' : 'Tracks everyone'}>
+                        <Tile>{test ? <SplitIcon /> : <TrendIcon />}</Tile>
+                      </span>
+                    }
                     fold={
                       !phone &&
                       !wide && [
                         what,
                         who,
                         roomy ? `${pending} pending` : `${started(plan)} · ${pending} pending`,
+                        !(medium && roomy) && status,
                         !roomy && last !== null && <Change now={score} last={last} unit="point" />,
                       ]
                     }
@@ -255,8 +309,9 @@ export function OutcomeList({
                           <span className="block truncate">{what}</span>
                           <span className="block truncate">{who}</span>
                           <span className="block truncate">
-                            {started(plan)} · {pending} pending
+                            {started(plan)} · {pending} pending{test && ` · ${count} groups`}
                           </span>
+                          {status && <span className="block whitespace-normal">{status}</span>}
                         </>
                       ) : wide ? (
                         what
@@ -294,22 +349,32 @@ export function OutcomeList({
                         {pending}
                       </Td>
                     )}
-                    <Td kind="figure" align="right">
-                      <span className="flex items-center justify-end gap-3 pl-2">
-                        {medium && (
-                          <Meter
-                            tone="quiet"
-                            value={score ?? 0}
-                            mark={score === null ? undefined : (last ?? undefined)}
-                          />
-                        )}
-                        <span className="w-11 shrink-0">{score === null ? '—' : `${score}%`}</span>
-                      </span>
-                    </Td>
-                    {roomy && (
-                      <Td align="right">
-                        <Change now={score} last={last} unit="point" />
+                    {medium && status ? (
+                      <Td kind="meta" align="right" colSpan={2} title={status}>
+                        {status}
                       </Td>
+                    ) : (
+                      <>
+                        <Td kind="figure" align="right">
+                          <span className="flex items-center justify-end gap-3 pl-2">
+                            {medium && (
+                              <Meter
+                                tone="quiet"
+                                value={score ?? 0}
+                                mark={score === null ? undefined : (last ?? undefined)}
+                              />
+                            )}
+                            <span className="w-11 shrink-0">
+                              {score === null ? '—' : `${score}%`}
+                            </span>
+                          </span>
+                        </Td>
+                        {roomy && (
+                          <Td align="right">
+                            <Change now={score} last={last} unit="point" />
+                          </Td>
+                        )}
+                      </>
                     )}
                     {owner && <Td align="right">{menu(plan)}</Td>}
                   </>
@@ -329,7 +394,13 @@ export function OutcomeList({
           }
         >
           {rows.length} {rows.length === 1 ? 'outcome' : 'outcomes'}
-          {marked && ` · the mark on each bar is the previous ${days} days`}
+          {!!marks.length &&
+            ` · the mark on each bar is ${[
+              marks.some((r) => !r.test) && `the previous ${days} days`,
+              marks.some((r) => r.test) && 'group A in a test',
+            ]
+              .filter(Boolean)
+              .join(', or ')}`}
         </TableFooter>
       </Table>
       {dialog}
