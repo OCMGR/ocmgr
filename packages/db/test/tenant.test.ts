@@ -28,15 +28,11 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
   afterAll(async () => t?.close());
 
   it('keeps transaction setup bounded and resets role and settings on pooled reuse', async () => {
-    // A self-hosted server can default to any zone; ours is always UTC.
-    const pool = new pg.Pool({
-      connectionString: t.url,
-      max: 1,
-      application_name: 'ocmgr-worker',
-      options: '-c timezone=Australia/Sydney',
-    });
+    const pool = new pg.Pool({ connectionString: t.url, max: 1, application_name: 'ocmgr-worker' });
     const stopMetrics = installRegistry({ record() {}, observe: () => () => {} });
     const client = await pool.connect();
+    // A self-hosted server can default to any zone; every scope must use UTC.
+    await client.query(`set timezone = 'Australia/Sydney'`);
     const query = vi.spyOn(client, 'query');
     client.release();
     const db = createDb(pool);
@@ -112,6 +108,23 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
           workspace: '',
         });
       }
+      // A rolled-back savepoint keeps UTC; a rolled-back transaction leaves the
+      // pooled session as it was.
+      const zone = sql`select current_setting('TimeZone') as zone`;
+      await expect(
+        db.tenant(workspaceId, async (tx) => {
+          await expect(
+            tx.transaction(async (savepoint) => {
+              await savepoint.execute(sql`select 1 / 0`);
+            }),
+          ).rejects.toThrow();
+          expect((await tx.execute(zone)).rows).toEqual([{ zone: 'UTC' }]);
+          throw new Error('roll back');
+        }),
+      ).rejects.toThrow('roll back');
+      expect((await pool.query(`select current_setting('TimeZone') as zone`)).rows).toEqual([
+        { zone: 'Australia/Sydney' },
+      ]);
     } finally {
       stopMetrics();
       query.mockRestore();
