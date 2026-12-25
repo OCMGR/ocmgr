@@ -397,8 +397,11 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
     // The binding's own scope wins over what the tool's `write` flag implies.
     // Routing's writes need `admin` — a routing rule makes ocmgr post into
     // somebody's Slack — and an OpenAPI document that said `write` would send a
-    // caller to build a key that gets a 403.
-    const scope = route.scope ?? (route.definition.write ? 'write' : 'read');
+    // caller to build a key that gets a 403. A tool marked admin-only refuses
+    // in its own handler, so it says so here even when its binding does not.
+    const scope =
+      route.scope ??
+      (route.definition.adminOnly ? 'admin' : route.definition.write ? 'write' : 'read');
     const runLinkAddress =
       route.tool === 'list_run_link_addresses' || route.tool === 'update_run_link_address';
     const access = runLinkAddress
