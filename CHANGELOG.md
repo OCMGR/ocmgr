@@ -70,6 +70,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - **Breaking:** Fix command line and REST API dates, dry runs, exports and error messages ([#188](https://github.com/OCMGR/ocmgr/pull/188))
 - Prevent unintended CLI bulk edits, feedback submissions and CSV output ([#189](https://github.com/OCMGR/ocmgr/pull/189))
 - **Breaking:** Prevent unintended REST writes from ignored dry runs and empty bulk filters ([#191](https://github.com/OCMGR/ocmgr/pull/191))
+- Fix answers that MCP clients rejected, oversized tool results and unclear refusals ([#193](https://github.com/OCMGR/ocmgr/pull/193))
 
 ### Security
 
