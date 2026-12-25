@@ -499,6 +499,8 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
         { targetType: 'member', targetId: a.memberId, body: 'met at conf', requestId: 'r1' },
         { type: 'user', id: 'u1' },
       );
+      const segment = await createSegment(tx, { name: 'Regulars' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [a.memberId, b.memberId] });
       return { c, a, b, note: note.id };
     });
     const nightly = await s.nightly();
@@ -529,13 +531,24 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
           'select t.member_id, m.status from member_tags t join members m on m.id = t.member_id',
         )
       ).rows,
+      memberships: (
+        await target.pool.query<{ member_id: string; left_at: Date | null }>(
+          'select id, member_id, left_at from segment_memberships order by id',
+        )
+      ).rows,
     });
     const first = await state();
     expect(first.notes).toEqual([{ member_id: first.survivor, status: 'active' }]);
     expect(first.tags).toEqual([{ member_id: first.survivor, status: 'active' }]);
+    expect(first.memberships.filter((row) => row.left_at === null)).toMatchObject([
+      { member_id: first.survivor },
+    ]);
 
     const second = await s.overlay(target.url, hourly);
-    expect(second.tables.filter((t) => t.inserted + t.updated > 0).map((t) => t.table)).toEqual([]);
+    // Both were added to the segment by hand, moments apart. The survivor's row
+    // may take the archive's time, which changes nobody's membership.
+    const changed = second.tables.filter((t) => t.inserted + t.updated > 0).map((t) => t.table);
+    expect(changed.filter((table) => table !== 'segment_members')).toEqual([]);
     expect(await state()).toEqual(first);
   }, 300_000);
 
