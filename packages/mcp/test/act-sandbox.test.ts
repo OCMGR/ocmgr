@@ -88,6 +88,38 @@ describe('act parent bridge', { timeout: 20000 }, () => {
     ]);
     expect(f.forwarded).toHaveBeenCalledTimes(1);
   });
+  it('searches the other servers when one vendor cannot be reached', async () => {
+    const f = fixture();
+    const list = f.services.list;
+    f.services.list = async (server, check) => {
+      if (server.slug === 'one') throw new Error('refused');
+      return list(server, check);
+    };
+    expect((await f.run("return await ocmgr.gatewaySearch('gift')")).value).toMatchObject({
+      tools: [{ server: 'two', name: 'send' }],
+      truncated: false,
+      unavailable: [{ server: 'one', code: expect.any(String), message: expect.any(String) }],
+    });
+    // Asking for that one server by name still says it failed.
+    expect(
+      (await f.run("return await ocmgr.gatewaySearch('gift',{server:'one'})")).value,
+    ).toMatchObject({ ok: false, error: { message: expect.any(String) } });
+  });
+  it('passes on what the vendor said when its tool reports an error', async () => {
+    const f = fixture();
+    f.services.call = async () => ({
+      isError: true,
+      content: [
+        { type: 'text', text: 'No contact for ' },
+        { type: 'text', text: 'x'.repeat(5000) },
+      ],
+    });
+    const { error } = (await f.run("return await ocmgr.gateway('one','send',{})")).value as {
+      error: { message: string };
+    };
+    expect(error.message).toMatch(/^Upstream tool reported an error: No contact for/);
+    expect(error.message.length).toBeLessThan(1100);
+  });
   it('returns upstream tool errors as data without treating them as success', async () => {
     const f = fixture();
     const original = f.services.call;

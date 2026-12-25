@@ -91,6 +91,24 @@ export function canonicalPlanEntry(
     ),
   };
 }
+function gatewayError(error: unknown) {
+  const text = gatewayErrorText(error);
+  const split = text.indexOf(':');
+  return { code: text.slice(0, split), message: text.slice(split + 1).trim() };
+}
+/** What the vendor said, from the already redacted result a direct call returns whole. */
+function upstreamErrorMessage(result: object) {
+  const blocks = 'content' in result && Array.isArray(result.content) ? result.content : [];
+  const said = blocks
+    .flatMap((block) =>
+      block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [],
+    )
+    .join(' ')
+    .trim();
+  return said
+    ? `Upstream tool reported an error: ${said.length > 1000 ? `${said.slice(0, 1000)}…` : said}`
+    : 'Upstream tool reported an error.';
+}
 /** Gateway operations are serialised in guest request order. */
 export class ActExecution {
   readonly plan: z.infer<typeof ActPlanEntry>[] = [];
@@ -133,10 +151,31 @@ export class ActExecution {
         const servers = request.server
           ? [await this.services.server(request.server)]
           : await this.services.servers();
-        const found = [];
+        const found: { server: string; name: string; description: string }[] = [];
+        // One vendor that is down or disconnected must not hide the others' tools.
+        const unavailable: { server: string; code: string; message: string }[] = [];
+        const answer = (truncated: boolean) => ({
+          tools: found,
+          truncated,
+          ...(unavailable.length ? { unavailable } : {}),
+        });
         for (const server of servers) {
           this.checkTime();
-          for (const tool of await this.services.list(server, () => this.checkTime())) {
+          let tools: Awaited<ReturnType<ActServices['list']>>;
+          try {
+            tools = await this.services.list(server, () => this.checkTime());
+          } catch (error) {
+            if (
+              request.server ||
+              error instanceof SandboxStop ||
+              error instanceof ToolAccessError ||
+              error instanceof ExploreRateLimitError
+            )
+              throw error;
+            unavailable.push({ server: server.slug, ...gatewayError(error) });
+            continue;
+          }
+          for (const tool of tools) {
             if (
               `${tool.name} ${tool.description ?? ''}`
                 .toLowerCase()
@@ -147,10 +186,10 @@ export class ActExecution {
                 name: tool.name,
                 description: (tool.description ?? '').split('\n')[0]?.slice(0, 240) ?? '',
               });
-            if (found.length >= 50) return { tools: found, truncated: true };
+            if (found.length >= 50) return answer(true);
           }
         }
-        return { tools: found, truncated: false };
+        return answer(false);
       }
       if (!request.server)
         return {
@@ -282,10 +321,7 @@ export class ActExecution {
       if (result && typeof result === 'object' && 'isError' in result && result.isError === true)
         return {
           ok: false,
-          error: {
-            code: 'UPSTREAM',
-            message: 'Upstream tool reported an error; its redacted result was journaled.',
-          },
+          error: { code: 'UPSTREAM', message: upstreamErrorMessage(result) },
         };
       return { ok: true, result };
     } catch (error) {
@@ -301,12 +337,7 @@ export class ActExecution {
             message: error.message,
           },
         };
-      const text = gatewayErrorText(error);
-      const split = text.indexOf(':');
-      return {
-        ok: false,
-        error: { code: text.slice(0, split), message: text.slice(split + 1).trim() },
-      };
+      return { ok: false, error: gatewayError(error) };
     }
   }
 }
