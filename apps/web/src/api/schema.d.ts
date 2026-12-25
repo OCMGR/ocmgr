@@ -232,7 +232,7 @@ export interface paths {
      * Take a tracked link down
      * @description Take one link down: it answers 410 within a minute, records nothing and no longer sends anyone to its target, and no other link on the host is affected. Stronger than archive_tracked_link: nothing can be changed on it afterwards, and only the instance operator can restore it (restore: true, at a terminal, where `ocmgr links takedown` also finds a link by its short URL across workspaces). The reason goes on the audit row. For a link that should never have existed: a phishing redirect, or one reported as abuse. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
-     *     Needs the `write` scope. The same capability is `takedown_tracked_link` over MCP and `ocmgr links takedown` at a terminal.
+     *     Needs the `admin` scope. The same capability is `takedown_tracked_link` over MCP and `ocmgr links takedown` at a terminal.
      */
     post: operations['takedown_tracked_link'];
     delete?: never;
@@ -254,7 +254,7 @@ export interface paths {
      * Clear a shared-token mark
      * @description A recipient token opened from three networks in a UTC day has that day's clicks marked shared_token, so they stop counting as the member's. If it was one person, clear it: those clicks count again, their conversions are re-resolved, and today is exempt. Audited. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
-     *     Needs the `write` scope. The same capability is `clear_link_click_suspect` over MCP and `ocmgr links clear-suspect` at a terminal.
+     *     Needs the `admin` scope. The same capability is `clear_link_click_suspect` over MCP and `ocmgr links clear-suspect` at a terminal.
      */
     post: operations['clear_link_click_suspect'];
     delete?: never;
@@ -430,7 +430,7 @@ export interface paths {
      * Rebuild conversion attribution
      * @description Resolve every conversion again (or one member's, or those since an instant) and replace the stored answers. The answers are derived from activity, clicks and links, so nothing a source sent or a person decided is changed. The five-minute sweep only looks a week back, so run this after turning links on for older conversions, or to settle drift explain_attribution shows. dry_run resolves and counts, then rolls back. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
-     *     Needs the `write` scope. The same capability is `rebuild_attribution` over MCP and `ocmgr attribution rebuild` at a terminal.
+     *     Needs the `admin` scope. The same capability is `rebuild_attribution` over MCP and `ocmgr attribution rebuild` at a terminal.
      */
     post: operations['rebuild_attribution'];
     delete?: never;
@@ -976,7 +976,7 @@ export interface paths {
      * Exclude an organisation
      * @description Admin: mark one exact key as not an organisation. Retains its row and history, leaves people untouched, and dissolves its downstream organisation records. Reversible with restore_organisation; already excluded is CONFLICT.
      *
-     *     Needs the `write` scope. The same capability is `exclude_organisation` over MCP and `ocmgr organisations exclude` at a terminal.
+     *     Needs the `admin` scope. The same capability is `exclude_organisation` over MCP and `ocmgr organisations exclude` at a terminal.
      */
     post: operations['exclude_organisation'];
     delete?: never;
@@ -998,7 +998,7 @@ export interface paths {
      * Restore an organisation
      * @description Admin: end an exclusion, retaining its history and emitting an organisation update to restore downstream eligibility. Rebuilds its memberships and counts immediately from retained evidence, keeping its id. Returns restored: false when no exclusion is active.
      *
-     *     Needs the `write` scope. The same capability is `restore_organisation` over MCP and `ocmgr organisations restore` at a terminal.
+     *     Needs the `admin` scope. The same capability is `restore_organisation` over MCP and `ocmgr organisations restore` at a terminal.
      */
     post: operations['restore_organisation'];
     delete?: never;
@@ -1898,7 +1898,7 @@ export interface paths {
      * Update a custom field definition
      * @description Rename or describe a custom field, or choose whether its values may reach agents in pseudonymous mode. Admin only. Existing values and the field key stay intact.
      *
-     *     Needs the `write` scope. The same capability is `update_custom_field` over MCP and `ocmgr custom-fields update` at a terminal.
+     *     Needs the `admin` scope. The same capability is `update_custom_field` over MCP and `ocmgr custom-fields update` at a terminal.
      */
     patch: operations['update_custom_field'];
     trace?: never;
@@ -3939,7 +3939,7 @@ export interface paths {
      * Alias an organisation
      * @description Admin: reversibly link an alternate key to a canonical company before derivation. Refuses chains.
      *
-     *     Needs the `write` scope. The same capability is `alias_organisation` over MCP and `ocmgr organisations alias` at a terminal.
+     *     Needs the `admin` scope. The same capability is `alias_organisation` over MCP and `ocmgr organisations alias` at a terminal.
      */
     post: operations['alias_organisation'];
     delete?: never;
@@ -3961,7 +3961,7 @@ export interface paths {
      * Remove an organisation alias
      * @description Admin: end a link and derive the separate companies again. Keeps link history.
      *
-     *     Needs the `write` scope. The same capability is `unalias_organisation` over MCP and `ocmgr organisations unalias` at a terminal.
+     *     Needs the `admin` scope. The same capability is `unalias_organisation` over MCP and `ocmgr organisations unalias` at a terminal.
      */
     post: operations['unalias_organisation'];
     delete?: never;
