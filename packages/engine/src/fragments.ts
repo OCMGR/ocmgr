@@ -296,7 +296,7 @@ async function appendIdentityFragment(
 
   const result: AddIdentityFragmentResult = {
     memberId,
-    ...(memberId !== input.memberId ? { requestedMemberId: input.memberId } : {}),
+    ...(memberId !== input.memberId.toLowerCase() ? { requestedMemberId: input.memberId } : {}),
     identityId,
     connectionId,
     ingestRunId: run.id,

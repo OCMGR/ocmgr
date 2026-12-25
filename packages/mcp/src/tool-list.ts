@@ -98,6 +98,9 @@ function portableSchema(node: unknown): unknown {
   const copy = Object.fromEntries(
     Object.entries(node).map(([key, value]) => [key, portableSchema(value)]),
   );
+  // Zod names its own string checks as formats; `starts_with` is not one JSON
+  // Schema defines, and the pattern beside it already says the same thing.
+  if (copy.format === 'starts_with') delete copy.format;
   // A property that happens to be named "pattern" holds a schema, not a string.
   if (typeof copy.pattern !== 'string' || portablePattern(copy.pattern)) return copy;
   const { pattern, ...rest } = copy;
@@ -177,7 +180,7 @@ export function compactDiscoveryInstructions(scopes?: readonly string[]): string
 }
 
 export function actDiscoveryInstructions(): string {
-  return "This connection uses the act profile for agent workflows: explore, eleven essential reads, submit_feedback, and act when write access is enabled. Use explore with ocmgr.search, ocmgr.help and ocmgr.call for reads. Use act for vendor calls through registered gateway servers: pass data in bindings, inspect dry_run, then submit the returned plan_hash with the same code and bindings when review is required. Use a normal connection (omit ?tools=act or unset OCMGR_MCP_TOOLS), REST or the CLI for administration. All permitted tools remain callable by name; scope-withheld calls remain FORBIDDEN. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs.";
+  return "This connection uses the act profile for agent workflows: explore, eleven essential reads, submit_feedback, and act when write access is enabled. Use explore with ocmgr.search, ocmgr.help and ocmgr.call for reads. Use act for vendor calls through registered gateway servers: write the data into the script, inspect dry_run, then submit the returned plan_hash with the same code when review is required. Use a normal connection (omit ?tools=act or unset OCMGR_MCP_TOOLS), REST or the CLI for administration. All permitted tools remain callable by name; scope-withheld calls remain FORBIDDEN. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs.";
 }
 
 export function hostedDiscoveryInstructions(scopes: readonly string[]): string {

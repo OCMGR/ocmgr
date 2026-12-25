@@ -35,6 +35,7 @@ const UNIT = [
   'test/chart-app.test.ts',
   'test/my-workspaces.test.ts',
   'test/sink-deliveries-read.test.ts',
+  'test/input-messages.test.ts',
 ];
 
 export default defineConfig({

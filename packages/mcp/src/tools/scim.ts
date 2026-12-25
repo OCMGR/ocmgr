@@ -10,7 +10,7 @@ import {
   ScimTokenOutput,
 } from '../scim-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
@@ -24,7 +24,7 @@ async function run<T>(
       'FORBIDDEN',
       'Issue SCIM tokens in Settings → Security or the CLI.',
     );
-  if (!ctx.scimAccess) throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (!ctx.scimAccess) throw signInUnavailable(ctx);
   try {
     return await fn(ctx.scimAccess);
   } catch (error) {

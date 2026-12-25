@@ -137,7 +137,6 @@ describe('scope-aware discovery', () => {
       expect(result.tools.every((t) => !Object.hasOwn(t, 'outputSchema'))).toBe(true);
       for (const phrase of [
         'agent workflows',
-        'bindings',
         'dry_run',
         'plan_hash',
         'REST',
@@ -331,6 +330,45 @@ describe('scope-aware discovery', () => {
       }
     },
   );
+
+  it('tells clients which release they are connected to', async () => {
+    const server = createMcpServer(
+      {
+        workspaceId: 'test',
+        actor: { type: 'api', id: 'test' },
+        writeEnabled: false,
+        adminEnabled: false,
+        run: async () => {
+          throw new Error('must not execute');
+        },
+      },
+      { version: '9.8.7' },
+    );
+    const client = new Client({ name: 'test', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      expect(client.getServerVersion()).toMatchObject({ version: '9.8.7' });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('lists no string format that JSON Schema does not define', () => {
+    const formats = new Set(
+      [...JSON.stringify(toolList(undefined, 'full')).matchAll(/"format":"([^"]+)"/g)].map(
+        (match) => match[1],
+      ),
+    );
+    expect(formats).not.toContain('starts_with');
+  });
+
+  it('names only inputs that act has in its instructions', async () => {
+    const { instructions } = await toolListFixture(true, true, { toolListMode: 'act' });
+    expect(instructions).toContain('plan_hash');
+    expect(instructions).not.toContain('bindings');
+  });
 
   it('explains valid keys on invalid direct calls', async () => {
     const server = createMcpServer({

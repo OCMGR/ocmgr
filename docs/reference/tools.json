@@ -2445,7 +2445,7 @@
   {
     "name": "create_gateway_server",
     "title": "create gateway server",
-    "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.",
+    "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.",
     "group": "gateway",
     "write": true,
     "scope": "admin",
@@ -2673,7 +2673,7 @@
   {
     "name": "update_gateway_server",
     "title": "update gateway server",
-    "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.",
+    "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.",
     "group": "gateway",
     "write": true,
     "scope": "admin",
@@ -7253,14 +7253,20 @@
           "minLength": 1
         },
         "memberId": {
+          "description": "Required unless member_id is given.",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "member_id": {
+          "description": "Alias for memberId; use either spelling.",
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
       "required": [
-        "segment",
-        "memberId"
+        "segment"
       ],
       "additionalProperties": false
     }
@@ -7294,6 +7300,7 @@
       "type": "object",
       "properties": {
         "connectionId": {
+          "description": "Required unless connection_id is given.",
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -11904,10 +11911,10 @@
       "type": "object",
       "properties": {
         "member_id": {
+          "description": "The member to explain. Merged ids are followed to the survivor. Required unless memberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "The member to explain. Merged ids are followed to the survivor."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "memberId": {
           "description": "Alias for member_id; use either spelling.",
@@ -12121,16 +12128,16 @@
       "type": "object",
       "properties": {
         "member_id": {
+          "description": "One of the two members. A merged-away id follows to its survivor. Required unless memberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "One of the two members. A merged-away id follows to its survivor."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "other_member_id": {
+          "description": "The other member: the same person, by your account. Required unless otherMemberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "The other member: the same person, by your account."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "reason": {
           "description": "Optional explanation of why they are one person. When supplied, it is stored on the link and audit row.",
@@ -12905,10 +12912,10 @@
       "type": "object",
       "properties": {
         "member_id": {
+          "description": "A member id as returned by search_members or get_member. Ids of merged members keep working: the survivor is returned instead. Required unless memberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "A member id as returned by search_members or get_member. Ids of merged members keep working: the survivor is returned instead."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "tag": {
           "type": "string",

@@ -20,6 +20,19 @@ import {
   SandboxStop,
 } from './protocol.js';
 
+/** Why a sandbox call was refused before any tool ran. */
+function requestRefusal(json: string): string {
+  let pick: unknown;
+  try {
+    pick = JSON.parse(json).pick;
+  } catch {
+    // Not a request at all: the message below covers it.
+  }
+  return Request.shape.pick.safeParse(pick).success
+    ? 'Expected call/help/search with a string name (at most 256 characters)'
+    : 'pick must be an array of at most 100 field paths, such as {pick:["members.memberId"]}';
+}
+
 const admissions = {
   explore: { active: 0, workspaces: new Map<string, number>() },
   act: { active: 0, workspaces: new Map<string, number>() },
@@ -248,7 +261,7 @@ export async function runSandbox(
             reply(m.id, {
               error: {
                 code: 'USAGE',
-                message: 'Expected call/help/search with a string name (at most 256 characters)',
+                message: requestRefusal(m.json),
               },
             });
             return;

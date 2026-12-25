@@ -22874,7 +22874,7 @@
       "post": {
         "operationId": "create_gateway_server",
         "summary": "create gateway server",
-        "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.\n\nNeeds the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.",
+        "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.\n\nNeeds the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -23641,7 +23641,7 @@
       "patch": {
         "operationId": "update_gateway_server",
         "summary": "update gateway server",
-        "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.\n\nNeeds the `admin` scope. The same capability is `update_gateway_server` over MCP and `ocmgr gateway update` at a terminal.",
+        "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.\n\nNeeds the `admin` scope. The same capability is `update_gateway_server` over MCP and `ocmgr gateway update` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -41254,7 +41254,7 @@
                   "other_member_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "The other member: the same person, by your account."
+                    "description": "The other member: the same person, by your account. Required unless otherMemberId is given."
                   },
                   "reason": {
                     "type": "string",
@@ -41993,6 +41993,38 @@
                             "type": "boolean",
                             "description": "True when the item already carried this decision, so nothing new was written."
                           },
+                          "a": {
+                            "type": "object",
+                            "properties": {
+                              "identityId": {
+                                "type": "string"
+                              },
+                              "memberId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "identityId",
+                              "memberId"
+                            ],
+                            "description": "The first account of the pair, and the member it was on."
+                          },
+                          "b": {
+                            "type": "object",
+                            "properties": {
+                              "identityId": {
+                                "type": "string"
+                              },
+                              "memberId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "identityId",
+                              "memberId"
+                            ],
+                            "description": "The second account of the pair, and the member it was on."
+                          },
                           "memberId": {
                             "type": "string",
                             "description": "After a merge: the member that now holds both sides."
@@ -42043,6 +42075,8 @@
                           "decision",
                           "status",
                           "alreadyDecided",
+                          "a",
+                          "b",
                           "auditIds",
                           "profilesRebuilt"
                         ]
@@ -42502,6 +42536,38 @@
                       "type": "boolean",
                       "description": "True when the item already carried this decision, so nothing new was written."
                     },
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "identityId": {
+                          "type": "string"
+                        },
+                        "memberId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "identityId",
+                        "memberId"
+                      ],
+                      "description": "The first account of the pair, and the member it was on."
+                    },
+                    "b": {
+                      "type": "object",
+                      "properties": {
+                        "identityId": {
+                          "type": "string"
+                        },
+                        "memberId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "identityId",
+                        "memberId"
+                      ],
+                      "description": "The second account of the pair, and the member it was on."
+                    },
                     "memberId": {
                       "type": "string",
                       "description": "After a merge: the member that now holds both sides."
@@ -42552,6 +42618,8 @@
                     "decision",
                     "status",
                     "alreadyDecided",
+                    "a",
+                    "b",
                     "auditIds",
                     "profilesRebuilt"
                   ]
@@ -42717,6 +42785,10 @@
                       "type": "string",
                       "description": "The member the fragment now belongs to."
                     },
+                    "requestedMemberId": {
+                      "type": "string",
+                      "description": "The id you passed, when a merge has moved its accounts to memberId."
+                    },
                     "identityId": {
                       "type": "string",
                       "description": "The identity the observation was written to: one per member per source label."
@@ -42724,6 +42796,10 @@
                     "connectionId": {
                       "type": "string",
                       "description": "The connection that carries this source’s provenance."
+                    },
+                    "ingestRunId": {
+                      "type": "string",
+                      "description": "The ingest run the observation was recorded under."
                     },
                     "source": {
                       "type": "string",
@@ -42767,6 +42843,7 @@
                     "memberId",
                     "identityId",
                     "connectionId",
+                    "ingestRunId",
                     "source",
                     "field",
                     "observationsWritten",
@@ -63709,7 +63786,8 @@
                 "properties": {
                   "connectionId": {
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "description": "Required unless connection_id is given."
                   },
                   "transport": {
                     "type": "string",

@@ -1748,7 +1748,7 @@ export interface paths {
     put?: never;
     /**
      * create gateway server
-     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.
+     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.
      *
      *     Needs the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.
      */
@@ -1786,7 +1786,7 @@ export interface paths {
     head?: never;
     /**
      * update gateway server
-     * @description Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.
+     * @description Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.
      *
      *     Needs the `admin` scope. The same capability is `update_gateway_server` over MCP and `ocmgr gateway update` at a terminal.
      */
@@ -20110,7 +20110,7 @@ export interface operations {
         'application/json': {
           /**
            * Format: uuid
-           * @description The other member: the same person, by your account.
+           * @description The other member: the same person, by your account. Required unless otherMemberId is given.
            */
           other_member_id?: string;
           /** @description Optional explanation of why they are one person. When supplied, it is stored on the link and audit row. */
@@ -20383,6 +20383,16 @@ export interface operations {
               status: string;
               /** @description True when the item already carried this decision, so nothing new was written. */
               alreadyDecided: boolean;
+              /** @description The first account of the pair, and the member it was on. */
+              a: {
+                identityId: string;
+                memberId: string;
+              };
+              /** @description The second account of the pair, and the member it was on. */
+              b: {
+                identityId: string;
+                memberId: string;
+              };
               /** @description After a merge: the member that now holds both sides. */
               memberId?: string;
               /** @description After a merge: the link that was written. Remove it to undo. */
@@ -20541,6 +20551,16 @@ export interface operations {
             status: string;
             /** @description True when the item already carried this decision, so nothing new was written. */
             alreadyDecided: boolean;
+            /** @description The first account of the pair, and the member it was on. */
+            a: {
+              identityId: string;
+              memberId: string;
+            };
+            /** @description The second account of the pair, and the member it was on. */
+            b: {
+              identityId: string;
+              memberId: string;
+            };
             /** @description After a merge: the member that now holds both sides. */
             memberId?: string;
             /** @description After a merge: the link that was written. Remove it to undo. */
@@ -20641,10 +20661,14 @@ export interface operations {
             previousValue?: unknown;
             /** @description The member the fragment now belongs to. */
             memberId: string;
+            /** @description The id you passed, when a merge has moved its accounts to memberId. */
+            requestedMemberId?: string;
             /** @description The identity the observation was written to: one per member per source label. */
             identityId: string;
             /** @description The connection that carries this source’s provenance. */
             connectionId: string;
+            /** @description The ingest run the observation was recorded under. */
+            ingestRunId: string;
             /** @description The source label recorded. */
             source: string;
             /** @description The attribute recorded. */
@@ -28577,7 +28601,10 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
-          /** Format: uuid */
+          /**
+           * Format: uuid
+           * @description Required unless connection_id is given.
+           */
           connectionId?: string;
           /** @enum {string} */
           transport: 'rest' | 'mcp' | 'bundle';

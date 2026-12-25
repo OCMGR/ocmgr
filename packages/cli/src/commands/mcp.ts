@@ -12,6 +12,7 @@
 
 import { startStdioServer } from '@ocmgr/mcp';
 import type { Command } from 'commander';
+import { VERSION } from '../build-version.js';
 import { requireWorkspace, WORKSPACE_ENV } from '../context.js';
 import { eventsClientFromEnv } from '../events.js';
 import { feedbackNotifyFromEnv } from '../feedback-mailer.js';
@@ -41,6 +42,7 @@ export function registerMcp(program: Command): void {
         const feedback = feedbackNotifyFromEnv((m) => out.note(m));
         const server = await startStdioServer({
           env: { ...process.env, [WORKSPACE_ENV]: workspaceId },
+          version: VERSION,
           noteMentions: mentions,
           ...feedback.option,
           log: (m) => out.note(m),

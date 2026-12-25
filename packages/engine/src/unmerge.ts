@@ -864,7 +864,7 @@ export async function listAudit(
     }
     if (!known.has(options.action))
       throw new MergeMembersInputError(
-        `Unknown audit action "${options.action}". Use --kind merges|undone|splits|erasure-refusals, or a recorded action: ${[...known].sort().join(', ')}`,
+        `Unknown audit action "${options.action}". Use kind merges, undone, splits or erasure-refusals (--kind), or a recorded action: ${[...known].sort().join(', ')}`,
       );
     conditions.push(eq(auditEvents.action, options.action));
   }

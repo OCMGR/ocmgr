@@ -133,6 +133,14 @@ function settings(raw: unknown) {
   // token or a filter was refused.
   if (!config.success) {
     const url = config.error.issues.some((issue) => issue.path[0] === 'url');
+    const unknown = config.error.issues.flatMap((issue) =>
+      issue.code === 'unrecognized_keys' ? issue.keys : [],
+    );
+    if (!url && unknown.length > 0)
+      throw new DestinationConfigError(
+        `A Claude routine has no setting named ${unknown.map((key) => `config.${key}`).join(', ')}.`,
+        'Settings are config.url and config.instructions; the token goes in credentials.token.',
+      );
     throw new DestinationConfigError(
       url ? 'The Fire URL is not one Claude issues.' : 'Invalid Claude routine instructions.',
       url

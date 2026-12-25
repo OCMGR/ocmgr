@@ -636,7 +636,7 @@ export async function getMember(
           sql`select ${hasAvatarSql(sql`${resolved}::uuid`)} as present`,
         )
       ).rows[0]?.present ?? false,
-    ...(resolved !== memberId ? { requestedMemberId: memberId } : {}),
+    ...(resolved !== memberId.toLowerCase() ? { requestedMemberId: memberId } : {}),
     identities: identityRows
       .filter((i) => !isCarrier(i))
       .map((i) => identityView(i, masking || erased.has(i.id))),
@@ -1814,7 +1814,7 @@ export async function explainMember(tx: TenantTx, memberId: string): Promise<Exp
 
   return {
     memberId: resolved,
-    ...(resolved !== memberId ? { requestedMemberId: memberId } : {}),
+    ...(resolved !== memberId.toLowerCase() ? { requestedMemberId: memberId } : {}),
     identities: identityRows.map((i) => identityView(i, true)),
     links: explanations,
     openReviewItems: reviewRows

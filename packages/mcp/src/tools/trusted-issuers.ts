@@ -10,7 +10,7 @@ import {
   TrustedIssuerResult,
   TrustedIssuerUpdate,
 } from '../trusted-issuer-schemas.js';
-import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
@@ -22,8 +22,7 @@ async function run<T>(
       'FORBIDDEN',
       'Trusted issuer administration requires admin scope.',
     );
-  if (!ctx.trustedIssuerAccess)
-    throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (!ctx.trustedIssuerAccess) throw signInUnavailable(ctx);
   try {
     const service = ctx.trustedIssuerAccess(dryRun);
     await service.assertOwner();

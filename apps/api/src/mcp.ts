@@ -99,6 +99,7 @@ import {
 } from './rate-limit.js';
 import { clientIp } from './trusted-proxy.js';
 import type { ServerDeps } from './types.js';
+import { VERSION } from './version.js';
 
 /**
  * The workspace this path names, in the one spelling the authorization server
@@ -737,6 +738,7 @@ async function serveInternal(
       ...(agentPrivacy.mode ? { agentPrivacy: await agentPrivacy.mode } : {}),
       hostedScopes: ctx.scopes,
       ...(workspace ? { workspaceName: workspace.workspaceName } : {}),
+      version: VERSION,
       toolListMode: parseToolListMode(new URL(request.url).searchParams.get('tools') ?? undefined),
       hostedEvents: {
         publicUrl: deps.publicUrl,

@@ -238,6 +238,16 @@ describe.skipIf(databaseUrl() === null)('ocmgr mcp over stdio', () => {
     }
   });
 
+  it('reports the release the binary was built from', async () => {
+    const { stdout } = await promisify(execFile)(process.execPath, [BIN, '--version']);
+    const { client, close } = await connect(env);
+    try {
+      expect(stdout).toContain(client.getServerVersion()?.version ?? 'no version');
+    } finally {
+      await close();
+    }
+  });
+
   it('opts into full discovery through the stdio environment', async () => {
     const { client, close } = await connect({ ...env, OCMGR_MCP_TOOLS: 'full' });
     try {

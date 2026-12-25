@@ -17,6 +17,7 @@ import {
 import { desc, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ToolAccessError, type ToolContext } from '../context.js';
+import { discoveryPayloadSchema } from '../event-discovery.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
 import { defineTool, READ, WRITE } from './shared.js';
 
@@ -77,7 +78,10 @@ export const list_event_triggers = defineTool({
   cli: 'ocmgr events subscriptions triggers',
   route: 'GET /v1/events/subscriptions/triggers',
   handler: async (ctx) => ({
-    events: mcpEventCatalogue(await mcpWorkspaceVolumes(ctx.run, ctx.workspaceId)),
+    events: mcpEventCatalogue(await mcpWorkspaceVolumes(ctx.run, ctx.workspaceId)).map((event) => ({
+      ...event,
+      payloadSchema: discoveryPayloadSchema(event.payloadSchema),
+    })),
   }),
 });
 export function visibleMcpSubscriptions(ctx: ToolContext) {
@@ -346,7 +350,10 @@ export const get_event_context = defineTool({
           };
       }
       if (!event || event.redactedAt !== null)
-        throw new ToolAccessError('NOT_FOUND', 'Event context is unavailable.');
+        throw new ToolAccessError(
+          'NOT_FOUND',
+          'Event context is unavailable. Pass the eventId from an event notification or list_events, not an activity or member ID; an erased or expired event has no context.',
+        );
       return {
         eventId: event.id,
         name: event.topic,

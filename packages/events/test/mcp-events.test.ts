@@ -471,6 +471,8 @@ describe.skipIf(databaseUrl() === null)('durable MCP subscriptions', () => {
   });
   it('stores purpose and renews it in place without resetting creation or the cursor', async () => {
     const before = (await run((tx) => listMcpSubscriptions(tx)))[0];
+    // The grant's generation guards access; it is not part of the answer.
+    expect(before).not.toHaveProperty('grantGeneration');
     const first = await service(key).subscribe({
       ...input,
       arguments: { ...input.arguments, purpose: 'Welcome ada@example.com\nsoon' },

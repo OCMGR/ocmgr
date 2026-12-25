@@ -24,3 +24,23 @@ it('accepts a published n8n webhook address', () => {
   const endpoint = 'https://n8n.example.com/webhook/x';
   expect(settings(endpoint).secrets).toMatchObject({ endpoint });
 });
+
+it('names the refused fields, and never their values', () => {
+  const secret = 'not-a-url-but-a-secret';
+  const refused = (config: Record<string, string>, credentials: Record<string, string>) => {
+    try {
+      providerSettings('n8n', config, credentials);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error('the settings were accepted');
+  };
+  const message = refused(
+    { workflow: 'Welcome', workflow_id: 'wf1', colour: 'red' },
+    { token: 'token-token-token', endpoint: secret },
+  );
+  expect(message).toContain('config.colour (unknown)');
+  expect(message).toContain('credentials.endpoint');
+  expect(message).not.toContain('credentials.token');
+  expect(message).not.toContain(secret);
+});

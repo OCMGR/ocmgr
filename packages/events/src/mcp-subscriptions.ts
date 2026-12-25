@@ -319,6 +319,7 @@ export async function listMcpSubscriptions(
   return rows.map(
     ({
       callbackHash: _hash,
+      grantGeneration: _generation,
       resource: _resource,
       replayCursor: _cursor,
       verificationHash: _verification,

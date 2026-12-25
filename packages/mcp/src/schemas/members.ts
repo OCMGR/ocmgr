@@ -557,10 +557,15 @@ export const AddIdentityFragmentOutput = z.object({
     .unknown()
     .describe('The profile value before this correction, or null when absent.'),
   memberId: z.string().describe('The member the fragment now belongs to.'),
+  requestedMemberId: z
+    .string()
+    .optional()
+    .describe('The id you passed, when a merge has moved its accounts to memberId.'),
   identityId: z
     .string()
     .describe('The identity the observation was written to: one per member per source label.'),
   connectionId: z.string().describe('The connection that carries this source’s provenance.'),
+  ingestRunId: z.string().describe('The ingest run the observation was recorded under.'),
   source: z.string().describe('The source label recorded.'),
   field: z.string().describe('The attribute recorded.'),
   observationsWritten: z

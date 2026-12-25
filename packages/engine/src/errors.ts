@@ -1411,9 +1411,10 @@ export class SecretInConfigError extends Error {
   }
   /** Store values in the vault; name only real environment fallbacks. */
   get hint(): string {
+    const names = this.secrets.map((s) => `credentials.${s.name}`).join(', ');
     const flags = this.secrets.map((s) => `--secret ${s.name}=<value>`).join(' ');
     const fallback = this.secrets.flatMap((s) => (s.env ? [s.env] : [])).join(', ');
-    return `Store credentials with ${flags} on connection create/update and remove those keys from config.${fallback ? ` Environment fallback: ${fallback}.` : ''}`;
+    return `Send ${names} when you create or update the connection (CLI: \`${flags}\`) and remove those keys from config.${fallback ? ` Environment fallback: ${fallback}.` : ''}`;
   }
 }
 

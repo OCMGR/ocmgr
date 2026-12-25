@@ -847,7 +847,7 @@ export async function redactMember(
         .where(sql`${schema.noteRevisions.noteId} = any(${sql.param(labels.notes)}::uuid[])`);
     const result: RedactMemberResult = {
       memberId,
-      ...(memberId !== input.memberId ? { requestedMemberId: input.memberId } : {}),
+      ...(memberId !== input.memberId.toLowerCase() ? { requestedMemberId: input.memberId } : {}),
       identities: ownIds.length,
       twins,
       tombstoned: tombstonedIds,

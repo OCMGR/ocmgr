@@ -11,7 +11,7 @@ import {
   EnterpriseClientUpdate,
 } from '../enterprise-client-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
@@ -29,8 +29,7 @@ async function run<T>(
       'FORBIDDEN',
       `Issue client secrets in Settings → Security → Gateway clients or run \`ocmgr idp client ${secretCommand}\` at a terminal.`,
     );
-  if (!ctx.enterpriseClientAccess)
-    throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (!ctx.enterpriseClientAccess) throw signInUnavailable(ctx);
   try {
     const service = ctx.enterpriseClientAccess(dryRun);
     await service.assertOwner();

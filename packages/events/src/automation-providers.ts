@@ -117,14 +117,31 @@ const credentials = {
     endpoint: hook(/^(?:\/[A-Za-z0-9_-]+)*\/workflows\/webhooks\/./),
   }),
 };
+function refusedFields(group: string, issues: readonly z.core.$ZodIssue[] = []): string[] {
+  return [
+    ...new Set(
+      issues.flatMap((issue) =>
+        issue.code === 'unrecognized_keys'
+          ? issue.keys.map((key) => `${group}.${key} (unknown)`)
+          : [[group, ...issue.path].join('.')],
+      ),
+    ),
+  ];
+}
 export function providerSettings(provider: AutomationProvider, config: unknown, secrets: unknown) {
   const c = settings[provider].safeParse(config),
     s = credentials[provider].safeParse(secrets ?? {});
-  if (!c.success || !s.success)
+  if (!c.success || !s.success) {
+    // Names only: a refused value may be a credential in the wrong field.
+    const refused = [
+      ...refusedFields('config', c.error?.issues),
+      ...refusedFields('credentials', s.error?.issues),
+    ];
     throw new DestinationConfigError(
-      'Invalid automation settings.',
+      `Invalid automation settings: ${refused.join(', ')}.`,
       'Check the workflow name, provider fields and write-only credentials.',
     );
+  }
   const values: Record<string, string> = Object.fromEntries(
     Object.entries(c.data).filter((v): v is [string, string] => typeof v[1] === 'string'),
   );
