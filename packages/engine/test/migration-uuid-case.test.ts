@@ -3,7 +3,11 @@ import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { databaseUrl, freshDatabase, seedWorkspace } from '../../db/test/harness.js';
-import { filterMigrationOverlap, MigrationCutoverPlan } from '../src/migration/boundaries.js';
+import {
+  filterMigrationOverlap,
+  isAfterMigrationBoundary,
+  MigrationCutoverPlan,
+} from '../src/migration/boundaries.js';
 import { migrationCutover } from '../src/migration/cutover.js';
 import { startMigration } from '../src/migration/state.js';
 
@@ -74,6 +78,17 @@ it('canonicalizes cutover source/workflow UUIDs before checking references and d
       noRoutingRequiredReason: 'No notifications requested',
     }).success,
   ).toBe(false);
+});
+
+it('keeps the newest historical event out when the boundary was copied from the migration status', () => {
+  const newest = '2026-01-01T00:00:00.064123Z';
+  // `newestAt` is a Date, so the status prints the millisecond that contains the event.
+  expect(isAfterMigrationBoundary(newest, new Date(newest).toISOString())).toBe(false);
+  expect(isAfterMigrationBoundary(newest, newest)).toBe(false);
+  expect(isAfterMigrationBoundary('2026-01-01T00:00:00.064124Z', newest)).toBe(true);
+  expect(isAfterMigrationBoundary('2026-01-01T00:00:00.065Z', '2026-01-01T00:00:00.064Z')).toBe(
+    true,
+  );
 });
 
 it.skipIf(databaseUrl() === null)(
