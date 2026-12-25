@@ -153,6 +153,19 @@ describe('explore explicit policy', () => {
     const validate = ajv.compile(compactSchema(choice, 2) as object);
     expect(validate(value)).toBe(true);
     expect(validate('details')).toBe(true);
+    const tagged = {
+      oneOf: ['channel', 'person'].map((kind) => ({
+        type: 'object',
+        properties: { kind: { type: 'string', const: kind } },
+        required: ['kind'],
+        additionalProperties: false,
+      })),
+    };
+    for (let depth = 1; depth <= 10; depth++)
+      expect(
+        ajv.compile(compactSchema(tagged, depth) as object)({ kind: 'person' }),
+        `depth ${depth}`,
+      ).toBe(true);
   });
 
   it('uses formats and removes generic integer bounds while preserving meaningful limits', () => {

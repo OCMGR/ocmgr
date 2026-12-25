@@ -21,9 +21,6 @@ export function compactSchema(value: unknown, depth = 10): unknown {
       .filter(
         ([key, v]) =>
           key !== '$schema' &&
-          // At this depth every alternative becomes {}. An exclusive
-          // choice between catch-all schemas would reject every value.
-          !(key === 'oneOf' && depth <= 2) &&
           !(key === 'pattern' && formatted) &&
           !(node.type === 'integer' && key === 'maximum' && v === Number.MAX_SAFE_INTEGER) &&
           !(genericInteger && key === 'minimum' && (v === 0 || v === Number.MIN_SAFE_INTEGER)),
@@ -40,6 +37,9 @@ export function compactSchema(value: unknown, depth = 10): unknown {
             ),
           ];
         }
+        // Truncated alternatives can overlap, such as two objects that lost
+        // their literal "kind". An exclusive choice would then reject both.
+        if (key === 'oneOf') return ['anyOf', compactSchema(v, depth - 1)];
         if (key === 'description' && typeof v === 'string') return [key, v.slice(0, 240)];
         return [key, compactSchema(v, depth - 1)];
       }),
