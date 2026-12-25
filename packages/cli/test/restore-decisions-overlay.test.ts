@@ -254,6 +254,10 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
         expect(merged.memberId).toBe(account.memberId);
         survivor = account.memberId;
       }
+      // A decision still naming the first of them, as an archive taken before
+      // a rebuild chose another survivor would.
+      const tag = await createTag(tx, { name: 'Left behind' });
+      await tx.insert(schema.memberTags).values({ memberId: first.memberId, tagId: tag.id });
       return { first: first.memberId, survivor, membership: membership.id, segment: segment.id };
     });
     const otherWorkspace = await seedWorkspace(s.source.system);
@@ -285,17 +289,21 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     const target = await s.restore(nightly);
     await s.overlay(target.url, hourly);
     const restored = await target.pool.query(
-      'select sm.member_id, m.status from segment_memberships sm join members m on m.id = sm.member_id where sm.id = $1',
-      [seeded.membership],
+      'select mt.member_id, m.status from member_tags mt join members m on m.id = mt.member_id',
     );
-    expect(restored.rows).toEqual([{ member_id: seeded.survivor, status: 'active' }]);
-    const historyPage = await target.db.tenant(s.ws, (tx) =>
-      segmentHistoryFor(tx, seeded.segment, { limit: 500 }),
+    expect(restored.rows).toContainEqual({ member_id: seeded.survivor, status: 'active' });
+    // What already happened stays with the member it happened to, as it does
+    // in the database the archive came from.
+    const membership =
+      'select member_id, left_at, left_reason from segment_memberships where id = $1';
+    expect((await target.pool.query(membership, [seeded.membership])).rows).toEqual(
+      (await s.source.superuser.query(membership, [seeded.membership])).rows,
     );
+    const historyOf = (db: typeof target.db) =>
+      db.tenant(s.ws, (tx) => segmentHistoryFor(tx, seeded.segment, { limit: 500 }));
+    const historyPage = await historyOf(target.db);
     expect(historyPage.transitions.length).toBeGreaterThan(0);
-    expect([...new Set(historyPage.transitions.map((row) => row.memberId))]).toEqual([
-      seeded.survivor,
-    ]);
+    expect(historyPage.transitions).toEqual((await historyOf(s.source.db)).transitions);
     expect(
       (await target.pool.query('select member_id, body from notes where id = $1', [bystander.note]))
         .rows,

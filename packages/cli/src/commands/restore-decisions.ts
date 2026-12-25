@@ -32,7 +32,8 @@
  *    archive's and insert every row the database lacks, but only rows whose
  *    references resolve here. A member this database has merged into another
  *    is read as the member at the end of its `merged_into` chain, so a re-run
- *    after the member rebuild below changes nothing. A row naming an identity, member or workspace
+ *    after the member rebuild below changes nothing. Finished history
+ *    ({@link HISTORY_ROWS}) keeps the member it describes. A row naming an identity, member or workspace
  *    the nightly dump never had (created after it, and re-created by the next
  *    backfill under another id) is *skipped* and counted.
  * 4. Never write a row about an erased person, whatever the archive says and
@@ -692,6 +693,16 @@ export function overlayOrder(tables: readonly string[], parents: Map<string, str
   return done;
 }
 
+/**
+ * Rows of a decision table that record what already happened to a member, not
+ * a decision about them. A merge leaves them on the member they describe, so
+ * the overlay does too: moved to the survivor, somebody who left a segment by
+ * being merged reads as a person merged into themselves.
+ */
+const HISTORY_ROWS: Readonly<Record<string, string>> = {
+  segment_memberships: 's.left_at is not null',
+};
+
 /** What `rebuildMemberCache` records; see {@link refuseNewerThanArchive}. */
 export const MEMBER_REBUILD_ACTIONS = [
   'cache.rebuilt',
@@ -1025,7 +1036,8 @@ export async function overlayDecisions(
       )) {
         await client.query(
           `update ${S} s set ${ident(column)} = m.target
-             from ${MEMBER_MAP} m where s.${ident(column)} = m.id`,
+             from ${MEMBER_MAP} m
+            where s.${ident(column)} = m.id and not (${HISTORY_ROWS[table] ?? 'false'})`,
         );
         if (pk.includes(column))
           await client.query(
