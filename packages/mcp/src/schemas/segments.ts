@@ -1,7 +1,7 @@
 import { SegmentChange } from '@ocmgr/core';
 import { SegmentOwner, SegmentRefreshState } from '@ocmgr/engine';
 import { z } from 'zod';
-import { ExportMembersInput } from './members.js';
+import { BulkMemberFilter } from './members.js';
 
 import {
   cursor,
@@ -194,11 +194,7 @@ export const AddToSegmentInput = z
     segment: segmentRef,
     connection_id: z.uuid().optional().describe('Add this CSV connection, at most 10,000 people.'),
     member_ids: z.array(memberId).min(1).max(10_000).optional(),
-    filter: ExportMembersInput.shape.filter
-      .unwrap()
-      .omit({ member_ids: true })
-      .optional()
-      .describe('Select all search matches, up to 10,000. Defaults to community only.'),
+    filter: BulkMemberFilter,
     all: z.boolean().optional().describe('Select the whole community, at most 10,000 people.'),
     dry_run: z
       .boolean()
