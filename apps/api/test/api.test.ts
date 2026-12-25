@@ -716,9 +716,14 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
       expect(error).toMatchObject({ code: 'USAGE', message: expect.stringContaining('NUL') });
     }
     for (const name of ['a\u0000b', 'a\ud800b']) {
-      const write = await h.request('/v1/segments', { method: 'POST', body: { name } });
+      const write = await h.request('/v1/segments', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
       expect(write.status).toBe(400);
-      expect(await write.json()).toMatchObject({ error: { code: 'USAGE' } });
+      expect(await write.json()).toMatchObject({
+        error: { code: 'USAGE', message: expect.stringContaining('cannot be stored') },
+      });
     }
   });
 
