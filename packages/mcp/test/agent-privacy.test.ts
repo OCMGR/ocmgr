@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { agentTextScrubber } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { mergeMembers, recomputeProfiles, setAgentPrivacyMode, valueNorm } from '@ocmgr/engine';
@@ -13,6 +13,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { privateCursor } from '../src/agent-cursor.js';
 import { invokeTool } from '../src/agent-privacy.js';
 import { directContext, ToolAccessError } from '../src/context.js';
 import { list_outbox_deliveries } from '../src/tools/events.js';
@@ -187,6 +188,16 @@ describe.skipIf(databaseUrl() === null)('agent privacy tool boundary', () => {
     expect(handler).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ cursor: 'opaque-position' }),
+    );
+    // Before UUID normalization, a cursor was bound to the exact spelling.
+    const legacyScope = createHash('sha256')
+      .update(JSON.stringify([tool.name, id.toUpperCase(), 'evt-A']))
+      .digest('hex');
+    const legacy = await privateCursor(context(ws), legacyScope, 'masked', 'previous-position');
+    await page({ connection_id: id.toUpperCase(), resource_id: 'evt-A', cursor: legacy });
+    expect(handler).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ cursor: 'previous-position' }),
     );
   });
   it('refuses name-sorted pages without returning data in pseudonymous mode', async () => {

@@ -19,7 +19,7 @@ import {
 } from '@ocmgr/engine';
 import { agentGraph, ORGANISATION_IDENTITY_KEYS } from '@ocmgr/events';
 import { z } from 'zod';
-import { cursorInput, cursorScope, privateCursor } from './agent-cursor.js';
+import { cursorInput, cursorScopes, privateCursor } from './agent-cursor.js';
 import { ToolAccessError, type ToolContext } from './context.js';
 import {
   type AgentRefusal,
@@ -466,21 +466,21 @@ async function invokePrivateTool<I extends z.ZodType, O extends z.ZodType>(
       : ctx;
   try {
     const privatePage = 'privateCursor' in tool.privacy ? tool.privacy.privateCursor : undefined;
-    const scope = privatePage ? cursorScope(tool.name, input) : '';
+    const scopes = privatePage ? cursorScopes(tool.name, input) : undefined;
     const pageArgs =
-      privatePage && isObject(input) && typeof input.cursor === 'string'
-        ? { ...input, cursor: await cursorInput(ctx, scope, mode, input.cursor) }
+      scopes && isObject(input) && typeof input.cursor === 'string'
+        ? { ...input, cursor: await cursorInput(ctx, scopes, mode, input.cursor) }
         : input;
     const result = await tool.handler(live, pageArgs as z.infer<I>);
     const projected =
       mode === 'masked' ? maskEmailValues(result) : await projectPseudonymous(ctx, tool, result);
     // Encrypt the original position only if the containing object survived
     // projection. The pseudonymous Luma answer omits the whole guest roster.
-    if (privatePage) {
+    if (privatePage && scopes) {
       const position = cursorParent(result, privatePage)?.nextCursor;
       const page = cursorParent(projected, privatePage);
       if (page && typeof position === 'string')
-        page.nextCursor = await privateCursor(ctx, scope, mode, position);
+        page.nextCursor = await privateCursor(ctx, scopes[0], mode, position);
     }
     if (
       tool.name === 'get_inbound_event' &&

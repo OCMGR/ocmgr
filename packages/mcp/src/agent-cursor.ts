@@ -27,26 +27,40 @@ async function cipher(ctx: ToolContext, tool: string, mode: string) {
 
 // Bind source-issued positions to the precise connection and source resource
 // they came from, including case-sensitive provider IDs.
-export function cursorScope(tool: string, args: unknown): string {
-  if (tool !== 'list_discovered_targets') return tool;
+export function cursorScopes(tool: string, args: unknown): [string, ...string[]] {
+  if (tool !== 'list_discovered_targets') return [tool];
   const input = args as { connection_id: string; resource_id?: string };
-  return createHash('sha256')
-    .update(JSON.stringify([tool, input.connection_id.toLowerCase(), input.resource_id]))
-    .digest('hex');
+  const scope = (id: string) =>
+    createHash('sha256')
+      .update(JSON.stringify([tool, id, input.resource_id]))
+      .digest('hex');
+  const id = input.connection_id.toLowerCase();
+  // Issue only canonical cursors. Read older pages with their original UUID spelling too.
+  return id === input.connection_id ? [scope(id)] : [scope(id), scope(input.connection_id)];
 }
 
 export async function privateCursor(ctx: ToolContext, tool: string, mode: string, value: string) {
   return prefix + (await cipher(ctx, tool, mode)).seal(Buffer.from(value)).toString('base64url');
 }
 
-export async function cursorInput(ctx: ToolContext, tool: string, mode: string, value: string) {
+export async function cursorInput(
+  ctx: ToolContext,
+  scopes: readonly string[],
+  mode: string,
+  value: string,
+) {
   // Existing positions continue to be validated by the read that issued them.
   if (!value.startsWith(prefix)) return value;
-  const codec = await cipher(ctx, tool, mode);
-  try {
-    if (value.length > 64 * 1024) throw new Error();
-    return codec.open(Buffer.from(value.slice(prefix.length), 'base64url')).toString('utf8');
-  } catch {
-    throw new RequestRefusedError('USAGE', 'Invalid page cursor. Restart from the first page.');
+  if (value.length <= 64 * 1024) {
+    const bytes = Buffer.from(value.slice(prefix.length), 'base64url');
+    for (const scope of scopes) {
+      const codec = await cipher(ctx, scope, mode);
+      try {
+        return codec.open(bytes).toString('utf8');
+      } catch {
+        // Only the same resource's legacy scope, if any, can be tried next.
+      }
+    }
   }
+  throw new RequestRefusedError('USAGE', 'Invalid page cursor. Restart from the first page.');
 }
