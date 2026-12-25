@@ -1,3 +1,4 @@
+import { publicUrlOriginProblem } from '@ocmgr/auth';
 import { oauthRelayFromEnv } from '@ocmgr/connector-oauth';
 import { servedCredentialEnv } from '@ocmgr/connectors';
 import {
@@ -193,6 +194,18 @@ function positiveInt(raw: string, flag: string, minimum = 0): number {
   return n;
 }
 
+/** `--host` names something that is not an address here; the database is fine. */
+function unknownHost(err: unknown, host: string): CliError | undefined {
+  const { syscall, hostname } = (err ?? {}) as { syscall?: unknown; hostname?: unknown };
+  return syscall === 'getaddrinfo' && hostname === host
+    ? new CliError(
+        'USAGE',
+        `--host ${JSON.stringify(host)} is not an address this machine can find.`,
+        'Use an address of this machine, 127.0.0.1 for this machine alone, or 0.0.0.0 for every interface.',
+      )
+    : undefined;
+}
+
 export function registerServe(program: Command): void {
   program
     .command('serve')
@@ -228,6 +241,8 @@ export function registerServe(program: Command): void {
         if (port > 65535)
           throw new CliError('USAGE', `--port must be between 0 and 65535, got "${opts.port}"`);
         const publicUrl = opts.publicUrl ?? (process.env.OCMGR_PUBLIC_URL || undefined);
+        const originProblem = publicUrl === undefined ? null : publicUrlOriginProblem(publicUrl);
+        if (originProblem !== null) throw new CliError('CONFIG', originProblem);
         const rateLimit: RateLimitPolicy = {
           limit: positiveInt(opts.rateLimit, '--rate-limit', 1),
           intervalSeconds: positiveInt(opts.rateInterval, '--rate-interval', 1),
@@ -243,7 +258,7 @@ export function registerServe(program: Command): void {
         const importRoot =
           process.env.OCMGR_IMPORT_DIR ?? join(process.env.OCMGR_DATA_DIR ?? '/data', 'imports');
         const problem = cellAppProblem(process.env);
-        if (problem) throw new Error(`${problem.key} ${problem.message}`);
+        if (problem) throw new CliError('CONFIG', `${problem.key} ${problem.message}`);
         const egress = resolveEgressConfig(process.env);
         configureEgress(egress.policy, egress);
         warnEgressHosts(egress.hosts);
@@ -449,6 +464,8 @@ export function registerServe(program: Command): void {
             ...(publicUrl !== undefined ? { publicUrl } : {}),
             requestLog: mcpRequestLogger(out),
             log: (m) => out.note(m),
+          }).catch((err: unknown) => {
+            throw unknownHost(err, opts.host) ?? err;
           });
           cleanup.push(() => server.close());
           const stopExportSweeper = startExportSweeper({

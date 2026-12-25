@@ -6,6 +6,8 @@
  * A filter is the case where one `kind` covers two unrelated mistakes, so it is
  * the case worth pinning.
  */
+import { once } from 'node:events';
+import { type AddressInfo, createServer } from 'node:net';
 import { parseSegmentFilter } from '@ocmgr/core';
 import {
   InboundPayloadError,
@@ -19,6 +21,21 @@ import { connectorByName } from '../src/connectors.js';
 import { toCliError } from '../src/errors.js';
 
 describe('toCliError', () => {
+  it('says a port is taken rather than that Datum is broken', async () => {
+    const first = createServer().listen(0, '127.0.0.1');
+    await once(first, 'listening');
+    const { port } = first.address() as AddressInfo;
+    const second = createServer().listen(port, '127.0.0.1');
+    const [busy] = await once(second, 'error');
+    first.close();
+    const error = toCliError(busy);
+    expect(error.code).toBe('CONFIG');
+    expect(error.message).toBe(
+      `Could not listen on 127.0.0.1 port ${port}: another program is already using it.`,
+    );
+    expect(error.hint).toContain('choose another port');
+  });
+
   /**
    * A workspace mid key-rebuild is an expected state, not an internal error.
    */

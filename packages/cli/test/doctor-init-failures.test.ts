@@ -133,6 +133,15 @@ describe('doctor init preserves existing master keys on failure', () => {
     },
   );
 
+  it.each(['notaurl', 'https://datum.example.com/path', 'https://$HOST'])(
+    'treats an address it cannot use as a mistake in the call: %s',
+    async (publicUrl) => {
+      const { path, contents } = fixture();
+      await expect(initEnvFile(path, { publicUrl })).rejects.toMatchObject({ code: 'USAGE' });
+      expect(readFileSync(path, 'utf8')).toBe(contents);
+    },
+  );
+
   it('refuses an unreadable existing file instead of treating it as a fresh install', async () => {
     const { path, contents } = fixture();
     vi.mocked(readFile).mockRejectedValueOnce(
