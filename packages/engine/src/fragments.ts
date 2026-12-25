@@ -24,13 +24,13 @@
  * or GitHub. Only a connector may say that.
  */
 import { randomUUID } from 'node:crypto';
-import type { Actor, ObservationField } from '@ocmgr/core';
+import { type Actor, canonicalUrl, normaliseEmail, type ObservationField } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { linkCarrier } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
-import { InvalidFragmentSourceError } from './errors.js';
+import { InvalidFragmentSourceError, RequestRefusedError } from './errors.js';
 import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { ingest } from './ingest.js';
 import { rebuildKeys } from './keys.js';
@@ -134,6 +134,25 @@ async function anchorIdentity(tx: TenantTx, memberId: string): Promise<string | 
     .orderBy(identities.createdAt, identities.id)
     .limit(1);
   return row?.id;
+}
+
+/** An address or link the matcher could never read is a typo, not a fact about the member. */
+function assertFragmentValue(field: ObservationField, value: string): void {
+  if ((field === 'email' || field === 'commit_email') && normaliseEmail(value) === null)
+    throw new RequestRefusedError(
+      'USAGE',
+      `value: not an email address, which ${field} needs`,
+      'Send one address, such as ada@example.com.',
+    );
+  if (
+    (field === 'url' || field === 'profile_url' || field === 'avatar_url') &&
+    canonicalUrl(value) === null
+  )
+    throw new RequestRefusedError(
+      'USAGE',
+      `value: not a web address, which ${field} needs`,
+      'Send a full link, such as https://example.com/ada.',
+    );
 }
 
 async function appendIdentityFragment(
@@ -303,6 +322,7 @@ export async function addIdentityFragment(
   tx: TenantTx,
   input: AddIdentityFragmentInput,
 ): Promise<AddIdentityFragmentResult> {
+  assertFragmentValue(input.field, input.value);
   const [result] = await addIdentityFragments(tx, [input]);
   if (!result) throw new Error('fragment batch returned no result');
   return result;

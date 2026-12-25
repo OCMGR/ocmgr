@@ -307,7 +307,7 @@ describe.skipIf(databaseUrl() === null)(
               {
                 kind: 'github',
                 config: { org: 'binding-test' },
-                credentials: { token: 'legacy-token', clientId: 'client' },
+                credentials: { token: 'legacy-token', client_id: 'client' },
               },
               githubConnector as never,
             ),
@@ -352,7 +352,7 @@ describe.skipIf(databaseUrl() === null)(
           expect(response.status).toBe(409);
           expect(provider).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
           expect(
-            (await h.t.db.tenant(h.workspaceId, (tx) => readCredentials(tx, row.id))).clientId,
+            (await h.t.db.tenant(h.workspaceId, (tx) => readCredentials(tx, row.id))).client_id,
           ).toBe('client');
         }
       },
@@ -364,7 +364,7 @@ describe.skipIf(databaseUrl() === null)(
           {
             kind: 'github',
             config: { org: 'binding-order' },
-            credentials: { token: 'legacy-token', clientId: 'client' },
+            credentials: { token: 'legacy-token', client_id: 'client' },
           },
           githubConnector as never,
         ),
@@ -377,7 +377,7 @@ describe.skipIf(databaseUrl() === null)(
       expect(state).toHaveLength(43);
       await h.t.db.tenant(h.workspaceId, (tx) =>
         setCredentials(tx, row.id, {
-          clientId: 'client',
+          client_id: 'client',
           token: 'legacy-token',
         }),
       );

@@ -1,17 +1,9 @@
-import { filterInstant, postgresMicrosecondBound } from '@ocmgr/core';
+import { postgresMicrosecondBound, requestInstant } from '@ocmgr/core';
 import { InvalidInstantError } from './errors.js';
 
-/**
- * The instant `value` names, or `InvalidInstantError` naming the field.
- *
- * Read as a filter's `before` / `after` is (`filterInstant`): a value with no
- * zone is UTC whatever zone this process runs in, and a day that does not
- * exist is refused. `new Date(value)` would read a zone-less value in the
- * process's zone, making `--since 2026-06-01T09:00` depend on the CLI host's
- * time zone.
- */
+/** Request bounds must name a year and default to UTC on every host. */
 function readInstant(field: string, value: string) {
-  const read = filterInstant(value);
+  const read = requestInstant(value);
   if (read === undefined) throw new InvalidInstantError(field, value);
   return read;
 }

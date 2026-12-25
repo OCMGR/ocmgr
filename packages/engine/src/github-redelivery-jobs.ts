@@ -58,7 +58,8 @@ async function targetFor(db: TenantDb, row: { id: string; workspaceId: string },
     if (
       error instanceof ConnectionNotFoundError ||
       error instanceof GitHubAppError ||
-      (error instanceof RequestRefusedError && ['CONFIG', 'NOT_FOUND'].includes(error.code))
+      (error instanceof RequestRefusedError &&
+        ['CONFIG', 'USAGE', 'NOT_FOUND'].includes(error.code))
     )
       return;
     throw error;

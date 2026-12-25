@@ -1,4 +1,5 @@
 import { workspaceAccess } from '@ocmgr/auth';
+import { OAUTH_APP_CREDENTIAL_NAMES } from '@ocmgr/connector-oauth';
 import { GitHubRedeliverInput, githubRedeliverFailed } from '@ocmgr/engine';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import { terminalActor } from '../actor.js';
@@ -10,9 +11,10 @@ import {
   connectionHealthDescriptor,
   describeConnector,
   listConnectors,
+  lookupConnector,
   connectorForConnection as lookupConnectorForConnection,
 } from '@ocmgr/connectors';
-import { DiscoveryOptions } from '@ocmgr/core';
+import { type Connector, DiscoveryOptions } from '@ocmgr/core';
 import { applyOutpostPassword, runMigrations, schema, waitForAdvisoryLock } from '@ocmgr/db';
 import {
   ConnectionRunsInput,
@@ -52,8 +54,10 @@ import {
 } from '../connectors.js';
 import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { type CredentialOptions, credentialInput } from '../credential-input.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { collectOption } from '../option-parsers.js';
+import type { Output } from '../output.js';
 import { withResources } from '../resources.js';
 import { createWorkspace, listWorkspaces } from '../system/workspace.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
@@ -126,6 +130,41 @@ async function migrateUnderLock(h: { pool: pg.Pool }): Promise<void> {
   } finally {
     client.release();
   }
+}
+
+/**
+ * A credential under a name the source does not have: `--secret botToken=…` for
+ * Slack's `token`. It is stored, because an instance may hold names its setup
+ * form does not list, so the caller is told rather than refused.
+ */
+function warnUnknownCredentials(
+  out: Output,
+  connector: Connector | undefined,
+  credentials: Record<string, string | null>,
+): void {
+  // A compatibility source has no connector of its own to say what it takes.
+  if (connector === undefined) return;
+  const { auth, inputs } = connector.setup;
+  const named = inputs.filter((input) => input.kind === 'secret').map((input) => input.name);
+  const oauth =
+    auth?.kind === 'oauth2'
+      ? [
+          ...OAUTH_APP_CREDENTIAL_NAMES,
+          'accessToken',
+          'refreshToken',
+          'access_token',
+          'refresh_token',
+          ...(auth.tokenInputs ?? []),
+        ]
+      : [];
+  const known = [...new Set([...named, ...oauth])];
+  const unknown = Object.entries(credentials)
+    .filter(([name, value]) => value !== null && !known.includes(name))
+    .map(([name]) => name);
+  if (known.length === 0 || unknown.length === 0) return;
+  out.note(
+    `warning: ${connector.name} has no credential named ${unknown.join(', ')}, so it may never be read. It takes: ${known.join(', ')}.`,
+  );
 }
 
 export function registerAdmin(program: Command): void {
@@ -305,7 +344,9 @@ export function registerAdmin(program: Command): void {
                 : `No SMTP_URL is set, so nothing was emailed. The link below is the only copy — it is a credential, so send it over something private.`,
             );
             if (!result.created && !result.joined) {
-              out.note(`${result.email} was already a ${result.role} of ${result.workspaceName}.`);
+              out.note(
+                `${result.email} was already ${result.role === 'owner' ? 'an' : 'a'} ${result.role} of ${result.workspaceName}.`,
+              );
             }
             out.result(result);
           });
@@ -383,7 +424,7 @@ export function registerAdmin(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions) => {
         const { authEnv, openAuth } = await import('../system/auth.js');
-        const h = openAuth(authEnv(), databaseUrl());
+        const h = openAuth(authEnv(), databaseUrl(), opts.dryRun);
         try {
           out.result(
             await workspaceAccess(h.auth, {
@@ -404,7 +445,7 @@ export function registerAdmin(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions) => {
         const { authEnv, openAuth } = await import('../system/auth.js');
-        const auth = openAuth(authEnv(), databaseUrl());
+        const auth = openAuth(authEnv(), databaseUrl(), opts.dryRun);
         const h = openHandles();
         try {
           const workspaceId = requireWorkspace(opts.workspace);
@@ -453,7 +494,7 @@ export function registerAdmin(program: Command): void {
                 ? { workspace: opts.workspaceEndpoint === true, gateways: opts.gateway ?? [] }
                 : undefined;
           const { authEnv, openAuth } = await import('../system/auth.js');
-          const h = openAuth(authEnv(), databaseUrl());
+          const h = openAuth(authEnv(), databaseUrl(), opts.dryRun);
           const handles = openHandles();
           try {
             const access = workspaceAccess(
@@ -627,6 +668,7 @@ export function registerAdmin(program: Command): void {
                 if (!isDryRunRollback(err)) throw err;
                 return { ...(err.result as object), dryRun: true };
               });
+            warnUnknownCredentials(out, connector, credentials);
             out.result(result);
           } finally {
             await h.close();
@@ -724,6 +766,7 @@ export function registerAdmin(program: Command): void {
             ) {
               out.note(`connection ${connectionId} already had that config; nothing changed`);
             }
+            warnUnknownCredentials(out, lookupConnector(result.connector), credentialPatch);
             out.result({ ...result, workspaceId: ws });
           } finally {
             await h.close();
@@ -844,7 +887,7 @@ export function registerAdmin(program: Command): void {
           const ws = requireWorkspace(opts.workspace);
           const input = GitHubRedeliverInput.parse({
             id: connectionId,
-            since: opts.since,
+            since: isoDate(opts.since, '--since'),
             limit: Number(opts.limit),
             dryRun: opts.dryRun === true,
           });

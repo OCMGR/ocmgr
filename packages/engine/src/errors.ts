@@ -29,6 +29,7 @@ import {
   RequestRefusedError,
   SegmentFilterError,
 } from '@ocmgr/core';
+import { BoundedMcpError } from '@ocmgr/enrichment-mcp';
 import {
   DestinationConfigError,
   DestinationEgressError,
@@ -41,6 +42,7 @@ import {
 } from '@ocmgr/events';
 import type { SinkSubjectKind } from '@ocmgr/pieces-host';
 import {
+  PieceInstallError,
   PieceNotInstalledError,
   pieceFailureDetails,
   UnknownSinkMappingError,
@@ -62,7 +64,13 @@ export class KeysBehindError extends Error {
 /** Expand union branches so nested mapping typos retain their paths. */
 function flattenIssues(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
   return issues.flatMap((issue) =>
-    issue.code === 'invalid_union' ? issue.errors.flatMap(flattenIssues) : [issue],
+    // A discriminator that matches no branch has no branch problems to expand.
+    issue.code === 'invalid_union' && issue.errors.some((branch) => branch.length > 0)
+      ? // A branch's paths start at the union, so name the field the union is in.
+        issue.errors
+          .flatMap(flattenIssues)
+          .map((inner) => ({ ...inner, path: [...issue.path, ...inner.path] }))
+      : [issue],
   );
 }
 
@@ -325,6 +333,16 @@ export class CustomFieldSubjectError extends Error {
 
 export { RequestRefusedError } from '@ocmgr/core';
 
+export class UniqueConflictError extends RequestRefusedError {
+  constructor(
+    message: string,
+    hint: string,
+    readonly details: Required<Pick<UniqueViolation, 'columns' | 'constraint' | 'table'>>,
+  ) {
+    super('CONFLICT', message, hint);
+  }
+}
+
 /** One-time CSV responses cannot be reconstructed from committed recipient hashes. */
 export class PartialRecipientMintError extends Error {
   readonly kind: ErrorKind;
@@ -375,7 +393,61 @@ export class IntakeUnavailableError extends Error {
   }
 }
 
+function pieceInstallHint({ npmCode, reason }: PieceInstallError): string {
+  if (reason === 'missing') return 'npm was not found. Install npm or put it on PATH and retry.';
+  if (reason === 'timeout')
+    return 'The npm install reached its five-minute limit. Check the registry connection and retry.';
+  if (reason) return `npm was stopped by ${reason}. Check the system logs before retrying.`;
+  if (npmCode && ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS'].includes(npmCode))
+    return 'Check free disk space, quota and write permissions in the pieces and temporary directories.';
+  return 'Check that npm is installed and that this machine can reach https://registry.npmjs.org, then run the command again.';
+}
+
+/** Drizzle includes bound parameters. Data and constraint errors can quote stored values too. */
+function databaseMessage(err: unknown, { code, message }: ClassifiedError): string {
+  const seen = new Set<object>();
+  let database = code === 'DATABASE';
+  let reported = message.includes('Failed query:') ? undefined : message;
+  while (typeof err === 'object' && err !== null && seen.size < 8 && !seen.has(err)) {
+    seen.add(err);
+    const e = err as {
+      code?: unknown;
+      message?: unknown;
+      cause?: unknown;
+      severity?: unknown;
+      routine?: unknown;
+    };
+    if (typeof e.message === 'string' && e.message) {
+      if (e.message.includes('Failed query:')) database = true;
+      else reported ??= e.message;
+    }
+    // Providers can use the same five characters as a SQLSTATE.
+    if (
+      typeof e.code === 'string' &&
+      /^(22|23)[0-9A-Z]{3}$/.test(e.code) &&
+      (database || typeof e.severity === 'string' || typeof e.routine === 'string')
+    )
+      return e.code.startsWith('22')
+        ? `The database rejected a value (${e.code}).`
+        : `A database constraint was violated (${e.code}).`;
+    err = e.cause ?? (err instanceof AggregateError ? err.errors[0] : undefined);
+  }
+  return reported ?? 'The database request failed.';
+}
+
 export function classifyError(err: unknown): ClassifiedError {
+  const result = classify(err);
+  if (result.kind === 'unique_violation') return result;
+  if (
+    result.code === 'DATABASE' ||
+    err instanceof ConnectorError ||
+    result.message.includes('Failed query:')
+  )
+    result.message = databaseMessage(err, result);
+  return result;
+}
+
+function classify(err: unknown): ClassifiedError {
   if (err instanceof IntakeUnavailableError)
     return {
       kind: 'database_unreachable',
@@ -428,10 +500,11 @@ export function classifyError(err: unknown): ClassifiedError {
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
   if (err instanceof RequestRefusedError)
     return {
-      kind: 'invalid_input',
+      kind: err instanceof UniqueConflictError ? 'unique_violation' : 'invalid_input',
       code: err.code,
       message: err.message,
       ...(err.hint === undefined ? {} : { hint: err.hint }),
+      ...(err instanceof UniqueConflictError ? { details: err.details } : {}),
       ...(err instanceof MissingConnectionInputsError ? { details: { missing: err.missing } } : {}),
     };
   if (err instanceof ManualConnectionError)
@@ -495,6 +568,14 @@ export function classifyError(err: unknown): ClassifiedError {
             : 'invalid_input',
       message: err.message,
     };
+  // The reason and status are ours; nothing the MCP server said is in them.
+  if (err instanceof BoundedMcpError)
+    return {
+      kind: 'connector_failed',
+      code: 'CONNECTOR',
+      message: `The MCP server could not be read: ${err.reason}${err.status ? ` (HTTP ${err.status})` : ''}.`,
+      hint: 'Check the server’s address and that its access is still valid, then try again.',
+    };
   if (err instanceof NoteMentionError)
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
   if (err instanceof NoteConflictError)
@@ -527,9 +608,17 @@ export function classifyError(err: unknown): ClassifiedError {
       code: err.code,
       kind: err.code === 'NOT_FOUND' ? 'connection_not_found' : 'invalid_input',
       message: err.message,
+      ...(err.code === 'NOT_FOUND'
+        ? { hint: 'Check the migration id: start_migration returns it.' }
+        : {}),
     };
   if (err instanceof InboundNotFoundError)
-    return { kind: 'connection_not_found', code: 'NOT_FOUND', message: err.message };
+    return {
+      kind: 'connection_not_found',
+      code: 'NOT_FOUND',
+      message: err.message,
+      hint: 'Find the delivery’s id with list_inbound.',
+    };
   if (err instanceof InboundPayloadError)
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
   if (err instanceof OAuthClientError)
@@ -927,6 +1016,14 @@ export function classifyError(err: unknown): ClassifiedError {
   if (err instanceof PieceNotInstalledError) {
     return { kind: 'piece_not_installed', code: 'CONFIG', message: err.message };
   }
+  if (err instanceof PieceInstallError) {
+    return {
+      kind: 'connector_failed',
+      code: 'CONNECTOR',
+      message: err.message,
+      hint: pieceInstallHint(err),
+    };
+  }
   if (err instanceof PieceCredentialError) {
     return { kind: 'sink_connection', code: 'USAGE', message: err.message };
   }
@@ -1068,7 +1165,8 @@ export function classifyError(err: unknown): ClassifiedError {
     const what =
       conflict.columns !== undefined && conflict.value !== undefined
         ? `${conflict.columns} "${conflict.value}" already exists${conflict.table !== undefined ? ` in ${conflict.table}` : ''}`
-        : message;
+        : // Postgres withholds `detail` for tables with row-level security.
+          `the same value already exists${conflict.table !== undefined ? ` in ${conflict.table}` : ''}${conflict.constraint !== undefined ? ` (${conflict.constraint})` : ''}`;
     return { kind: 'unique_violation', code: 'CONFLICT', message: what, details: conflict };
   }
   const code = pgError(err)?.code;
@@ -1574,7 +1672,7 @@ export class RoutingScopeError extends Error {
       `connection ${connectionId} cannot post to Slack: ${detail}. ` +
         `Add the \`${scope}\` bot scope in the app's "OAuth & Permissions" page ` +
         'and reinstall the app to the workspace. ' +
-        `Store its new bot token with \`ocmgr connection update ${connectionId} --secret-file <file>\`, then run \`ocmgr connection verify ${connectionId}\` ` +
+        `Store its new bot token (update_connection credentials.token; CLI: \`ocmgr connection update ${connectionId} --secret-file <file>\`), then run \`ocmgr connection verify ${connectionId}\` ` +
         'to confirm. To save the rule in the meantime, create it switched off (`--disabled`, or enabled: false).',
     );
     this.name = 'RoutingScopeError';
@@ -1592,7 +1690,7 @@ export class RoutingTokenMissingError extends Error {
       `connection ${connectionId} has no Slack bot token stored, so a live rule cannot post through it. ` +
         `Connect the Slack app (connect_connection; CLI: \`ocmgr connection connect ${connectionId}\`) ` +
         `or store its xoxb- bot token (update_connection credentials.token; CLI: \`ocmgr connection update ${connectionId} --secret-file <file>\`), ` +
-        `then run verify_connection (\`ocmgr connection verify ${connectionId}\`). ` +
+        'then run verify_connection. ' +
         'To save the rule now, create it switched off (`--disabled`, or enabled: false) and enable it once verify passes.',
     );
     this.name = 'RoutingTokenMissingError';
@@ -1885,7 +1983,7 @@ export class PinnedLinkError extends Error {
 
 export class MigrationStateError extends Error {
   constructor(
-    readonly code: 'NOT_FOUND' | 'CONFLICT',
+    readonly code: 'USAGE' | 'NOT_FOUND' | 'CONFLICT',
     message: string,
   ) {
     super(message);

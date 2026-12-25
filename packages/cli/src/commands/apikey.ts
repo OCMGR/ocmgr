@@ -89,8 +89,7 @@ export function registerApiKeys(program: Command): void {
               token: key.token,
               createdAt: key.createdAt.toISOString(),
               workspaceId: ws,
-              tryIt:
-                'curl -H "Authorization: Bearer $OCMGR_API_KEY" http://localhost:3000/v1/members',
+              tryIt: `curl -H "Authorization: Bearer $OCMGR_API_KEY" ${(process.env.OCMGR_PUBLIC_URL || 'http://localhost:3000').replace(/\/+$/, '')}/v1/members`,
             });
           } finally {
             await h.close();

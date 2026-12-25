@@ -625,7 +625,14 @@ export const DeleteNoteInput = z.strictObject({
     .default(false)
     .describe('Check permission and return the proposed result without changing the note.'),
 });
-export const DeleteNoteOutput = z.strictObject({ note_id: z.uuid(), deleted: z.literal(true) });
+export const UpdateNoteOutput = NoteOutput.extend({
+  dryRun: z.boolean().describe('True for a preview: the note has not been changed.'),
+});
+export const DeleteNoteOutput = z.strictObject({
+  note_id: z.uuid(),
+  deleted: z.literal(true),
+  dryRun: z.boolean().describe('True for a preview: the note has not been deleted.'),
+});
 
 async function authoredNote(tx: TenantTx, id: string, actor: Actor) {
   if (!['user', 'operator', 'api'].includes(actor.type) || !actor.id) throw new NoteAccessError();
@@ -702,7 +709,7 @@ export async function deleteNote(tx: TenantTx, raw: z.input<typeof DeleteNoteInp
     });
     if (note.memberId) await evaluateSegmentsFor(tx, [note.memberId], { by: 'note.deleted' });
   }
-  return { note_id: note.id, deleted: true as const };
+  return { note_id: note.id, deleted: true as const, dryRun: input.dry_run };
 }
 
 class NoteDryRun<T> {
@@ -749,5 +756,5 @@ export async function updateNoteWithMentions(
       { ...note, mentions: note.mentions.filter((id) => !previous.mentionUserIds.includes(id)) },
       service,
     );
-  return note;
+  return { ...note, dryRun: input.dry_run };
 }

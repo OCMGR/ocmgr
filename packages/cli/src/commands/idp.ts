@@ -67,12 +67,12 @@ export function registerIdp(program: Command): void {
                     : { id, enabled: name === 'enable' },
           );
           // Match SSO's terminal preview: validate input without opening pools or doing discovery.
-          if (opts.dryRun) {
+          if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }
           const workspaceId = requireWorkspace(opts.workspace);
-          const auth = openAuth(authEnv(), databaseUrl());
+          const auth = openAuth(authEnv(), databaseUrl(), opts.dryRun);
           const h = openHandles();
           try {
             const ctx = directContext({
@@ -159,12 +159,12 @@ function registerClients(idp: Command): void {
                     : { id },
           );
           // Like idp trust, terminal previews validate without opening pools or fetching keys.
-          if (opts.dryRun) {
+          if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }
           const workspaceId = requireWorkspace(opts.workspace);
-          const auth = openAuth(authEnv(), databaseUrl());
+          const auth = openAuth(authEnv(), databaseUrl(), opts.dryRun);
           const h = openHandles();
           try {
             const ctx = directContext({
@@ -240,10 +240,11 @@ export function registerAgentReconnect(agents: Command): void {
             url.pathname !== '/'
           )
             throw new CliError('USAGE', '--url must be a Datum HTTPS origin (or loopback HTTP).');
+          const selected = opts.workspace ?? process.env[WORKSPACE_ENV];
+          const workspace = selected === undefined ? undefined : requireWorkspace(selected);
           let text = '';
           for await (const chunk of process.stdin) text += chunk.toString();
           const cookie = text.trim();
-          const selectedWorkspace = opts.workspace ?? process.env[WORKSPACE_ENV];
           if (!cookie || /[\r\n]/.test(cookie))
             throw new CliError('USAGE', 'A single session Cookie header is required on stdin.');
           const response = await fetch(new URL('/v1/agent-connections/reconnect', url), {
@@ -254,9 +255,7 @@ export function registerAgentReconnect(agents: Command): void {
               'Content-Type': 'application/json',
               Cookie: cookie,
               Origin: url.origin,
-              ...(selectedWorkspace
-                ? { 'x-ocmgr-workspace': requireWorkspace(selectedWorkspace) }
-                : {}),
+              ...(workspace === undefined ? {} : { 'x-ocmgr-workspace': workspace }),
             },
             body: JSON.stringify(input),
           });

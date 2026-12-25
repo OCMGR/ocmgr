@@ -18,6 +18,7 @@ import {
   BULK_MEMBER_LIMIT,
   BulkLimitError,
   CUSTOM_FIELD_VALUE_TYPES,
+  classifyError,
   communityMoveCounts,
   createSegment,
   createTag,
@@ -26,7 +27,6 @@ import {
   listCustomFields,
   listSegments,
   listTags,
-  parseInstant,
   previewSegment,
   refreshSegment,
   removeFromSegment,
@@ -47,11 +47,12 @@ import { SEGMENT_FIELD_GROUPS, SegmentHistoryInput, UpdateCustomFieldInput } fro
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
+import { positiveInt } from '../number-flag.js';
 import type { Output } from '../output.js';
 import { submitSegmentRefresh } from '../worker.js';
 import { memberSelectionFlags, selectedMembers, selectionBatches } from './member-selection.js';
-import { isoDate, positiveInt } from './members.js';
 import type { ExportFilterOptions } from './read.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
@@ -124,7 +125,7 @@ export async function queueDeferredSegments(
     );
   } catch (err) {
     out.note(
-      `warning: could not queue a segment refresh (${err instanceof Error ? err.message : String(err)}); the hourly sweep will walk it.`,
+      `warning: could not queue a segment refresh (${classifyError(err).message}); the hourly sweep will walk it.`,
     );
   } finally {
     await h.close();
@@ -363,16 +364,13 @@ function definitionFrom(opts: {
   filter?: string;
 }): SegmentDefinition | undefined {
   const filter = filterFlag(opts.filter);
-  // Checked here because nothing downstream checks a legacy key: an unreadable
-  // instant could reach `'…'::timestamptz` as a DATABASE exit or be saved for
-  // deferred evaluation, failing on every later run.
-  // A bare date is accepted (`segmentDefinitionView` widens it).
-  if (opts.seenSince !== undefined) parseInstant('--seen-since', opts.seenSince);
+  // Saved filters also accept legacy dates that can name a different instant.
+  const activeSince = isoDate(opts.seenSince, '--seen-since');
   const definition: SegmentDefinition = {
     ...(filter !== undefined ? { filter } : {}),
     ...(opts.query !== undefined ? { query: opts.query } : {}),
     ...(opts.company !== undefined ? { company: opts.company } : {}),
-    ...(opts.seenSince !== undefined ? { activeSince: opts.seenSince } : {}),
+    ...(activeSince !== undefined ? { activeSince } : {}),
     ...(opts.filterTag !== undefined && opts.filterTag.length > 0 ? { tags: opts.filterTag } : {}),
   };
   return Object.keys(definition).length === 0 ? undefined : definition;

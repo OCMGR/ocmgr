@@ -14,6 +14,7 @@ import {
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { submitInbound } from '../worker.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
@@ -83,7 +84,7 @@ export function registerInbound(program: Command): void {
           const query = InboundQuery.parse({
             connection: opts.connection,
             status: opts.status,
-            since: opts.since,
+            since: isoDate(opts.since, '--since'),
             limit: opts.limit === undefined ? undefined : Number(opts.limit),
             cursor: opts.cursor,
           });

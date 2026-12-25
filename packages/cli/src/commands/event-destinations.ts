@@ -29,6 +29,7 @@ import { directContext, TOOL_DEFINITIONS, type ToolContext } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
 import { DryRunRollback, type GlobalOptions, withOutput } from './shared.js';
@@ -376,8 +377,8 @@ export function registerEventDestinations(events: Command): void {
                   eventId: opts.event,
                   channel: opts.channel,
                   status: opts.status,
-                  since: opts.since,
-                  until: opts.until,
+                  since: isoDate(opts.since, '--since'),
+                  until: isoDate(opts.until, '--until'),
                   cursor: opts.cursor,
                   topic: opts.topic,
                   limit: opts.limit === undefined ? undefined : Number(opts.limit),
@@ -426,7 +427,7 @@ export function registerEventDestinations(events: Command): void {
                   eventId: opts.event,
                   status: opts.status,
                   cursor: opts.cursor,
-                  since: opts.since,
+                  since: isoDate(opts.since, '--since'),
                 }),
               ),
             );

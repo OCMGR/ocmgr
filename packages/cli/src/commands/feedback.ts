@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { ListFeedbackInput, SubmitFeedbackInput } from '@ocmgr/engine';
+import { ListFeedbackInput, SubmitFeedbackInput, submitFeedback } from '@ocmgr/engine';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
@@ -8,6 +8,7 @@ import { CliError } from '../errors.js';
 import { feedbackNotifyFromEnv } from '../feedback-mailer.js';
 import { collectOption } from '../option-parsers.js';
 import { type GlobalOptions, withOutput } from './shared.js';
+import { write } from './tenant.js';
 
 type SendOptions = GlobalOptions & {
   type?: string;
@@ -94,6 +95,17 @@ export function registerFeedback(program: Command) {
               .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
               .join('; ')}`,
           );
+        if (opts.dryRun) {
+          const preview = await write(requireWorkspace(opts.workspace), true, async (tx) => {
+            const { id, createdAt, ...wouldSend } = await submitFeedback(tx, parsed.data, {
+              actor: terminalActor(),
+              surface: 'cli',
+            });
+            return { wouldSend };
+          });
+          out.result(preview);
+          return;
+        }
         const notify = feedbackNotifyFromEnv((m) => out.note(m));
         const h = openHandles();
         try {
