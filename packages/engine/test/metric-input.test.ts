@@ -90,6 +90,7 @@ describe('metric inputs and guarded SQL selection', () => {
     for (const input of [
       { name: 'invented', period },
       { name: 'active_members', period: { start: '2026-02-30', end: period.end } },
+      { name: 'active_members', period: { start: '0000-01-01', end: '0001-01-01' } },
       { name: 'active_members', period: { start: period.end, end: period.start } },
       { name: 'active_members', period: { start: '2000-01-01', end: period.end } },
     ])

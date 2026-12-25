@@ -70,14 +70,14 @@ describe.skipIf(databaseUrl() === null)('community event pages', () => {
     const first = await runBackfill(t.db, ws, connection, fixture, {});
     expect(first.activityEvents).toBe(1);
     event.title = 'Moved gathering';
-    event.startsAt = '2026-09-02T12:00:00Z';
+    event.startsAt = '2026-09-02T12:00:00.06405700000Z';
     const replay = await runBackfill(t.db, ws, connection, fixture, {});
     expect(replay.activityEvents).toBe(0);
     const rows = await runQuery(t.db, ws, {
       sql: 'select e.title, e.starts_at, count(a.activity_id)::int as registrations from analytics.events e left join analytics.activity a on a.thread_id=e.thread_id group by e.title,e.starts_at',
     });
     expect(rows.rows).toEqual([
-      { title: 'Moved gathering', starts_at: '2026-09-02T12:00:00.000Z', registrations: 1 },
+      { title: 'Moved gathering', starts_at: '2026-09-02T12:00:00.064Z', registrations: 1 },
     ]);
     const memberId = await t.db.tenant(ws, async (tx) => {
       expect(await tx.select().from(schema.communityEvents)).toHaveLength(1);

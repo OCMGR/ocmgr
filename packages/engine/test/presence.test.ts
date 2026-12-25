@@ -43,6 +43,29 @@ describe.skipIf(databaseUrl() === null)('community presence', () => {
     });
     return { ws, ...data };
   }
+  it('checks the entire visit interval before storing millisecond times', async () => {
+    const { ws, connectionId } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const visit = (start: string, end: string) =>
+        pushPresence(tx, {
+          connectionId,
+          records: [
+            {
+              externalId: 'known',
+              day,
+              basis: 'event',
+              firstAt: `${day}T10:00:00.${start}Z`,
+              lastAt: `${day}T10:00:00.${end}Z`,
+            },
+          ],
+        });
+      await expect(visit('123002', '123001')).rejects.toThrow('firstAt must precede lastAt');
+      await visit('06405700000', '09001000000');
+      expect(await listPresence(tx, { from: day, to: day })).toMatchObject({
+        days: [{ firstAt: `${day}T10:00:00.064Z`, lastAt: `${day}T10:00:00.090Z` }],
+      });
+    });
+  });
   it('folds repeated views without creating identities, contributions or outbound events', async () => {
     const { ws, connectionId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {

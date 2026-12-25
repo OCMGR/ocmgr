@@ -53,6 +53,20 @@ describe.skipIf(databaseUrl() === null)('review batches and previews', () => {
     if (!item) throw new Error('missing seeded review item');
     return { id: item.id, a, b, connection, otherConnection };
   }
+  it('refuses a duplicate review item before deciding it under two UUID spellings', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { id } = await t.db.tenant(ws, (tx) => pair(tx));
+    await expect(
+      t.db.tenant(ws, (tx) =>
+        resolveReviewItems(tx, {
+          ids: [id, id.toUpperCase()],
+          decision: 'merge',
+          actor,
+        }),
+      ),
+    ).rejects.toThrow(/distinct review item ids/);
+  });
+
   const state = (tx: TenantTx) =>
     tx.execute(sql`select
     (select count(*) from links) as links,

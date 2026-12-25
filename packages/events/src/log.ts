@@ -42,7 +42,7 @@ import { ORGANISATION_IDENTITY_TOPICS, parsePayload, SPEC_VERSION, TOPICS } from
 import { eventCutoff } from './event-cutoff.js';
 import { nextEventId } from './event-id.js';
 import { lockPublicationBodies } from './publication-locks.js';
-import { publicationTimestamp } from './publish-stamp.js';
+import { fixedPublicationTimestamp, publicationTimestamp } from './publish-stamp.js';
 
 const { outboundEvents, outboundPublications, outboundEventRead, publicationStateColumns } = schema;
 
@@ -317,6 +317,9 @@ function encodePosition(p: Position): string {
   return Buffer.from(`p|${p.seq}|${p.at}|${p.id}`, 'utf8').toString('base64url');
 }
 
+const positionId = z.uuid();
+const positionTime = z.iso.datetime({ offset: true });
+
 export function decodePosition(cursor: string): Position {
   if (cursor === '0') return START;
   const [tag, seq, at, id, extra] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
@@ -324,15 +327,24 @@ export function decodePosition(cursor: string): Position {
     tag !== 'p' ||
     seq === undefined ||
     !/^(0|[1-9][0-9]{0,18})$/.test(seq) ||
+    BigInt(seq) > 9_223_372_036_854_775_807n ||
     at === undefined ||
     id === undefined ||
     extra !== undefined ||
-    !z.uuid().safeParse(id).success ||
-    !z.iso.datetime({ offset: true }).safeParse(at).success
+    !positionId.safeParse(id).success ||
+    !positionTime.safeParse(at).success ||
+    // Postgres has no year zero and rejects offsets beyond 15:59.
+    at.startsWith('0000-') ||
+    /[+-](?:1[6-9]|2\d):\d\d$/.test(at)
   ) {
     throw new InvalidEventCursorError(cursor);
   }
-  return { seq, at, id };
+  // A short fraction or a different UTC offset must compare exactly as it
+  // does in the SQL page predicate, including for positionAfter's string sort.
+  const utc = filterInstant(at)?.text;
+  if (!utc || !/^\d{4}-/.test(utc) || utc.startsWith('0000-') || /\.\d{7}/.test(utc))
+    throw new InvalidEventCursorError(cursor);
+  return { seq, at: fixedPublicationTimestamp(utc), id: id.toLowerCase() };
 }
 
 /** Exact committed position, including PostgreSQL microseconds. */

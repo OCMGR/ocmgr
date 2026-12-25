@@ -661,6 +661,8 @@ export async function initEnvFile(path: string, options: InitOptions = {}): Prom
     });
   }
 
+  // Kept entries in values include dotenv quoting and comments for the file.
+  const origin = kept.includes('OCMGR_PUBLIC_URL') ? existing.get('OCMGR_PUBLIC_URL') : publicUrl;
   const notes: string[] = [];
   if (!hasVault) {
     notes.push(
@@ -713,7 +715,7 @@ export async function initEnvFile(path: string, options: InitOptions = {}): Prom
         what_to_say: 'Start the stack: docker compose -f deploy/docker-compose.yml up -d',
       },
       {
-        what_to_say: `Check it: curl -s ${healthUrl(values.get('OCMGR_PUBLIC_URL'))}, then \`ocmgr doctor --json\` inside the container (docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json).`,
+        what_to_say: `Check it: curl -s ${healthUrl(origin)}, then \`ocmgr doctor --json\` inside the container (docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json).`,
       },
       {
         what_to_say:

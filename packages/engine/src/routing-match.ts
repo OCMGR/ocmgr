@@ -92,9 +92,13 @@ const channelKey = (s: string): string => lower(s).replace(/^#/, '');
  * matched nothing because the two halves spoke different dialects would be
  * indistinguishable from a rule that is working and has had nothing to say.
  */
-function anyOf(wanted: readonly string[], candidates: readonly (string | undefined)[]): boolean {
-  const have = new Set(candidates.filter((c): c is string => c !== undefined).map(channelKey));
-  return wanted.some((w) => have.has(channelKey(w)));
+function anyOf(
+  wanted: readonly string[],
+  candidates: readonly (string | undefined)[],
+  key = lower,
+): boolean {
+  const have = new Set(candidates.filter((c): c is string => c !== undefined).map(key));
+  return wanted.some((w) => have.has(key(w)));
 }
 
 /**
@@ -107,7 +111,11 @@ function anyOf(wanted: readonly string[], candidates: readonly (string | undefin
  */
 export function matchesRule(rule: RoutingRuleMatcher, candidate: RoutingCandidate): boolean {
   if (rule.source !== undefined && rule.source !== candidate.source) return false;
-  if (rule.filter.member !== undefined && rule.filter.member !== candidate.memberId) return false;
+  if (
+    rule.filter.member !== undefined &&
+    rule.filter.member.toLowerCase() !== candidate.memberId.toLowerCase()
+  )
+    return false;
   if (
     rule.eventTypes.length > 0 &&
     !rule.eventTypes.some((t) => lower(t) === lower(candidate.type))
@@ -138,7 +146,7 @@ export function matchesRule(rule: RoutingRuleMatcher, candidate: RoutingCandidat
   if (
     f.channel_ids !== undefined &&
     f.channel_ids.length > 0 &&
-    !anyOf(f.channel_ids, [candidate.channelId, candidate.channelName])
+    !anyOf(f.channel_ids, [candidate.channelId, candidate.channelName], channelKey)
   ) {
     return false;
   }

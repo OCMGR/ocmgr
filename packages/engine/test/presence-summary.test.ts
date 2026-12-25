@@ -10,6 +10,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { classifyError } from '../src/errors.js';
 import { tagMember } from '../src/index.js';
 import { configurePresence, listPresence, pushPresence } from '../src/presence.js';
 import { exportPresence } from '../src/presence-export.js';
@@ -27,6 +28,25 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
   });
   afterAll(async () => {
     await t?.close();
+  });
+  it('refuses year zero before binding dates, including the default lookback and day cursor', async () => {
+    const ws = await seedWorkspace(t.system);
+    const day = '0000-12-31';
+    const cursor = Buffer.from(JSON.stringify({ day, memberId: ws, connectionId: ws })).toString(
+      'base64url',
+    );
+    for (const options of [{ from: day, to: '0001-01-01' }, { cursor }]) {
+      expect(
+        await t.db.tenant(ws, (tx) => listPresence(tx, options)).catch(classifyError),
+      ).toMatchObject({ code: 'USAGE' });
+    }
+    const to = '0001-01-01';
+    await expect(t.db.tenant(ws, (tx) => getPresenceSummary(tx, { to }))).resolves.toMatchObject({
+      from: to,
+      to,
+      people: 0,
+      stickinessPrevious: null,
+    });
   });
   async function setup() {
     const ws = await seedWorkspace(t.system);

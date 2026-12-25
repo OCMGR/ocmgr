@@ -29,6 +29,11 @@ describe('datetime', () => {
     expect(TRANSFORMS.datetime('0001-01-01')).toBe('0001-01-01T00:00:00.000Z');
     expect(TRANSFORMS.datetime('0099-01-01')).toBe('0099-01-01T00:00:00.000Z');
   });
+  it('drops impossible dates without rejecting valid leap days', () => {
+    expect(TRANSFORMS.datetime('2026-02-30')).toBeNull();
+    expect(TRANSFORMS.datetime('2025-02-29T01:15:00-08:00')).toBeNull();
+    expect(TRANSFORMS.datetime('2024-02-29T23:00:00-02:00')).toBe('2024-03-01T01:00:00.000Z');
+  });
   it('reads a date and time with no offset as UTC, wherever the import runs', () => {
     // `Date` reads this form in the machine's zone: the same file imported on a
     // laptop in New York and on a UTC server would give different instants.
@@ -37,6 +42,7 @@ describe('datetime', () => {
     expect(TRANSFORMS.datetime('2026-03-03T10:00')).toBe('2026-03-03T10:00:00.000Z');
     expect(TRANSFORMS.datetime('2026-03-03 10:00:00.250')).toBe('2026-03-03T10:00:00.250Z');
     expect(TRANSFORMS.datetime('2026-03-03')).toBe('2026-03-03T00:00:00.000Z');
+    expect(TRANSFORMS.datetime('2026-03-03T10:00:00.06405700000')).toBe('2026-03-03T10:00:00.064Z');
     // An explicit offset is still honoured.
     expect(TRANSFORMS.datetime('2026-03-03T10:00:00-05:00')).toBe('2026-03-03T15:00:00.000Z');
     expect(TRANSFORMS.datetime('2026-03-03 10:00:00 UTC')).toBe('2026-03-03T10:00:00.000Z');

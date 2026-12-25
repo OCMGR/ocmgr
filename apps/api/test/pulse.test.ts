@@ -21,6 +21,9 @@ describe.skipIf(databaseUrl() === null)('Pulse REST and browser acceptance', () 
         ['Alex Liu', 'New York', 'US'],
         ['Nora Keller', 'San Francisco', 'US'],
         ['Sam Reader', 'Remote', ''],
+        // Only London reaches the map's three-member disclosure threshold.
+        ['Jo Lee', 'London', 'GB'],
+        ['Kim Bell', 'London', 'GB'],
       ].entries()) {
         const person = await seedIdentity(tx, github);
         await tx.insert(schema.memberProfiles).values({
@@ -85,9 +88,9 @@ describe.skipIf(databaseUrl() === null)('Pulse REST and browser acceptance', () 
     const all = await h.json<Stats>('/v1/stats?pulse=true', { token: h.readToken });
     expect(all.pulse).toMatchObject({
       windowMinutes: 30,
-      activeMembers: 6,
-      events: 54,
-      mappedMembers: 5,
+      activeMembers: 8,
+      events: 72,
+      mappedMembers: 7,
       countries: 4,
     });
     const slack = await h.json<Stats>('/v1/stats?pulse=true&source=slack');
@@ -128,16 +131,21 @@ describe.skipIf(databaseUrl() === null)('Pulse REST and browser acceptance', () 
             body: Buffer.from(await response.arrayBuffer()),
           });
         });
-        await page.goto(`${PUBLIC_URL}/`);
-        await page.getByText('Priya Raghunathan', { exact: true }).waitFor();
-        expect(await page.getByText('Auto · 30 minutes', { exact: true }).isVisible()).toBe(true);
-        const locationDetails = page.getByText('View locations and member counts', { exact: true });
+        await page.goto(`${PUBLIC_URL}/reports`);
+        await page.getByRole('link', { name: 'Priya Raghunathan', exact: true }).first().waitFor();
+        await page
+          .getByText('Community activity in the last 30 minutes', { exact: true })
+          .waitFor();
+        const locationDetails = page
+          .locator('summary')
+          .filter({ hasText: 'View locations and member counts' });
         await locationDetails.focus();
         await locationDetails.press('Enter');
-        expect(await page.getByRole('list', { name: 'Mapped locations' }).isVisible()).toBe(true);
-        expect(await page.getByRole('list', { name: 'Mapped locations' }).textContent()).toContain(
-          'London area, GB: 1 active member',
-        );
+        const mapped = page.getByRole('list', { name: 'Mapped locations' });
+        await mapped.waitFor();
+        const locations = await mapped.textContent();
+        expect(locations).toContain('London area, GB: 3 active members');
+        expect(locations).not.toContain('Paris');
         await locationDetails.press('Enter');
         await mkdir('/tmp/ocmgr-pulse-shots', { recursive: true });
         await page.screenshot({ path: '/tmp/ocmgr-pulse-shots/home-desktop.png', fullPage: true });
@@ -147,7 +155,11 @@ describe.skipIf(databaseUrl() === null)('Pulse REST and browser acceptance', () 
         expect(await page.getByText('Snapshot paused.', { exact: true }).isVisible()).toBe(true);
         await page.getByRole('button', { name: 'Resume updates' }).click();
         await page.getByLabel('Activity source').selectOption('slack');
-        await page.getByText('Auto · 7 days', { exact: true }).waitFor();
+        await page.getByText('Community activity in the last 7 days', { exact: true }).waitFor();
+        await page
+          .getByText('Cities appear on the map when at least 3 members are active there.')
+          .waitFor();
+        expect(await locationDetails.count()).toBe(0);
         expect(await map.getAttribute('viewBox')).not.toBe(worldBounds);
         expect(await page.getByText('Community member 1', { exact: true }).count()).toBeGreaterThan(
           0,

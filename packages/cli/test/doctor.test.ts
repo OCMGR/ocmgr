@@ -493,8 +493,10 @@ describe('doctor --init', () => {
 
   it('names the configured public URL in the health check step', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'cf-doctor-')), '.env');
-    writeFileSync(path, 'OCMGR_PUBLIC_URL=http://localhost:3100\n');
+    const assignment = 'OCMGR_PUBLIC_URL="http://localhost:3100" # custom port\n';
+    writeFileSync(path, assignment);
     const { nextSteps } = await initEnvFile(path);
+    expect(readFileSync(path, 'utf8')).toContain(assignment);
     const steps = nextSteps.map((s) => s.what_to_say).join('\n');
     expect(steps).toContain('curl -s http://localhost:3100/healthz');
     expect(steps).not.toContain('localhost:3000');
@@ -1533,6 +1535,20 @@ describe('outbound events', () => {
    * alternative would be `doctor` creating the tenant, and `doctor` does not
    * change things.
    */
+  it.each([
+    ['ABCDEFAB-1234-4123-8123-ABCDEFABCDEF', 'abcdefab-1234-4123-8123-abcdefabcdef'],
+    ['OpaqueTenant', 'OpaqueTenant'],
+  ])('probes the same delivery tenant as the publisher for %s', async (workspace, tenant) => {
+    reply = [200, 'application/json', '[{"id":"d1"}]'];
+    const result = await outpostCheck({
+      OUTPOST_URL: base,
+      OUTPOST_API_KEY: 'k',
+      OCMGR_WORKSPACE: workspace,
+    });
+    expect(result.status).toBe('ok');
+    expect(seen?.path).toBe(`/api/v1/tenants/${tenant}/destinations`);
+  });
+
   it('passes, saying so, when the workspace has no tenant yet', async () => {
     reply = [404, 'application/json', '{"message":"not found"}'];
     const r = await outpostCheck({

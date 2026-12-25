@@ -535,7 +535,7 @@ export function apiBase(url: string): string {
 
 // Postgres UUIDs ignore case, whereas Outpost tenant IDs are opaque strings.
 // Preserve non-UUID identifiers for callers using the delivery client directly.
-const tenantId = (id: string): string =>
+export const tenantId = (id: string): string =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
     ? id.toLowerCase()
     : id;

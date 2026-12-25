@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { instantMillis } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx, type Tx } from '@ocmgr/db';
 import { lockWorkspace as lockErasure } from '@ocmgr/vault';
 import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
@@ -105,7 +106,9 @@ export async function commitMigrationPage(
       appliedAt: new Date(),
     });
   else await tx.update(pages).set({ appliedAt: new Date() }).where(eq(pages.id, receipt.id));
-  const dates = page.records.flatMap((r) => (r.occurredAt ? [new Date(r.occurredAt)] : []));
+  const dates = page.records.flatMap((r) =>
+    r.occurredAt ? [new Date(instantMillis(r.occurredAt))] : [],
+  );
   const previousDates = [stream.oldestAt, stream.newestAt].filter((d): d is Date => d !== null);
   const allDates = dates.concat(previousDates).sort((a, b) => a.getTime() - b.getTime());
   const warnings = new Set(

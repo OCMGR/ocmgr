@@ -447,7 +447,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
         ...((route.method !== 'GET' && route.method !== 'DELETE') || route.optionalDeleteBody
           ? {
               body: {
-                required: !route.optionalDeleteBody,
+                required: !route.optionalDeleteBody && !route.optionalBody,
                 content: {
                   'application/json': {
                     schema: bodySchema(route.definition.input, provides, route.bodyKey),

@@ -45,6 +45,19 @@ const sample = (): NonNullable<Stats['pulse']> => ({
 });
 beforeEach(() => reset());
 describe('Reports community pulse', () => {
+  it('explains an empty map without disclosing cities below the privacy threshold', async () => {
+    const pulse = sample();
+    pulse.mappedMembers = 2;
+    pulse.locations = pulse.locations.map((area) => ({ ...area, members: 2 }));
+    server.use(http.get('/v1/stats', () => HttpResponse.json({ ...STATS, pulse })));
+    mountAt('/reports');
+    expect(
+      await screen.findByText('Cities appear on the map when at least 3 members are active there.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/London area/)).toBeNull();
+    expect(screen.queryByText('View locations and member counts')).toBeNull();
+  });
+
   it('shows an adaptive window and honest coverage, freezes snapshots and filters on the server', async () => {
     let calls = 0;
     const sources: (string | null)[] = [];

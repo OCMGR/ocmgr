@@ -44,7 +44,11 @@ export type ToolPrivacy =
  * already has a `ref` (its URL or channel) and an account its `label`.
  */
 export const MemberReference = {
-  memberRef: z.string().regex(MEMBER_REFERENCE_RE).optional(),
+  memberRef: z
+    .string()
+    .regex(MEMBER_REFERENCE_RE)
+    .meta({ pattern: MEMBER_REFERENCE_RE.source })
+    .optional(),
   memberLabel: z.string().optional(),
   memberResolvable: z.array(z.string()).optional(),
 };

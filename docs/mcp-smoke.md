@@ -37,6 +37,7 @@ The inspector does **not** pass your shell environment to the server it spawns;
 ```sh
 INSPECT="npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp \
   -e DATABASE_URL=$DATABASE_URL -e OCMGR_WORKSPACE=$OCMGR_WORKSPACE"
+WRITE="$INSPECT -e OCMGR_MCP_WRITE=1"
 
 # Community network (verified public activity only)
 $INSPECT --method tools/call --tool-name get_community_network
@@ -77,17 +78,20 @@ $INSPECT --method resources/read --uri ocmgr://docs/setup
 $INSPECT --method prompts/list
 $INSPECT --method prompts/get --prompt-name setup_ocmgr --prompt-args community="My community"
 
-# Migration administration: these are expected to refuse over stdio. Use the CLI or an admin-authenticated hosted transport for the migration runbook.
-$INSPECT --method tools/call --tool-name inspect_migration --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name start_migration --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name get_migration_status --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name resume_migration --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name cancel_migration --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name get_migration_report --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name stage_migration_page --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name list_migration_records --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name run_migration_page --tool-arg id=<migrationId>
-$INSPECT --method tools/call --tool-name cutover_migration --tool-arg id=<migrationId> --tool-arg action=verify
+# These sample IDs are for checking the stdio admin refusal.
+# Use a hosted admin session or the CLI for an actual migration.
+CONNECTION_ID=018f0000-0000-7000-8000-000000000010
+MIGRATION_ID=018f0000-0000-7000-8000-000000000011
+$INSPECT --method tools/call --tool-name inspect_migration --tool-arg connectionId="$CONNECTION_ID" --tool-arg transport=rest
+$INSPECT --method tools/call --tool-name start_migration --tool-arg connectionId="$CONNECTION_ID" --tool-arg sourceWorkspace=smoke --tool-arg datasets='[{"dataset":"contacts","transport":"rest"}]'
+$INSPECT --method tools/call --tool-name get_migration_status --tool-arg id="$MIGRATION_ID"
+$INSPECT --method tools/call --tool-name resume_migration --tool-arg id="$MIGRATION_ID"
+$INSPECT --method tools/call --tool-name cancel_migration --tool-arg id="$MIGRATION_ID"
+$INSPECT --method tools/call --tool-name get_migration_report --tool-arg id="$MIGRATION_ID"
+$INSPECT --method tools/call --tool-name stage_migration_page --tool-arg id="$MIGRATION_ID" --tool-arg dataset=contacts --tool-arg cursor=null --tool-arg page='{"records":[],"nextCursor":null,"total":0}'
+$INSPECT --method tools/call --tool-name list_migration_records --tool-arg id="$MIGRATION_ID"
+$INSPECT --method tools/call --tool-name run_migration_page --tool-arg id="$MIGRATION_ID"
+$INSPECT --method tools/call --tool-name cutover_migration --tool-arg id="$MIGRATION_ID" --tool-arg action=verify
 
 # Gateway configuration is admin-only; preview returns availability, never values.
 $INSPECT --method tools/call --tool-name create_gateway_server --tool-arg slug=vendor --tool-arg display_name=Vendor --tool-arg url=https://vendor.example/mcp
@@ -252,7 +256,6 @@ $INSPECT -e OCMGR_MCP_WRITE=1 --method tools/call --tool-name add_identity_fragm
 
 # Writes: labels. All of these need OCMGR_MCP_WRITE=1 too; run one of them
 # without it first to see the refusal name the switch.
-WRITE="$INSPECT -e OCMGR_MCP_WRITE=1"
 $WRITE --method tools/call --tool-name create_tag \
   --tool-arg name=smoke-champion --tool-arg description="smoke test"
 $WRITE --method tools/call --tool-name tag_member \
@@ -838,52 +841,27 @@ provides parameterised SQL recipes and metric definitions.
 
 ## Native destination management
 
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_destination_types
-```
+Use the Inspector variables from the first section and a disposable workspace
+with event delivery configured. Set `DESTINATION_ID` from `list_destinations`
+and `ATTEMPT_ID` and `EVENT_ID` from `list_delivery_attempts`. The reads should
+return the requested records. The writes should refuse over stdio because
+they require admin scope.
 
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name get_destination
-```
+$INSPECT --method tools/call --tool-name list_destination_types
+$INSPECT --method tools/call --tool-name list_destinations
+$INSPECT --method tools/call --tool-name get_destination --tool-arg id="$DESTINATION_ID"
+$INSPECT --method tools/call --tool-name list_outbox_deliveries
+$INSPECT --method tools/call --tool-name list_delivery_attempts
+$INSPECT --method tools/call --tool-name get_delivery_attempt --tool-arg id="$ATTEMPT_ID"
 
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name create_destination
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name update_destination
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name delete_destination
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name enable_destination
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name disable_destination
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name rotate_destination_secret
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_outbox_deliveries
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_delivery_attempts
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name get_delivery_attempt
-```
-
-```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name retry_event_delivery
+$WRITE --method tools/call --tool-name create_destination --tool-arg type=webhook --tool-arg topics='["member.merged"]' --tool-arg config='{"url":"https://example.com/hook"}'
+$WRITE --method tools/call --tool-name update_destination --tool-arg id="$DESTINATION_ID" --tool-arg topics='["member.split"]'
+$WRITE --method tools/call --tool-name enable_destination --tool-arg id="$DESTINATION_ID"
+$WRITE --method tools/call --tool-name disable_destination --tool-arg id="$DESTINATION_ID"
+$WRITE --method tools/call --tool-name rotate_destination_secret --tool-arg id="$DESTINATION_ID"
+$WRITE --method tools/call --tool-name retry_event_delivery --tool-arg eventId="$EVENT_ID" --tool-arg destinationId="$DESTINATION_ID"
+$WRITE --method tools/call --tool-name delete_destination --tool-arg id="$DESTINATION_ID"
 ```
 
 Usage counts (reads are free):
@@ -895,8 +873,8 @@ $INSPECT --method tools/call --tool-name get_usage
 ## Connector catalogue
 
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_connectors
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name describe_connector --tool-arg kind=discourse
+$INSPECT --method tools/call --tool-name list_connectors
+$INSPECT --method tools/call --tool-name describe_connector --tool-arg kind=discourse
 ```
 
 Both reads return descriptors only: no environment or credential values.
@@ -1027,8 +1005,8 @@ input and output schemas. Search "members activity" should rank search_members
 and list_activity above settings. The same call runs at a terminal:
 
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name explore --tool-arg 'code=return await ocmgr.search("members")'
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name act --tool-arg 'code=return 1' --tool-arg 'dry_run=true'
+$INSPECT --method tools/call --tool-name explore --tool-arg 'code=return await ocmgr.search("members")'
+$INSPECT --method tools/call --tool-name act --tool-arg 'code=return 1' --tool-arg 'dry_run=true'
 ocmgr explore --code 'console.log("ready"); return await ocmgr.call("list_tags", {})' --json
 ```
 
@@ -1141,7 +1119,7 @@ $WRITE --method tools/call --tool-name restore_organisation --tool-arg id=domain
 ### Start event delivery (admin)
 
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name start_event_delivery
+$INSPECT --method tools/call --tool-name start_event_delivery
 ```
 
 A stdio session refuses this admin action. With an admin hosted session, the
@@ -1152,13 +1130,13 @@ returns `ok: false` with safe health detail and does not register a boundary.
 
 - [ ] `propose_csv_mapping` returns an editable columns plan for headers and optional sample rows, without importing them.
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_workspace_users
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_my_workspaces
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_agent_connections
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name disconnect_agent --tool-arg client_id="$CLIENT_ID" --tool-arg user_id="$USER_ID"
+$INSPECT --method tools/call --tool-name list_workspace_users
+$INSPECT --method tools/call --tool-name list_my_workspaces
+$INSPECT --method tools/call --tool-name list_agent_connections
+$INSPECT --method tools/call --tool-name disconnect_agent --tool-arg client_id="$CLIENT_ID" --tool-arg user_id="$USER_ID"
 ```
 
-- [ ] Archive or restore a custom-field definition: `npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name archive_custom_field --tool-arg field=example --tool-arg archived=true`
+- [ ] Archive or restore a custom-field definition: `$INSPECT --method tools/call --tool-name archive_custom_field --tool-arg field=example --tool-arg archived=true`
 
 ### Delivery parity
 
@@ -1188,14 +1166,14 @@ through the terminal; hosted MCP refuses `set_sso_provider`. The other commands
 require admin scope and a workspace owner.
 
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_sso_domains
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name add_sso_domain --tool-arg domain="$SSO_DOMAIN"
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name verify_sso_domain --tool-arg domain="$SSO_DOMAIN"
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name remove_sso_domain --tool-arg domain="$SSO_DOMAIN"
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name get_sso_provider
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name set_sso_provider --tool-arg issuer="$SSO_ISSUER" --tool-arg clientId="$SSO_CLIENT_ID" --tool-arg clientSecret="test-only-placeholder"
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name remove_sso_provider
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name test_sso_provider
+$INSPECT --method tools/call --tool-name list_sso_domains
+$INSPECT --method tools/call --tool-name add_sso_domain --tool-arg domain="$SSO_DOMAIN"
+$INSPECT --method tools/call --tool-name verify_sso_domain --tool-arg domain="$SSO_DOMAIN"
+$INSPECT --method tools/call --tool-name remove_sso_domain --tool-arg domain="$SSO_DOMAIN"
+$INSPECT --method tools/call --tool-name get_sso_provider
+$INSPECT --method tools/call --tool-name set_sso_provider --tool-arg issuer="$SSO_ISSUER" --tool-arg clientId="$SSO_CLIENT_ID" --tool-arg clientSecret="test-only-placeholder"
+$INSPECT --method tools/call --tool-name remove_sso_provider
+$INSPECT --method tools/call --tool-name test_sso_provider
 ```
 
 The secret-bearing tool call must refuse on an agent channel. Verify the TXT
@@ -1236,11 +1214,11 @@ count remains 283 and `set_sso_provider` still refuses agent-channel calls.
 Token issuance is terminal-only in MCP; never paste returned tokens into a report.
 
 ```sh
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name get_scim_connection
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name create_scim_connection
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name rotate_scim_token
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name revoke_scim_token --tool-arg credentialId=ba_scim_credential_test
-npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name remove_scim_connection
+$INSPECT --method tools/call --tool-name get_scim_connection
+$INSPECT --method tools/call --tool-name create_scim_connection
+$INSPECT --method tools/call --tool-name rotate_scim_token
+$INSPECT --method tools/call --tool-name revoke_scim_token --tool-arg credentialId=ba_scim_credential_test
+$INSPECT --method tools/call --tool-name remove_scim_connection
 ```
 
 Statements tools are direct-call/full-list admin diagnostics, excluded from compact/act discovery and explore.

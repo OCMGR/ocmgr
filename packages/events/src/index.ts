@@ -164,6 +164,7 @@ export {
   type PublishInput,
   queueDestinationsAllowed,
   SIGNAL_TOPICS,
+  tenantId as outpostTenantId,
 } from './outpost.js';
 export * from './publications-backfill.js';
 export {

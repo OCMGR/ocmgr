@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { CalendarDay } from './calendar.js';
+import { compareInstants } from './compare.js';
 
 const visitTime = (which: string) =>
   z.iso
@@ -15,7 +17,7 @@ const PresenceShape = z.strictObject({
     .describe(
       "The account's ID on this source. For a generic source, the id you pushed for the person.",
     ),
-  day: z.iso.date(),
+  day: CalendarDay,
   basis: z.enum(['event', 'last_seen', 'daily_active']),
   firstAt: visitTime('The first observed time'),
   lastAt: visitTime('The last observed time'),
@@ -28,7 +30,7 @@ function refine(v: PresenceShape, ctx: z.RefinementCtx, dateOnlySnapshots: boole
     (v.lastAt && v.lastAt.slice(0, 10) !== v.day)
   )
     ctx.addIssue({ code: 'custom', message: 'Presence timestamps must belong to the UTC day.' });
-  if (v.firstAt && v.lastAt && Date.parse(v.firstAt) > Date.parse(v.lastAt))
+  if (v.firstAt && v.lastAt && compareInstants(v.firstAt, v.lastAt) > 0)
     ctx.addIssue({ code: 'custom', message: 'firstAt must precede lastAt.' });
   const dateOnly = dateOnlySnapshots && v.basis === 'last_seen' && !v.firstAt && !v.lastAt;
   if (v.basis !== 'daily_active' && (!v.firstAt || !v.lastAt) && !dateOnly)

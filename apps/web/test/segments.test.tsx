@@ -323,12 +323,14 @@ describe('the filter builder', () => {
     await user.clear(company);
     await user.type(company, 'Acme');
 
-    // A second, whose operator is changed under it — the value control has to
-    // follow the operator, or "in the last" is left holding an instant.
+    // Switching from "not in the last" keeps the same window until edited.
     await user.click(await screen.findByRole('button', { name: '+ Condition' }));
     await user.type(await screen.findByLabelText('Search filters'), 'last seen');
     await user.click(await screen.findByRole('button', { name: 'Last seen' }));
     await user.selectOptions(await screen.findByLabelText('Operator for Last seen'), 'within_last');
+    const days = screen.getByLabelText('Value for Last seen');
+    expect(days).toHaveValue(90);
+    fireEvent.change(days, { target: { value: '30' } });
 
     await user.click(await screen.findByRole('button', { name: 'Save' }));
 

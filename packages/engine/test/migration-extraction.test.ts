@@ -150,6 +150,16 @@ describe('Common Room migration extraction', () => {
     expect(r.segments).toEqual(['Advocates', 'Speakers']);
     expect(JSON.stringify(r)).not.toContain('PRIVATE');
   });
+  it('normalizes activity times in UTC without rolling invalid dates into another day', () => {
+    const read = (activityTime: string) =>
+      normalizeMigrationRecord(
+        { activityId: 'a_9', contactId: 'c_4', activityTime, type: 'SlackPost' },
+        { dataset: 'activities', dialect: 'api', extractedAt, fallbackId: 'row' },
+      ).occurredAt;
+    expect(() => read('2026-02-30T10:00:00Z')).toThrow(/requires a timestamp/);
+    expect(read('2026-09-01 10:15:00')).toBe('2026-09-01T10:15:00.000Z');
+    expect(read('2026-09-01T00:15:00.06405700000+01:00')).toBe('2026-08-31T23:15:00.064057Z');
+  });
   it('keeps API ids independent from mutable emails and S3 aliases', () => {
     expect(contact({ id: 'c_4', primaryEmail: 'one@example.test' }).id).toBe('c_4');
     expect(contact({ id: 'c_4', primaryEmail: 'two@example.test' }).id).toBe('c_4');

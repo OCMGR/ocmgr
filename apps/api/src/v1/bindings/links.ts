@@ -48,6 +48,7 @@ export const linkBindings = [
   bindTool(TOOL_DEFINITIONS.archive_tracked_link, {
     method: 'POST',
     path: '/tracked-links/:id/archive',
+    optionalBody: true,
     provides: ['id'],
     input: (c) => ({ id: c.req.param('id') }),
   }),

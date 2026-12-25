@@ -26,6 +26,7 @@ export const gatewayBindings = [
     scope: 'admin',
     method: 'POST',
     path: '/gateway-servers/:id/connect',
+    optionalBody: true,
     provides: ['id'],
     input: (c) => ({ id: c.req.param('id') }),
   }),

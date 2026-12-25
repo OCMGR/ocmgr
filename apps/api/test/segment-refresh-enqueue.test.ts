@@ -87,26 +87,32 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
     expect(seen.at(-1)).toContain(segment.id);
   });
 
-  it('asks for the walk after a team-domain change marks every filter segment', async () => {
-    const created = await h.json<{ id: string }>('/v1/segments', {
-      method: 'POST',
-      body: JSON.stringify({ name: 'Team aware', filter: filter('maintainer') }),
-    });
-    // Settle it, so the only thing that can defer it again is the settings save.
-    await h.t.db.tenant(h.workspaceId, (tx) =>
-      tx.execute(sql`update segments set evaluated_at = now(), refresh_queued_at = null`),
-    );
-    enqueueSegmentRefresh.mockClear();
-    seen.length = 0;
-    const response = await h.request('/v1/settings', {
-      method: 'PATCH',
-      token: h.adminToken,
-      body: JSON.stringify({ team_domains: ['staff.example'] }),
-    });
-    expect(response.status).toBe(200);
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
-    expect(seen.at(-1)).toContain(created.id);
-  });
+  it.each([
+    ['team domains', { team_domains: ['staff.example'] }],
+    ['reply window', { reply_sla_hours: 8 }],
+  ] as const)(
+    'asks for the walk after changing %s marks every filter segment',
+    async (name, patch) => {
+      const created = await h.json<{ id: string }>('/v1/segments', {
+        method: 'POST',
+        body: JSON.stringify({ name: `Uses ${name}`, filter: filter('maintainer') }),
+      });
+      // Settle it, so the only thing that can defer it again is the settings save.
+      await h.t.db.tenant(h.workspaceId, (tx) =>
+        tx.execute(sql`update segments set evaluated_at = now(), refresh_queued_at = null`),
+      );
+      enqueueSegmentRefresh.mockClear();
+      seen.length = 0;
+      const response = await h.request('/v1/settings', {
+        method: 'PATCH',
+        token: h.adminToken,
+        body: JSON.stringify(patch),
+      });
+      expect(response.status).toBe(200);
+      expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
+      expect(seen.at(-1)).toContain(created.id);
+    },
+  );
 
   it('asks for the walk after create_segment over hosted MCP', async () => {
     const response = await h.request(`/mcp/${h.workspaceId}`, {

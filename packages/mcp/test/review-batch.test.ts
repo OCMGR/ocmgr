@@ -11,6 +11,14 @@ import {
 import { directContext } from '../src/context.js';
 import { resolve_review_item, resolve_review_items } from '../src/tools/identity.js';
 
+it('refuses a review item repeated with another UUID spelling at the tool boundary', () => {
+  const id = 'abcdefab-1234-4123-8123-abcdefabcdef';
+  expect(
+    resolve_review_items.input.safeParse({ ids: [id, id.toUpperCase()], decision: 'merge' })
+      .success,
+  ).toBe(false);
+});
+
 describe.skipIf(databaseUrl() === null)('batch review tools', () => {
   let t: TestDatabase;
   beforeAll(async () => {

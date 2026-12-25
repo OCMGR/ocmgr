@@ -81,6 +81,7 @@ export const binding81 = bindTool(TOOL_DEFINITIONS.update_routing_rule, {
 export const binding82 = bindTool(TOOL_DEFINITIONS.delete_routing_rule, {
   method: 'POST',
   path: '/routing-rules/:id/delete',
+  optionalBody: true,
   provides: ['rule'],
   scope: 'admin',
   input: (c, body) => ({
@@ -92,6 +93,7 @@ export const binding82 = bindTool(TOOL_DEFINITIONS.delete_routing_rule, {
 export const binding83 = bindTool(TOOL_DEFINITIONS.send_routing_test, {
   method: 'POST',
   path: '/routing-rules/:id/test',
+  optionalBody: true,
   provides: ['rule'],
   scope: 'admin',
   input: (c, body) => ({

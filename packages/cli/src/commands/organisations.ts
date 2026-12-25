@@ -883,31 +883,16 @@ export function registerWorkspaceSettings(program: Command): void {
             clearTeamDomains?: boolean;
             replySlaHours?: string;
             eventsIncludePersonalData?: boolean;
+            judgmentEnabled?: boolean;
             enrichmentCaps?: string;
             usageCapEvents?: string;
             usageAlertFraction?: string;
           },
         ) => {
           const ws = requireWorkspace(opts.workspace);
-          // commander gives `--no-x` a default of `true`, so an untouched pair
-          // arrives as `true` and cannot be distinguished from `--x`. The raw
-          // argv is what says whether either was actually passed.
-          const argv = process.argv;
-          opts.requireTwoFactor = argv.includes('--require-two-factor')
-            ? true
-            : argv.includes('--no-require-two-factor')
-              ? false
-              : undefined;
-          const judgment = argv.includes('--judgment-enabled')
-            ? true
-            : argv.includes('--no-judgment-enabled')
-              ? false
-              : undefined;
-          const events = argv.includes('--events-include-personal-data')
-            ? true
-            : argv.includes('--no-events-include-personal-data')
-              ? false
-              : undefined;
+          // Each positive option is registered before its negation, so Commander
+          // leaves omitted pairs undefined and honours the last explicit flag.
+          const { judgmentEnabled: judgment, eventsIncludePersonalData: events } = opts;
           if (opts.teamDomains === true)
             throw new CliError(
               'USAGE',
@@ -950,6 +935,8 @@ export function registerWorkspaceSettings(program: Command): void {
               'Leave out --usage-cap-events and --usage-alert-fraction; `ocmgr usage` shows the counts.',
             );
           }
+          if (opts.usageCapEvents?.trim() === '')
+            throw new CliError('USAGE', '--usage-cap-events requires a number or null.');
           // Before the transaction opens, like the JSON below: a window past a
           // year is the caller's to fix, and the engine refuses it too.
           const replySlaHours = positiveInt(opts.replySlaHours, '--reply-sla-hours');
@@ -1001,8 +988,8 @@ export function registerWorkspaceSettings(program: Command): void {
               billingFromEnv().mode,
             ),
           );
-          // A team-domain change marks every filter segment for a full walk.
-          if (teamDomains !== undefined && opts.dryRun !== true)
+          // Team domains and the reply window both affect segment filters.
+          if ((teamDomains !== undefined || replySlaHours !== undefined) && opts.dryRun !== true)
             await queueDeferredSegments(out, ws);
           out.result({ ...result, teamTag: TEAM_TAG });
         },

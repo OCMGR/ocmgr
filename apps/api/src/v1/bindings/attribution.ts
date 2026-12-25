@@ -54,6 +54,7 @@ export const attributionBindings = [
   bindTool(TOOL_DEFINITIONS.rebuild_attribution, {
     method: 'POST',
     path: '/attribution/rebuild',
+    optionalBody: true,
     input: (_c, body) =>
       body === undefined || body === null ? {} : object(body, 'the request body'),
   }),

@@ -60,6 +60,7 @@ export const binding123 = bindTool(TOOL_DEFINITIONS.update_sink, {
 export const binding124 = bindTool(TOOL_DEFINITIONS.delete_sink, {
   method: 'POST',
   path: '/sinks/:id/delete',
+  optionalBody: true,
   provides: ['sink'],
   scope: 'admin',
   input: (c) => ({ sink: c.req.param('id') }),
@@ -68,6 +69,7 @@ export const binding124 = bindTool(TOOL_DEFINITIONS.delete_sink, {
 export const binding125 = bindTool(TOOL_DEFINITIONS.verify_sink, {
   method: 'POST',
   path: '/sinks/:id/verify',
+  optionalBody: true,
   provides: ['sink'],
   scope: 'admin',
   input: (c) => ({ sink: c.req.param('id') }),
@@ -76,6 +78,7 @@ export const binding125 = bindTool(TOOL_DEFINITIONS.verify_sink, {
 export const binding126 = bindTool(TOOL_DEFINITIONS.backfill_sink, {
   method: 'POST',
   path: '/sinks/:id/backfill',
+  optionalBody: true,
   provides: ['sink'],
   scope: 'admin',
   input: (c, body) => ({
@@ -95,6 +98,7 @@ export const binding127 = bindTool(TOOL_DEFINITIONS.send_sink_test, {
 export const binding130 = bindTool(TOOL_DEFINITIONS.retry_sink_delivery, {
   method: 'POST',
   path: '/sink-deliveries/:id/retry',
+  optionalBody: true,
   provides: ['delivery_id'],
   scope: 'admin',
   input: (c) => ({ delivery_id: c.req.param('id') }),

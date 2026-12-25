@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { filterInstant } from '@ocmgr/core';
+import { filterInstant, preciseIsoTimestamp } from '@ocmgr/core';
 import { z } from 'zod';
 import { withoutNul } from '../without-nul.js';
 import { type MigrationDataset, MigrationRecord } from './types.js';
@@ -11,9 +11,10 @@ const string = (v: unknown): string | undefined =>
 /** Read as UTC when the export names no zone, never as the importing machine's. */
 const iso = (v: unknown): string | undefined => {
   const s = string(v);
-  const at = filterInstant(s)?.at;
-  if (!at || at.getUTCFullYear() < 1 || at.getUTCFullYear() > 9999) return undefined;
-  return at.toISOString();
+  const instant = filterInstant(s);
+  if (!instant || instant.at.getUTCFullYear() < 1 || instant.at.getUTCFullYear() > 9999)
+    return undefined;
+  return preciseIsoTimestamp(instant.text, instant.at.toISOString());
 };
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export interface NormalizeContext {
