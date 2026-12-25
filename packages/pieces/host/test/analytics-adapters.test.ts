@@ -620,7 +620,7 @@ describe('reviewed analytics adapters', () => {
         { ...ctx, admissionDeadline },
         { kind: 'event', value: event({ insertId }), batch: true },
       );
-    const deadline = Date.now() + 60_000;
+    const deadline = 8e15; // Far beyond the real clock, until the first request moves it.
     const clock = vi.spyOn(Date, 'now');
     fetch.mockImplementationOnce(async () => {
       clock.mockReturnValue(deadline);
