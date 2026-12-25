@@ -1,12 +1,14 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import * as engine from '@ocmgr/engine';
 import { actCallKey, findReferences, parseGatewayPolicy, RequestRefusedError } from '@ocmgr/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { ActInput } from '../src/act/protocol.js';
 import { ActExecution, type ActServices, executeAct } from '../src/act/runtime.js';
-import type { ToolContext } from '../src/context.js';
+import { ExploreRateLimitError, ToolAccessError, type ToolContext } from '../src/context.js';
 import { runExploration } from '../src/explore/continuation.js';
+import { SandboxStop } from '../src/explore/protocol.js';
 import { runSandbox } from '../src/explore/runner.js';
-import { act } from '../src/tools/act.js';
+import { act, actServices } from '../src/tools/act.js';
 
 const member = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ref = (n: number, field = 'email') => `{{datum:${member(n)}.${field}}}`;
@@ -91,19 +93,115 @@ describe('act parent bridge', { timeout: 20000 }, () => {
   it('searches the other servers when one vendor cannot be reached', async () => {
     const f = fixture();
     const list = f.services.list;
-    f.services.list = async (server, check) => {
+    f.services.list = vi.fn<ActServices['list']>(async (server, check) => {
       if (server.slug === 'one') throw new Error('refused');
       return list(server, check);
-    };
+    });
     expect((await f.run("return await ocmgr.gatewaySearch('gift')")).value).toMatchObject({
       tools: [{ server: 'two', name: 'send' }],
       truncated: false,
       unavailable: [{ server: 'one', code: expect.any(String), message: expect.any(String) }],
     });
+    expect(vi.mocked(f.services.list).mock.calls.map(([server]) => server.slug)).toEqual([
+      'one',
+      'two',
+      'two',
+    ]);
     // Asking for that one server by name still says it failed.
     expect(
       (await f.run("return await ocmgr.gatewaySearch('gift',{server:'one'})")).value,
     ).toMatchObject({ ok: false, error: { message: expect.any(String) } });
+  });
+  it('bounds a silent vendor to ten seconds or the remaining run time', async () => {
+    vi.useFakeTimers();
+    try {
+      const { services } = fixture();
+      const list = vi.mocked(services.list);
+      list.mockImplementationOnce(() => new Promise(() => {}));
+      const start = Date.now();
+      const execution = new ActExecution(services, true, randomUUID(), start + 12_000);
+      const result = execution.dispatch({ id: 1, op: 'gatewaySearch', name: 'gift' });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(list.mock.calls.map((args) => args[2])).toEqual([start + 10_000, start + 12_000]);
+      await expect(result).resolves.toMatchObject({
+        tools: [{ server: 'two' }],
+        unavailable: [{ server: 'one', code: 'UPSTREAM' }],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each(['size', 'pages'])(
+    'isolates catalogue %s limits only in all-server searches',
+    async (limit) => {
+      const f = fixture();
+      const list = f.services.list;
+      const vendor = actServices({
+        gateway: { db: {} },
+        run: async () => ({}),
+      } as unknown as ToolContext);
+      const huge = {
+        name: 'huge',
+        description: 'x'.repeat(256 * 1024),
+        inputSchema: { type: 'object' as const },
+      };
+      const page = vi
+        .spyOn(engine, 'gatewayListTools')
+        .mockResolvedValue(
+          limit === 'pages' ? { tools: [], nextCursor: 'more' } : { tools: [huge] },
+        );
+      try {
+        f.services.list = (server, ...args) =>
+          server.slug === 'one' ? vendor.list(server, ...args) : list(server, ...args);
+        const result = await f.run("return await ocmgr.gatewaySearch('gift')");
+        expect(result.value).toMatchObject({
+          tools: [{ server: 'two', name: 'send' }],
+          unavailable: [{ server: 'one', message: expect.stringContaining('discovery exceeds') }],
+        });
+        expect(page).toHaveBeenCalledTimes(limit === 'pages' ? 10 : 1);
+        const deadlines = page.mock.calls.map((args) => args[4]);
+        expect(deadlines[0]).toBeTypeOf('number');
+        expect(new Set(deadlines).size).toBe(1);
+        expect(
+          (await f.run("return await ocmgr.gatewaySearch('gift',{server:'one'})")).value,
+        ).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+        expect(page.mock.calls.at(-1)?.[4]).toBeUndefined();
+      } finally {
+        page.mockRestore();
+      }
+    },
+  );
+  it.each([
+    [new ToolAccessError('FORBIDDEN', 'access revoked'), 'FORBIDDEN'],
+    [new ExploreRateLimitError('rate limit'), 'RATE_LIMITED'],
+  ] as const)('ends only the all-server search on %s', async (error, code) => {
+    const f = fixture();
+    const list = vi.mocked(f.services.list).mockRejectedValue(error);
+    const result = await f.run("return [await ocmgr.gatewaySearch('gift'), 'continued']");
+    expect(result.value).toEqual([
+      { ok: false, error: { code, message: error.message } },
+      'continued',
+    ]);
+    expect(list.mock.calls.map(([server]) => server.slug)).toEqual(['one', 'one']);
+  });
+  it('lists a server that refused discovery as unavailable and searches the others', async () => {
+    const f = fixture();
+    vi.mocked(f.services.list).mockRejectedValueOnce(
+      new RequestRefusedError('FORBIDDEN', 'policy refused'),
+    );
+    const result = await f.run("return await ocmgr.gatewaySearch('gift')");
+    expect(result.value).toMatchObject({
+      tools: [{ server: 'two', name: 'send' }],
+      unavailable: [{ server: 'one', code: 'FORBIDDEN', message: 'policy refused' }],
+    });
+  });
+  it('stops the Act run on SandboxStop during all-server search', async () => {
+    const f = fixture();
+    vi.mocked(f.services.list).mockRejectedValueOnce(new SandboxStop('LIMIT', 'budget exhausted'));
+    const result = await f.run("await ocmgr.gatewaySearch('gift'); return 'continued'");
+    expect(result.error?.code).toBe('LIMIT');
+    expect(f.services.list).toHaveBeenCalledOnce();
   });
   it('passes on what the vendor said when its tool reports an error', async () => {
     const f = fixture();

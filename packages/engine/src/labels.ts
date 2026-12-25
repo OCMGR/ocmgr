@@ -1696,6 +1696,10 @@ export async function applyLabelAssertions(
             options.deferDerived,
           )
         ).row;
+      if (isReservedTeamTag(tag.name)) {
+        result.reservedTeamTags = (result.reservedTeamTags ?? 0) + 1;
+        continue;
+      }
       const tagId = tag.id;
       tagByName.set(key.toLowerCase(), tag);
       tagNames.set(tag.id, tag.name);

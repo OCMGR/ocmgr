@@ -62,6 +62,18 @@ describe.skipIf(databaseUrl() === null)('/community/v1 tags, segments and custom
     expect(contacts[0]?.member_tags).toEqual(['champion']);
   });
 
+  it('skips the reserved team tag by id on a non-admin push', async () => {
+    const tag = await h.json<TagBody>('/community/v1/tags', post({ name: 'team' }, h.adminToken));
+    const response = await h.request(
+      SOURCE,
+      post({ id: 'grace', tags: [{ type: 'id', id: tag.id }] }),
+    );
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ attributesWritten: 0 });
+    const contacts = await h.json<Contact[]>('/community/v1/members?email=grace@example.test');
+    expect(contacts[0]?.member_tags).toEqual([]);
+  });
+
   it('a push that only labels an account works, whether the account is new or known', async () => {
     const tag = (await (
       await h.request('/community/v1/tags', post({ name: 'By id', entityTypes: ['member'] }))

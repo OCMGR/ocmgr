@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { schema } from '@ocmgr/db';
 import { directContext, TOOL_DEFINITIONS, TOOLS_BY_NAME } from '@ocmgr/mcp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 
@@ -88,6 +88,32 @@ describe.skipIf(databaseUrl() === null)('activity export', () => {
       expect(await response.text()).toContain('Unknown query parameter');
     }
   });
+  it('refuses HEAD before exporting activity', async () => {
+    const exportActivity = vi.spyOn(TOOL_DEFINITIONS.export_activity, 'handler');
+    try {
+      const response = await h.request('/v1/export/activity?download=1', {
+        method: 'HEAD',
+        token: h.adminToken,
+      });
+      expect(exportActivity).not.toHaveBeenCalled();
+      expect(response.status).toBe(405);
+      expect(response.headers.get('allow')).toBe('GET');
+    } finally {
+      exportActivity.mockRestore();
+    }
+  });
+  it.each(['application/json, text/csv;q=0', 'text/csv; charset=utf-8; Q=0.00', 'text/csvx'])(
+    'keeps the JSON envelope for Accept: %s',
+    async (accept) => {
+      const response = await h.request('/v1/export/activity', {
+        token: h.adminToken,
+        headers: { accept },
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('application/json');
+      expect(response.headers.get('content-disposition')).toBeNull();
+    },
+  );
   it('matches every feed filter and neutralises formulas in downloads', async () => {
     const params = new URLSearchParams({
       member_id: member,
@@ -112,6 +138,7 @@ describe.skipIf(databaseUrl() === null)('activity export', () => {
     for (const [query, headers] of [
       ['download=1&', {}],
       ['', { accept: 'text/csv' }],
+      ['', { accept: 'Text/CSV; charset=utf-8; q=0.5' }],
       ['', { accept: 'application/json;q=0.5, text/csv' }],
     ] as const) {
       const response = await h.request(`/v1/export/activity?${query}${params}`, {

@@ -13,6 +13,22 @@ it('maps a digit-only GitHub login to the same ref as its profile URL', () => {
 });
 
 describe('datetime', () => {
+  it.each(['UTC', 'America/New_York'])('keeps one-digit offsets under TZ=%s', (tz) => {
+    process.env.TZ = tz;
+    expect(TRANSFORMS.datetime('2026-03-03 11:23 +1:00')).toBe('2026-03-03T10:23:00.000Z');
+    expect(TRANSFORMS.datetime('2026-03-03 11:23:00 +5:30')).toBe('2026-03-03T05:53:00.000Z');
+    expect(TRANSFORMS.datetime('2026-03-03 11:23 -7')).toBe('2026-03-03T18:23:00.000Z');
+    expect(TRANSFORMS.datetime('2026-02-30 11:23 +1:00')).toBeNull();
+    expect(TRANSFORMS.datetime('3-7-2026')).toBe('2026-03-07T00:00:00.000Z');
+    expect(TRANSFORMS.datetime('Mar 3 2026')).toBe('2026-03-03T00:00:00.000Z');
+    expect(TRANSFORMS.datetime('2026-3-3')).toBe('2026-03-03T00:00:00.000Z');
+  });
+  it('only accepts UTC years from 1 through 9999', () => {
+    expect(TRANSFORMS.datetime('0000-02-29')).toBeNull();
+    expect(TRANSFORMS.datetime('9999-12-31T23:00:00-02:00')).toBeNull();
+    expect(TRANSFORMS.datetime('0001-01-01')).toBe('0001-01-01T00:00:00.000Z');
+    expect(TRANSFORMS.datetime('0099-01-01')).toBe('0099-01-01T00:00:00.000Z');
+  });
   it('reads a date and time with no offset as UTC, wherever the import runs', () => {
     // `Date` reads this form in the machine's zone: the same file imported on a
     // laptop in New York and on a UTC server would give different instants.

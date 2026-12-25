@@ -4,7 +4,6 @@ import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { resolveMemberIds } from '../member-resolution.js';
-import { rearmDeliveries } from './activity-backfill.js';
 import { sinkPredicate } from './configuration.js';
 import {
   type EnqueuedSinkDelivery,
@@ -252,26 +251,4 @@ export async function sweepTestEntries(
       ),
     );
   return { created, more: marked.length === limit };
-}
-
-/** The backfill's page: test entries its audience holds, oldest ID first. */
-export async function backfillTestEntries(
-  tx: TenantTx,
-  sink: SinkRow,
-  page: readonly TestEntry[],
-  now: Date,
-) {
-  const { rows, rearm } = await testEvents(tx, sink, page, true);
-  const created = await insertSinkDeliveries(tx, rows);
-  const rearmed = new Map(
-    (await rearmDeliveries(tx, sink.id, rearm, now, 'event_id')).map((row) => [row.ref, row.id]),
-  );
-  return [
-    // In the order they were first made: a result waits for its group.
-    ...rearm.flatMap((row) => {
-      const id = rearmed.get(row.id);
-      return id ? [{ id, memberId: row.member_id }] : [];
-    }),
-    ...created.map((row) => ({ id: row.deliveryId, memberId: row.subjectId })),
-  ];
 }

@@ -69,6 +69,25 @@ it('keeps the legend of a series a transform makes', () => {
   expect(legendOf(spec)).toBeUndefined();
 });
 
+it('leaves the domain alone when encoding or transforms change zero values', () => {
+  const zero = [{ members: 0 }, { members: 0 }, { members: 0 }];
+  for (const change of [
+    { aggregate: 'count' },
+    { aggregate: 'valid' },
+    { bin: true },
+    { timeUnit: 'year' },
+    { stack: 'normalize' },
+  ]) {
+    const y = { ...encoding().y, ...change };
+    expect(themedSpec({ mark: 'bar', encoding: { y } }, zero).encoding).toEqual({ y });
+  }
+  const transform = [{ calculate: 'datum.members + 3', as: 'members' }];
+  const bar = { mark: 'bar', encoding: { y: encoding().y } };
+  const spec = { transform, layer: [bar] };
+  expect(themedSpec(spec, zero).layer).toEqual([bar]);
+  expect(themedSpec({ ...bar, transform }, zero).encoding).toEqual(bar.encoding);
+});
+
 it('gives a measure that is zero in every row an axis from 0 to 1', () => {
   const zero = rows.map((r) => ({ ...r, members: 0 }));
   const y = (data: Record<string, unknown>[], own: object = {}) => {

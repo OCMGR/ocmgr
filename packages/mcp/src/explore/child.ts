@@ -169,7 +169,9 @@ async function start(start: {
       const pop = Function.prototype.call.bind(Array.prototype.pop);
       delete globalThis.__rpc; delete globalThis.__log;
       delete globalThis.__budget; delete globalThis.__checkpoint;
+      let active = true;
       const request = async (op, name, args, pick, server) => {
+        if (!active) return;
         if (typeof name !== 'string' || name.length > 256)
           return {error:{code:'USAGE',message:op + ' requires a string name of at most 256 characters'}};
         return parse(await rpc(stringify({op, name, args, pick, server})));
@@ -201,13 +203,17 @@ async function start(start: {
         budget: () => parse(budget()),
         resume: () => parse(resume),
         cutoff: () => cutoff,
-        checkpoint: value => checkpoint(serialize(value))
+        checkpoint: value => { if (active) checkpoint(serialize(value)); }
       });
-      globalThis.console = Object.freeze({ log: (...args) => log(slice(stringify(args), 0, ${L.logBytes + 1})) });
+      globalThis.console = Object.freeze({
+        log: (...args) => { if (active) log(slice(stringify(args), 0, ${L.logBytes + 1})); }
+      });
       // What the script threw, as one bounded line. Intrinsics are captured, and
       // a hostile getter only spends the script's own remaining time.
       const text = String, exec = Function.prototype.call.bind(RegExp.prototype.exec);
       const describe = thrown => {
+        // Reading the error can run guest getters.
+        active = false;
         const isError = thrown !== null && typeof thrown === 'object' && 'message' in thrown;
         const said = isError ? (thrown.name ? text(thrown.name) + ': ' : '') + text(thrown.message) : text(thrown);
         const at = isError ? exec(/explore\\.js:(\\d+)/, text(thrown.stack)) : null;

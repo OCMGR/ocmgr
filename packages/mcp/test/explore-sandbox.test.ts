@@ -199,6 +199,25 @@ describe('explore sandbox security', { timeout: L.wallMs * 2 }, () => {
       error: { code: 'LIMIT' },
     });
   });
+  it('disables checkpoint, requests and logs before reading error getters', async () => {
+    const dispatch = vi.fn(async () => ({}));
+    const result = await runSandbox(
+      `ocmgr.checkpoint({cursor:2});
+       throw {get message() {
+         ocmgr.checkpoint({cursor:3});
+         ocmgr.call("test");
+         console.log("late");
+         return "failed";
+       }}`,
+      dispatch,
+    );
+    expect(result).toMatchObject({
+      value: { cursor: 2 },
+      error: { code: 'SANDBOX', message: 'JavaScript failed: failed' },
+      logs: [],
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
   it('preserves checkpoints on wall and CPU stops', async () => {
     for (const code of [
       'ocmgr.checkpoint({cursor:2}); await new Promise(()=>{})',

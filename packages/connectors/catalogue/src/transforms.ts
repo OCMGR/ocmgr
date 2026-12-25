@@ -144,7 +144,8 @@ export function domain(raw: string): string | null {
  * nobody wrote.
  */
 export function datetime(raw: string): string | null {
-  return filterInstant(raw)?.at.toISOString() ?? null;
+  const at = filterInstant(raw)?.at;
+  return at && at.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
 }
 
 /**

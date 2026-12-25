@@ -17,6 +17,7 @@ import {
 import { createConnection } from '../src/connections.js';
 import { createTag, tagMember, untagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
+import { saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
 import { deterministicId, SINK_DELIVERY_LOCK_CLASS } from '../src/sinks/shared.js';
 import {
@@ -36,6 +37,7 @@ import {
   sinkCounts,
   sweepSinkEvents,
   sweepSinkEventsPage,
+  sweepTestEntries,
   updateSink,
   verifySink,
 } from '../src/sinks.js';
@@ -1628,6 +1630,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       expect(await deliverSink(t.db, f.ws, row.id, f.runtime)).toMatchObject({ status: 'sent' });
     expect(await step()).toMatchObject({ done: false }); // users to groups
     expect(await step()).toMatchObject({ done: false }); // groups to events
+    expect(await step()).toMatchObject({ done: false }); // events to reconciliation
     expect(await step()).toMatchObject({ done: true });
     const resumed = await recover();
     // Recovery admits only the dependency head, leaving its followers for later.
@@ -1826,8 +1829,13 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         order.push(row?.activityId ?? `identify ${row?.memberId}`);
       }
       // The users phase has passed; now they are no longer staff.
-      if (page.cursor?.includes('groups'))
+      if (page.cursor?.includes('groups')) {
         await t.db.tenant(f.ws, (tx) => untagMember(tx, { memberId: other.memberId, tag }));
+        // The live sweep's identify waits until the backfill finishes.
+        expect(await enqueue({ ...f, ...other }, 'member.updated')).toMatchObject([
+          { usageBackfill: false },
+        ]);
+      }
       done = page.done;
     }
     expect(done).toBe(true);
@@ -1836,6 +1844,184 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(order).toContain(mine);
     expect(order).toContain(`identify ${other.memberId}`);
     expect(order.indexOf(theirs)).toBeGreaterThan(order.indexOf(`identify ${other.memberId}`));
+  });
+
+  it('tries a new identify after both a skipped users page and a skipped late identify', async () => {
+    const f = await fixture();
+    await activity(f);
+    await activity(f, '2020-01-02');
+    const tag = await t.db.tenant(f.ws, (tx) => createTag(tx, { name: 'team' }));
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    const step = () => t.db.tenant(f.ws, (tx) => backfillSinkPage(tx, f.sink.id, { pageSize: 1 }));
+    const skip = async (page: Awaited<ReturnType<typeof step>>) => {
+      await t.db.tenant(f.ws, (tx) => tagMember(tx, { memberId: f.memberId, tag: tag.id }));
+      for (const d of page.deliveries)
+        expect(await deliverSink(t.db, f.ws, d.id, f.runtime)).toMatchObject({ status: 'skipped' });
+      await t.db.tenant(f.ws, (tx) => untagMember(tx, { memberId: f.memberId, tag: tag.id }));
+    };
+    await skip(await step());
+    await step(); // users to groups
+    const start = await step(); // groups to events
+    const first = await step();
+    expect(first.deliveries).toHaveLength(2);
+    await skip(first);
+    // Replaying the same cursor can rearm the activity, but cannot mint a new identify.
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinks)
+        .set({ backfillCursor: start.cursor })
+        .where(eq(schema.sinks.id, f.sink.id)),
+    );
+    const replay = await step();
+    expect(replay.deliveries).toEqual(first.deliveries.slice(1));
+    await skip(replay);
+    const second = await step();
+    expect(second.deliveries).toHaveLength(2);
+    for (const d of second.deliveries)
+      expect(await deliverSink(t.db, f.ws, d.id, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(f.calls.map((c) => c.path)).toEqual(['/identify', '/batch']);
+  });
+
+  it('does not repeat a refused identify on every page', async () => {
+    const f = await fixture();
+    for (let i = 1; i <= 3; i++) await activity(f, `2020-01-0${i}`);
+    const refused = vi.fn(async () => Response.json({}, { status: 400 }));
+    await t.db.tenant(f.ws, async (tx) => {
+      await backfillSink(tx, f.sink.id);
+      await tx.execute(sql`update sinks set backfill_cursor='{"phase":"events"}'`);
+    });
+    let done = false;
+    for (let i = 0; i < 12 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) =>
+        backfillSinkPage(tx, f.sink.id, { pageSize: 1 }),
+      );
+      for (const d of page.deliveries)
+        await deliverSink(t.db, f.ws, d.id, { ...f.runtime, amplitudeFetch: refused });
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    'identifies a late test participant before join and result (rearm %s)',
+    async (rearm) => {
+      const f = await fixture({ user_key: 'member_id', outcome_tests: rearm });
+      await t.db.tenant(f.ws, async (tx) => {
+        const plan = await saveOutcome(
+          tx,
+          saveOutcomeInput.parse({
+            name: 'Welcome',
+            state: 'draft',
+            request_key: randomUUID(),
+            definition: {
+              start: 'activity',
+              startActivity: 'post',
+              goal: 'contribution',
+              hours: 24,
+            },
+          }),
+        );
+        await tx.execute(sql`update outcome_plans set state='active',since=now()-interval '9 days',
+        definition=definition||'{"groups":[{},{}],"change":20,"people":40}'::jsonb where id=${plan.id}`);
+        await tx.execute(sql`select enrol_outcome_for_holder(p,${f.memberId}::uuid,gen_random_uuid(),null,null,now()-interval '2 days',${f.memberId}::uuid)
+        from outcome_plans p where p.id=${plan.id}`);
+        await tx.execute(sql`update outcome_cases set state='missed'`);
+        if (rearm) {
+          expect((await sweepTestEntries(tx)).created).toHaveLength(3);
+          await tx.execute(
+            sql`update sink_deliveries set status='skipped' where analytics_event is not null`,
+          );
+        } else {
+          await updateSink(tx, f.sink.id, {
+            config: { user_key: 'member_id', outcome_tests: true },
+          });
+        }
+        await backfillSink(tx, f.sink.id);
+        await tx.execute(sql`update sinks set backfill_cursor='{"phase":"tests"}'`);
+      });
+      const page = await t.db.tenant(f.ws, (tx) => backfillSinkPage(tx, f.sink.id));
+      const rows = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select()
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.usageBackfill, true))
+          .orderBy(schema.sinkDeliveries.sequence),
+      );
+      expect(rows.map((r) => r.analyticsEvent?.type)).toEqual([
+        undefined,
+        'Community: Test joined',
+        'Community: Test result',
+      ]);
+      expect(page.deliveries.map((d) => d.id)).toEqual(rows.map((r) => r.id));
+      for (const d of page.deliveries)
+        expect(await deliverSink(t.db, f.ws, d.id, f.runtime)).toMatchObject({ status: 'sent' });
+    },
+  );
+
+  it('advances over empty reconcile windows and resumes after the last match on full pages', async () => {
+    const f = await fixture();
+    const other = { ...f, ...(await member(f.ws, f.connection.id)) };
+    const mine = await activity(f, '2020-01-03');
+    const skipped = await activity(other, '2020-01-01');
+    const missed = await activity(other, '2020-01-02');
+    await enqueue(other, 'activity.created', { activity_id: skipped });
+    const tag = await t.db.tenant(f.ws, async (tx) => {
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ status: 'skipped' })
+        .where(eq(schema.sinkDeliveries.activityId, skipped));
+      const team = await createTag(tx, { name: 'team' });
+      await tagMember(tx, { memberId: other.memberId, tag: team.id });
+      await backfillSink(tx, f.sink.id);
+      return team.id;
+    });
+    // Ten keys after the creation cutoff fill the first window. The next
+    // window has both the skipped and missing activity behind the events cursor.
+    for (let day = 1; day < 10; day++) await activity(other, `2019-01-0${day}`);
+    const imported = await activity(other, '2019-01-10');
+    const reconciled: [string, number][] = [];
+    const sent: string[] = [];
+    let done = false;
+    for (let i = 0; i < 14 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) =>
+        backfillSinkPage(tx, f.sink.id, { pageSize: 1 }),
+      );
+      const cursor = page.cursor && JSON.parse(page.cursor);
+      if (cursor?.phase === 'reconcile' && cursor.id) {
+        expect(cursor.through.id).toBe(mine);
+        expect(page.deliveries.length).toBeLessThanOrEqual(1);
+        reconciled.push([cursor.id, page.deliveries.length]);
+        if (reconciled.length === 1) await activity(other, '2020-01-04'); // Must not extend the pass.
+      }
+      const activities = [];
+      for (const d of page.deliveries) {
+        const [row] = await t.db.tenant(f.ws, (tx) =>
+          tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, d.id)),
+        );
+        expect(await deliverSink(t.db, f.ws, d.id, f.runtime)).toMatchObject({ status: 'sent' });
+        if (row?.activityId) {
+          activities.push(row.activityId);
+          expect(row.eventId).toBe(
+            deterministicId('analytics-activity', f.sink.id, row.activityId),
+          );
+        }
+        sent.push(row?.activityId ?? row?.memberId ?? '');
+      }
+      expect(activities.length).toBeLessThanOrEqual(1);
+      if (activities.includes(mine))
+        await t.db.tenant(f.ws, (tx) => untagMember(tx, { memberId: other.memberId, tag }));
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(reconciled).toEqual([
+      [imported, 0], // All ten excluded keys in one job.
+      [imported, 1], // The late identify fills the page without consuming either match.
+      [skipped, 1],
+      [missed, 1],
+      [mine, 0], // Already delivered in the events phase.
+    ]);
+    expect(sent).toEqual([f.memberId, mine, other.memberId, skipped, missed]);
   });
 
   it('previews without mutations and backfills silent activities oldest first after all identifies, free of usage', async () => {
