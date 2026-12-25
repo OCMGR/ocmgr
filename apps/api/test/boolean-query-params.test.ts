@@ -6,9 +6,9 @@
 import { describe, expect, it } from 'vitest';
 import { boundRoutes } from '../src/v1/bindings.js';
 
-const route = (path: string) => {
-  const found = boundRoutes().find((r) => r.method === 'GET' && r.path === path);
-  if (found === undefined) throw new Error(`no GET ${path} binding`);
+const route = (path: string, method = 'GET') => {
+  const found = boundRoutes().find((r) => r.method === method && r.path === path);
+  if (found === undefined) throw new Error(`no ${method} ${path} binding`);
   return found;
 };
 
@@ -28,6 +28,8 @@ describe('boolean query parameters', () => {
     ['/presence', 'includeTeam'],
     ['/tags', 'include_deleted'],
     ['/links', 'include_removed'],
+    ['/sink-deliveries', 'requested_erasures'],
+    ['/sink-deliveries', 'held_erasures'],
   ])('GET %s refuses ?%s=1 rather than reading it as false', (path, name) => {
     for (const value of ['1', 'yes', 'TRUE']) {
       expect(() => route(path).input(context({ [name]: value }) as never, undefined)).toThrow(
@@ -39,6 +41,19 @@ describe('boolean query parameters', () => {
     });
     expect(route(path).input(context({ [name]: 'false' }) as never, undefined)).toMatchObject({
       [name]: false,
+    });
+  });
+
+  it('refuses a malformed relink flag before undoing a merge', () => {
+    const undo = route('/links/:id', 'DELETE');
+    expect(() => undo.input(context({ allow_relink: 'yes' }) as never, undefined)).toThrow(
+      /allow_relink must be true or false/,
+    );
+    expect(
+      undo.input(context({ allow_relink: 'false' }) as never, { allow_relink: true }),
+    ).toMatchObject({ allow_relink: false });
+    expect(undo.input(context({}) as never, { allow_relink: true })).toMatchObject({
+      allow_relink: true,
     });
   });
 

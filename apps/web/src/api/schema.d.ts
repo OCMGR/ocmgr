@@ -21104,7 +21104,7 @@ export interface operations {
       content: {
         'application/json': {
           member_ids?: string[];
-          /** @description Select all search matches, up to 10,000. Defaults to community only. */
+          /** @description Select up to 10,000 search matches. Supply a non-empty filter with non-blank selectors. Use all: true instead of an empty filter to select the whole community. */
           filter?: {
             has_notes?: boolean;
             /** @description Free text over name, handle, company and email. */
@@ -22816,7 +22816,7 @@ export interface operations {
            */
           connection_id?: string;
           member_ids?: string[];
-          /** @description Select all search matches, up to 10,000. Defaults to community only. */
+          /** @description Select up to 10,000 search matches. Supply a non-empty filter with non-blank selectors. Use all: true instead of an empty filter to select the whole community. */
           filter?: {
             has_notes?: boolean;
             /** @description Free text over name, handle, company and email. */

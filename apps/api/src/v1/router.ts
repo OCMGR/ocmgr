@@ -26,7 +26,7 @@ import {
 import { directContext, feedbackNotifyOption, invokeTool } from '@ocmgr/mcp';
 import { type Context, Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readJson } from '../body.js';
-import { forbidden } from '../errors.js';
+import { badRequest, forbidden } from '../errors.js';
 import { exploreAccess } from '../explore-access.js';
 import { imageResponse } from '../image-response.js';
 import type { ApiEnv } from '../principal.js';
@@ -174,31 +174,42 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
           );
         }
       }
-      // Reads use path/query inputs. A DELETE binding can explicitly accept
-      // a JSON body as well (for example the reason for undoing a link).
-      // An empty body on a write is absent rather than malformed, so bindings
-      // whose input is all path (`body ?? {}`) accept `curl -X POST`.
-      const noBody =
-        route.method === 'GET' || (route.method === 'DELETE' && !route.optionalDeleteBody);
-      const body = noBody ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
+      // Read even a query-only DELETE's body so a misplaced dry_run cannot
+      // silently become a real write. An empty body still means absent.
+      const body =
+        route.method === 'GET' ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
       // A tag filter's comma is a list separator unless the whole value is a
       // tag's name; only that question needs the database, and only when a
       // value has a comma in it to ask about.
-      queryInput(c, route, body);
-      const commaTagValues = noBody
-        ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
-        : [];
+      let raw = queryInput(c, route, body);
+      const commaTagValues =
+        route.method === 'GET'
+          ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
+          : [];
       if (commaTagValues.length > 0) {
         c.set(
           'wholeTagNames',
           await deps.db.tenant(principal.workspaceId, (tx) => liveTagNames(tx, commaTagValues)),
         );
+        raw = route.input(c, body);
       }
-      const raw = route.input(c, body);
       // The tool's schema is the validator. A REST client and an agent get the
       // same "you sent the wrong thing" for the same mistake, because it is the
       // same schema saying so.
       const parsed = route.definition.input.parse(raw);
+      // Path-only bindings and schemas that strip unknown keys can both drop
+      // preview flags. A raw push or identity fragment is data, not options.
+      if (!route.bodyKey && body !== null && typeof body === 'object') {
+        for (const key of ['dry_run', 'dryRun'] as const) {
+          if (!Object.hasOwn(body, key)) continue;
+          const value = (body as Record<string, unknown>)[key];
+          if (typeof value !== 'boolean' || (parsed as Record<string, unknown>)[key] !== value)
+            throw badRequest(
+              `This request cannot apply ${key} from the JSON body.`,
+              'Check the route in /openapi.json for supported preview options and where to send them.',
+            );
+        }
+      }
       c.set('dryRun', isDryRunArgs(parsed));
       const createWorkspace = deps.createWorkspace;
       const workflowReportOnly =

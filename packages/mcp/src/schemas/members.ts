@@ -655,6 +655,32 @@ export const ExportMembersInput = z.strictObject({
     ),
 });
 
+// A search or export may omit every restriction. A bulk write must select
+// members deliberately: the reader ignores blank text and empty tag lists.
+export const BulkMemberFilter = ExportMembersInput.shape.filter
+  .unwrap()
+  .omit({ member_ids: true })
+  .superRefine((filter, ctx) => {
+    if (
+      !Object.entries(filter).some(([key, value]) => key !== 'show_snoozed' && value !== undefined)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Give a member filter or use all: true to select the whole community.',
+      });
+    }
+    for (const key of ['query', 'company', 'organisation', 'segment'] as const) {
+      if (filter[key]?.trim() === '')
+        ctx.addIssue({ code: 'custom', path: [key], message: 'Provide a non-blank selection.' });
+    }
+    if (filter.tags && !filter.tags.some((tag) => tag.trim()))
+      ctx.addIssue({ code: 'custom', path: ['tags'], message: 'Provide at least one tag.' });
+  })
+  .optional()
+  .describe(
+    'Select up to 10,000 search matches. Supply a non-empty filter with non-blank selectors. Use all: true instead of an empty filter to select the whole community.',
+  );
+
 export const ExportActivityInput = ActivityReadInput.omit({
   limit: true,
   cursor: true,
