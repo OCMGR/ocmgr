@@ -134,6 +134,27 @@ describe('explore explicit policy', () => {
     });
   });
 
+  it('keeps schema keywords usable as data fields and does not force an impossible choice', () => {
+    const ajv = new Ajv2020({ strict: false });
+    const object = {
+      type: 'object',
+      properties: { properties: { type: 'string' }, $schema: { type: 'string' } },
+      required: ['properties'],
+      additionalProperties: false,
+    };
+    const value = { properties: 'details', $schema: 'custom' };
+    for (const depth of [1, 2, 3]) {
+      const validate = ajv.compile(compactSchema(object, depth) as object);
+      expect(validate(value)).toBe(true);
+      expect(validate({})).toBe(false);
+      expect(validate({ ...value, extra: 1 })).toBe(false);
+    }
+    const choice = { oneOf: [object, { type: 'string' }] };
+    const validate = ajv.compile(compactSchema(choice, 2) as object);
+    expect(validate(value)).toBe(true);
+    expect(validate('details')).toBe(true);
+  });
+
   it('uses formats and removes generic integer bounds while preserving meaningful limits', () => {
     for (const format of ['uuid', 'date', 'date-time'])
       expect(

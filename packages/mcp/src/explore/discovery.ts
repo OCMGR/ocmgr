@@ -21,15 +21,25 @@ export function compactSchema(value: unknown, depth = 10): unknown {
       .filter(
         ([key, v]) =>
           key !== '$schema' &&
+          // At this depth every alternative becomes {}. An exclusive
+          // choice between catch-all schemas would reject every value.
+          !(key === 'oneOf' && depth <= 2) &&
           !(key === 'pattern' && formatted) &&
           !(node.type === 'integer' && key === 'maximum' && v === Number.MAX_SAFE_INTEGER) &&
           !(genericInteger && key === 'minimum' && (v === 0 || v === Number.MIN_SAFE_INTEGER)),
       )
       .map(([key, v]) => {
-        // Keeping required and additionalProperties:false with an empty
-        // properties map would reject every object containing a required key.
-        if (depth === 1 && key === 'properties' && v && typeof v === 'object')
-          return [key, Object.fromEntries(Object.keys(v).map((name) => [name, {}]))];
+        // The map keys are field names, even when named "properties" or
+        // "$schema". Keep them when their child schemas hit the depth limit.
+        if (key === 'properties' && v && typeof v === 'object') {
+          const remaining = Math.max(0, depth - 2);
+          return [
+            key,
+            Object.fromEntries(
+              Object.entries(v).map(([name, schema]) => [name, compactSchema(schema, remaining)]),
+            ),
+          ];
+        }
         if (key === 'description' && typeof v === 'string') return [key, v.slice(0, 240)];
         return [key, compactSchema(v, depth - 1)];
       }),

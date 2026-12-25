@@ -94,6 +94,7 @@ describe('scope-aware discovery', () => {
     const { instructions } = await toolListFixture(true, true);
     expect(instructions).not.toContain('Nothing deletes');
     expect(instructions).toMatch(/redact_member.*permanent/i);
+    expect(instructions).toMatch(/preview.*owner approval.*scope_version/i);
     expect(instructions).toContain('destructiveHint');
   });
 

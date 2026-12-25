@@ -622,37 +622,48 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
         });
       const tagId = randomUUID();
       const setId = randomUUID();
-      const subscribed: string[] = [];
-      for (const input of [
-        { name: 'member.tagged', arguments: { tag_id: tagId, once_per_member: true } },
-        { name: 'organisation_set.entered', arguments: { organisation_set_id: setId } },
-      ]) {
+      const subscribe = async (name: string, args: Record<string, string | boolean>) => {
         const result = await rpc('events/subscribe', {
-          ...input,
+          name,
+          arguments: args,
           delivery: { mode: 'webhook', url: receiver.url, secret },
         });
         expect(result.error).toBeUndefined();
-        subscribed.push(result.result.id);
-      }
+        return result.result.id;
+      };
+      const tagged = await subscribe('member.tagged', { tag_id: tagId, once_per_member: true });
+      const entered = await subscribe('organisation_set.entered', { organisation_set_id: setId });
       const { schema } = await import('@ocmgr/db');
       const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
         h.t.db.tenant(h.workspaceId, fn);
       const member = await run(async (tx) => seedIdentity(tx, await seedConnection(tx)));
-      const [stored] = await run((tx) => tx.select().from(schema.mcpSubscriptions));
+      const [stored] = await run((tx) =>
+        tx.select().from(schema.mcpSubscriptions).where(eq(schema.mcpSubscriptions.id, tagged)),
+      );
       if (!stored) throw new Error('Missing subscription');
+      const tenant = mcpTenantId(h.workspaceId, stored.principal);
       const inputs = [
         { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: randomUUID() } },
-        { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: tagId } },
+        {
+          topic: 'member.tagged',
+          data: { member_id: member.memberId, tag_id: tagId },
+          expected: tagged,
+        },
         { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: tagId } },
         {
           topic: 'organisation_set.entered',
           data: { organisation_set_id: setId, organisation_id: randomUUID() },
+          expected: entered,
         },
       ];
-      const events = [];
-      for (const input of inputs) {
+      const expectedDeliveries = [];
+      for (const { expected, ...input } of inputs) {
         const event = await run((tx) => recordEvent(tx, input));
-        events.push(event);
+        if (expected)
+          expectedDeliveries.push({
+            subscription: expected,
+            event: mcpLiveEventId(h.workspaceId, event.id, tenant, expected),
+          });
         await publishEvent(run, h.workspaceId, event.id, client);
         await publishMcpEvent(
           run,
@@ -666,17 +677,19 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       const deliveries = () =>
         received.filter(
           (r) =>
-            r.path === '/agent' && subscribed.includes(r.headers['x-mcp-subscription-id'] ?? ''),
+            r.path === '/agent' &&
+            [tagged, entered].includes(r.headers['x-mcp-subscription-id'] ?? ''),
         );
-      await waitFor(async () => deliveries().length >= 2);
-      expect(deliveries()).toHaveLength(2);
-      for (const delivery of deliveries()) {
+      await waitFor(async () => deliveries().length >= expectedDeliveries.length);
+      const actual = deliveries().map((delivery) => {
         new Webhook(secret).verify(delivery.body, delivery.headers);
-        const id = JSON.parse(delivery.body).eventId;
-        expect(
-          [events[1]?.id, events[3]?.id].some((eventId) => eventId && id.includes(eventId)),
-        ).toBe(true);
-      }
+        return {
+          subscription: delivery.headers['x-mcp-subscription-id'],
+          event: JSON.parse(delivery.body).eventId,
+        };
+      });
+      expect(actual).toHaveLength(2);
+      expect(actual).toEqual(expect.arrayContaining(expectedDeliveries));
       expect(await run((tx) => tx.select().from(schema.mcpSubscriptionMembers))).toHaveLength(1);
     }, 120_000);
   },

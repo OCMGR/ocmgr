@@ -62,11 +62,13 @@ export const SERVER_VERSION = '0.1.0';
  */
 export const SERVER_INSTRUCTIONS = `Datum is a community identity graph: the same person's Slack, GitHub, Discourse and CSV accounts joined into one member, with the evidence for every join kept.
 
-Read tools (search_members, get_member, list_activity, get_review_queue, explain_link) answer questions about who is in a community and why the graph looks the way it does. They return the smallest useful projection: member email reveals require get_member with fields:["emails"] and write access; export_members also requires write access and audits each non-empty export with one member count; fields:["emails_masked"] returns masked addresses in emailsMasked. Every explicit get_member or review-queue reveal is automatically audited (repeats coalesce per actor, member and surface for 15 minutes). They are masked in the review queue unless explicitly unmasked with write access. Activity history includes metadata and thread titles, without message bodies.
+Use search_members, get_member and list_activity to explore the community. Use get_review_queue and explain_link to understand identity matches. Activity history includes metadata and thread titles, without message bodies.
 
-Writes require write access on the hosted token or API key, or OCMGR_MCP_WRITE=1 locally. A merge can be undone by removing the link. Observations added by add_identity_fragment stay in the history. Check destructiveHint before acting. In particular, redact_member permanently erases personal data. It requires admin access. Preview the scope and get explicit approval before confirming.
+For masked addresses, call get_member with fields:["emails_masked"] and read emailsMasked. The review queue masks addresses by default. Full addresses require write access and an explicit request using get_member with fields:["emails"] or get_review_queue with unmask:"emails". Workspace privacy settings still apply. Reveals are audited once per actor, member and surface per 15 minutes. export_members requires write access and records a member count for each non-empty export.
 
-Act runs reviewable scripts with gateway calls in the parent and redacted results in the guest. Use dry_run and plan_hash to review and enforce a plan. Default budgets: 25 gateway calls, 100 distinct members, 60 seconds; write scope is required.
+Writes require write access on the hosted token or API key, or OCMGR_MCP_WRITE=1 locally. Removing a link can undo a merge. Observations added by add_identity_fragment stay in the history. Check destructiveHint before acting. The admin tool redact_member permanently erases personal data. Preview first and get explicit owner approval. To confirm, use the returned memberId as member_id and preview.scopeVersion as scope_version. Supply confirm:true and a non-personal reason.
+
+Act runs reviewable scripts with gateway calls in the parent and redacted results in the guest. It requires write access. Use dry_run and plan_hash to review and enforce a plan. Default limits are 25 gateway calls, 100 distinct members and 60 seconds.
 
 When you are asked to tidy a graph, read explain_link before proposing anything, and prefer showing a person the review item over deciding it yourself.`;
 
