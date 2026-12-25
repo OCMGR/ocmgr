@@ -34,11 +34,15 @@ function register<I extends z.ZodType, O extends z.ZodType>(
           }
           if (!body || typeof body !== 'object' || Array.isArray(body))
             throw new CliError('USAGE', 'Provide a JSON object with --input.');
+          // An explicit flag overrides --input even when a shell variable
+          // expands to an empty string. Never fall back to another record.
+          if (opts.cursor !== undefined && !opts.cursor.trim())
+            throw new CliError('USAGE', '--cursor requires a non-empty page token.');
           const q = tool.input.parse({
             ...body,
-            ...(opts.limit ? { limit: Number(opts.limit) } : {}),
-            ...(opts.cursor ? { cursor: opts.cursor } : {}),
-            ...(opts.id ? { id: opts.id } : {}),
+            ...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
+            ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }),
+            ...(opts.id === undefined ? {} : { id: opts.id }),
           });
           if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, action: tool.name });

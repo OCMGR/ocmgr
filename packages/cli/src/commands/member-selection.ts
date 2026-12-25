@@ -29,16 +29,20 @@ export async function selectedMembers(
   ids: string[],
   opts: ExportFilterOptions & { all?: boolean },
 ) {
+  // The member list treats empty text as no filter. For a bulk change,
+  // an empty shell variable must never stand in for an explicit --all.
+  const textSelectors = ['query', 'company', 'organisation', 'segment'] as const;
+  for (const key of textSelectors) {
+    if (opts[key]?.trim() === '')
+      throw new CliError('USAGE', `--${key} requires a non-empty selection.`);
+  }
   const selector =
     opts.all ||
     opts.filter !== undefined ||
-    opts.query !== undefined ||
+    textSelectors.some((key) => opts[key] !== undefined) ||
     opts.source !== undefined ||
     opts.connection !== undefined ||
-    opts.company !== undefined ||
     opts.tag !== undefined ||
-    opts.organisation !== undefined ||
-    opts.segment !== undefined ||
     opts.seenSince !== undefined ||
     opts.contributedSince !== undefined ||
     opts.onlyTeam;

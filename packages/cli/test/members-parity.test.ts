@@ -78,6 +78,23 @@ describe.skipIf(databaseUrl() === null)('members terminal parity', () => {
     });
     expect(await call('notes', 'delete', note.id)).toMatchObject({ deleted: true });
   });
+  it('refuses a blank bulk selector instead of implicitly selecting all members', async () => {
+    await expect(
+      call('tags', 'bulk', 'champion', '--query', '   ', '--dry-run'),
+    ).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining('--query'),
+    });
+    await expect(
+      call('segments', 'add', randomUUID(), '--organisation', '', '--dry-run'),
+    ).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining('--organisation'),
+    });
+    expect(await call('tags', 'bulk', 'champion', '--all', '--dry-run')).toMatchObject({
+      selected: 1,
+    });
+  });
   it('selects filters atomically for bulk tags and segments, with dry runs', async () => {
     const filter = JSON.stringify({ field: 'contact.is_team', op: 'is', value: false });
     expect(await call('tags', 'bulk', 'champion', '--filter', filter, '--dry-run')).toMatchObject({

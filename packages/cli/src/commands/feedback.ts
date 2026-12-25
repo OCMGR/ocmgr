@@ -94,6 +94,11 @@ export function registerFeedback(program: Command) {
               .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
               .join('; ')}`,
           );
+        const workspaceId = requireWorkspace(opts.workspace);
+        if (opts.dryRun) {
+          out.result({ dryRun: true, action: 'submit_feedback' });
+          return;
+        }
         const notify = feedbackNotifyFromEnv((m) => out.note(m));
         const h = openHandles();
         try {
@@ -101,7 +106,7 @@ export function registerFeedback(program: Command) {
             await TOOL_DEFINITIONS.submit_feedback.handler(
               directContext({
                 db: h.db,
-                workspaceId: requireWorkspace(opts.workspace),
+                workspaceId,
                 actor: terminalActor(),
                 surface: 'cli',
                 ...notify.option,

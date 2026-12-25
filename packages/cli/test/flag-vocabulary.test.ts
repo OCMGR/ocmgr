@@ -3,7 +3,9 @@ import { Command } from 'commander';
 import { afterEach, expect, it, vi } from 'vitest';
 import { commandRoot } from '../src/command-root.js';
 import { registerLabels } from '../src/commands/labels.js';
+import { registerLinks } from '../src/commands/links.js';
 import { registerMembers } from '../src/commands/members.js';
+import { registerOperations } from '../src/commands/operations.js';
 import { registerWorkspaceSettings } from '../src/commands/organisations.js';
 import { registerRouting } from '../src/commands/routing.js';
 import { validateToolFlags } from '../src/tool-flags.js';
@@ -23,7 +25,9 @@ async function run(...args: string[]) {
   vi.stubEnv('OCMGR_BILLING', '');
   const program = commandRoot();
   registerLabels(program);
+  registerLinks(program);
   registerMembers(program);
+  registerOperations(program);
   registerWorkspaceSettings(program);
   registerRouting(program);
   const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -87,6 +91,44 @@ it('refuses an unknown routing source before database access and names the valid
   expect(r.error.code).toBe('USAGE');
   expect(r.error.message).toContain('--source');
   for (const kind of SourceKind.options) expect(r.error.hint).toContain(kind);
+});
+
+it.each(['campaign', 'content', 'event', 'note'])(
+  'refuses to set and clear the link %s together',
+  async (field) => {
+    const result = await run('links', 'update', MEMBER, `--${field}`, MEMBER, `--clear-${field}`);
+    expect(result.exit).toBe(2);
+    expect(result.error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining(`--clear-${field}`),
+    });
+  },
+);
+
+it('refuses an empty --id instead of acting on the record in --input', async () => {
+  const result = await run(
+    'attention',
+    'show',
+    '--input',
+    JSON.stringify({ id: MEMBER }),
+    '--id',
+    '',
+  );
+  expect(result.error.code).toBe('USAGE');
+});
+
+it.each(['cursor', 'limit'])(
+  'refuses a blank --%s override for a page in --input',
+  async (field) => {
+    const input = JSON.stringify({ [field]: field === 'limit' ? 2 : 'saved-page' });
+    const result = await run('attention', 'list', '--input', input, `--${field}`, '');
+    expect(result.error.code).toBe('USAGE');
+  },
+);
+
+it('refuses whitespace-only file destinations', async () => {
+  const result = await run('activity', 'export', '--out', '   ');
+  expect(result.error).toMatchObject({ code: 'USAGE', message: expect.stringContaining('--out') });
 });
 
 it('refuses a custom-field subject or type outside the vocabulary', async () => {

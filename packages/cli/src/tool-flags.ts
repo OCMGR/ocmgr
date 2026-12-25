@@ -10,6 +10,9 @@ import { CliError } from './errors.js';
 
 export async function validateToolFlags(command: Command, options: object): Promise<void> {
   const flags = options as Record<string, unknown>;
+  // An unset shell variable must never turn a file export into stdout.
+  if (typeof flags.out === 'string' && !flags.out.trim())
+    throw new CliError('USAGE', '--out requires a non-empty path.');
   // Commander accepts the activity feed's options on either side of a
   // subcommand. Refuse explicit controls its read cannot apply.
   const activity = command.parent;
