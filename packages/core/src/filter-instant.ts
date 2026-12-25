@@ -33,10 +33,10 @@ const ISO_DATE_TIME =
  * a session an hour east of UTC).
  */
 const NAMED_ZONE =
-  /\b(?:UTC?|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?\b|\b[ECMP][SD]T\b|\bZ\b|\s[+-]\d{2}:?\d{2}\b|(?<=\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*)[+-]\d{2}(?::?\d{2})?\b/i;
+  /\b(?:UTC?|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?\b|\b[ECMP][SD]T\b|\bZ\b|\s[+-]\d{2}:?\d{2}\b|(?<=\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*)[+-]\d{1,2}(?::?\d{2})?\b/i;
 /** A time of day, and a numeric offset attached to it, which go together. */
 const TIME_OF_DAY =
-  /\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?(?:\s*[+-]\d{2}(?::?\d{2})?\b)?/gi;
+  /\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?(?:\s*[+-]\d{1,2}(?::?\d{2})?\b)?/gi;
 const MONTHS = [
   'jan',
   'feb',

@@ -43,6 +43,39 @@ describe('Common Room migration extraction', () => {
     await expect(source.workspace()).resolves.toBe('community-1');
   });
 
+  it('cleans identifiers, token aliases and nested fields before normalization', () => {
+    const record = contact({
+      id: 'c\0_1',
+      contactTokens: ['a\ud800', 'b\0c'],
+      customFields: { note: ['x\0y\udc00😀'] },
+    });
+    expect(record.id).toBe('c_1');
+    expect(record.aliases).toEqual(['token:a�', 'token:bc']);
+    expect(record.customFields).toEqual({ note: ['xy�😀'] });
+  });
+
+  it('stores profile dates in UTC and warns about invalid values', () => {
+    const valid = contact({
+      id: 'c',
+      firstActivityDate: 'Mar 3 2026',
+      lastActivityDate: '2026-03-03 11:23 +1:00',
+    });
+    expect(valid.attributes).toEqual({
+      joined_at: '2026-03-03T00:00:00.000Z',
+      reported_last_activity: '2026-03-03T10:23:00.000Z',
+    });
+    const invalid = contact({
+      id: 'c',
+      first_activity_date: '0000-02-29',
+      last_activity_date: '2026-02-30',
+    });
+    expect(invalid.attributes).toEqual({});
+    expect(invalid.warnings).toEqual([
+      'Invalid joined_at excluded.',
+      'Invalid reported_last_activity excluded.',
+    ]);
+  });
+
   it('reads an activity time without a zone as UTC and refuses a day that does not exist', () => {
     const at = (activity_timestamp: string) =>
       normalizeMigrationRecord(
@@ -54,6 +87,10 @@ describe('Common Room migration extraction', () => {
     try {
       expect(at('2024-01-05 10:22:33.120')).toBe('2024-01-05T10:22:33.120Z');
       expect(at('2024-01-05T10:22:33-05:00')).toBe('2024-01-05T15:22:33.000Z');
+      expect(at('0001-01-01')).toBe('0001-01-01T00:00:00.000Z');
+      expect(at('0099-01-01')).toBe('0099-01-01T00:00:00.000Z');
+      expect(() => at('0000-02-29')).toThrow('requires a timestamp');
+      expect(() => at('9999-12-31T23:00:00-02:00')).toThrow('requires a timestamp');
       expect(() => at('2024-02-30')).toThrow('requires a timestamp');
     } finally {
       if (zone === undefined) delete process.env.TZ;
