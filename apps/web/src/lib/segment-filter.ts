@@ -296,19 +296,30 @@ export function exampleHint(field: SegmentFieldDescriptor): string | undefined {
   return undefined;
 }
 
-/** What a value control should start at when the operator changes under it. */
+export function isDayWindow(op: string): boolean {
+  return op === 'within_last' || op === 'not_within_last' || op === 'within_next';
+}
+
+// The number displayed in the editor must also be the value sent on save.
+export function dayWindowValue(value?: SegmentConditionValue): { days: number } {
+  return typeof value === 'object' && !Array.isArray(value) ? value : { days: 30 };
+}
+
+/** Keep the original cutoff or window when only the date comparison changes. */
 export function defaultValueFor(
   field: SegmentFieldDescriptor,
   op: string,
+  previous?: SegmentConditionValue,
 ): SegmentConditionValue | undefined {
   if (op === 'is_empty' || op === 'is_not_empty') return undefined;
   if (op === 'between') return [0, 0];
-  if (op === 'within_last' || op === 'not_within_last') return { days: 30 };
+  if (isDayWindow(op)) return dayWindowValue(previous);
   if (op === 'any_of' || op === 'none_of') {
     const first = field.values?.[0];
     return first === undefined ? [] : [first];
   }
   if (op === 'before' || op === 'after') {
+    if (typeof previous === 'string') return previous;
     // Match a day chosen explicitly in the date input.
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);

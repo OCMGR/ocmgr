@@ -386,11 +386,6 @@ describe('the builder’s shape', () => {
  * nothing but choose from a menu. Six fields cannot show that; thirty-one can,
  * and only if the judge is `safeParseSegmentFilter` rather than a second
  * opinion written here.
- *
- * `@ocmgr/core` is a **devDependency** of this package and is imported here and
- * nowhere else. The bundle still depends on nothing in `packages/` — that is
- * the rule, and it is about what ships — but a test whose whole job is "these
- * two agree" has to be able to see both of them.
  */
 describe('every field and operator the server offers', () => {
   const descriptors: SegmentFieldDescriptor[] = SEGMENT_FIELDS.filter(
@@ -474,8 +469,8 @@ describe('every field and operator the server offers', () => {
    * that is right: the row is mid-edit. Everything else must parse, because
    * everything else is a row somebody never has to touch again.
    */
-  const unfinished = (value: unknown): boolean =>
-    value === '' || (Array.isArray(value) && value.length === 0);
+  const unfinished = (field: SegmentFieldDescriptor, value: unknown): boolean =>
+    (field.type === 'text' && value === '') || (Array.isArray(value) && value.length === 0);
 
   it.each(['before', 'after'])('starts %s at the UTC midnight shown by the date input', (op) => {
     const field = descriptors.find((f) => f.id === 'contact.last_seen');
@@ -507,7 +502,9 @@ describe('every field and operator the server offers', () => {
     // Anything the parser refuses must be one of the two "you have not typed it
     // yet" shapes, and must be refused for the value rather than for the field
     // or the operator — those the builder chose, and it must not choose wrong.
-    expect(unfinished(value), `${field.id} ${op}: ${JSON.stringify(parsed.problems)}`).toBe(true);
+    expect(unfinished(field, value), `${field.id} ${op}: ${JSON.stringify(parsed.problems)}`).toBe(
+      true,
+    );
     for (const problem of parsed.problems) expect(problem.path).toBe('value');
   });
 

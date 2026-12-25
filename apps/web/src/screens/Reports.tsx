@@ -589,7 +589,7 @@ function reportDateKeys(sql: string) {
     const prefix = tokens[left] ?? '';
     if (
       left < index - 1 &&
-      /^\w/.test(prefix) &&
+      /^[\w"]/.test(prefix) &&
       !/^(select|all|distinct|where|when|then|else|and|or|not|by|having|between|from|on)$/.test(
         prefix,
       )
