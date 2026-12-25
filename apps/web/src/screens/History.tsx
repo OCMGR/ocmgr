@@ -57,6 +57,13 @@ const ACTION_WORDS: Record<string, string> = {
   'api_key.created': 'created an API key',
   'profile.corrected': 'corrected a profile',
   'api_key.revoked': 'revoked an API key',
+  'workspace_user.added': 'joined the workspace',
+  'workspace_user.invited': 'invited somebody to the workspace',
+  'workspace_user.invitation_canceled': 'cancelled an invitation',
+  'workspace_user.role_changed': 'changed somebody’s role',
+  'workspace_user.removed': 'removed somebody from the workspace',
+  'workspace_user.sign_in_requested': 'asked for a sign-in link',
+  'workspace_user.two_factor_reset': 'reset somebody’s two-factor sign-in',
 };
 
 /** The graph's own changes are the matcher's; everything else the system writes is OCMGR's. */

@@ -232,6 +232,100 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     await expectRevoked(f, { type: 'user', id: f.personId });
   });
 
+  it('puts every membership change made in the app in History', async () => {
+    const f = await fixture();
+    const owner = await signIn(f, `owner@${f.domain}`);
+    const organizationId = f.workspaceId;
+    const post = async (path: string, body: object, cookies = owner) => {
+      const response = await h.call(`/auth/organization/${path}`, { cookies, body });
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      return response.body as { id: string };
+    };
+    const [person] = await h.auth.db
+      .select({ id: schema.authMember.id })
+      .from(schema.authMember)
+      .where(
+        and(
+          eq(schema.authMember.organizationId, organizationId),
+          eq(schema.authMember.userId, f.personId),
+        ),
+      );
+    expect.assert(person);
+    const role = (to: string) =>
+      post('update-member-role', { organizationId, memberId: person.id, role: to });
+    await role('viewer');
+    await role('viewer'); // Nothing changed, so nothing to record.
+    await post('remove-member', { organizationId, memberIdOrEmail: f.email });
+    const canceled = await post('invite-member', {
+      organizationId,
+      email: `cancel@${f.domain}`,
+      role: 'member',
+    });
+    await post('cancel-invitation', { invitationId: canceled.id });
+    const invited = await post('invite-member', { organizationId, email: f.email, role: 'member' });
+    const personCookies = jar([], (await emailSignIn(h, f.email)).cookies);
+    await post('accept-invitation', { invitationId: invited.id }, personCookies);
+
+    const rows = await h.t.db.tenant(organizationId, (tx) =>
+      tx.select().from(schema.auditEvents).orderBy(schema.auditEvents.createdAt),
+    );
+    const history = rows
+      .filter((row) => row.action.startsWith('workspace_user.'))
+      .map(({ action, actorType, actorId, subjects, before, after }) => ({
+        action: action.slice('workspace_user.'.length),
+        actor: [actorType, actorId],
+        subjects,
+        before,
+        after,
+      }));
+    const byOwner = ['user', f.ownerId];
+    const userId = { userId: f.personId };
+    expect(history).toEqual([
+      {
+        action: 'role_changed',
+        actor: byOwner,
+        subjects: userId,
+        before: { email: f.email, role: 'owner' },
+        after: { email: f.email, role: 'viewer' },
+      },
+      {
+        action: 'removed',
+        actor: byOwner,
+        subjects: userId,
+        before: { email: f.email, role: 'viewer' },
+        after: null,
+      },
+      {
+        action: 'invited',
+        actor: byOwner,
+        subjects: { invitationId: canceled.id },
+        before: null,
+        after: expect.objectContaining({ email: `cancel@${f.domain}`, role: 'member' }),
+      },
+      {
+        action: 'invitation_canceled',
+        actor: byOwner,
+        subjects: { invitationId: canceled.id },
+        before: { status: 'pending' },
+        after: { status: 'canceled' },
+      },
+      {
+        action: 'invited',
+        actor: byOwner,
+        subjects: { invitationId: invited.id },
+        before: null,
+        after: expect.objectContaining({ email: f.email, role: 'member', inviterId: f.ownerId }),
+      },
+      {
+        action: 'added',
+        actor: ['user', f.personId],
+        subjects: userId,
+        before: null,
+        after: { email: f.email, role: 'member', source: 'invitation' },
+      },
+    ]);
+  });
+
   async function ending(f: Fixture) {
     const [member] = await h.auth.db
       .select({ id: schema.authMember.id })
