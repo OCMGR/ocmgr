@@ -220,19 +220,17 @@ describe.skipIf(databaseUrl() === null)('additional workspace creation', () => {
   it('refuses another workspace while a served process holds environment credentials', async () => {
     const holder = await t.pool.connect();
     try {
-      await holder.query(
-        'select pg_advisory_lock_shared($1, $2)',
-        [...ENVIRONMENT_CREDENTIALS_LOCK],
-      );
+      await holder.query('select pg_advisory_lock_shared($1, $2)', [
+        ...ENVIRONMENT_CREDENTIALS_LOCK,
+      ]);
       await expect(create('Cross-process tenant', parent, {})).rejects.toMatchObject({
         code: 'CONFLICT',
         message: expect.stringContaining('served process has OCMGR_ENV_CREDENTIALS=1'),
       });
     } finally {
-      await holder.query(
-        'select pg_advisory_unlock_shared($1, $2)',
-        [...ENVIRONMENT_CREDENTIALS_LOCK],
-      );
+      await holder.query('select pg_advisory_unlock_shared($1, $2)', [
+        ...ENVIRONMENT_CREDENTIALS_LOCK,
+      ]);
       holder.release();
     }
   });
@@ -241,10 +239,9 @@ describe.skipIf(databaseUrl() === null)('additional workspace creation', () => {
     const empty = await freshDatabase();
     const holder = await empty.pool.connect();
     try {
-      await holder.query(
-        'select pg_advisory_lock_shared($1, $2)',
-        [...ENVIRONMENT_CREDENTIALS_LOCK],
-      );
+      await holder.query('select pg_advisory_lock_shared($1, $2)', [
+        ...ENVIRONMENT_CREDENTIALS_LOCK,
+      ]);
       await expect(
         createAdditionalWorkspace(
           empty.system,
@@ -254,10 +251,9 @@ describe.skipIf(databaseUrl() === null)('additional workspace creation', () => {
         ),
       ).resolves.toMatchObject({ name: 'First workspace' });
     } finally {
-      await holder.query(
-        'select pg_advisory_unlock_shared($1, $2)',
-        [...ENVIRONMENT_CREDENTIALS_LOCK],
-      );
+      await holder.query('select pg_advisory_unlock_shared($1, $2)', [
+        ...ENVIRONMENT_CREDENTIALS_LOCK,
+      ]);
       holder.release();
       await empty.close();
     }

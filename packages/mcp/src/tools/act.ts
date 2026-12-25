@@ -79,8 +79,7 @@ export function actServices(ctx: ToolContext, runId?: string): ActServices {
         if (tools.length > 1000 || Buffer.byteLength(JSON.stringify(tools)) > 256 * 1024)
           throw new CatalogueLimitError('Upstream tool discovery exceeds its bounded size.');
         cursor = result.nextCursor;
-        if (!cursor)
-          return tools.filter((t) => server.policy.tools.includes(t.name));
+        if (!cursor) return tools.filter((t) => server.policy.tools.includes(t.name));
       }
       throw new CatalogueLimitError('Upstream tool discovery exceeds ten pages.');
     },

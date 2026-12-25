@@ -442,7 +442,6 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
       'x-discourse-event-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
       'x-discourse-event': 'user_created',
       'x-discourse-event-id': 'shared-key-attempt',
-      // The unsigned provenance header is deliberately absent, as in the reported attack.
     };
     for (const path of [
       `/webhooks/discourse/${connectionB.id}`,

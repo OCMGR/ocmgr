@@ -232,14 +232,14 @@ describe('bounded gateway resolution', () => {
     expect(ephemeralValue).toHaveBeenCalledTimes(1);
     expect(result.ephemeral).toEqual([{ token: 'opaque', kind: 'email' }]);
     const revoked = transaction('Resolved', 0, 0);
-    await expect(
-      resolveReferences(revoked.tx, refs, id, policy, 'send'),
-    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(resolveReferences(revoked.tx, refs, id, policy, 'send')).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
     vi.mocked(lockWorkspace).mockClear();
     vi.mocked(ephemeralValue).mockResolvedValue('x'.repeat(11000));
-    await expect(
-      resolveReferences(tx, refs, id, policy, 'send'),
-    ).rejects.toMatchObject({ code: 'USAGE' });
+    await expect(resolveReferences(tx, refs, id, policy, 'send')).rejects.toMatchObject({
+      code: 'USAGE',
+    });
     expect(lockWorkspace).not.toHaveBeenCalled();
   });
   it('refuses over-cap resolution and preview before taking any lock or querying', async () => {

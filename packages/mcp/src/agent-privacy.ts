@@ -20,7 +20,7 @@ import {
 import { agentGraph, ORGANISATION_IDENTITY_KEYS } from '@ocmgr/events';
 import { z } from 'zod';
 import { cursorInput, cursorScope, privateCursor } from './agent-cursor.js';
-import { ToolAccessError, ToolLimitError, type ToolContext } from './context.js';
+import { ToolAccessError, type ToolContext, ToolLimitError } from './context.js';
 import {
   type AgentRefusal,
   MEMBER_IDENTITY_KEYS,

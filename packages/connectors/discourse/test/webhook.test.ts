@@ -141,10 +141,7 @@ describe('signature', () => {
   it('refuses everything when the connection has no secret stored', async () => {
     await expect(
       connector().handleWebhook?.(
-        ctxFor(
-          {},
-          { apiKey: 'k', apiUsername: 'system', webhookUrlSecret: RECEIVER_SECRET },
-        ),
+        ctxFor({}, { apiKey: 'k', apiUsername: 'system', webhookUrlSecret: RECEIVER_SECRET }),
         delivery('post_created', { post: { id: 1 } }),
       ),
     ).rejects.toThrow(/DISCOURSE_WEBHOOK_SECRET/);

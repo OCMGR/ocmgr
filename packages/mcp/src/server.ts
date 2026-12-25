@@ -34,7 +34,7 @@ import {
   presentReportChart,
   supportsChartApp,
 } from './chart-app.js';
-import { ToolAccessError, ToolLimitError, type ToolContext } from './context.js';
+import { ToolAccessError, type ToolContext, ToolLimitError } from './context.js';
 import { type HostedEventsOptions, registerEventsProtocol } from './events-protocol.js';
 import { guidanceText } from './guidance.js';
 import { SETUP_PROMPT_ARGS, setupPromptText } from './prompts.js';

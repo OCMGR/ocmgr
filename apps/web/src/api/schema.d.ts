@@ -926,9 +926,9 @@ export interface paths {
     };
     /**
      * Export observed event attendance
-     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.
+     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.
      *
      *     Needs the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.
      */
@@ -2405,7 +2405,7 @@ export interface paths {
     };
     /**
      * Export community presence
-     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment; MCP and CLI return a private server file. Requires admin because it exports names. No emails or message text; only observed days.
+     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.
      *
      *     Over REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.
      *
@@ -3831,9 +3831,9 @@ export interface paths {
     };
     /**
      * Export activity
-     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.
+     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.
      *
      *     Needs the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.
      */
@@ -3855,9 +3855,9 @@ export interface paths {
     };
     /**
      * Export members
-     * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
+     * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.
      *
      *     Needs the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.
      */
@@ -4067,9 +4067,9 @@ export interface paths {
     };
     /**
      * Export organisations
-     * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.
+     * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.
      *
      *     Needs the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.
      */
@@ -9679,7 +9679,7 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
+        /** @description Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv. */
         download?: '1';
       };
       header?: never;
@@ -9695,7 +9695,7 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning an export file. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
@@ -9711,6 +9711,7 @@ export interface operations {
             truncated: boolean;
           };
           'text/csv': string;
+          'application/octet-stream': string;
         };
       };
       400: components['responses']['Error400'];
@@ -9720,6 +9721,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
@@ -16572,7 +16574,7 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning an export file. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
@@ -24731,7 +24733,7 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
+        /** @description Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv. */
         download?: '1';
       };
       header?: never;
@@ -24747,7 +24749,7 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning an export file. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
@@ -24759,11 +24761,12 @@ export interface operations {
             bytes: number;
             content?: string;
             path?: string;
-            /** @description True when the export was written to a file rather than returned inline. */
+            /** @description True when a local export was written to a file rather than returned inline. */
             truncated: boolean;
             events: number;
           };
           'text/csv': string;
+          'application/octet-stream': string;
         };
       };
       400: components['responses']['Error400'];
@@ -24773,6 +24776,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
@@ -24838,7 +24842,7 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
+        /** @description Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv. */
         download?: '1';
         /** @description Alias for tags. */
         tag?: string;
@@ -24856,7 +24860,7 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning an export file. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
@@ -24870,10 +24874,11 @@ export interface operations {
             bytes: number;
             content?: string;
             path?: string;
-            /** @description True when the export was written to a file rather than returned inline. */
+            /** @description True when a local export was written to a file rather than returned inline. */
             truncated: boolean;
           };
           'text/csv': string;
+          'application/octet-stream': string;
         };
       };
       400: components['responses']['Error400'];
@@ -24883,6 +24888,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
@@ -25731,7 +25737,7 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
+        /** @description Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv. */
         download?: '1';
       };
       header?: never;
@@ -25747,7 +25753,7 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning an export file. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
@@ -25761,10 +25767,11 @@ export interface operations {
             bytes: number;
             content?: string;
             path?: string;
-            /** @description True when it went to a file rather than coming back inline. */
+            /** @description True when a local export went to a file instead of inline. */
             truncated: boolean;
           };
           'text/csv': string;
+          'application/octet-stream': string;
         };
       };
       400: components['responses']['Error400'];
@@ -25773,6 +25780,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];

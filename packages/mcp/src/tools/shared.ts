@@ -47,7 +47,7 @@ import {
 
 import type { z } from 'zod';
 
-import { ToolAccessError, ToolLimitError, type ToolContext } from '../context.js';
+import { ToolAccessError, type ToolContext, ToolLimitError } from '../context.js';
 import { registerToolGuidance } from '../guidance.js';
 import { inputAliases } from '../input-aliases.js';
 import { inputKeyHints } from '../input-key-hints.js';

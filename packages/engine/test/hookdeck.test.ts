@@ -31,6 +31,7 @@ import {
   type WebhookOptions,
   WebhookSetupBusyError,
 } from '../src/hookdeck.js';
+import { urlSecretWarnings } from '../src/url-secret.js';
 
 const customUrl = 'https://hooks.community.test/e/webhook-source';
 /**
@@ -353,6 +354,23 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
     });
     expect(g.calls).toHaveLength(0);
     expect(await stored(id)).toEqual(before);
+  });
+  it('warns that a Discourse webhook prepared without a URL secret is refused', () => {
+    const connector = {
+      name: 'discourse',
+      handleWebhook: async () => ({}),
+      webhookSecretKey: 'webhookSecret',
+      webhookUrlSecretKey: 'webhookUrlSecret',
+    };
+    const webhookUrlSecret = 'u'.repeat(64);
+    expect(urlSecretWarnings(connector, {}, { webhookSecret: 'signing' })).toEqual([
+      expect.stringContaining('Prepare the webhook again'),
+    ]);
+    // A source that only polls has no webhook to repair.
+    expect(urlSecretWarnings(connector, {}, { apiKey: 'key' })).toEqual([]);
+    expect(
+      urlSecretWarnings(connector, {}, { webhookSecret: 'signing', webhookUrlSecret }),
+    ).toEqual([]);
   });
   it('generates an independent Discourse receiver secret for the prepared URL', async () => {
     const id = await create('discourse');

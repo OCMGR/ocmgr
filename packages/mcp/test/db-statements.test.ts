@@ -279,10 +279,9 @@ it.each(['get_db_statements', 'reset_db_statements'])(
     const tool = TOOLS_BY_NAME.get(name);
     if (!tool) throw new Error(name);
     await expect(
-      tool.handler(
-        { adminEnabled: true, instanceOperator: true } as ToolContext,
-        { confirm: true },
-      ),
+      tool.handler({ adminEnabled: true, instanceOperator: true } as ToolContext, {
+        confirm: true,
+      }),
     ).rejects.toMatchObject({ code: 'CONFIG' });
   },
 );

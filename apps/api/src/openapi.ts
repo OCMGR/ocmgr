@@ -193,9 +193,7 @@ const RETRY_HEADERS = {
 function errorResponses(write: boolean, body: boolean, boundedExport: boolean) {
   return Object.fromEntries(
     [...new Set(Object.values(STATUS))]
-      .filter(
-        (status) => (status !== 402 || write) && (status !== 413 || body || boundedExport),
-      )
+      .filter((status) => (status !== 402 || write) && (status !== 413 || body || boundedExport))
       .map((status) => [status, { $ref: `#/components/responses/Error${status}` }]),
   );
 }

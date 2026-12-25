@@ -270,9 +270,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         ...(deps.inlineExportBytes !== undefined
           ? { inlineExportBytes: deps.inlineExportBytes }
           : {}),
-        ...(route.csvFile || route.csvAttachment
-          ? { retainExportFile: exportFileRequested }
-          : {}),
+        ...(route.csvFile || route.csvAttachment ? { retainExportFile: exportFileRequested } : {}),
         ...(deps.enqueueInbound === undefined
           ? {}
           : { enqueueInbound: deps.enqueueInbound.bind(undefined, principal.workspaceId) }),

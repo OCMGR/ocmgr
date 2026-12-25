@@ -26,9 +26,9 @@ import { createTelemetrySampler, telemetrySamplerOps } from './telemetry-sampler
  */
 
 import {
+  type CredentialEnv,
   connectionHealthDescriptor,
   connectorForConnection,
-  type CredentialEnv,
   credentialsFor,
   posterFor,
 } from '@ocmgr/connectors';

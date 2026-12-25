@@ -63,7 +63,16 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     const retry = { ...input, now: new Date() };
     expect(await tenant((tx) => recordInbound(tx, retry))).toEqual({ ...first, duplicate: true });
     expect(await t.db.sweeper((tx) => sweepInbound(tx, workspace))).toBe(1);
-    await expect(tenant((tx) => recordInbound(tx, retry))).rejects.toThrow('already expired');
+    // A late repeat is acknowledged under the original receipt, and stores nothing.
+    expect(await tenant((tx) => recordInbound(tx, retry))).toEqual({ ...first, duplicate: true });
+    expect(
+      await tenant((tx) =>
+        tx
+          .select({ id: schema.inboundEvents.id })
+          .from(schema.inboundEvents)
+          .where(eq(schema.inboundEvents.connectionId, input.connectionId)),
+      ),
+    ).toEqual([]);
     const second = await tenant((tx) => seedConnection(tx, 'generic'));
     const fresh = { ...retry, raw: Buffer.from('{"activities":[]}') };
     expect((await tenant((tx) => recordInbound(tx, fresh))).duplicate).toBe(false);

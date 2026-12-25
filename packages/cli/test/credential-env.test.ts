@@ -87,11 +87,9 @@ describe('doctor connector environment policy', () => {
     });
     expect(refused.client.release).toHaveBeenCalledOnce();
     const disabled = pool();
-    const vaultOnly = await openCheckedServedCredentialEnv(
-      disabled.value,
-      database(2),
-      { DISCOURSE_API_KEY: 'ignored-key' },
-    );
+    const vaultOnly = await openCheckedServedCredentialEnv(disabled.value, database(2), {
+      DISCOURSE_API_KEY: 'ignored-key',
+    });
     expect(vaultOnly.credentialEnv).toEqual({});
     expect(disabled.value.connect).not.toHaveBeenCalled();
   });

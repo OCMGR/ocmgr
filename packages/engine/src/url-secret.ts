@@ -10,6 +10,7 @@
  */
 import {
   authenticatesByUrlSecret,
+  MISSING_URL_SECRET_MESSAGE,
   SHORT_SECRET_URL_SIGNED_MESSAGE,
   SHORT_URL_SECRET_MESSAGE,
   servesSecretUrl,
@@ -23,6 +24,7 @@ import { RequestRefusedError } from './errors.js';
 type UrlSecretConnector = {
   name: string;
   handleWebhook?: unknown;
+  webhookSecretKey?: string;
   webhookUrlSecretKey?: string;
 };
 
@@ -68,6 +70,15 @@ export function urlSecretWarnings(
   config: Readonly<Record<string, unknown>>,
   credentials: Readonly<Record<string, string>>,
 ): string[] {
+  // A signing secret with no URL secret is a webhook registered before the URL
+  // carried one: its sender is refused, and nothing else would say so.
+  if (
+    connector?.webhookUrlSecretKey !== undefined &&
+    connector.webhookSecretKey !== undefined &&
+    credentials[connector.webhookSecretKey] &&
+    !credentials[connector.webhookUrlSecretKey]
+  )
+    return [MISSING_URL_SECRET_MESSAGE];
   const message = shortUrlSecretMessage(
     connector,
     config,

@@ -99,11 +99,7 @@ export function signBody(secret: string, rawBody: string): string {
  * Discourse signs only the body, so a reused provider secret cannot provide this
  * binding: the generated receiver value must match the target connection too.
  */
-export function verifyReceiver(
-  req: WebhookRequest,
-  connectionId: string,
-  secret: string,
-): void {
+export function verifyReceiver(req: WebhookRequest, connectionId: string, secret: string): void {
   const path = new URL(req.url).pathname.split('/');
   let supplied = '';
   try {

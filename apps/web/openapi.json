@@ -11074,7 +11074,7 @@
       "get": {
         "operationId": "export_event_attendance",
         "summary": "Export observed event attendance",
-        "description": "Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.\n\nNeeds the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.",
+        "description": "Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.\n\nReturns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.\n\nNeeds the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -11157,10 +11157,10 @@
               "enum": [
                 "1"
               ],
-              "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv."
+              "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv."
             },
             "required": false,
-            "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv.",
+            "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv.",
             "name": "download",
             "in": "query"
           }
@@ -11182,7 +11182,7 @@
                 }
               },
               "Content-Disposition": {
-                "description": "Attachment filename when returning CSV.",
+                "description": "Attachment filename when returning an export file.",
                 "schema": {
                   "type": "string"
                 }
@@ -11232,6 +11232,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -11255,6 +11261,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -31770,7 +31779,7 @@
       "get": {
         "operationId": "export_presence",
         "summary": "Export community presence",
-        "description": "Export all observed member/community rows as CSV. REST returns a text/csv attachment; MCP and CLI return a private server file. Requires admin because it exports names. No emails or message text; only observed days.\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.\n\nNeeds the `admin` scope. The same capability is `export_presence` over MCP and `ocmgr presence export` at a terminal.",
+        "description": "Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.\n\nNeeds the `admin` scope. The same capability is `export_presence` over MCP and `ocmgr presence export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -31862,7 +31871,7 @@
                 }
               },
               "Content-Disposition": {
-                "description": "Attachment filename when returning CSV.",
+                "description": "Attachment filename when returning an export file.",
                 "schema": {
                   "type": "string"
                 }
@@ -52652,7 +52661,7 @@
       "get": {
         "operationId": "export_activity",
         "summary": "Export activity",
-        "description": "Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.\n\nNeeds the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.",
+        "description": "Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.\n\nReturns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.\n\nNeeds the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -52887,10 +52896,10 @@
               "enum": [
                 "1"
               ],
-              "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv."
+              "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv."
             },
             "required": false,
-            "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv.",
+            "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv.",
             "name": "download",
             "in": "query"
           }
@@ -52912,7 +52921,7 @@
                 }
               },
               "Content-Disposition": {
-                "description": "Attachment filename when returning CSV.",
+                "description": "Attachment filename when returning an export file.",
                 "schema": {
                   "type": "string"
                 }
@@ -52939,7 +52948,7 @@
                     },
                     "truncated": {
                       "type": "boolean",
-                      "description": "True when the export was written to a file rather than returned inline."
+                      "description": "True when a local export was written to a file rather than returned inline."
                     },
                     "events": {
                       "type": "integer"
@@ -52956,6 +52965,12 @@
               "text/csv": {
                 "schema": {
                   "type": "string"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -52981,6 +52996,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
           "429": {
             "$ref": "#/components/responses/Error429"
           },
@@ -53003,7 +53021,7 @@
       "get": {
         "operationId": "export_members",
         "summary": "Export members",
-        "description": "Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.\n\nNeeds the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.",
+        "description": "Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.\n\nReturns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.\n\nNeeds the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -53238,10 +53256,10 @@
               "enum": [
                 "1"
               ],
-              "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv."
+              "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv."
             },
             "required": false,
-            "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv.",
+            "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv.",
             "name": "download",
             "in": "query"
           },
@@ -53273,7 +53291,7 @@
                 }
               },
               "Content-Disposition": {
-                "description": "Attachment filename when returning CSV.",
+                "description": "Attachment filename when returning an export file.",
                 "schema": {
                   "type": "string"
                 }
@@ -53304,7 +53322,7 @@
                     },
                     "truncated": {
                       "type": "boolean",
-                      "description": "True when the export was written to a file rather than returned inline."
+                      "description": "True when a local export was written to a file rather than returned inline."
                     }
                   },
                   "required": [
@@ -53318,6 +53336,12 @@
               "text/csv": {
                 "schema": {
                   "type": "string"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -53342,6 +53366,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -55596,7 +55623,7 @@
       "get": {
         "operationId": "export_organisations",
         "summary": "Export organisations",
-        "description": "The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.\n\nNeeds the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.",
+        "description": "The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download.\n\nReturns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.\n\nNeeds the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -55737,10 +55764,10 @@
               "enum": [
                 "1"
               ],
-              "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv."
+              "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv."
             },
             "required": false,
-            "description": "Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv.",
+            "description": "Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv.",
             "name": "download",
             "in": "query"
           }
@@ -55762,7 +55789,7 @@
                 }
               },
               "Content-Disposition": {
-                "description": "Attachment filename when returning CSV.",
+                "description": "Attachment filename when returning an export file.",
                 "schema": {
                   "type": "string"
                 }
@@ -55793,7 +55820,7 @@
                     },
                     "truncated": {
                       "type": "boolean",
-                      "description": "True when it went to a file rather than coming back inline."
+                      "description": "True when a local export went to a file instead of inline."
                     }
                   },
                   "required": [
@@ -55807,6 +55834,12 @@
               "text/csv": {
                 "schema": {
                   "type": "string"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -55828,6 +55861,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
           },
           "429": {
             "$ref": "#/components/responses/Error429"

@@ -3,7 +3,7 @@
  * 3; allowlisted in biome.json and packages/db/test/system-import-guard.test.ts):
  * workspace creation happens before a tenant exists to scope to.
  */
-import { servedCredentialEnv, type CredentialEnv } from '@ocmgr/connectors';
+import { type CredentialEnv, servedCredentialEnv } from '@ocmgr/connectors';
 import { CreateWorkspaceInput, type ServedWorkspaceCreator } from '@ocmgr/core';
 import { createDb, schema, type TenantDb } from '@ocmgr/db';
 import {
@@ -46,15 +46,11 @@ export async function openCheckedServedCredentialEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ credentialEnv: CredentialEnv; close(): Promise<void> }> {
   const credentialEnv = servedCredentialEnv(env);
-  if (env.OCMGR_ENV_CREDENTIALS !== '1')
-    return { credentialEnv, close: async () => undefined };
+  if (env.OCMGR_ENV_CREDENTIALS !== '1') return { credentialEnv, close: async () => undefined };
   const client = await pool.connect();
   let locked = false;
   try {
-    await client.query(
-      'select pg_advisory_lock_shared($1, $2)',
-      [...ENVIRONMENT_CREDENTIALS_LOCK],
-    );
+    await client.query('select pg_advisory_lock_shared($1, $2)', [...ENVIRONMENT_CREDENTIALS_LOCK]);
     locked = true;
     const workspaces = await db.sweeper((tx) =>
       tx.select({ id: schema.workspaces.id }).from(schema.workspaces).limit(2),
@@ -71,10 +67,9 @@ export async function openCheckedServedCredentialEnv(
         if (closed) return;
         closed = true;
         try {
-          await client.query(
-            'select pg_advisory_unlock_shared($1, $2)',
-            [...ENVIRONMENT_CREDENTIALS_LOCK],
-          );
+          await client.query('select pg_advisory_unlock_shared($1, $2)', [
+            ...ENVIRONMENT_CREDENTIALS_LOCK,
+          ]);
         } finally {
           client.release();
         }

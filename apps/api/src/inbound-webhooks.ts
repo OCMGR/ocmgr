@@ -42,7 +42,10 @@ import { withCachedWebhookConnection } from './webhook-connection-cache.js';
 import { enqueueWebhook } from './webhook-enqueue.js';
 /** Apply before logging or returning a URL, including unknown webhook paths. */
 export function safeRequestPath(path: string): string {
-  return path.replace(/^(\/webhooks\/(?:generic|piece|circle)\/[^/]+)\/.*$/, '$1/[redacted]');
+  return path.replace(
+    /^(\/webhooks\/(?:generic|piece|circle|discourse)\/[^/]+)\/.*$/,
+    '$1/[redacted]',
+  );
 }
 export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();

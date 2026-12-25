@@ -1253,8 +1253,7 @@ export function authenticatesByUrlSecret(
   connector: { name: string; handleWebhook?: unknown; webhookUrlSecretKey?: string },
   config: Readonly<Record<string, unknown>>,
 ): boolean {
-  if (connector.webhookUrlSecretKey !== undefined)
-    return connector.handleWebhook !== undefined;
+  if (connector.webhookUrlSecretKey !== undefined) return connector.handleWebhook !== undefined;
   if (connector.name === 'circle') return connector.handleWebhook !== undefined;
   if (connector.name.startsWith('piece:')) return connector.handleWebhook !== undefined;
   // A generic source that cannot sign is authenticated by its URL alone;
@@ -1307,6 +1306,11 @@ export const SHORT_SECRET_URL_SIGNED_MESSAGE =
   'signed (x-ocmgr-signature). To use the secret URL, store a random secret with ' +
   '`ocmgr connection update <id> --secret secret=$(openssl rand -hex 32)` and give the vendor ' +
   'the new URL and key.';
+
+/** A connection that signs its deliveries, but whose URL was prepared before it carried a secret. */
+export const MISSING_URL_SECRET_MESSAGE =
+  'Webhook deliveries to this connection are refused until its webhook URL carries a private ' +
+  'secret. Prepare the webhook again, then replace the URL at the source with the new one.';
 
 /** What every surface says about a URL secret that is too short. */
 export const SHORT_URL_SECRET_MESSAGE =
