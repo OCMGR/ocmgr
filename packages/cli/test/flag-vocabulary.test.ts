@@ -1,4 +1,5 @@
 import { SourceKind } from '@ocmgr/core';
+import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import { Command } from 'commander';
 import { afterEach, expect, it, vi } from 'vitest';
 import { commandRoot } from '../src/command-root.js';
@@ -151,16 +152,25 @@ it('validates the effective subscription ID even when the tool accepts non-UUID 
   });
 });
 
-it.each(['cursor', 'limit'])(
-  'refuses a blank --%s override for a page in --input',
-  async (field) => {
-    const input = JSON.stringify({ [field]: field === 'limit' ? 2 : MEMBER });
-    const result = await run('attention', 'list', '--input', input, `--${field}`, '');
-    expect(result.error.code).toBe('USAGE');
-  },
-);
+it('refuses a blank --limit override for a page in --input', async () => {
+  const input = JSON.stringify({ limit: 2 });
+  const result = await run('attention', 'list', '--input', input, '--limit', '');
+  expect(result.error.code).toBe('USAGE');
+});
 
-it('rejects a blank --cursor even for opaque page tokens', async () => {
+it('reads the first page for an empty --cursor, not the page in --input', async () => {
+  const read = vi
+    .spyOn(TOOL_DEFINITIONS.list_attention_items, 'handler')
+    .mockRejectedValue(new Error('stop before the database'));
+  const input = JSON.stringify({ cursor: MEMBER, limit: 2 });
+  await run('attention', 'list', '--input', input, '--cursor', '');
+  const query = read.mock.lastCall?.[1];
+  read.mockRestore();
+  expect(query).toMatchObject({ limit: 2 });
+  expect(query?.cursor).toBeUndefined();
+});
+
+it('rejects a whitespace-only --cursor even for opaque page tokens', async () => {
   const result = await run('automations', 'list', '--cursor', '   ');
   expect(result.error).toMatchObject({
     code: 'USAGE',

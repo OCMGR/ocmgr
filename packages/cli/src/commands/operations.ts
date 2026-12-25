@@ -37,16 +37,17 @@ function register<I extends z.ZodType, O extends z.ZodType>(
             throw new CliError('USAGE', 'Provide a JSON object with --input.');
           // An explicit flag overrides --input even when a shell variable
           // expands to an empty string. Never fall back to another record.
+          // A paging loop starts with an empty cursor, which is the first page.
           const input = {
             ...body,
             ...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
-            ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }),
+            ...(opts.cursor === undefined ? {} : { cursor: opts.cursor || undefined }),
             ...(opts.id === undefined ? {} : { id: opts.id }),
           };
           // Subscription IDs and some cursors accept opaque strings.
           if (typeof input.id === 'string' && !input.id.trim())
             throw new CliError('USAGE', 'Provide a non-empty record ID in --id or --input.');
-          if (opts.cursor !== undefined && !opts.cursor.trim())
+          if (opts.cursor && !opts.cursor.trim())
             throw new CliError('USAGE', '--cursor requires a non-empty page token.');
           const q = tool.input.parse(input);
           if (opts.dryRun && tool.write) {
