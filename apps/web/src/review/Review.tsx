@@ -174,36 +174,20 @@ function ReviewQueue({
    */
   const [reachedFor, setReachedFor] = useState<string | undefined>(undefined);
   useEffect(() => {
-    if (present) {
-      setReachedFor(wanted);
-    }
-  }, [present, wanted]);
-  const missing =
-    wanted !== undefined &&
-    reachedFor !== wanted &&
-    !present &&
-    !queue.isPending &&
-    (filter.status !== 'open' || !lane.isPending);
-  /*
-   * While paging towards the linked pair, nothing is selected. Falling back to
-   * the first row would let a decision key act on that row before the requested
-   * pair arrives.
-   */
-  const seeking =
-    wanted !== undefined &&
-    selectedId === wanted &&
-    (queue.isPending ||
-      (filter.status === 'open' && lane.isPending) ||
-      (missing &&
-        (queue.hasNextPage ||
-          queue.isFetchingNextPage ||
-          (filter.status === 'open' && (lane.hasNextPage || lane.isFetchingNextPage)))));
+    // Leaving the link ends that visit. Back must check the pair again, even
+    // if the reviewer already saw and decided it on the previous visit.
+    if (present) setReachedFor(wanted);
+    else if (wanted !== reachedFor) setReachedFor(undefined);
+  }, [present, wanted, reachedFor]);
+  const following = wanted !== undefined && reachedFor !== wanted;
+  const seeking = following && !present;
+  const missing = seeking && !queue.isPending && (filter.status !== 'open' || !lane.isPending);
 
   // The selection follows the queue rather than the other way round: when the
   // decided row disappears, the item that slid into its place is selected, so
   // holding M works. Falling back to the first item also covers the first load
   // and a filter change.
-  const asked = items.find((item) => item.id === selectedId);
+  const asked = items.find((item) => item.id === (following ? wanted : selectedId));
   // A pair link chooses its own lane. Desktop and historical queues use the full list.
   const phoneLane =
     phone && filter.status === 'open'
@@ -222,8 +206,10 @@ function ReviewQueue({
   );
   // Exhausting the queue does not make its first pair the one in the link.
   // Wait for the reviewer to choose a replacement before accepting decisions.
-  const selected = seeking || missing ? undefined : (asked ?? laneItems[0]);
-  const failed = queue.isError || ((phoneLane === 'certain' || missing) && lane.isError);
+  const selected = seeking ? undefined : (asked ?? laneItems[0]);
+  const failed =
+    queue.isError ||
+    (filter.status === 'open' && (phoneLane === 'certain' || seeking) && lane.isError);
   const missingTarget =
     missing && !queue.hasNextPage && (filter.status !== 'open' || !lane.hasNextPage) && !failed;
   const preview = useReviewPreview(selected, canWrite);

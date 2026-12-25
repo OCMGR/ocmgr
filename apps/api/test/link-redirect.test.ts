@@ -259,7 +259,8 @@ describe.skipIf(databaseUrl() === null)('the tracked-link redirect', () => {
 
   it('honours Sec-GPC: the token is not linked and no visitor hash is kept', async () => {
     const link = await create({
-      target_url: 'https://example.com/gpc?oc_click=AbCdEfGhIjKlMnOp&keep=1',
+      target_url:
+        'https://example.com/gpc?/topic/12/&oc_click=AbCdEfGhIjKlMnOp&keep=a%20b&%6Fc_click=old',
       channel: 'email',
       pass_click_token: true,
     });
@@ -268,13 +269,16 @@ describe.skipIf(databaseUrl() === null)('the tracked-link redirect', () => {
     expect(res.status).toBe(302);
     // No click token either: it would tie a later conversion back to this click.
     const target = new URL(res.headers.get('location') ?? '');
-    expect(target.searchParams.get('keep')).toBe('1');
+    expect(target.search).toMatch(/^\?\/topic\/12\/&keep=a%20b&/);
     expect(target.searchParams.has('oc_click')).toBe(false);
     const [click] = await clicks(link.id);
     expect(click).toMatchObject({ recipientId: null, identityId: null, visitorDayHash: null });
     // Without GPC the same link passes oc_click, and it is the recorded one.
     const plain = await get(`https://${POOL}/${link.slug}`);
-    const passed = new URL(plain.headers.get('location') ?? '').searchParams.get('oc_click');
+    const destination = new URL(plain.headers.get('location') ?? '');
+    expect(destination.search).toMatch(/^\?\/topic\/12\/&keep=a%20b&/);
+    const passed = destination.searchParams.get('oc_click');
+    expect(destination.searchParams.getAll('oc_click')).toEqual([passed]);
     expect(passed).toMatch(/^[A-Za-z0-9_-]{16}$/);
     expect((await clicks(link.id)).map((c) => c.clickToken)).toContain(passed);
   });

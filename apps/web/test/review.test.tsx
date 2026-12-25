@@ -97,6 +97,21 @@ describe('the queue', () => {
     await waitFor(() => expect(selected()).toHaveTextContent('Mei Tanaka ↔ Mei Tanaka'));
   });
 
+  it('checks a decided link again when returning through browser history', async () => {
+    const { user, router } = mountAt('/review?item=rev-2');
+    await waitFor(() => expect(selected()).toHaveTextContent('Tomasz Wiśniewski ↔ tomwis'));
+    await user.keyboard('n');
+    await waitFor(() => expect(decides()).toHaveLength(1));
+    const status = await screen.findByLabelText('Which items');
+    await user.selectOptions(status, 'linked');
+    await waitFor(() => expect(status).toHaveValue('linked'));
+    router.history.back();
+    await screen.findByText(/The item you followed is not in this queue/);
+    expect(selected()).toBeNull();
+    await user.keyboard('m');
+    expect(decides()).toHaveLength(1);
+  });
+
   it('waits for a new selection when a linked pair is missing', async () => {
     const { user } = mountAt('/review?item=rev-missing');
     await screen.findByText(/The item you followed is not in this queue/);

@@ -12,8 +12,9 @@ it('supplies the required arguments in Inspector examples', () => {
   const required = new Map(tools.map(({ name, input }) => [name, input.required ?? []]));
   const missing = [];
   for (const line of doc.split('\n')) {
-    const name = /--tool-name ([a-z_]+)/.exec(line)?.[1];
+    const name = /--tool-name\s+(\S+)/.exec(line)?.[1];
     if (!name) continue;
+    expect(required.has(name), `Unknown Inspector tool: ${name}`).toBe(true);
     const args = new Set([...line.matchAll(/--tool-arg\s+['"]?(\w+)=/g)].map((m) => m[1]));
     for (const key of required.get(name) ?? []) {
       if (!args.has(key)) missing.push(`${name}.${key}`);
