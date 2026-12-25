@@ -2,7 +2,7 @@ import { type Actor, compareInstants } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { MigrationStateError } from '../errors.js';
+import { MigrationStateError, RoutingRuleNotFoundError } from '../errors.js';
 import {
   MigrationCutoverPlan,
   MigrationCutoverState,
@@ -30,6 +30,11 @@ export async function migrationCutover(
   if (input.action === 'prepare') {
     if (run.status !== 'ready')
       throw new MigrationStateError('CONFLICT', 'Finish extraction before preparing cutover.');
+    if (input.plan === undefined)
+      throw new MigrationStateError(
+        'USAGE',
+        'Preparing a cutover needs a plan: its live sources and workflows.',
+      );
     const plan = MigrationCutoverPlan.parse(input.plan);
     const now = new Date().toISOString();
     if (plan.sources.some((s) => compareInstants(s.liveAfter, now) > 0))
@@ -78,8 +83,7 @@ export async function migrationCutover(
         .select({ id: schema.routingRules.id })
         .from(schema.routingRules)
         .where(eq(schema.routingRules.id, workflow.ruleId));
-      if (!rule)
-        throw new MigrationStateError('NOT_FOUND', 'Routing rule not found in this workspace.');
+      if (!rule) throw new RoutingRuleNotFoundError(workflow.ruleId);
     }
     await tx
       .update(schema.migrationRuns)

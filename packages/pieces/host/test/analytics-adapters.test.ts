@@ -608,6 +608,43 @@ describe('reviewed analytics adapters', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(payload(fetch).batch).toHaveLength(2);
   });
+
+  it('leaves out a claim whose lease has no time left when its batch goes out', async () => {
+    const dispatch = createAnalyticsBatcher();
+    const fetch = capture('posthog');
+    const ctx = context(fetch);
+    const adapter = analyticsAdapter('posthog');
+    const send = (admissionDeadline: number, insertId: string) =>
+      dispatch(
+        adapter,
+        { ...ctx, admissionDeadline },
+        { kind: 'event', value: event({ insertId }), batch: true },
+      );
+    const deadline = 8e15; // Far beyond the real clock, until the first request moves it.
+    const clock = vi.spyOn(Date, 'now');
+    fetch.mockImplementationOnce(async () => {
+      clock.mockReturnValue(deadline);
+      return Response.json({});
+    });
+    try {
+      const [first, late, live] = await Promise.all([
+        dispatch(adapter, ctx, { kind: 'event', value: event(), batch: false }),
+        send(deadline, 'late'),
+        send(Infinity, 'live'),
+      ]);
+      expect(first?.status).toBe('ok');
+      expect(late).toMatchObject({
+        status: 'retry',
+        paced: true,
+        waitReason: 'admission_deadline',
+      });
+      expect(live?.status).toBe('ok');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(payload(fetch, 1).batch).toMatchObject([{ uuid: 'live' }]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });
 
 describe('analytics deletion and read-only verification', () => {

@@ -28,17 +28,10 @@ import {
   requireWorkspace,
 } from '../context.js';
 import { CliError } from '../errors.js';
+import { positiveInt } from '../number-flag.js';
 import { createIngestRouter, submitBackfill } from '../worker.js';
 import { queueDeferredSegments } from './labels.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
-
-export function positiveInt(raw: string | undefined, flag: string): number | undefined {
-  if (raw === undefined) return undefined;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n <= 0)
-    throw new CliError('USAGE', `${flag} must be a positive integer`);
-  return n;
-}
 
 export function registerPipeline(program: Command): void {
   program

@@ -4,7 +4,7 @@ import { PartialRecipientMintError, RequestRefusedError } from '@ocmgr/engine';
 import { describe, expect, it } from 'vitest';
 import type { ToolContext } from '../src/context.js';
 import { publicError } from '../src/public-error.js';
-import { createMcpServer, type ErrorDisclosure } from '../src/server.js';
+import { createMcpServer, type ErrorDisclosure, renderError } from '../src/server.js';
 
 const SECRET = 'insert into notes values ($1) -- params: ["hunter2"]';
 
@@ -45,6 +45,16 @@ async function call(
 }
 
 describe('tool failure disclosure', () => {
+  it.each(['22P02', '23503', '23505'])('withholds the local driver hint for %s', (code) => {
+    const error = Object.assign(new Error(SECRET), { code, hint: SECRET });
+    expect(renderError(error)).not.toHaveProperty('hint');
+  });
+
+  it('keeps the input guidance for an unencodable value', () => {
+    const error = Object.assign(new Error(SECRET), { code: '22021', hint: SECRET });
+    expect(renderError(error).hint).toBe('Remove that character and send the request again.');
+  });
+
   it.each([
     [new Error(SECRET), 'INTERNAL'],
     [Object.assign(new Error(SECRET), { code: '08006' }), 'DATABASE'],

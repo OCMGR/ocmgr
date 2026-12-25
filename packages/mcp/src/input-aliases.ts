@@ -25,6 +25,17 @@ export function providedInputKeys(name: string, keys: readonly string[] = []): s
   ];
 }
 
+// All selectors above are UUIDs or ordered UUID lists. Preserve the spelling
+// supplied to the handler, comparing only the IDs case-insensitively.
+function sameSelector(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((id, i) => sameSelector(id, b[i]));
+  return (
+    a === b ||
+    (typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase())
+  );
+}
+
 export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
   if (name === 'bulk_unmerge' && input instanceof z.ZodObject)
     return input.safeExtend({
@@ -57,7 +68,7 @@ export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
       const seen = { ...value };
       for (const [alias, key] of active) {
         if (seen[alias] === undefined) continue;
-        if (seen[key] !== undefined && JSON.stringify(seen[key]) !== JSON.stringify(seen[alias]))
+        if (seen[key] !== undefined && !sameSelector(seen[key], seen[alias]))
           ctx.addIssue({
             code: 'custom',
             path: [alias],

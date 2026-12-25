@@ -35,6 +35,7 @@ import {
   type AnalyticsGroup,
   type AnalyticsWrite,
   analyticsAdapter,
+  analyticsAdmissionExpired,
   dispatchAnalytics,
 } from './analytics.js';
 import {
@@ -418,7 +419,12 @@ async function runSinkAction(
         : AbortSignal.timeout(SINK_TIMEOUT_MS),
       now: () => new Date(ctx.now()),
       attempt: input.runtime?.analyticsAttempt ?? 1,
+      ...(ctx.pieceAdmissionDeadline === undefined
+        ? {}
+        : { admissionDeadline: ctx.pieceAdmissionDeadline }),
     };
+    const expired = analyticsAdmissionExpired(analyticsCtx);
+    if (expired) return expired;
     if (input.action.path === '/verify') return adapter.verify(analyticsCtx);
     if (input.action === input.sink.sink.actions.redact) {
       // Only an explicitly empty list establishes absence.

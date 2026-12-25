@@ -30,16 +30,50 @@ export function queryInput(c: Context<ApiEnv>, route: RouteBinding, body: unknow
     },
   });
   const input = route.input(context, body);
+  if (!readsBody(route)) rejectUnreadBody(body, [...accepted]);
   rejectUnknownQuery(c, [...accepted]);
   return input;
 }
 
+/** Whether the binding reads a request body: one that ignores it declares no `body` parameter. */
+const readsBody = (route: RouteBinding): boolean =>
+  route.method === 'DELETE' ? route.optionalDeleteBody === true : route.input.length > 1;
+
+/**
+ * Refuse body fields that nothing would read. Ignoring them turned a preview
+ * into the real thing: `DELETE /v1/tags/{id}` with `{"dry_run": true}` deleted
+ * the tag. An empty object is what many clients send for "no body".
+ */
+export function rejectUnreadBody(body: unknown, accepted: readonly string[]): void {
+  if (body === undefined || body === null) return;
+  const fields = typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : undefined;
+  if (fields?.length === 0) return;
+  const inQuery = (fields ?? []).filter((field) => accepted.includes(field));
+  throw badRequest(
+    `This request takes no JSON body${fields ? `, but it had: ${fields.join(', ')}` : ''}. Nothing was changed.`,
+    inQuery.length > 0
+      ? `Send ${inQuery.join(' and ')} in the query string, for example ?${inQuery[0]}=true.`
+      : 'Remove the body and send the request again.',
+  );
+}
+
 export function rejectUnknownQuery(c: Context<ApiEnv>, accepted: readonly string[]): void {
-  const unknown = Object.keys(c.req.queries()).filter((key) => !accepted.includes(key));
+  const query = c.req.queries();
+  // A blank filter can mean "no filter". A blank or conflicting preview
+  // flag must never fall back to executing the action.
+  for (const key of ['dry_run', 'dryRun']) {
+    const values = query[key];
+    if (values?.some((value) => value === '' || value !== values[0]))
+      throw badRequest(`Supply a single true or false value for ${key}.`);
+  }
+  const unknown = Object.keys(query).filter((key) => !accepted.includes(key));
   if (!unknown.length) return;
   const suggestions = unknown.flatMap((key) => {
     const normalize = (s: string) => s.replace(/[_-]/g, '').toLowerCase();
-    const exact = accepted.find((name) => normalize(name) === normalize(key));
+    // `sink` for `sink_id`, before a shorter name that only happens to look alike.
+    const exact =
+      accepted.find((name) => normalize(name) === normalize(key)) ??
+      accepted.find((name) => normalize(name) === `${normalize(key)}id`);
     const nearest = [...accepted].sort((a, b) => distance(key, a) - distance(key, b))[0];
     const match = exact ?? (nearest && distance(key, nearest) <= 2 ? nearest : undefined);
     return match ? [`${key}: did you mean ${match}?`] : [];

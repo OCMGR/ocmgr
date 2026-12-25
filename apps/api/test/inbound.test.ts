@@ -584,7 +584,12 @@ describe.skipIf(databaseUrl() === null)('generic inbound gateway', () => {
     ).toBe(404);
     const a = await h.request(path, {
       method: 'POST',
-      body: JSON.stringify({ users: [{ id: 'from-push', name: 'Push person' }], id: randomUUID() }),
+      // These are source data, not options for the API to interpret.
+      body: JSON.stringify({
+        users: [{ id: 'from-push', name: 'Push person' }],
+        id: randomUUID(),
+        dry_run: true,
+      }),
     });
     expect(a.status).toBe(202);
     const receipt = (await a.json()) as { inbound_event_id: string };

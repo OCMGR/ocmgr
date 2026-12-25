@@ -27,6 +27,7 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, requireUuid, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import { nonNegativeInt } from '../number-flag.js';
 import { relabelAfterChange } from '../worker.js';
 import { writePrivateFile } from './private-file.js';
 import { type GlobalOptions, withOutput } from './shared.js';
@@ -34,14 +35,6 @@ import { type GlobalOptions, withOutput } from './shared.js';
 const STATUS_HELP =
   'open = Waiting; skipped = Skipped; accepted = Same person; rejected = Not the same; linked = Merged outside review; stale = No longer likely';
 const STATUSES = ['open', 'skipped', 'accepted', 'rejected', 'linked', 'stale'] as const;
-
-export function nonNegativeInt(raw: string | undefined, flag: string, fallback: number): number {
-  if (raw === undefined) return fallback;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0)
-    throw new CliError('USAGE', `${flag} must be a non-negative integer`);
-  return n;
-}
 
 export function registerReview(program: Command): void {
   const review = program.command('review').description('The review queue');

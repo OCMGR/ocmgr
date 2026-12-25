@@ -46,7 +46,20 @@ export type AnalyticsContext = {
   now?: () => Date;
   attempt?: number;
   backfill?: boolean;
+  /** Last moment a request may start and still finish inside the delivery's lease. */
+  admissionDeadline?: number;
 };
+/** Once the lease ends, an erasure can go out. A late write would bring the person back. */
+export function analyticsAdmissionExpired(ctx: AnalyticsContext): SinkOutcome | undefined {
+  if (ctx.admissionDeadline === undefined || Date.now() < ctx.admissionDeadline) return undefined;
+  return {
+    status: 'retry',
+    seconds: 1,
+    paced: true,
+    reason: 'Analytics admission expired',
+    waitReason: 'admission_deadline',
+  };
+}
 export const AnalyticsDeletionReceipt = z.object({
   state: z.literal('requested'),
   userIds: z.array(z.string()),
@@ -254,13 +267,21 @@ export function createAnalyticsBatcher(): AnalyticsDispatch {
           rows.splice(i, 1);
         } else i++;
       }
+      // Earlier groups may have used up the time left to these claims.
+      const live = group.filter((r) => {
+        const expired = analyticsAdmissionExpired(r.ctx);
+        if (expired) r.resolve(expired);
+        return !expired;
+      });
+      const first = live[0];
+      if (!first) continue;
       try {
         const outcomes = await dispatchAnalytics(
-          head.adapter,
-          head.ctx,
-          group.map((r) => r.write),
+          first.adapter,
+          first.ctx,
+          live.map((r) => r.write),
         );
-        group.forEach((r, i) => {
+        live.forEach((r, i) => {
           r.resolve(
             outcomes[i] ?? { status: 'retry', seconds: 60, reason: 'Analytics returned no result' },
           );

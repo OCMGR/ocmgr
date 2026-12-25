@@ -206,10 +206,11 @@ export async function configurePresence(
         : connection.config.connector === 'piece:posthog'
           ? 'posthog'
           : 'push';
+  const forumUrl = String(connection.config.baseUrl ?? '');
+  if (mode === 'discourse' && !URL.canParse(forumUrl))
+    throw new PresenceError('USAGE', 'Set this source’s baseUrl to its forum address first.');
   const communityHost =
-    mode === 'discourse'
-      ? new URL(String(connection.config.baseUrl)).hostname
-      : (input.host ?? previous?.host ?? null);
+    mode === 'discourse' ? new URL(forumUrl).hostname : (input.host ?? previous?.host ?? null);
   if (mode === 'posthog' && !communityHost)
     throw new PresenceError('USAGE', 'Set the exact community hostname for PostHog presence.');
   // Older Circle connections could opt into the generic push lane. Promotion

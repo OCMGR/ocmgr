@@ -8,7 +8,7 @@ import {
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
-import { MigrationSourceError } from '../errors.js';
+import { MigrationSourceError, OtherSourceWorkspaceError } from '../errors.js';
 import { normalizeMigrationRecord } from './normalize.js';
 import { COMMONROOM_COLUMNS } from './rest.js';
 import { MIGRATION_DATASETS, type MigrationDataset, type MigrationSource } from './types.js';
@@ -159,7 +159,8 @@ export async function commonRoomMcpSource(options: {
       catalog.workspaceId ??
       catalogRaw.communityId ??
       catalogRaw.roomId;
-    if (workspace !== options.sourceWorkspace) throw new MigrationSourceError('workspace');
+    if (workspace === undefined) throw new MigrationSourceError('workspace');
+    if (workspace !== options.sourceWorkspace) throw new OtherSourceWorkspaceError();
     const definitions = catalog.objectTypes ?? catalog.objects;
     const entries: Record<string, unknown>[] = Array.isArray(definitions)
       ? definitions.map((x) => object(x))

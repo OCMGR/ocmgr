@@ -720,13 +720,34 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
     }
   });
 
-  it('downloads JSON with its own filename and content type', async () => {
-    const res = await h.request('/v1/export?format=json&download=1', {
-      headers: { accept: 'text/csv' },
-    });
-    expect(res.headers.get('Content-Type')).toBe('application/octet-stream');
-    expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="members.json"');
-    expect(JSON.parse(await res.text())).toMatchObject({ members: expect.any(Array) });
+  it('will not hand a browser a JSON export as text/csv', async () => {
+    const res = await h.request('/v1/export?format=json', { headers: { accept: 'text/csv' } });
+    expect(res.headers.get('Content-Type')).toContain('application/json');
+    expect((await res.json()) as { format: string }).toMatchObject({ format: 'json' });
+  });
+
+  it('streams a JSON export asked for as a file, whatever its size', async () => {
+    const exportDir = mkdtempSync(join(tmpdir(), 'ocmgr-json-export-'));
+    const small = await apiHarness({ inlineExportBytes: 1, exportDir });
+    try {
+      for (const download of ['1', 'true']) {
+        const res = await small.request(`/v1/export?format=json&download=${download}`, {
+          token: small.token,
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Content-Type')).toBe('application/json');
+        expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="members.json"');
+        // The export itself, not the envelope naming a file on the server.
+        expect(await res.text()).not.toContain('truncated');
+      }
+      expect(readdirSync(exportDir)).toEqual([]);
+      const refused = await small.request('/v1/export?download=yes', { token: small.token });
+      expect(refused.status).toBe(400);
+      expect(readdirSync(exportDir)).toEqual([]);
+    } finally {
+      await small.close();
+      rmSync(exportDir, { recursive: true, force: true });
+    }
   });
 
   it('a member id that is not in this workspace is a NOT_FOUND envelope', async () => {

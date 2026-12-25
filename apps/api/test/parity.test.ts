@@ -667,7 +667,7 @@ describe('/openapi.json describes every route', () => {
     ]);
     expect(query.find((p) => p.name === 'download')?.schema).toMatchObject({
       type: 'string',
-      enum: ['1'],
+      enum: expect.arrayContaining(['0', '1', 'false', 'true']),
     });
     for (const p of query) expect(p.schema.type, p.name).not.toBe('object');
   });

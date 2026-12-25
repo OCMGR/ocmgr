@@ -107,7 +107,10 @@ export function boundedValue(json: string, cap: number): { value: unknown; trunc
   let high = Math.min(json.length, cap);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (Buffer.byteLength(JSON.stringify(json.slice(0, mid))) <= cap) low = mid;
+    // A lone high surrogate escapes to six bytes, more than the complete
+    // four-byte character. Measure only at code point boundaries.
+    const end = (json.codePointAt(mid - 1) ?? 0) > 0xffff ? mid + 1 : mid;
+    if (Buffer.byteLength(JSON.stringify(json.slice(0, end))) <= cap) low = end;
     else high = mid - 1;
   }
   return { value: json.slice(0, low), truncated: true };

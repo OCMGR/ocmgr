@@ -21,10 +21,11 @@ import type { Command } from 'commander';
 import { z } from 'zod';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
+import { positiveInt } from '../number-flag.js';
 import { mutateDestination, registerEventDestinations } from './event-destinations.js';
-import { positiveInt } from './members.js';
 import { eventsCommands } from './operations.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
@@ -253,7 +254,7 @@ export function registerEvents(program: Command): void {
                   ...(opts.summary ? { summary: true } : {}),
                   ...(opts.topic !== undefined ? { topic: opts.topic } : {}),
                   ...(wanted !== undefined ? { status: wanted } : {}),
-                  ...(opts.since !== undefined ? { since: opts.since } : {}),
+                  ...(opts.since !== undefined ? { since: isoDate(opts.since, '--since') } : {}),
                   ...(limit !== undefined ? { limit } : {}),
                   ...(opts.cursor !== undefined ? { cursor: opts.cursor } : {}),
                   ...(opts.after !== undefined ? { after: opts.after } : {}),
@@ -311,7 +312,7 @@ export function registerEvents(program: Command): void {
             const run = <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => h.db.tenant(ws, fn);
             const input = PublishEventsInput.parse({
               event_id: opts.id,
-              since: opts.since,
+              since: isoDate(opts.since, '--since'),
               limit: positiveInt(opts.limit, '--limit'),
               dry_run: opts.dryRun,
             });

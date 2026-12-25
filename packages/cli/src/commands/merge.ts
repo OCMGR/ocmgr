@@ -30,9 +30,10 @@ import {
 } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
+import { nonNegativeInt } from '../number-flag.js';
 import { relabelAfterChange } from '../worker.js';
-import { nonNegativeInt } from './review.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 const ACTORS = ['system', 'user', 'import', 'api', 'operator'] as const;
@@ -141,13 +142,13 @@ export function registerMerge(program: Command): void {
           const offset = nonNegativeInt(opts.offset, '--offset', 0);
           const options: ListLinksOptions = {
             ...(opts.connection !== undefined ? { connectionId: opts.connection } : {}),
-            ...(opts.until !== undefined ? { until: opts.until } : {}),
+            ...(opts.until !== undefined ? { until: isoDate(opts.until, '--until') } : {}),
             ...(opts.member !== undefined ? { memberId: opts.member } : {}),
             ...(actorFlag(opts.createdBy, '--created-by') !== undefined
               ? { createdBy: opts.createdBy }
               : {}),
             ...(opts.method !== undefined ? { method: opts.method } : {}),
-            ...(opts.since !== undefined ? { since: opts.since } : {}),
+            ...(opts.since !== undefined ? { since: isoDate(opts.since, '--since') } : {}),
             ...(confidenceFlag(opts.maxConfidence, '--max-confidence') !== undefined
               ? { maxConfidence: Number(opts.maxConfidence) }
               : {}),
@@ -307,8 +308,8 @@ export function registerMerge(program: Command): void {
               ? { createdBy: opts.createdBy }
               : {}),
             ...(opts.method !== undefined ? { method: opts.method } : {}),
-            ...(opts.since !== undefined ? { since: opts.since } : {}),
-            ...(opts.until !== undefined ? { until: opts.until } : {}),
+            ...(opts.since !== undefined ? { since: isoDate(opts.since, '--since') } : {}),
+            ...(opts.until !== undefined ? { until: isoDate(opts.until, '--until') } : {}),
             ...(confidenceFlag(opts.maxConfidence, '--max-confidence') !== undefined
               ? { maxConfidence: Number(opts.maxConfidence) }
               : {}),
@@ -420,7 +421,7 @@ export function registerMerge(program: Command): void {
                   ...(opts.kind ? { kind: AuditKind.parse(opts.kind) } : {}),
                   ...(opts.action !== undefined ? { action: opts.action } : {}),
                   ...(actorType !== undefined ? { actorType } : {}),
-                  ...(opts.since !== undefined ? { since: opts.since } : {}),
+                  ...(opts.since !== undefined ? { since: isoDate(opts.since, '--since') } : {}),
                   limit: nonNegativeInt(opts.limit, '--limit', 25),
                   ...(offset > 0 ? { cursor: encodeCursor(offset) } : {}),
                 }),

@@ -21,7 +21,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { OcmgrAuth } from './config.js';
 import { trimSlash } from './mcp.js';
-import { oidcEndpointAllowed, oidcTransport, SsoError } from './sso.js';
+import { fetchDiscovery, oidcEndpointAllowed, oidcTransport, SsoError } from './sso.js';
 
 const publicHttpsUrl = z
   .string()
@@ -56,15 +56,19 @@ function view(row: IssuerRow): TrustedIssuer {
 export async function discoverTrustedIssuer(issuer: string, fetcher = oidcTransport()) {
   if (!issuerUrl.safeParse(issuer).success)
     throw new SsoError('USAGE', 'Trusted issuers require a public HTTPS issuer URL.');
+  const metadata = await fetchDiscovery(
+    fetcher,
+    `${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
+  );
   try {
-    const metadata = await fetcher(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`);
     if (!metadata.ok) throw new Error();
     const doc = z
       .object({ issuer: z.literal(issuer), jwks_uri: publicHttpsUrl })
       .parse(await metadata.json());
     await discoverPublicJwks(doc.jwks_uri, fetcher);
     return { issuer, jwksUri: doc.jwks_uri };
-  } catch {
+  } catch (error) {
+    if (error instanceof SsoError) throw error;
     // Do not echo upstream bodies or URLs that might contain credentials.
     throw new SsoError(
       'CONFIG',
@@ -77,8 +81,8 @@ export async function discoverTrustedIssuer(issuer: string, fetcher = oidcTransp
 export async function discoverPublicJwks(jwksUri: string, fetcher = oidcTransport()) {
   if (!publicHttpsUrl.safeParse(jwksUri).success)
     throw new SsoError('USAGE', 'Signing keys require a public HTTPS JWKS URL.');
+  const response = await fetchDiscovery(fetcher, jwksUri);
   try {
-    const response = await fetcher(jwksUri);
     if (!response.ok) throw new Error();
     const jwks = z
       .object({ keys: z.array(z.record(z.string(), z.unknown())).min(1) })

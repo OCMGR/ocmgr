@@ -19,6 +19,7 @@ import {
   type TenantRunner,
   updateRoutine,
 } from '@ocmgr/events';
+import { heldVaultFence } from '@ocmgr/vault';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
@@ -650,7 +651,13 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       expect(String(target)).toContain('/runs/apirun_12');
       return Response.json({ status: 'failed' });
     };
-    await Promise.all([pollAutomation(run, id, check), pollAutomation(run, id, check)]);
+    const fenced: TenantRunner = (fn) =>
+      run(async (tx) => {
+        const result = await fn(tx);
+        expect(await heldVaultFence(tx)).toBe('shared');
+        return result;
+      });
+    await Promise.all([pollAutomation(fenced, id, check), pollAutomation(fenced, id, check)]);
     expect(checks).toBe(1);
     const page = await run((tx) => listAutomations(tx, owner, { limit: 20, state: 'failed' }));
     expect(page.runs).toHaveLength(1);

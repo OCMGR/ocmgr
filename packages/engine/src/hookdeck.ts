@@ -1029,14 +1029,14 @@ export async function prepareConnectionWebhook(
       url: null,
       transport: 'direct',
       status: 'unavailable',
-      hint: `Store ${webhookSecretKey} with ocmgr connection update ${id} --secret-file <credentials.json> before preparing its URL.`,
+      hint: `Store its webhook secret as credentials.${webhookSecretKey} (update_connection; CLI: \`ocmgr connection update ${id} --secret-file <credentials.json>\`) before preparing its URL.`,
     });
   if (secretPath && !urlSecret)
     return rotationPending({
       url: null,
       transport: 'direct',
       status: 'unavailable',
-      hint: `Store ${urlSecretKey} with ocmgr connection update ${id} --secret-file <credentials.json> before preparing its URL.`,
+      hint: `Store its URL secret as credentials.${urlSecretKey} (update_connection; CLI: \`ocmgr connection update ${id} --secret-file <credentials.json>\`) before preparing its URL.`,
     });
   // A URL carrying a secret the gateway refuses is a URL that 404s.
   if (

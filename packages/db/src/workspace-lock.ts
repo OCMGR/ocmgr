@@ -27,8 +27,9 @@ export async function heldGraphFence(tx: TenantTx): Promise<GraphFenceMode | und
 }
 
 /**
- * Graph mutation fence (ADR 0053): exclusive by default, shared only at audited
- * ingest, matcher and ordinary sink delivery boundaries (ADR 0031).
+ * Graph mutation fence (ADR 0053), exclusive by default. Shared users include
+ * ingest, matching, profile and rank refreshes, logos, piece storage, community
+ * actions, outbox reservations, routing evaluation and ordinary sink delivery.
  * Sink redact/dissolve remain exclusive. Acquire before data writes. Transaction-local
  * `ocmgr.graph_fence` follows nested handles and savepoint rollback; shared
  * under exclusive is sufficient, exclusive under shared throws FenceUpgradeError.
@@ -46,11 +47,11 @@ export async function lockWorkspace(
   await acquireGraphFence(tx, mode, site);
 }
 
-/** Background work must not queue an exclusive waiter ahead of new ingest.
+/** Background work can yield without tying up a pool connection.
  * A miss records no ownership; callers must leave the transaction and retry. */
 export async function tryLockWorkspace(
   tx: TenantTx,
-  mode: 'exclusive' = 'exclusive',
+  mode: GraphFenceMode = 'exclusive',
   site: FenceSite = 'other',
 ): Promise<boolean> {
   return (await acquireGraphFence(tx, mode, site, true)) !== undefined;
@@ -90,8 +91,10 @@ async function acquireGraphFence(
   const exclusive = `exclusive:${workspace}`;
   const started = performance.now();
   const acquisition = tryOnly
-    ? sql`select tag, pg_catalog.pg_try_advisory_xact_lock(20260906,
-        pg_catalog.hashtext((${workspace}::uuid)::text)) as acquired from wanted`
+    ? sql`select tag, case when tag = ${shared}
+        then pg_catalog.pg_try_advisory_xact_lock_shared(20260906, pg_catalog.hashtext((${workspace}::uuid)::text))
+        else pg_catalog.pg_try_advisory_xact_lock(20260906, pg_catalog.hashtext((${workspace}::uuid)::text))
+      end as acquired from wanted`
     : sql`select tag, true as acquired,
         public.lock_workspace(${workspace}::uuid, tag = ${shared}) from wanted`;
   const acquiring = tx
@@ -113,7 +116,7 @@ async function acquireGraphFence(
     .then(({ rows }) => {
       if (!rows.length) throw new FenceUpgradeError(tx.workspaceId, 'graph');
       if (rows[0]?.held === null) {
-        fenceTryBusy('graph', 'exclusive', site);
+        fenceTryBusy('graph', mode === 'shared' ? 'shared' : 'exclusive', site);
         return undefined;
       }
       const effective = rows[0]?.held === shared ? ('shared' as const) : ('exclusive' as const);

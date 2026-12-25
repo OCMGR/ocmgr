@@ -24,13 +24,21 @@
  * or GitHub. Only a connector may say that.
  */
 import { randomUUID } from 'node:crypto';
-import type { Actor, ObservationField } from '@ocmgr/core';
+import { isIP } from 'node:net';
+import {
+  type Actor,
+  asciiDnsSeparators,
+  canonicalUrl,
+  isEmailField,
+  normaliseEmail,
+  type ObservationField,
+} from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { linkCarrier } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
-import { InvalidFragmentSourceError } from './errors.js';
+import { InvalidFragmentSourceError, RequestRefusedError } from './errors.js';
 import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { ingest } from './ingest.js';
 import { rebuildKeys } from './keys.js';
@@ -134,6 +142,53 @@ async function anchorIdentity(tx: TenantTx, memberId: string): Promise<string | 
     .orderBy(identities.createdAt, identities.id)
     .limit(1);
   return row?.id;
+}
+
+/** Refuses only a value that neither the matcher nor its own syntax can read. */
+function assertFragmentValue(field: ObservationField, value: string): void {
+  // The matcher also reads "Ada <ada@example.com>" and mailto: links.
+  if (isEmailField(field) && normaliseEmail(value) === null) {
+    const address = value.trim();
+    const at = address.lastIndexOf('@');
+    const local = address.slice(0, at);
+    const quoted = /^"(?:[^"\\\r\n]|\\.)*"$/.test(local);
+    const atoms = local.split('.').every((part) => /^[^\s"(),:;<>@[\]\\]+$/.test(part));
+    const domain = asciiDnsSeparators(address.slice(at + 1));
+    const literal = /^\[(?:IPv6:)?(.+)\]$/i.exec(domain)?.[1];
+    const validDomain = literal
+      ? isIP(literal) !== 0
+      : domain.includes('.') &&
+        domain
+          .split('.')
+          .every((label) => /^[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?$/u.test(label));
+    if (at <= 0 || (!quoted && !atoms) || !validDomain)
+      throw new RequestRefusedError(
+        'USAGE',
+        `value: not an email address, which ${field} needs`,
+        'Send one address, such as ada@example.com.',
+      );
+  }
+  if (
+    (field === 'url' || field === 'profile_url' || field === 'avatar_url') &&
+    canonicalUrl(value) === null
+  ) {
+    const link = value.trim();
+    const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(link);
+    const url = URL.parse(full ? link : `https://${link}`);
+    if (
+      !url ||
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.username ||
+      url.password ||
+      !/[\p{L}\p{N}]/u.test(url.hostname) ||
+      (!full && !url.hostname.replace(/\.$/, '').includes('.'))
+    )
+      throw new RequestRefusedError(
+        'USAGE',
+        `value: not a web address, which ${field} needs`,
+        'Send a full link, such as https://example.com/ada.',
+      );
+  }
 }
 
 async function appendIdentityFragment(
@@ -303,6 +358,7 @@ export async function addIdentityFragment(
   tx: TenantTx,
   input: AddIdentityFragmentInput,
 ): Promise<AddIdentityFragmentResult> {
+  assertFragmentValue(input.field, input.value);
   const [result] = await addIdentityFragments(tx, [input]);
   if (!result) throw new Error('fragment batch returned no result');
   return result;
