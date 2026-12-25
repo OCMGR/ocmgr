@@ -958,7 +958,7 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
             database: 'COMMUNITY',
             warehouse: 'WH',
           },
-          credentials: { username: 'u', password: 'p' },
+          credentials: { programmaticAccessToken: 'pat' },
         },
         createPieceConnector(snowflake, {}) as unknown as Connector,
       ),

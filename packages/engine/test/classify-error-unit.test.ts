@@ -22,6 +22,13 @@ describe('classifyError', () => {
     expect(message).toMatch(/^invalid input: kind: .+/);
   });
 
+  it('names the field a union is in when no branch accepts it', () => {
+    const input = z.object({ topics: z.union([z.literal('*'), z.array(z.string())]) });
+    const { message } = classifyError(input.safeParse({ topics: 'a' }).error);
+    expect(message).toMatch(/^invalid input: topics: /);
+    expect(message).not.toContain('(root)');
+  });
+
   it('says a value is taken without the statement when Postgres withholds the detail', () => {
     const error = failedQuery(
       { code: '23505', table: 'things', constraint: 'things_name_idx' },

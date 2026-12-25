@@ -317,7 +317,7 @@ export const genericConnector: Connector<GenericConfig, null> = {
         ok: Boolean(ctx.credentials.secret),
         message: ctx.credentials.secret
           ? 'Mapping and webhook secret are ready.'
-          : 'Store the webhook secret with ocmgr connection update --secret-file <credentials.json> (JSON key: secret).',
+          : "Store the webhook secret as the connection's `secret` credential.",
         details: { mapping: mapping.id, webhookPath: `/webhooks/generic/${ctx.connectionId}` },
       };
     } catch {

@@ -97,7 +97,8 @@ const HINTS: Partial<Record<ErrorKind, string>> = {
   invalid_input: 'Check the request against GET /openapi.json.',
   member_not_found:
     'Find members with GET /v1/members?query=…; a merged id resolves to its survivor.',
-  label_not_found: 'List what exists with GET /v1/tags, /v1/segments or /v1/custom-fields.',
+  label_not_found:
+    'List what exists with GET /v1/tags, /v1/segments, /v1/custom-fields or /v1/organisation-sets.',
   review_item_not_found: 'List the queue with GET /v1/review.',
   link_not_found: 'List this workspace’s merges with GET /v1/links.',
   identity_not_found:
@@ -193,7 +194,9 @@ export function toApiError(err: unknown): ApiError {
   ) {
     return new ApiError('RATE_LIMITED', c.message, HINTS[c.kind], c.details);
   }
-  return new ApiError(c.code, c.message, c.hint ?? HINTS[c.kind], c.details);
+  // The request format is only at fault when the request was refused as malformed.
+  const hint = c.kind === 'invalid_input' && c.code !== 'USAGE' ? undefined : HINTS[c.kind];
+  return new ApiError(c.code, c.message, c.hint ?? hint, c.details);
 }
 
 export const unauthenticated = (message: string, hint?: string): ApiError =>

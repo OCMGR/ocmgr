@@ -383,9 +383,9 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
       query.push({
         name: 'download',
         schema: z
-          .literal('1')
+          .enum(['1', 'true', '0', 'false'])
           .describe(
-            'Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv.',
+            'Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same.',
           ),
         required: false,
       });
@@ -416,7 +416,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
           ? `${route.tool}_${route.method === 'DELETE' ? 'delete' : 'by_member'}`
           : route.tool),
       summary: route.definition.title,
-      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
+      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
       security:
         runLinkAddress ||
         route.tool === 'create_api_key' ||

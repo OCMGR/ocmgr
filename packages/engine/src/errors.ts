@@ -29,6 +29,7 @@ import {
   RequestRefusedError,
   SegmentFilterError,
 } from '@ocmgr/core';
+import { BoundedMcpError } from '@ocmgr/enrichment-mcp';
 import {
   DestinationConfigError,
   DestinationEgressError,
@@ -65,7 +66,10 @@ function flattenIssues(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] 
   return issues.flatMap((issue) =>
     // A discriminator that matches no branch has no branch problems to expand.
     issue.code === 'invalid_union' && issue.errors.some((branch) => branch.length > 0)
-      ? issue.errors.flatMap(flattenIssues)
+      ? // A branch's paths start at the union, so name the field the union is in.
+        issue.errors
+          .flatMap(flattenIssues)
+          .map((inner) => ({ ...inner, path: [...issue.path, ...inner.path] }))
       : [issue],
   );
 }
@@ -564,6 +568,14 @@ function classify(err: unknown): ClassifiedError {
             : 'invalid_input',
       message: err.message,
     };
+  // The reason and status are ours; nothing the MCP server said is in them.
+  if (err instanceof BoundedMcpError)
+    return {
+      kind: 'connector_failed',
+      code: 'CONNECTOR',
+      message: `The MCP server could not be read: ${err.reason}${err.status ? ` (HTTP ${err.status})` : ''}.`,
+      hint: 'Check the server’s address and that its access is still valid, then try again.',
+    };
   if (err instanceof NoteMentionError)
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
   if (err instanceof NoteConflictError)
@@ -596,9 +608,17 @@ function classify(err: unknown): ClassifiedError {
       code: err.code,
       kind: err.code === 'NOT_FOUND' ? 'connection_not_found' : 'invalid_input',
       message: err.message,
+      ...(err.code === 'NOT_FOUND'
+        ? { hint: 'Check the migration id: start_migration returns it.' }
+        : {}),
     };
   if (err instanceof InboundNotFoundError)
-    return { kind: 'connection_not_found', code: 'NOT_FOUND', message: err.message };
+    return {
+      kind: 'connection_not_found',
+      code: 'NOT_FOUND',
+      message: err.message,
+      hint: 'Find the delivery’s id with list_inbound.',
+    };
   if (err instanceof InboundPayloadError)
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
   if (err instanceof OAuthClientError)
@@ -1652,7 +1672,7 @@ export class RoutingScopeError extends Error {
       `connection ${connectionId} cannot post to Slack: ${detail}. ` +
         `Add the \`${scope}\` bot scope in the app's "OAuth & Permissions" page ` +
         'and reinstall the app to the workspace. ' +
-        `Store its new bot token with \`ocmgr connection update ${connectionId} --secret-file <file>\`, then run \`ocmgr connection verify ${connectionId}\` ` +
+        `Store its new bot token (update_connection credentials.token; CLI: \`ocmgr connection update ${connectionId} --secret-file <file>\`), then run \`ocmgr connection verify ${connectionId}\` ` +
         'to confirm. To save the rule in the meantime, create it switched off (`--disabled`, or enabled: false).',
     );
     this.name = 'RoutingScopeError';
@@ -1670,7 +1690,7 @@ export class RoutingTokenMissingError extends Error {
       `connection ${connectionId} has no Slack bot token stored, so a live rule cannot post through it. ` +
         `Connect the Slack app (connect_connection; CLI: \`ocmgr connection connect ${connectionId}\`) ` +
         `or store its xoxb- bot token (update_connection credentials.token; CLI: \`ocmgr connection update ${connectionId} --secret-file <file>\`), ` +
-        `then run verify_connection (\`ocmgr connection verify ${connectionId}\`). ` +
+        'then run verify_connection. ' +
         'To save the rule now, create it switched off (`--disabled`, or enabled: false) and enable it once verify passes.',
     );
     this.name = 'RoutingTokenMissingError';
@@ -1963,7 +1983,7 @@ export class PinnedLinkError extends Error {
 
 export class MigrationStateError extends Error {
   constructor(
-    readonly code: 'NOT_FOUND' | 'CONFLICT',
+    readonly code: 'USAGE' | 'NOT_FOUND' | 'CONFLICT',
     message: string,
   ) {
     super(message);

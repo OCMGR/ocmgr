@@ -11,7 +11,7 @@ import {
   SsoTestOutput,
 } from '../sso-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
 
 async function access(ctx: ToolContext) {
   if (!ctx.adminEnabled)
@@ -47,23 +47,7 @@ async function run<T>(
       );
     return result;
   } catch (error) {
-    if (error instanceof Error && 'code' in error) {
-      const code = error.code;
-      if (
-        code === 'FORBIDDEN' ||
-        code === 'CONFIG' ||
-        code === 'CONFLICT' ||
-        code === 'NOT_FOUND' ||
-        code === 'USAGE'
-      ) {
-        throw new RequestRefusedError(
-          code,
-          error.message,
-          'hint' in error && typeof error.hint === 'string' ? error.hint : undefined,
-        );
-      }
-    }
-    throw error;
+    throw accessRefusal(error);
   }
 }
 

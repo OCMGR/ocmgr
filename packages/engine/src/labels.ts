@@ -380,9 +380,14 @@ async function tagToApply(
   });
 }
 
-/** Historical British spelling is an input alias, never a second entity type. */
+/** Other names for the two entity types: input aliases, never a further type. */
+const TAG_ENTITY_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['member', 'contact'],
+  ['organisation', 'organization'],
+  ['company', 'organization'],
+]);
 export function normaliseTagEntityTypes(types: readonly string[]): string[] {
-  return [...new Set(types.map((type) => (type === 'organisation' ? 'organization' : type)))];
+  return [...new Set(types.map((type) => TAG_ENTITY_ALIASES.get(type) ?? type))];
 }
 
 export interface CreateTagInput {

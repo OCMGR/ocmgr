@@ -97,7 +97,7 @@ export async function sendableOrganisation(
       // organisation can be one person's vanity domain, and this message
       // reaches agents whatever their privacy mode (ADR 0047).
       `Organisation ${organisation} is excluded from this community's organisations, so it is not sent anywhere.`,
-      'Restore it with restore_organisation (ocmgr organisations restore) first, if that was a mistake.',
+      'Restore it with restore_organisation (CLI: `ocmgr organisations restore`) first, if that was a mistake.',
     );
   const settings = settingsIn ?? (await getWorkspaceSettings(tx));
   /*

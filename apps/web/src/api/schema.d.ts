@@ -928,7 +928,7 @@ export interface paths {
      * Export observed event attendance
      * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.
      */
@@ -3833,7 +3833,7 @@ export interface paths {
      * Export activity
      * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.
      */
@@ -3857,7 +3857,7 @@ export interface paths {
      * Export members
      * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.
      */
@@ -4069,7 +4069,7 @@ export interface paths {
      * Export organisations
      * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.
      */
@@ -9679,8 +9679,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
       };
       header?: never;
       path?: never;
@@ -16787,6 +16787,8 @@ export interface operations {
             note_id: string;
             /** @enum {boolean} */
             deleted: true;
+            /** @description True for a preview: the note has not been deleted. */
+            dryRun: boolean;
           };
         };
       };
@@ -16866,6 +16868,8 @@ export interface operations {
               type: string;
               id: string | null;
             };
+            /** @description True for a preview: the note has not been changed. */
+            dryRun: boolean;
             memberRef?: string;
             memberLabel?: string;
             memberResolvable?: string[];
@@ -24358,8 +24362,8 @@ export interface operations {
               /** @enum {string} */
               error?:
                 | 'The import failed. Verify the connection and retry the import.'
-                | 'The server import file or folder is missing. Run ocmgr csv import for an upload source, or correct its path with ocmgr connection update and run ocmgr connection verify.'
-                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), point the connection at it with ocmgr connection update, and run ocmgr connection verify.";
+                | "The server import file or folder is missing. Import the file again for an upload source, or correct the path in the connection's settings and verify the connection."
+                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), set its new path in the connection's settings, and verify the connection.";
               pages: number;
               counts: {
                 identitiesRead?: number;
@@ -24722,8 +24726,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
       };
       header?: never;
       path?: never;
@@ -24829,8 +24833,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
         /** @description Alias for tags. */
         tag?: string;
       };
@@ -25722,8 +25726,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
       };
       header?: never;
       path?: never;

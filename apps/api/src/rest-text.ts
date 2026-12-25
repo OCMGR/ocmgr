@@ -1,8 +1,8 @@
-import { guidanceText } from '@ocmgr/mcp';
+import { guidanceText, withoutTerminalAsides } from '@ocmgr/mcp';
 
 /** Render OCMGR-authored guidance at the HTTP boundary, never stored content. */
 export function restText(text: string): string {
-  let result = text
+  let result = withoutTerminalAsides(text)
     .replace(
       /Use explore with ocmgr\.help\("[^"]+"\) for the full schema\./g,
       'See GET /openapi.json for the request schema.',
@@ -51,6 +51,8 @@ export function restGuidance(tool: string, value: unknown): unknown {
     ![
       'verify_connection',
       'connect_connection',
+      'prepare_connection_webhook',
+      'verify_sink',
       'get_setup_status',
       'list_routing_rules',
       'send_routing_test',
