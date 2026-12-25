@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runExploration } from '../src/explore/continuation.js';
 import { readFrames } from '../src/explore/framing.js';
 import { childEnvironment, childExecArgv } from '../src/explore/isolation.js';
-import { EXPLORE_LIMITS as L } from '../src/explore/protocol.js';
+import { boundedValue, EXPLORE_LIMITS as L } from '../src/explore/protocol.js';
 import { runSandbox } from '../src/explore/runner.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -321,6 +321,12 @@ describe('explore sandbox security', { timeout: L.wallMs * 2 }, () => {
     expect(
       (await runSandbox('return await ocmgr.call("test")', async () => 'x'.repeat(300000))).value,
     ).toMatchObject({ error: { code: 'RESULT_TOO_LARGE' } });
+  });
+  it('keeps the longest complete Unicode prefix in a truncated JSON preview', () => {
+    const json = JSON.stringify('😀😀😀');
+    expect(boundedValue(json, 7)).toEqual({ value: '"', truncated: true });
+    expect(boundedValue(json, 8)).toEqual({ value: '"😀', truncated: true });
+    expect(boundedValue(json, 12)).toEqual({ value: '"😀😀', truncated: true });
   });
   it('caps UTF-8 JSON output and logs, and signals truncation', async () => {
     const result = await run(
