@@ -459,6 +459,42 @@ function webhookHeaders(raw: string) {
   }
 }
 
+/** Names the delivery service keeps for itself, whatever their case. */
+const RESERVED_WEBHOOK_HEADERS = new Set([
+  'connection',
+  'content-length',
+  'content-type',
+  'host',
+  'user-agent',
+]);
+
+/**
+ * A header map the delivery service would refuse, or could never send.
+ *
+ * It answers 422 for a bad map or name, which reads as a service failure to
+ * retry, and it saves a value holding a line break, which then fails every
+ * delivery. The reason names the header and never its value.
+ */
+function assertWebhookHeaders(raw: string): void {
+  for (const [name, value] of Object.entries(webhookHeaders(raw))) {
+    const problem = !/^[a-z0-9][a-z0-9_-]*$/i.test(name)
+      ? 'is not a header name. Use letters, digits, hyphens and underscores.'
+      : RESERVED_WEBHOOK_HEADERS.has(name.toLowerCase())
+        ? 'is set by the delivery service. Choose another name.'
+        : value === ''
+          ? 'needs a value.'
+          : // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+            /[\u0000-\u0008\u000a-\u001f\u007f]/.test(value)
+            ? 'has a line break or another control character in its value.'
+            : undefined;
+    if (problem)
+      throw new DestinationConfigError(
+        `The custom header ${JSON.stringify(name)} ${problem}`,
+        'Supply custom_headers as a JSON object of header names and string values.',
+      );
+  }
+}
+
 function attemptView(a: Attempt): AttemptView {
   return {
     id: a.id ?? '',
@@ -830,6 +866,8 @@ function createOutpostClientImpl(
         });
       }
     }
+    // Only the empty string clears the map; the service refuses whitespace.
+    if (type === 'webhook' && config?.custom_headers) assertWebhookHeaders(config.custom_headers);
     if (type === 'webhook' && config?.url) {
       let url: URL | undefined;
       try {
