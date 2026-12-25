@@ -51,8 +51,10 @@ describe.skipIf(databaseUrl() === null)('encrypted connection credentials', () =
     else process.env.OCMGR_MASTER_KEYS = before;
     await h?.close();
   });
-  it('has an env-compatible empty record until explicitly stored', async () => {
-    expect(await h.db.tenant(ws, (tx) => readCredentials(tx, id))).toEqual({});
+  it('holds only its generated receiver URL secret until provider credentials are stored', async () => {
+    expect(await h.db.tenant(ws, (tx) => readCredentials(tx, id))).toEqual({
+      webhookUrlSecret: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
   });
   it('creates a credential-free HubSpot connection without vault keys but refuses explicit secrets', async () => {
     const keys = process.env.OCMGR_MASTER_KEYS;
