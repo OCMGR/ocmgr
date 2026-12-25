@@ -62,6 +62,30 @@ describe.skipIf(databaseUrl() === null)('/community/v1 tags, segments and custom
     expect(contacts[0]?.member_tags).toEqual(['champion']);
   });
 
+  it('a push that only labels an account works, whether the account is new or known', async () => {
+    const tag = (await (
+      await h.request('/community/v1/tags', post({ name: 'By id', entityTypes: ['member'] }))
+    ).json()) as { id: string };
+    const push = (body: object) => h.request('/community/v1/source/900/user', post(body));
+
+    const created = await push({ id: 'labels-only', tags: [{ type: 'id', id: tag.id }] });
+    expect(created.status).toBe(202);
+    const { memberId } = (await created.json()) as { memberId: string };
+    const again = await push({
+      id: 'labels-only',
+      tags: [{ name: 'No type' }],
+      customFields: [{ id: 777, value: { type: 'string', value: 'gold' } }],
+    });
+    expect(again.status).toBe(202);
+    expect(await again.json()).toMatchObject({ memberId, attributesWritten: 2 });
+
+    const member = await (await h.request(`/v1/members/${memberId}?fields=custom`)).text();
+    for (const label of ['By id', 'No type', 'gold']) expect(member).toContain(label);
+
+    const unknown = await push({ id: 'labels-only', tags: [{ type: 'id', id: h.workspaceId }] });
+    expect(unknown.status).toBe(400);
+  });
+
   it('POST /tags creates one, POST /tags/{id} renames it, and both were 501 yesterday', async () => {
     const created = await h.request('/community/v1/tags', post({ name: 'speaker' }));
     expect(created.status, await created.clone().text()).toBe(201);

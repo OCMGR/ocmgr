@@ -118,11 +118,12 @@ export async function pushUser(
     ingestRunId,
     fragments: mapped.fragments.map((f) => ({ ...f, ingestRunId })),
     activities: [],
+    // A body that only sets a tag or a custom field names the account too.
+    identityExternalIds: [mapped.externalId],
   });
   const identityId = result.touchedIdentityIds[0];
   if (identityId === undefined) {
     await refuseErased(tx, connection.id, mapped.externalId);
-    // Only reachable when the body carried an id and no mappable field at all.
     throw new Error('the pushed user produced no identity');
   }
   await rebuildKeys(tx, [identityId]);

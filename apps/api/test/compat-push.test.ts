@@ -47,6 +47,25 @@ interface Accepted {
 const SOURCE = '/community/v1/source/900/user';
 const ACTIVITY = '/community/v1/source/900/activity';
 
+it('reads a timestamp with no zone as UTC, wherever the server runs', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    const at = (timestamp: string) =>
+      mapActivity({ id: 'event', activityType: 'replied', user: { id: 'author' }, timestamp }, {
+        connection: { id: 'connection', sourceId: 'source', trusted: false, storeText: false },
+        ingestRunId: 'run',
+        observedAt: '2026-01-01T00:00:00.000Z',
+      } as Parameters<typeof mapActivity>[1]).activity.occurredAt;
+    expect(at('2026-07-01T12:00:00')).toBe('2026-07-01T12:00:00.000Z');
+    expect(at('2026-07-01 12:00')).toBe('2026-07-01T12:00:00.000Z');
+    expect(at('2026-07-01T12:00:00.123456+02:00')).toBe('2026-07-01T10:00:00.123456Z');
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 it('maps compatibility words transiently even with legacy storeText enabled', () => {
   const words = randomBytes(40).toString('hex');
   const mapped = mapActivity(

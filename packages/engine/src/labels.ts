@@ -435,6 +435,15 @@ export async function createTag(
   };
 }
 
+async function liveTagById(tx: TenantTx, id: string) {
+  const [row] = await tx
+    .select()
+    .from(tags)
+    .where(and(eq(tags.id, id), isNull(tags.deletedAt)))
+    .limit(1);
+  return row;
+}
+
 /** Imports need the definition, not usage counts or their plan-recovery probes. */
 async function ensureTag(
   tx: TenantTx,
@@ -1673,8 +1682,10 @@ export async function applyLabelAssertions(
     if (key.length === 0) continue;
     if (a.kind === 'tag') {
       const seen = tagByName.get(key.toLowerCase());
+      // A push may name a tag by the id the API gave it, as every other write can.
       const tag =
         seen ??
+        (UUID.test(key) ? await liveTagById(tx, key) : undefined) ??
         (
           await ensureTag(
             tx,
