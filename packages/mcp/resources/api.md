@@ -481,8 +481,8 @@ while (ocmgr.budget().callsLeft > 1 && ocmgr.budget().msLeft > 500) {
   if (page.error) return page;
   for (const event of page.events) counts[event.type] = (counts[event.type] || 0) + 1;
   cursor = page.nextCursor;
-  ocmgr.checkpoint({cursor, counts});
   if (!cursor) return {counts};
+  ocmgr.checkpoint({cursor, counts});
   if (ocmgr.budget().resultBytesLeft < 8192) break;
 }
 return {partial: true, cursor, counts};
