@@ -90,6 +90,47 @@ describe('act parent bridge', { timeout: 20000 }, () => {
     ]);
     expect(f.forwarded).toHaveBeenCalledTimes(1);
   });
+  it.each([50, 51])('reports whether gatewaySearch omitted any of %i matches', async (count) => {
+    const f = fixture();
+    f.services.list = async () =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `gift_${i}`,
+        inputSchema: { type: 'object' },
+      }));
+    const result = await f.run("return await ocmgr.gatewaySearch('gift',{server:'one'})");
+    expect(result.value).toMatchObject({ truncated: count > 50, tools: expect.any(Array) });
+    expect((result.value as { tools: unknown[] }).tools).toHaveLength(50);
+  });
+  it.each([20, 21])('reports partial discovery across %i configured gateways', async (count) => {
+    const f = fixture();
+    const template = await f.services.server('one');
+    const servers = Array.from({ length: count }, (_, i) => ({
+      ...template,
+      id: member(i + 1),
+      slug: `vendor-${i}`,
+    }));
+    f.services.servers = async (limit = 20) => servers.slice(0, limit);
+    const result = await f.run("return await ocmgr.gatewaySearch('gift')", { dry_run: true });
+    expect(result.value).toMatchObject({
+      truncated: count > 20,
+      tools: expect.arrayContaining([
+        { server: 'vendor-19', name: 'send', description: 'Send a gift' },
+      ]),
+    });
+    expect(f.services.list).toHaveBeenCalledTimes(20);
+  });
+  it('stops before contacting another gateway after filling the result', async () => {
+    const f = fixture();
+    vi.mocked(f.services.list).mockResolvedValueOnce(
+      Array.from({ length: 50 }, (_, i) => ({
+        name: `gift_${i}`,
+        inputSchema: { type: 'object' },
+      })),
+    );
+    const result = await f.run("return await ocmgr.gatewaySearch('gift')", { dry_run: true });
+    expect(result.value).toMatchObject({ truncated: true });
+    expect(f.services.list).toHaveBeenCalledTimes(1);
+  });
   it('searches the other servers when one vendor cannot be reached', async () => {
     const f = fixture();
     const list = f.services.list;

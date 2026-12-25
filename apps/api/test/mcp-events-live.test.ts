@@ -21,6 +21,7 @@ import {
 } from '@ocmgr/events';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
 import { Webhook } from '../../../packages/events/node_modules/standardwebhooks/dist/index.js';
 import { mcpLiveEventId } from '../../../packages/events/src/mcp-tenant.js';
 import { type ApiHarness, apiHarness } from './harness.js';
@@ -465,13 +466,18 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       new Webhook(secret).verify(replayed.body, replayed.headers);
       expect(replayed.headers['x-mcp-subscription-id']).toBe(resumed.result.id);
     }, 120_000);
-    it('stops only the rejected MCP delivery on 410 or 413 and still retries 503', async () => {
+    // Upgrade setup subscribes before any test runs. Release both destination
+    // slots even when running a later delivery test on its own.
+    const clearCreatedSubscriptions = async () => {
       for (const source of ['generic', 'github'])
         await rpc('events/unsubscribe', {
           name: 'member.created',
           arguments: { source },
           delivery: { mode: 'webhook', url: receiver.url },
         });
+    };
+    it('stops only the rejected MCP delivery on 410 or 413 and still retries 503', async () => {
+      await clearCreatedSubscriptions();
       const input = {
         name: 'member.updated',
         arguments: {},
@@ -537,6 +543,7 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       await rpc('events/unsubscribe', input);
     }, 120_000);
     it('delivers to two authorized destinations and retries live failures under the same webhook IDs', async () => {
+      await clearCreatedSubscriptions();
       const inputs = [{}, { skip_self: false }].map((args) => ({
         name: 'member.updated',
         arguments: args,
@@ -606,6 +613,7 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       }
     }, 120_000);
     it('delivers filtered tag and organisation-set triggers with once-per-member admission', async () => {
+      await clearCreatedSubscriptions();
       for (const args of [{}, { skip_self: false }])
         await rpc('events/unsubscribe', {
           name: 'member.updated',
@@ -614,37 +622,48 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
         });
       const tagId = randomUUID();
       const setId = randomUUID();
-      const subscribed: string[] = [];
-      for (const input of [
-        { name: 'member.tagged', arguments: { tag_id: tagId, once_per_member: true } },
-        { name: 'organisation_set.entered', arguments: { organisation_set_id: setId } },
-      ]) {
+      const subscribe = async (name: string, args: Record<string, string | boolean>) => {
         const result = await rpc('events/subscribe', {
-          ...input,
+          name,
+          arguments: args,
           delivery: { mode: 'webhook', url: receiver.url, secret },
         });
         expect(result.error).toBeUndefined();
-        subscribed.push(result.result.id);
-      }
+        return result.result.id;
+      };
+      const tagged = await subscribe('member.tagged', { tag_id: tagId, once_per_member: true });
+      const entered = await subscribe('organisation_set.entered', { organisation_set_id: setId });
       const { schema } = await import('@ocmgr/db');
       const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
         h.t.db.tenant(h.workspaceId, fn);
-      const [member] = await run((tx) => tx.select().from(schema.identities).limit(1));
-      const [stored] = await run((tx) => tx.select().from(schema.mcpSubscriptions));
-      if (!member || !stored) throw new Error('Missing test member or subscription');
+      const member = await run(async (tx) => seedIdentity(tx, await seedConnection(tx)));
+      const [stored] = await run((tx) =>
+        tx.select().from(schema.mcpSubscriptions).where(eq(schema.mcpSubscriptions.id, tagged)),
+      );
+      if (!stored) throw new Error('Missing subscription');
+      const tenant = mcpTenantId(h.workspaceId, stored.principal);
       const inputs = [
         { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: randomUUID() } },
-        { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: tagId } },
+        {
+          topic: 'member.tagged',
+          data: { member_id: member.memberId, tag_id: tagId },
+          expected: tagged,
+        },
         { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: tagId } },
         {
           topic: 'organisation_set.entered',
           data: { organisation_set_id: setId, organisation_id: randomUUID() },
+          expected: entered,
         },
       ];
-      const events = [];
-      for (const input of inputs) {
+      const expectedDeliveries = [];
+      for (const { expected, ...input } of inputs) {
         const event = await run((tx) => recordEvent(tx, input));
-        events.push(event);
+        if (expected)
+          expectedDeliveries.push({
+            subscription: expected,
+            event: mcpLiveEventId(h.workspaceId, event.id, tenant, expected),
+          });
         await publishEvent(run, h.workspaceId, event.id, client);
         await publishMcpEvent(
           run,
@@ -658,17 +677,19 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       const deliveries = () =>
         received.filter(
           (r) =>
-            r.path === '/agent' && subscribed.includes(r.headers['x-mcp-subscription-id'] ?? ''),
+            r.path === '/agent' &&
+            [tagged, entered].includes(r.headers['x-mcp-subscription-id'] ?? ''),
         );
-      await waitFor(async () => deliveries().length >= 2);
-      expect(deliveries()).toHaveLength(2);
-      for (const delivery of deliveries()) {
+      await waitFor(async () => deliveries().length >= expectedDeliveries.length);
+      const actual = deliveries().map((delivery) => {
         new Webhook(secret).verify(delivery.body, delivery.headers);
-        const id = JSON.parse(delivery.body).eventId;
-        expect(
-          [events[1]?.id, events[3]?.id].some((eventId) => eventId && id.includes(eventId)),
-        ).toBe(true);
-      }
+        return {
+          subscription: delivery.headers['x-mcp-subscription-id'],
+          event: JSON.parse(delivery.body).eventId,
+        };
+      });
+      expect(actual).toHaveLength(2);
+      expect(actual).toEqual(expect.arrayContaining(expectedDeliveries));
       expect(await run((tx) => tx.select().from(schema.mcpSubscriptionMembers))).toHaveLength(1);
     }, 120_000);
   },

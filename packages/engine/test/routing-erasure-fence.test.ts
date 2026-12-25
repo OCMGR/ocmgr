@@ -1,26 +1,31 @@
 import { randomBytes } from 'node:crypto';
 import { genericConnector } from '@ocmgr/connector-generic';
 import type { Connector, MessagePoster } from '@ocmgr/core';
-import { createDb, lockWorkspace, schema } from '@ocmgr/db';
+import { createDb, heldGraphFence, lockWorkspace, schema } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
+import { JobDeferredError } from '@ocmgr/jobs';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { eq, sql } from 'drizzle-orm';
 import type pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   databaseUrl,
+  expectDbError,
   freshDatabase,
   seedConnection,
   seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { BACKGROUND_FENCE_MAX_DEFERRAL_MS } from '../src/background-fence.js';
 import { createConnection, readCredentials, updateConnection } from '../src/connections.js';
 import { createRoutingRule, deliver, evaluateActivity, redactMember } from '../src/index.js';
+import { tagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { skipDelivery } from '../src/routing/delivery-state.js';
 import { skipWaiting } from '../src/routing/reconnect-hold.js';
+import { type RouteEvaluatePayload, routingJobs } from '../src/routing-jobs.js';
 import { createSegment } from '../src/segments.js';
 
 function gate<T = void>() {
@@ -197,6 +202,141 @@ describe.skipIf(databaseUrl() === null)('routing erasure fence', () => {
       expect(events.every((event) => event.payload.channel_id === undefined)).toBe(true);
     },
   );
+
+  async function question() {
+    return t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into outcome_plans(name,definition,state,request_key,since)
+        select 'Answer',jsonb_build_object('start','question','rule',id,'goal','team_reply','hours',24,'audience','[]'::jsonb),
+          'active','answer','2020-01-01' from routing_rules`);
+      const { rows } = await tx.execute<{ id: string }>(sql`insert into activity_events
+          (connection_id,identity_id,external_id,type,occurred_at)
+        select connection_id,identity_id,'question','issue_opened',now() from activity_events returning id`);
+      return rows[0]?.id as string;
+    });
+  }
+
+  it.each(['erasure', 'merge into the team'])(
+    'drops a match after %s before the fence',
+    async (change) => {
+      const activityId = await question();
+      let changed = false;
+      const db = createDb(
+        pausedPool(t.pool, async (text) => {
+          if (changed || !text.includes('public.lock_workspace(')) return;
+          changed = true;
+          if (change === 'erasure') {
+            await redactMember(t.db, ws, { memberId, reason: 'question race' });
+          } else {
+            await t.db.tenant(ws, async (tx) => {
+              const team = await seedIdentity(tx, sourceId, { activity: 5 });
+              await tagMember(tx, { memberId: team.memberId, tag: 'team' });
+              const merged = await mergeMembers(tx, { memberId, otherMemberId: team.memberId });
+              expect(merged.memberId).toBe(team.memberId);
+            });
+          }
+        }),
+      );
+      const result = await db.tenant(ws, (tx) => evaluateActivity(tx, activityId));
+      expect(changed).toBe(true);
+      expect(result.matched).toEqual([]);
+      await t.db.tenant(ws, async (tx) => {
+        expect(
+          (await tx.execute(sql`select id from deliveries where activity_id=${activityId}`)).rows,
+        ).toEqual([]);
+        expect((await tx.execute(sql`select id from outcome_cases`)).rows).toEqual([]);
+      });
+    },
+  );
+
+  it.each(['toneWritten', 'activityTagged'] as const)(
+    'defers a busy %s evaluation with the same key until the deadline',
+    async (flag) => {
+      const activityId = await question();
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`insert into activity_tone(activity_event_id,label,probability,confidence,provider,model,requested_model,text_hash)
+        values(${activityId},'negative',1,1,'fake','fixture','fixture','fixture')`);
+        await tx.execute(sql`insert into tags(name) values('fixture')`);
+        await tx.execute(
+          sql`insert into activity_tags(activity_event_id,tag_id) select ${activityId},id from tags`,
+        );
+        await tx.execute(
+          sql`update routing_rules set filter=jsonb_build_object('tone',array['negative'],'activity_tags',array(select id from tags))`,
+        );
+      });
+      const { evaluate } = routingJobs({ posterFor: async () => ({ poster }) });
+      const payload = { workspaceId: ws, activityId, [flag]: true };
+      const enqueue = vi.fn();
+      const start = Date.now();
+      let elapsed = 0;
+      const ctx = { enqueue, log: vi.fn(), now: () => new Date(start + elapsed) } as never;
+      const retry = { ...payload, deferredSince: new Date(start).toISOString() };
+      const run = (data: RouteEvaluatePayload) =>
+        t.db.tenant(ws, async (tx) => {
+          await tx.execute(sql`set local lock_timeout='200ms'`);
+          await evaluate.run(tx, data, ctx);
+          return heldGraphFence(tx);
+        });
+      await t.db.tenant(ws, async (holder) => {
+        await lockWorkspace(holder);
+        for (const data of [payload, retry]) {
+          enqueue.mockClear();
+          const error = await run(data).catch((error) => error);
+          expect(error).toBeInstanceOf(JobDeferredError);
+          expect(enqueue).not.toHaveBeenCalled();
+          await error.requeue();
+          expect(enqueue).toHaveBeenCalledExactlyOnceWith(evaluate, retry, {
+            startAfter: expect.any(Number),
+          });
+          expect(enqueue.mock.calls[0]?.[2].startAfter).toBeGreaterThanOrEqual(2);
+          expect(enqueue.mock.calls[0]?.[2].startAfter).toBeLessThanOrEqual(5);
+          expect(evaluate.sendOptions?.(data)?.singletonKey).toBe(
+            `${flag === 'toneWritten' ? 'tone' : 'tag'}:${activityId}`,
+          );
+          elapsed = BACKGROUND_FENCE_MAX_DEFERRAL_MS - 1;
+        }
+        elapsed = BACKGROUND_FENCE_MAX_DEFERRAL_MS;
+        await expectDbError(run(evaluate.schema.parse(retry)), /lock timeout/);
+        expect((await holder.execute(sql`select id from outcome_cases`)).rows).toEqual([]);
+      });
+      expect(await run(retry)).toBe('shared');
+      expect(
+        (await t.db.tenant(ws, (tx) => tx.execute(sql`select id from outcome_cases`))).rows,
+      ).toHaveLength(1);
+    },
+  );
+
+  it('never enrols somebody erased while their question is being routed', async () => {
+    const activityId = await question();
+    const reached = gate<number>();
+    const release = gate();
+    let paused = false;
+    const db = createDb(
+      pausedPool(t.pool, async (text, pid) => {
+        if (paused || !text.startsWith('insert into "deliveries"')) return;
+        paused = true;
+        reached.release(pid);
+        await release.promise;
+      }),
+    );
+    const evaluation = db.tenant(ws, (tx) => evaluateActivity(tx, activityId));
+    const pid = await reached.promise;
+    let erased = false;
+    const erasure = redactMember(t.db, ws, { memberId, reason: 'question race' }).then(() => {
+      erased = true;
+    });
+    try {
+      await expect
+        .poll(async () => erased || (await blockedBy(pid)), { timeout: 15_000 })
+        .toBe(true);
+    } finally {
+      release.release();
+      await Promise.all([evaluation, erasure]);
+    }
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`select state,member_id,activity_id from outcome_cases`),
+    );
+    expect(rows).toEqual([{ state: 'erased', member_id: null, activity_id: null }]);
+  });
 
   it.each([false, true])(
     'settles a segment card across merge, erased survivor: %s',

@@ -54,7 +54,7 @@ export function actServices(ctx: ToolContext, runId?: string): ActServices {
         }
         return view(await gatewayServerBySlug(tx, name));
       }),
-    servers: () =>
+    servers: (limit) =>
       ctx.run(async (tx) =>
         (
           await tx
@@ -62,7 +62,7 @@ export function actServices(ctx: ToolContext, runId?: string): ActServices {
             .from(schema.gatewayServers)
             .where(isNull(schema.gatewayServers.deletedAt))
             .orderBy(schema.gatewayServers.id)
-            .limit(20)
+            .limit(limit)
         ).map(view),
       ),
     preview: (server, tool, args) =>

@@ -122,22 +122,30 @@ it('counts a busy try without a wait or hold, then instruments a later success',
     execute: vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ held: null }] })
+      .mockResolvedValueOnce({ rows: [{ held: null }] })
       .mockResolvedValue({ rows: [{ held: 'exclusive:ws' }] }),
   } as unknown as TenantTx;
   try {
     await fenceTransaction(async () => {
       expect(await tryLockWorkspace(tx, 'exclusive', 'profile.derived')).toBe(false);
+      expect(await tryLockWorkspace(tx, 'shared', 'routing.evaluate')).toBe(false);
       expect(record.mock.calls).toEqual([
         [
           'datum.db.fence.try.busy',
           1,
           { fence: 'graph', mode: 'exclusive', site: 'profile.derived' },
         ],
+        [
+          'datum.db.fence.try.busy',
+          1,
+          { fence: 'graph', mode: 'shared', site: 'routing.evaluate' },
+        ],
       ]);
       expect(await tryLockWorkspace(tx, 'exclusive', 'profile.derived')).toBe(true);
       await lockWorkspace(tx, 'shared');
     });
     expect(record.mock.calls.map(([name]) => name)).toEqual([
+      'datum.db.fence.try.busy',
       'datum.db.fence.try.busy',
       'datum.db.fence.wait.duration',
       'datum.db.fence.hold.duration',
