@@ -29,7 +29,11 @@ export async function resolveReviewItems(
   tx: TenantTx,
   input: ResolveReviewItemsInput,
 ): Promise<ResolveReviewItemsResult> {
-  if (!input.ids.length || input.ids.length > 500 || new Set(input.ids).size !== input.ids.length)
+  if (
+    !input.ids.length ||
+    input.ids.length > 500 ||
+    new Set(input.ids.map((id) => id.toLowerCase())).size !== input.ids.length
+  )
     throw new RequestRefusedError('USAGE', 'Provide 1–500 distinct review item ids.');
   // Acquire once outside the savepoints. The engine's reentrant guards retain
   // the same transaction lock; a refused item cannot release the batch fence.

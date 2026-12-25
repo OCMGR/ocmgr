@@ -1,4 +1,9 @@
-import type { ActivityEvent } from '@ocmgr/core';
+import {
+  type ActivityEvent,
+  compareInstants,
+  instantMillis,
+  subMillisecondDigits,
+} from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -66,6 +71,17 @@ export function migrationBoundaryForConnection(connectionId: string) {
     where lower(boundary.source->>'connectionId') = ${connectionId.toLowerCase()}
   )`;
 }
+/**
+ * The first native event can share a millisecond with the last historical one,
+ * so a boundary with finer digits is compared exactly. A boundary written to the
+ * millisecond covers all of it: the migration status reports `newestAt` that way,
+ * and an exact comparison would import that newest event a second time.
+ */
+export function isAfterMigrationBoundary(occurredAt: string, liveAfter: string): boolean {
+  return subMillisecondDigits(liveAfter)
+    ? compareInstants(occurredAt, liveAfter) > 0
+    : instantMillis(occurredAt) > instantMillis(liveAfter);
+}
 /** Called only for native ingest. Both historical imports and their provenance stay intact. */
 export async function filterMigrationOverlap(
   tx: TenantTx,
@@ -84,8 +100,7 @@ export async function filterMigrationOverlap(
     if (!parsed.success) throw new Error('Stored migration boundary is invalid.');
     const source = parsed.data.plan.sources.find((s) => s.connectionId === connectionId);
     if (!source) continue;
-    const boundary = Date.parse(source.liveAfter);
-    const after = remaining.filter((e) => Date.parse(e.occurredAt) > boundary);
+    const after = remaining.filter((e) => isAfterMigrationBoundary(e.occurredAt, source.liveAfter));
     const before = remaining.length - after.length;
     // Confirm an upstream identifier AND the exact upstream URL. Similar times or attributes
     // and Common Room's own a_* IDs never establish an event crosswalk.

@@ -821,11 +821,7 @@ function registerCustomFields(program: Command): void {
         ) => {
           const input = UpdateCustomFieldInput.parse({
             field,
-            ...(process.argv.includes('--agent-visible')
-              ? { agent_visible: true }
-              : process.argv.includes('--no-agent-visible')
-                ? { agent_visible: false }
-                : {}),
+            ...(opts.agentVisible === undefined ? {} : { agent_visible: opts.agentVisible }),
             ...(opts.name === undefined ? {} : { name: opts.name }),
             ...(opts.description === undefined ? {} : { description: opts.description }),
           });

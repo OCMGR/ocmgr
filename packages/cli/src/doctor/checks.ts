@@ -44,6 +44,7 @@ import {
   deliveryEgressDenied,
   OutpostConfigError,
   outpostConfig,
+  outpostTenantId,
   queueDestinationsAllowed,
   sweepDeliveryBoundary,
 } from '@ocmgr/events';
@@ -2145,7 +2146,7 @@ export async function outpostCheck(env: NodeJS.ProcessEnv = process.env): Promis
   if ('failure' in instance) return instance.failure;
   const across = instance.note;
 
-  const workspaceId = env.OCMGR_WORKSPACE;
+  const workspaceId = env.OCMGR_WORKSPACE && outpostTenantId(env.OCMGR_WORKSPACE);
   if (workspaceId === undefined || workspaceId === '') {
     return ok(
       'outpost',

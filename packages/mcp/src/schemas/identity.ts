@@ -359,7 +359,10 @@ export const ResolveReviewItemsInput = ResolveReviewItemInput.omit({ id: true })
     .array(z.uuid())
     .min(1)
     .max(500)
-    .refine((ids) => new Set(ids).size === ids.length, 'Review item ids must be distinct.')
+    .refine(
+      (ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length,
+      'Review item ids must be distinct.',
+    )
     .describe('Between 1 and 500 distinct review item ids.'),
 });
 export const ResolveReviewItemsOutput = z.object({

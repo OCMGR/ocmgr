@@ -1074,6 +1074,8 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
     queryFn: async () => unwrap(await api.GET('/v1/ops', {})),
   });
   const [preset, setPreset] = useState('all');
+  // Keep the preview and every batch on the same rolling window.
+  const [weekSince, setWeekSince] = useState<string>();
   const [custom, setCustom] = useState('');
   const [sent, setSent] = useState(0);
   const [sendingTotal, setSendingTotal] = useState<number>();
@@ -1104,7 +1106,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         ? (waiting.data?.events.oldestWaitingOccurredAt ?? undefined)
         : undefined
       : preset === 'week'
-        ? `${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)}T00:00:00.000Z`
+        ? weekSince
         : customSince;
   const preview = useQuery({
     queryKey: ['events', 'replay-preview', since],
@@ -1154,7 +1156,11 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           label="Replay range"
           disabled={running}
           value={preset}
-          onChange={(e) => setPreset(e.target.value)}
+          onChange={(e) => {
+            setPreset(e.target.value);
+            if (e.target.value === 'week')
+              setWeekSince(new Date(Date.now() - 7 * 86400000).toISOString());
+          }}
         >
           <option value="all">All waiting</option>
           <option value="week">Last 7 days</option>

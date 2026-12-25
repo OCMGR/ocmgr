@@ -1,4 +1,4 @@
-import type { Actor } from '@ocmgr/core';
+import { type Actor, compareInstants } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -31,7 +31,8 @@ export async function migrationCutover(
     if (run.status !== 'ready')
       throw new MigrationStateError('CONFLICT', 'Finish extraction before preparing cutover.');
     const plan = MigrationCutoverPlan.parse(input.plan);
-    if (plan.sources.some((s) => Date.parse(s.liveAfter) > Date.now()))
+    const now = new Date().toISOString();
+    if (plan.sources.some((s) => compareInstants(s.liveAfter, now) > 0))
       throw new MigrationStateError('CONFLICT', 'A live boundary cannot be in the future.');
     if (MigrationCutoverState.safeParse(run.cutover).success) {
       if (JSON.stringify(MigrationCutoverState.parse(run.cutover).plan) !== JSON.stringify(plan))

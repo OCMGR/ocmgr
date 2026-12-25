@@ -27,6 +27,30 @@ describe.skipIf(databaseUrl() === null)('segment snooze', () => {
   afterAll(async () => {
     await t?.close();
   });
+  it('keeps the intended millisecond for long snooze fractions and retries', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const person = await seedIdentity(tx, await seedConnection(tx));
+      const segment = await createSegment(tx, { name: 'Follow up' });
+      const target = { segment: segment.id, memberIds: [person.memberId] };
+      await addToSegment(tx, target);
+      for (const snooze_until of ['0000-12-31', '0000-12-31T23:59:59Z']) {
+        await expect(setSegmentMemberStatus(tx, { ...target, snooze_until })).rejects.toThrow(
+          /0001/,
+        );
+      }
+      const snooze = (fraction: string) =>
+        setSegmentMemberStatus(tx, {
+          ...target,
+          snooze_until: `2030-02-04T10:00:00.${fraction}Z`,
+        });
+      expect(await snooze('06400000000')).toMatchObject({
+        changed: 1,
+        snoozedUntil: '2030-02-04T10:00:00.064Z',
+      });
+      expect(await snooze('064')).toMatchObject({ changed: 0 });
+    });
+  });
   it('hides snoozed explicit and filter members, preserves statuses and membership kind, and expires or clears', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

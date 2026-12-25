@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CalendarDay } from './calendar.js';
 import { compareInstants } from './compare.js';
 
 const visitTime = (which: string) =>
@@ -16,7 +17,7 @@ const PresenceShape = z.strictObject({
     .describe(
       "The account's ID on this source. For a generic source, the id you pushed for the person.",
     ),
-  day: z.iso.date(),
+  day: CalendarDay,
   basis: z.enum(['event', 'last_seen', 'daily_active']),
   firstAt: visitTime('The first observed time'),
   lastAt: visitTime('The last observed time'),

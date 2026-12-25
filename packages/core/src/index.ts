@@ -9,6 +9,7 @@ export * from './agent-reference.js';
 export * from './attendance.js';
 export * from './attribution.js';
 export * from './blocking.js';
+export * from './calendar.js';
 export * from './cluster.js';
 export * from './compare.js';
 export * from './connector.js';

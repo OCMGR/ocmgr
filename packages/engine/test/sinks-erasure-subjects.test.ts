@@ -393,6 +393,31 @@ describe.skipIf(databaseUrl() === null)('sink erasure after an undone merge', ()
     };
   }
 
+  it('recognises the same HubSpot recovery on retry with differently cased UUIDs', async () => {
+    const f = await recoveryFixture();
+    const request = { ...f.input, expected_sink_id: f.sink.id };
+    const upper = {
+      ...request,
+      delivery_id: request.delivery_id.toUpperCase(),
+      retired_member_id: request.retired_member_id.toUpperCase(),
+      expected_sink_id: f.sink.id.toUpperCase(),
+    };
+    const preview = await resolveHubspotConflict(t.db, f.ws, upper, f.runtime);
+    expect(preview).toMatchObject({ status: 'preview', retiredMemberId: f.adaOld });
+    const confirm = {
+      dry_run: false,
+      confirm: true,
+      expected_updated_at: preview.providerUpdatedAt,
+    };
+    const result = await resolveHubspotConflict(t.db, f.ws, { ...request, ...confirm }, f.runtime);
+    expect(result.status).toBe('cleared');
+    const count = f.calls.length;
+    expect(
+      await resolveHubspotConflict(t.db, f.ws, { ...upper, ...confirm }, f.runtime),
+    ).toMatchObject({ status: 'cleared' });
+    expect(f.calls).toHaveLength(count);
+  });
+
   it('previews and confirms only a proven retired email clear, preserves the conflict and retries the fresh member ID', async () => {
     const f = await recoveryFixture();
     const preview = await resolveHubspotConflict(t.db, f.ws, f.input, f.runtime);

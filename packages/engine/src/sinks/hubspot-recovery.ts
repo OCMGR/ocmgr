@@ -16,9 +16,9 @@ import {
 
 export const ResolveHubspotConflictInput = z
   .strictObject({
-    delivery_id: z.uuid(),
-    expected_sink_id: z.uuid().optional(),
-    retired_member_id: z.uuid(),
+    delivery_id: z.uuid().toLowerCase(),
+    expected_sink_id: z.uuid().toLowerCase().optional(),
+    retired_member_id: z.uuid().toLowerCase(),
     retired_contact_id: z.string().regex(/^[0-9]{1,30}$/),
     dry_run: z.boolean().default(true),
     confirm: z.boolean().default(false),
