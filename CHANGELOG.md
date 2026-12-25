@@ -40,12 +40,15 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 - **Restrict workspace privileges, bound exports and protect webhook deliveries and private networks** ([#190](https://github.com/OCMGR/ocmgr/pull/190))
 
-  - Approve the tools of each existing gateway. Datum now exposes only the tools that you list, and a gateway without a list exposes none.
+  - Approve the tools of each existing gateway, before you upgrade if you can. Datum now exposes only the tools that you list, and a gateway without a list exposes none.
   - If your instance has more than one workspace, unset `OCMGR_ENV_CREDENTIALS` before you upgrade. Store each source's secrets on its connection instead. The API and worker don't start with several workspaces while the variable is `1`.
-  - Prepare each Discourse webhook again, and register its new private URL in the forum. Datum refuses the forum's deliveries until you do, and setup status says so. Treat the URL as a secret.
+  - Prepare each Discourse webhook again, and register its new private URL in the forum. Datum refuses the forum's deliveries until you do, and setup status says so. Treat the URL as a secret. Then sync the source to collect the members, topics and posts that you missed. Datum can't recover likes from that time, because they arrive only by webhook.
   - After you upgrade, change the signing secret of each existing GitHub, Vanilla and signed (HMAC) generic source, in Datum and at the sender. Datum now remembers every signed delivery. It can't recognize a repeat of a delivery from before the upgrade once the stored copy expires after 14 days.
   - If a generic source sends the same signed content twice on purpose, give each one its own event identity. Datum now treats the second as a duplicate.
-  - `OCMGR_EGRESS_PRIVATE` now defaults to `deny`, so Datum refuses destinations on private networks. Check your private integrations before you upgrade. If you never set the variable and you use a PostgreSQL destination, set it to `allow` to keep that destination, even when its host is public. Use `allow` only on a trusted, isolated installation. If you never set the variable and you send events to a queue, stream or storage service, such as SQS, Kafka or S3, set `OCMGR_QUEUE_DESTINATIONS=allow` before you upgrade. Otherwise Datum turns those destinations off.
+  - `OCMGR_EGRESS_PRIVATE` now defaults to `deny`, so Datum refuses destinations on private networks. If you never set the variable, check these before you upgrade:
+    - Private integrations and PostgreSQL destinations, even with a public host, need `OCMGR_EGRESS_PRIVATE=allow`. Use `allow` only on a trusted, isolated installation.
+    - Event destinations that are queues, streams or storage, such as SQS, Kafka or S3, need `OCMGR_QUEUE_DESTINATIONS=allow`. Otherwise Datum turns them off, and they stay off until you enable them again.
+    - Discourse connections need an `https://` forum address. Datum no longer sends the admin key over plain HTTP.
   - Download large exports over REST with `download=1`. Database statement reports and resets now work only from the instance's command line.
 
 ### Added
