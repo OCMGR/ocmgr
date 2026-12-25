@@ -11,8 +11,10 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { mergeMembers } from '../src/merge-members.js';
 import { evaluateOutcomes } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
+import { splitMemberIdentity } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
   let t: TestDatabase;
@@ -36,7 +38,7 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
 
   const dispatch = (tx: TenantTx, event: string, tenant: string) =>
     tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
-      select id,${tenant},subscription_id,${event},'transport' from workflow_definitions`);
+      select id,${tenant},subscription_id,${event},${`transport_${event}`} from workflow_definitions`);
   const run = (tx: TenantTx) =>
     tx.execute(sql`insert into workflow_runs(dispatch_id,execution_key,principal)
       select id,'initial','user' from workflow_dispatches`);
@@ -131,6 +133,64 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
       });
     },
   );
+
+  it('clears a run signal about an account split off before the run finished', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { kept, account } = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const kept = await seedIdentity(tx, connection, { activity: 3 });
+      const account = await seedIdentity(tx, connection, { activity: 1 });
+      await mergeMembers(tx, {
+        memberId: kept.memberId,
+        otherMemberId: account.memberId,
+        reason: 'Same person',
+      });
+      await setup(tx);
+      await tx.execute(
+        sql`update signal_webhooks set topics=topics||array['workflow.finished','member.split']`,
+      );
+      for (const { id } of [kept, account]) {
+        const { rows } = await tx.execute<{ id: string }>(
+          sql`select id from activity_events where identity_id=${id} limit 1`,
+        );
+        const event = await recordEvent(tx, {
+          topic: 'activity.created',
+          data: {
+            member_id: kept.memberId,
+            identity_id: id,
+            activity_id: rows[0]?.id as string,
+            connection_id: connection,
+            source: 'github',
+            type: 'message',
+            ref: null,
+            activity_at: new Date().toISOString(),
+          },
+        });
+        await dispatch(tx, event.id, 'mcp');
+      }
+      await run(tx);
+      return { kept, account };
+    });
+    const split = await t.db.tenant(ws, (tx) =>
+      splitMemberIdentity(tx, account.id, {
+        by: { type: 'user' },
+        allowPinned: true,
+        reason: 'Different people',
+      }),
+    );
+    // Rows within 100 ms of a split belong to both sides.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await t.db.tenant(ws, (tx) => tx.execute(sql`update workflow_runs set state='completed'`));
+    await redactMember(t.db, ws, { memberId: split.toMemberId, reason: 'erasure request' });
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`select state,member_id,data->>'identity_ref' is not null as named
+        from signal_deliveries where topic='workflow.finished' order by state`),
+    );
+    expect(rows).toEqual([
+      { state: 'erased', member_id: null, named: false },
+      { state: 'queued', member_id: kept.memberId, named: true },
+    ]);
+  });
 
   it('repairs queued signals and entries only for direct erasure markers', async () => {
     const ws = await seedWorkspace(t.system);

@@ -608,6 +608,24 @@ describe('reviewed analytics adapters', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(payload(fetch).batch).toHaveLength(2);
   });
+
+  it('leaves out a claim whose lease has no time left when its batch goes out', async () => {
+    const dispatch = createAnalyticsBatcher();
+    const fetch = capture('posthog');
+    const ctx = context(fetch);
+    const adapter = analyticsAdapter('posthog');
+    const send = (admissionDeadline: number, insertId: string) =>
+      dispatch(
+        adapter,
+        { ...ctx, admissionDeadline },
+        { kind: 'event', value: event({ insertId }), batch: true },
+      );
+    const [late, live] = await Promise.all([send(0, 'late'), send(Infinity, 'live')]);
+    expect(late).toMatchObject({ status: 'retry', paced: true, waitReason: 'admission_deadline' });
+    expect(live?.status).toBe('ok');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(payload(fetch).batch).toHaveLength(1);
+  });
 });
 
 describe('analytics deletion and read-only verification', () => {

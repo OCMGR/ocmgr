@@ -1,5 +1,5 @@
 import type { SourceKind } from '@ocmgr/core';
-import { anyEstimateDisproved, estimateDisproved, type TenantTx } from '@ocmgr/db';
+import { anyEstimateDisproved, estimateDisproved, lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import {
   activityTaggedWithSql,
@@ -386,6 +386,15 @@ export async function evaluateActivity(
     existing: 0,
   };
   if (wanted.length === 0) return result;
+  // The insert enrols question outcomes. An erasure may have committed since the
+  // candidate was read, so hold it off and look again.
+  await lockWorkspace(tx, 'shared', 'routing.evaluate');
+  const [live] = (
+    await tx.execute<{ live: boolean }>(
+      sql`select ${notErasedIdentitySql(sql`${candidate.identityId}::uuid`)} as live`,
+    )
+  ).rows;
+  if (live?.live !== true) return { ...result, matched: [] };
   const inserted = await tx
     .insert(deliveries)
     .values(

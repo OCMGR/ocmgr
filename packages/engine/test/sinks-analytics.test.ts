@@ -792,6 +792,48 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(await enqueue(f, 'member.updated')).toEqual([]);
   });
 
+  it('sends nothing when a claim stalls past its lease while the person is erased', async () => {
+    const f = await fixture();
+    await identify(f);
+    const [row] = await enqueue(f, 'member.updated');
+    const id = row?.deliveryId as string;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now(), shouldAdvanceTime: true });
+    try {
+      let stalled = false;
+      // Stop the worker after its claim commits and before it reads credentials.
+      const db = new Proxy(t.db, {
+        get(target, key, receiver) {
+          if (key !== 'tenant') return Reflect.get(target, key, receiver);
+          return async (...args: Parameters<typeof target.tenant>) => {
+            const [claim] = await target.tenant(f.ws, (tx) =>
+              tx
+                .select({ until: schema.sinkDeliveries.leasedUntil })
+                .from(schema.sinkDeliveries)
+                .where(eq(schema.sinkDeliveries.id, id)),
+            );
+            if (claim?.until && !stalled) {
+              stalled = true;
+              vi.setSystemTime(claim.until.getTime() + 1000);
+              await redactMember(target, f.ws, { memberId: f.memberId, reason: 'stalled worker' });
+              const [erasure] = await enqueue(f, 'member.redacted', {
+                identity_ids: [f.identityId],
+              });
+              expect(
+                await deliverSink(target, f.ws, erasure?.deliveryId as string, f.runtime),
+              ).toMatchObject({ status: 'sent' });
+            }
+            return target.tenant(...args);
+          };
+        },
+      });
+      expect(await deliverSink(db, f.ws, id, f.runtime)).toMatchObject({ status: 'noop' });
+      expect(stalled).toBe(true);
+      expect(f.calls.map((call) => call.path)).toEqual(['/identify', '/api/2/deletions/users']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   async function heldErasure(userKey = 'verified_email', changeToMemberId = false) {
     const f = await fixture();
     await t.db.tenant(f.ws, async (tx) => {

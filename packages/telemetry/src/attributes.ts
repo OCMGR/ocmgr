@@ -224,6 +224,7 @@ export const ATTRIBUTE_VALUES = {
     'routing.deliver.prepare',
     'routing.deliver.claim',
     'routing.deliver.record',
+    'routing.evaluate',
     'routing.held.release',
     'routing.held.settle',
     'routing.held.skip',

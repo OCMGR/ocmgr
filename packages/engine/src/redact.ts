@@ -1094,6 +1094,14 @@ export async function redactMember(
               )
           ).map((m) => m.id);
 
+    // Runs name their activity event. Collect the ones about these accounts
+    // before redaction clears the link.
+    const activityEventIds = await tx.execute<{ id: string }>(sql`
+      select e.id from activity_events a join outbound_events e
+        on e.workspace_id = a.workspace_id and e.activity_id = a.id::text
+          and e.topic = 'activity.created' and e.redacted_at is null
+      where a.workspace_id = ${tx.workspaceId}::uuid
+        and a.identity_id = any(${sql.param(identityIds)}::uuid[])`);
     await redactOutboundEvents(tx, scope, identityIds, now);
 
     // Wait for event and dispatch writers before cases, then take a fresh
@@ -1111,7 +1119,10 @@ export async function redactMember(
           ${scopeWhere(scope, sql`signal_deliveries.member_id`, sql`signal_deliveries.created_at`)}
           -- A correction or run can name the old entry after a split.
           or ((topic like 'outcome.%' or topic like 'workflow.%')
-            and data->>'case_id' = any(${sql.param(cases.rows.map((c) => c.id))}::text[]))))
+            and data->>'case_id' = any(${sql.param(cases.rows.map((c) => c.id))}::text[]))
+          -- So can a run that their activity started and that ended after it.
+          or (topic like 'workflow.%'
+            and data->>'trigger_ref' = any(${sql.param(activityEventIds.rows.map((e) => e.id))}::text[]))))
         or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
           and exists(select from unnest(related_members) r(id)
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,

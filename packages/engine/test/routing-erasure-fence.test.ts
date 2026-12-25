@@ -198,6 +198,47 @@ describe.skipIf(databaseUrl() === null)('routing erasure fence', () => {
     },
   );
 
+  it('never enrols somebody erased while their question is being routed', async () => {
+    const activityId = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into outcome_plans(name,definition,state,request_key,since)
+        select 'Answer',jsonb_build_object('start','question','rule',id,'goal','team_reply','hours',24,'audience','[]'::jsonb),
+          'active','answer','2020-01-01' from routing_rules`);
+      const { rows } = await tx.execute<{ id: string }>(sql`insert into activity_events
+          (connection_id,identity_id,external_id,type,occurred_at)
+        select connection_id,identity_id,'question','issue_opened',now() from activity_events returning id`);
+      return rows[0]?.id as string;
+    });
+    const reached = gate<number>();
+    const release = gate();
+    let paused = false;
+    const db = createDb(
+      pausedPool(t.pool, async (text, pid) => {
+        if (paused || !text.startsWith('insert into "deliveries"')) return;
+        paused = true;
+        reached.release(pid);
+        await release.promise;
+      }),
+    );
+    const evaluation = db.tenant(ws, (tx) => evaluateActivity(tx, activityId));
+    const pid = await reached.promise;
+    let erased = false;
+    const erasure = redactMember(t.db, ws, { memberId, reason: 'question race' }).then(() => {
+      erased = true;
+    });
+    try {
+      await expect
+        .poll(async () => erased || (await blockedBy(pid)), { timeout: 15_000 })
+        .toBe(true);
+    } finally {
+      release.release();
+      await Promise.all([evaluation, erasure]);
+    }
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`select member_id,activity_id from outcome_cases`),
+    );
+    expect(rows.filter((row) => row.member_id !== null || row.activity_id !== null)).toEqual([]);
+  });
+
   it.each([false, true])(
     'settles a segment card across merge, erased survivor: %s',
     async (erase) => {
