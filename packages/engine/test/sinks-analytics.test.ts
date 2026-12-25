@@ -19,7 +19,11 @@ import { createTag, tagMember, untagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
-import { deterministicId, SINK_DELIVERY_LOCK_CLASS } from '../src/sinks/shared.js';
+import {
+  deterministicId,
+  localErasureHold,
+  SINK_DELIVERY_LOCK_CLASS,
+} from '../src/sinks/shared.js';
 import {
   backfillSink,
   backfillSinkPage,
@@ -755,6 +759,58 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     ]);
   });
 
+  it('skips a queued analytics merge after its survivor is erased', async () => {
+    const f = await fixture();
+    await identify(f);
+    const survivor = await member(f.ws, f.connection.id);
+    await activity({ ...f, ...survivor });
+    const merged = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: f.memberId, otherMemberId: survivor.memberId }),
+    );
+    expect(merged.memberId).toBe(survivor.memberId);
+    const [row] = await enqueue(f, 'member.merged', {
+      member_id: survivor.memberId,
+      merged_member_ids: [f.memberId],
+    });
+    expect(row?.memberId).toBe(f.memberId);
+    await redactMember(t.db, f.ws, { memberId: survivor.memberId, reason: 'erased after merge' });
+    expect(await deliverSink(t.db, f.ws, row?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'skipped',
+    });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it('keeps a due erasure on the held list when admission expires before send', async () => {
+    const f = await fixture();
+    await identify(f);
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+    const [row] = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    const id = row?.deliveryId as string;
+    const lastError = localErasureHold('Restore the mapping.').reason;
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ lastError, nextAttemptAt: new Date(0) })
+        .where(eq(schema.sinkDeliveries.id, id)),
+    );
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      expect(
+        await deliverSink(t.db, f.ws, id, f.runtime, {
+          onProperties: () => clock.mockReturnValue(Date.now() + 3_600_000),
+        }),
+      ).toMatchObject({ status: 'retry_after', reason: 'admission_deadline' });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(f.calls).toHaveLength(1);
+    const held = await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }));
+    expect(held.deliveries).toMatchObject([{ id, lastError, attempts: 0 }]);
+    expect(await t.db.tenant(f.ws, (tx) => sinkCounts(tx))).toMatchObject({
+      heldForReconnect: { erasures: 1 },
+    });
+  });
+
   it('requests erasure from an archived sink, retaining the vendor day and forbidding later sends', async () => {
     const f = await fixture();
     await identify(f);
@@ -790,6 +846,48 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       vendorStatus: 'staging',
     });
     expect(await enqueue(f, 'member.updated')).toEqual([]);
+  });
+
+  it('sends nothing when a claim stalls past its lease while the person is erased', async () => {
+    const f = await fixture();
+    await identify(f);
+    const [row] = await enqueue(f, 'member.updated');
+    const id = row?.deliveryId as string;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now(), shouldAdvanceTime: true });
+    try {
+      let stalled = false;
+      // Stop the worker after its claim commits and before it reads credentials.
+      const db = new Proxy(t.db, {
+        get(target, key, receiver) {
+          if (key !== 'tenant') return Reflect.get(target, key, receiver);
+          return async (...args: Parameters<typeof target.tenant>) => {
+            const [claim] = await target.tenant(f.ws, (tx) =>
+              tx
+                .select({ until: schema.sinkDeliveries.leasedUntil })
+                .from(schema.sinkDeliveries)
+                .where(eq(schema.sinkDeliveries.id, id)),
+            );
+            if (claim?.until && !stalled) {
+              stalled = true;
+              vi.setSystemTime(claim.until.getTime() + 1000);
+              await redactMember(target, f.ws, { memberId: f.memberId, reason: 'stalled worker' });
+              const [erasure] = await enqueue(f, 'member.redacted', {
+                identity_ids: [f.identityId],
+              });
+              expect(
+                await deliverSink(target, f.ws, erasure?.deliveryId as string, f.runtime),
+              ).toMatchObject({ status: 'sent' });
+            }
+            return target.tenant(...args);
+          };
+        },
+      });
+      expect(await deliverSink(db, f.ws, id, f.runtime)).toMatchObject({ status: 'noop' });
+      expect(stalled).toBe(true);
+      expect(f.calls.map((call) => call.path)).toEqual(['/identify', '/api/2/deletions/users']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   async function heldErasure(userKey = 'verified_email', changeToMemberId = false) {
