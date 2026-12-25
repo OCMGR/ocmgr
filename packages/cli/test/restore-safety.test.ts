@@ -79,6 +79,24 @@ describe.skipIf(databaseUrl() === null)('a private key is not a command-line arg
     expect(error.error.hint).toMatch(/no override/);
   });
 
+  it('says an hourly archive is not a database, before touching one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cf-hourly-'));
+    const path = join(dir, 'ocmgr-decisions-20261004T000000Z.dump');
+    await writeFile(path, 'PGDMP');
+    for (const args of [
+      ['restore', path, '--into', 'postgres://nowhere/none'],
+      ['restore-test', path],
+    ]) {
+      const r = cli([...args, '--json'], { DATABASE_URL: 'postgres://nowhere/none' });
+      const error = JSON.parse(r.stderr.trim().split('\n').pop() ?? '{}') as {
+        error: { code: string; message: string; hint: string };
+      };
+      expect(error.error.code).toBe('USAGE');
+      expect(error.error.message).toContain('is an hourly decisions archive');
+      expect(error.error.hint).toContain('--decisions --into <url>');
+    }
+  });
+
   it('still takes the path to the file age-keygen wrote', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cf-privkey-'));
     const path = join(dir, 'backup-key.txt');

@@ -66,7 +66,7 @@ import { readIdentity } from './backup-identity.js';
 export { readIdentity } from './backup-identity.js';
 
 import { parseBackupManifest } from './backup-manifest.js';
-import { isLegacyDump, newestLocalDump } from './backup-name.js';
+import { backupNameMatcher, isLegacyDump, newestLocalDump } from './backup-name.js';
 import { checkOutpostOwnership, restoreOutpostOwners } from './backup-outpost.js';
 import { recordBackupRun } from './backup-runs.js';
 import {
@@ -650,6 +650,7 @@ export async function runRestoreTest(
 ): Promise<RestoreTestResult> {
   await requireTool('pg_restore');
   const source = await resolveDump(options.spec, env);
+  await refuseDecisionsArchive(source);
   try {
     return await testResolvedDump(url, source, options, env);
   } finally {
@@ -994,6 +995,7 @@ export function registerRestore(program: Command): void {
           }
           await requireTool('pg_restore');
           const source = await resolveDump(dump);
+          if (opts.decisions !== true) await refuseDecisionsArchive(source);
           try {
             const identity = source.encrypted ? await readIdentity(opts.privkey) : null;
             if (identity !== null) await requireTool('age', '--version');
@@ -1146,6 +1148,22 @@ export function registerRestore(program: Command): void {
         },
       ),
     );
+}
+
+/**
+ * An hourly archive holds decision rows and no schema, so restoring one as
+ * though it were the nightly dump fails on its first table, in pg_restore's
+ * words. Say which of the two it is before anything is written.
+ */
+async function refuseDecisionsArchive(source: DumpSource): Promise<void> {
+  const name = source.manifest?.file ?? basename(source.origin);
+  if (!backupNameMatcher('decisions')(name)) return;
+  await source.cleanup();
+  throw new CliError(
+    'USAGE',
+    `${name} is an hourly decisions archive, which has no schema and cannot make a database on its own`,
+    'Restore the nightly dump it follows first (`ocmgr restore <nightly> --into <url>`), then apply this one with `ocmgr restore <archive> --decisions --into <url>`.',
+  );
 }
 
 /** A restore over a database that already holds a community is not a restore. */

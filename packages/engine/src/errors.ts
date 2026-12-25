@@ -1098,7 +1098,11 @@ export function classifyError(err: unknown): ClassifiedError {
     transient ||
     /ECONNREFUSED|ENOTFOUND|password authentication|does not exist/.test(message)
   ) {
-    const missing = code === '42P01' || (!transient && /does not exist/.test(message));
+    // "database X does not exist" and "role X does not exist" are the address or
+    // the login being wrong, which no migration fixes.
+    const wrongAddress = code === '3D000' || code === '28000';
+    const missing =
+      code === '42P01' || (!transient && !wrongAddress && /does not exist/.test(message));
     const details = {
       ...(code !== undefined ? { pgCode: code } : {}),
       ...(transient ? { retryAfterSeconds: DATABASE_RETRY_AFTER_SECONDS } : {}),
