@@ -307,6 +307,8 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
           { company: '' },
           { organisation: ' ' },
           { segment: ' ' },
+          { segment_status: '  ' },
+          { segment: segmentId, segment_status: '  ' },
           { tags: [] },
           { tags: [' '] },
           {},
@@ -336,6 +338,12 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
       }
     });
 
+    it('refuses a preview wrapped in an array before a path-only POST can run', async () => {
+      const res = await h.request(`/v1/segments/${segmentId}/refresh`, post([{ dry_run: true }]));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'USAGE' } });
+    });
+
     it.each(['dry_run=', 'dry_run=false&dry_run=true'])(
       'refuses ambiguous DELETE preview flags %s',
       async (query) => {
@@ -352,9 +360,15 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
     it('refuses a discarded preview in a DELETE body and preserves the tag', async () => {
       const tag = await h.json<{ id: string }>('/v1/tags', post({ name: 'preview-delete' }));
       const path = `/v1/tags/${tag.id}`;
-      const res = await h.request(path, { ...post({ dry_run: true }), method: 'DELETE' });
-      expect(await res.json()).toMatchObject({ error: { code: 'USAGE' } });
-      expect(res.status).toBe(400);
+      for (const body of [
+        { dry_run: true },
+        [{ dry_run: true }],
+        JSON.stringify({ dry_run: true }),
+      ]) {
+        const res = await h.request(path, { ...post(body), method: 'DELETE' });
+        expect(await res.json()).toMatchObject({ error: { code: 'USAGE' } });
+        expect(res.status).toBe(400);
+      }
       expect(await h.json(`${path}?dry_run=true`, { method: 'DELETE' })).toMatchObject({
         dryRun: true,
         id: tag.id,

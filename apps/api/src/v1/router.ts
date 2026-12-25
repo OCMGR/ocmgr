@@ -36,7 +36,7 @@ import { restGuidance } from '../rest-text.js';
 import type { ServerDeps } from '../types.js';
 import { sessionQueryFields } from '../workspace-precondition.js';
 import { apiKeyCapabilities } from './api-keys.js';
-import { TAG_PARAMS } from './bindings/shared.js';
+import { object, TAG_PARAMS } from './bindings/shared.js';
 import { boundRoutes } from './bindings.js';
 import { openThenUnlink } from './csv-download.js';
 import { queryInput, rejectUnknownQuery } from './query.js';
@@ -199,10 +199,11 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       const parsed = route.definition.input.parse(raw);
       // Path-only bindings and schemas that strip unknown keys can both drop
       // preview flags. A raw push or identity fragment is data, not options.
-      if (!route.bodyKey && body !== null && typeof body === 'object') {
+      if (route.bodyKey === undefined && body !== undefined) {
+        const options = object(body, 'the request body');
         for (const key of ['dry_run', 'dryRun'] as const) {
-          if (!Object.hasOwn(body, key)) continue;
-          const value = (body as Record<string, unknown>)[key];
+          if (!Object.hasOwn(options, key)) continue;
+          const value = options[key];
           if (typeof value !== 'boolean' || (parsed as Record<string, unknown>)[key] !== value)
             throw badRequest(
               `This request cannot apply ${key} from the JSON body.`,

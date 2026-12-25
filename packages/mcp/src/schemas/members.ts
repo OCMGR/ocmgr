@@ -661,16 +661,15 @@ export const BulkMemberFilter = ExportMembersInput.shape.filter
   .unwrap()
   .omit({ member_ids: true })
   .superRefine((filter, ctx) => {
-    if (
-      !Object.entries(filter).some(([key, value]) => key !== 'show_snoozed' && value !== undefined)
-    ) {
+    const selectors = Object.entries(filter);
+    if (!selectors.some(([key, value]) => key !== 'show_snoozed' && value !== undefined)) {
       ctx.addIssue({
         code: 'custom',
         message: 'Give a member filter or use all: true to select the whole community.',
       });
     }
-    for (const key of ['query', 'company', 'organisation', 'segment'] as const) {
-      if (filter[key]?.trim() === '')
+    for (const [key, value] of selectors) {
+      if (typeof value === 'string' && !value.trim())
         ctx.addIssue({ code: 'custom', path: [key], message: 'Provide a non-blank selection.' });
     }
     if (filter.tags && !filter.tags.some((tag) => tag.trim()))
