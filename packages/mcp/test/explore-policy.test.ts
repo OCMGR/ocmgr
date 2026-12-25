@@ -98,14 +98,35 @@ describe('explore explicit policy', () => {
       expect.arrayContaining([expect.objectContaining({ name })]),
     );
   });
+  it('ranks an exact read name first even when longer tool names match every token', async () => {
+    for (const tool of TOOLS.filter((t) => !t.write)) {
+      const result = (await exploreDispatch(ctx, { id: 1, op: 'search', name: tool.name })) as {
+        name: string;
+      }[];
+      expect.soft(result[0]?.name, tool.name).toBe(tool.name);
+    }
+  });
+
   it('keeps compact help schemas valid at the depth boundary', () => {
     const ajv = new Ajv2020({ strict: false });
+    function checkRequired(schema: unknown, path: string) {
+      if (!schema || typeof schema !== 'object') return;
+      const node = schema as Record<string, unknown>;
+      if (node.additionalProperties === false && Array.isArray(node.required)) {
+        expect
+          .soft(Object.keys(node.properties ?? {}), path)
+          .toEqual(expect.arrayContaining(node.required));
+      }
+      for (const [key, value] of Object.entries(node)) checkRequired(value, `${path}.${key}`);
+    }
     for (const tool of TOOLS) {
       const help = toolHelp(tool);
-      for (const schema of [help.inputSchema, help.outputSchema])
+      for (const schema of [help.inputSchema, help.outputSchema]) {
         expect(ajv.validateSchema(schema as object), `${tool.name}: ${ajv.errorsText()}`).toBe(
           true,
         );
+        checkRequired(schema, tool.name);
+      }
     }
     expect(compactSchema({ type: 'string', enum: ['small', 'large'] }, 1)).toEqual({
       type: 'string',

@@ -25,12 +25,14 @@ export function compactSchema(value: unknown, depth = 10): unknown {
           !(node.type === 'integer' && key === 'maximum' && v === Number.MAX_SAFE_INTEGER) &&
           !(genericInteger && key === 'minimum' && (v === 0 || v === Number.MIN_SAFE_INTEGER)),
       )
-      .map(([key, v]) => [
-        key,
-        key === 'description' && typeof v === 'string'
-          ? v.slice(0, 240)
-          : compactSchema(v, depth - 1),
-      ]),
+      .map(([key, v]) => {
+        // Keeping required and additionalProperties:false with an empty
+        // properties map would reject every object containing a required key.
+        if (depth === 1 && key === 'properties' && v && typeof v === 'object')
+          return [key, Object.fromEntries(Object.keys(v).map((name) => [name, {}]))];
+        if (key === 'description' && typeof v === 'string') return [key, v.slice(0, 240)];
+        return [key, compactSchema(v, depth - 1)];
+      }),
   );
 }
 
@@ -63,8 +65,9 @@ function matches(term: string, words: string[]) {
   });
 }
 
-/** OR tokens, each counted once per field; stable alphabetical ties. */
+/** Exact read names first, then OR tokens counted once per field, then alphabetical ties. */
 export function searchTools(tools: AnyToolDefinition[], query: string) {
+  const exact = query.trim().toLowerCase();
   const terms = [...new Set(tokens(query))];
   return tools
     .map((tool) => ({
@@ -80,7 +83,12 @@ export function searchTools(tools: AnyToolDefinition[], query: string) {
       ),
     }))
     .filter((tool) => terms.length === 0 || tool.score > 0)
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .sort(
+      (a, b) =>
+        Number(b.name === exact) - Number(a.name === exact) ||
+        b.score - a.score ||
+        a.name.localeCompare(b.name),
+    )
     .slice(0, terms.length === 0 ? tools.length : SEARCH_LIMIT)
     .map(({ score: _score, ...tool }) => tool);
 }

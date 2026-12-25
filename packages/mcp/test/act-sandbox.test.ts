@@ -90,6 +90,17 @@ describe('act parent bridge', { timeout: 20000 }, () => {
     ]);
     expect(f.forwarded).toHaveBeenCalledTimes(1);
   });
+  it.each([50, 51])('reports whether gatewaySearch omitted any of %i matches', async (count) => {
+    const f = fixture();
+    f.services.list = async () =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `gift_${i}`,
+        inputSchema: { type: 'object' },
+      }));
+    const result = await f.run("return await ocmgr.gatewaySearch('gift',{server:'one'})");
+    expect(result.value).toMatchObject({ truncated: count > 50, tools: expect.any(Array) });
+    expect((result.value as { tools: unknown[] }).tools).toHaveLength(50);
+  });
   it('searches the other servers when one vendor cannot be reached', async () => {
     const f = fixture();
     const list = f.services.list;

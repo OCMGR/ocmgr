@@ -90,6 +90,13 @@ describe('scope-aware discovery', () => {
     expect(instructions).not.toContain('list_event_subscriptions');
   });
 
+  it('warns about irreversible operations during MCP initialization', async () => {
+    const { instructions } = await toolListFixture(true, true);
+    expect(instructions).not.toContain('Nothing deletes');
+    expect(instructions).toMatch(/redact_member.*permanent/i);
+    expect(instructions).toContain('destructiveHint');
+  });
+
   it('defaults stdio to compact with writes still discrete, and opts out to full', async () => {
     const off = await toolListFixture(false, false);
     const on = await toolListFixture(true, false);

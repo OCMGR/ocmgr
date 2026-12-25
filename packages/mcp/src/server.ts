@@ -58,13 +58,13 @@ export const SERVER_VERSION = '0.1.0';
 /**
  * What the server tells a client it is for. Clients show this to the model
  * before any tool is called, so it explains the privacy constraints and the
- * additive, reversible graph writes.
+ * consequences of writes.
  */
 export const SERVER_INSTRUCTIONS = `Datum is a community identity graph: the same person's Slack, GitHub, Discourse and CSV accounts joined into one member, with the evidence for every join kept.
 
-Read tools (search_members, get_member, list_activity, get_review_queue, explain_link) answer questions about who is in a community and why the graph looks the way it does. They return the smallest useful projection: member email reveals require get_member with fields:["emails"] and write access; export_members also requires write access and audits each non-empty export with one member count; fields:["emails_masked"] returns masked addresses in emailsMasked. Every explicit get_member or review-queue reveal is automatically audited (repeats coalesce per actor, member and surface for 15 minutes). They are masked in the review queue unless explicitly unmasked with write access. Message text is never available, because it is never stored.
+Read tools (search_members, get_member, list_activity, get_review_queue, explain_link) answer questions about who is in a community and why the graph looks the way it does. They return the smallest useful projection: member email reveals require get_member with fields:["emails"] and write access; export_members also requires write access and audits each non-empty export with one member count; fields:["emails_masked"] returns masked addresses in emailsMasked. Every explicit get_member or review-queue reveal is automatically audited (repeats coalesce per actor, member and surface for 15 minutes). They are masked in the review queue unless explicitly unmasked with write access. Activity history includes metadata and thread titles, without message bodies.
 
-Write tools (resolve_review_item, add_identity_fragment) are additive and reversible — a merge is a link, "not the same" is an assertion, a fragment is an observation with its provenance. Nothing deletes. They are refused without write access: over a hosted URL that is the write scope on the connection's token or API key, and a local server needs OCMGR_MCP_WRITE=1.
+Writes require write access on the hosted token or API key, or OCMGR_MCP_WRITE=1 locally. A merge can be undone by removing the link. Observations added by add_identity_fragment stay in the history. Check destructiveHint before acting. In particular, redact_member permanently erases personal data. It requires admin access. Preview the scope and get explicit approval before confirming.
 
 Act runs reviewable scripts with gateway calls in the parent and redacted results in the guest. Use dry_run and plan_hash to review and enforce a plan. Default budgets: 25 gateway calls, 100 distinct members, 60 seconds; write scope is required.
 

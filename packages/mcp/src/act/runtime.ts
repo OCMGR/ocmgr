@@ -189,6 +189,8 @@ export class ActExecution {
           ...(unavailable.length ? { unavailable } : {}),
         });
         for (const server of servers) {
+          // Leave further servers unqueried once the result is full.
+          if (found.length === 50) return answer(true);
           this.checkTime();
           const previous = !request.server && this.unavailableServers.get(server.id);
           if (previous) {
@@ -221,13 +223,14 @@ export class ActExecution {
               `${tool.name} ${tool.description ?? ''}`
                 .toLowerCase()
                 .includes(request.name.toLowerCase())
-            )
+            ) {
+              if (found.length === 50) return answer(true);
               found.push({
                 server: server.slug,
                 name: tool.name,
                 description: (tool.description ?? '').split('\n')[0]?.slice(0, 240) ?? '',
               });
-            if (found.length >= 50) return answer(true);
+            }
           }
         }
         return answer(false);

@@ -161,6 +161,34 @@ describe.skipIf(databaseUrl() === null)('agent privacy tool boundary', () => {
     ] as const)
       expect(await call(ws, name, args)).toEqual(await call(ws, name, args, false));
   });
+  it('resumes a masked roster across UUID casing but keeps provider IDs case-sensitive', async () => {
+    const { ws } = await fixture();
+    await t.db.tenant(ws, (tx) => setAgentPrivacyMode(tx, 'masked'));
+    const tool = TOOLS_BY_NAME.get('list_discovered_targets');
+    if (!tool) throw new Error('Missing list_discovered_targets');
+    const handler = vi.fn(async () => ({ details: { roster: { nextCursor: 'opaque-position' } } }));
+    const page = (args: unknown) =>
+      invokeTool({ ...tool, handler }, context(ws), tool.input.parse(args));
+    const id = 'abcdefab-1234-4123-8123-abcdefabcdef';
+    const first = (await page({
+      connection_id: id.toUpperCase(),
+      resource_id: 'evt-A',
+    })) as Awaited<ReturnType<typeof handler>>;
+    const cursor = first.details.roster.nextCursor;
+    expect(cursor).toMatch(/^ap1\./);
+    await expect(page({ connection_id: id, resource_id: 'evt-a', cursor })).rejects.toThrow(
+      'Invalid page cursor',
+    );
+    await expect(
+      page({ connection_id: randomUUID(), resource_id: 'evt-A', cursor }),
+    ).rejects.toThrow('Invalid page cursor');
+    await page({ connection_id: id, resource_id: 'evt-A', cursor });
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ cursor: 'opaque-position' }),
+    );
+  });
   it('refuses name-sorted pages without returning data in pseudonymous mode', async () => {
     const { ws } = await fixture();
     await t.db.tenant(ws, (tx) => setAgentPrivacyMode(tx, 'pseudonymous'));

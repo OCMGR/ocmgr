@@ -31,7 +31,7 @@ export function cursorScope(tool: string, args: unknown): string {
   if (tool !== 'list_discovered_targets') return tool;
   const input = args as { connection_id: string; resource_id?: string };
   return createHash('sha256')
-    .update(JSON.stringify([tool, input.connection_id, input.resource_id]))
+    .update(JSON.stringify([tool, input.connection_id.toLowerCase(), input.resource_id]))
     .digest('hex');
 }
 

@@ -278,7 +278,7 @@ function sweep(ids: Ids): Record<string, Entry> {
       filter: { field: 'organisation.corporate', op: 'is', value: true },
     },
     preview_segment: {
-      filter: { all: [{ field: 'contact.tags', op: 'includes', value: 'sweep-tag' }] },
+      filter: { all: [{ field: 'contact.tags', op: 'any_of', value: ['sweep-tag'] }] },
     },
     propose_csv_mapping: { file: 'members.csv', headers: ['name', 'email'] },
     run_query: {
@@ -786,6 +786,18 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     return { ws, ids: { ...seeded, segment: segment.id, report } };
   }
 
+  it('returns source names with the pick example advertised by Explore', async () => {
+    const { ws } = await fixture('standard');
+    const example = TOOLS_BY_NAME.get('explore')?.description.match(
+      /await ocmgr\.call\("search_members".*?\)/,
+    )?.[0];
+    expect(example).toBeTruthy();
+    const result = (await call(ws, 'explore', {
+      code: `return ${example}`,
+    })) as { value: { members: { sources: string[] }[] } };
+    expect(result.value.members.flatMap((m) => m.sources)).toContain('github');
+  });
+
   it.each(['workspace_stats', 'list_activity'] as const)(
     '%s scrubs personal source event IDs in pseudonymous mode',
     async (name) => {
@@ -918,6 +930,10 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
       },
     });
     const entries = sweep(ids);
+    expect(await call(ws, 'preview_segment', entries.preview_segment)).toMatchObject({
+      count: 1,
+      sample: [{ memberId: ids.member }],
+    });
     const leaks: string[] = [];
     let answered = 0;
     // Reads first, so no write changes what they see.
