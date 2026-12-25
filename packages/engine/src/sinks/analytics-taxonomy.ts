@@ -183,6 +183,66 @@ export function descriptiveEvent(
   };
 }
 
+/** What `outcome_experiment` returns: the same names as in the outcome webhooks. */
+export type Experiment = {
+  experiment_id: string;
+  experiment_name: string;
+  variation_id: string;
+  variation_name: string;
+  variation_workflow_id?: string;
+};
+
+const RESULTS = { met: 'Met', missed: 'Not Met', unknown: 'Unknown' } as const;
+
+/**
+ * Joining a group uses the event each vendor's own experiment report reads,
+ * whatever the sink's name format. A result is an ordinary event to measure.
+ */
+export function testEvent(
+  adapter: string,
+  { variation_workflow_id: _workflow, ...experiment }: Experiment,
+  sent: { result?: keyof typeof RESULTS; correction?: boolean; format?: 'descriptive' },
+) {
+  const { experiment_id: id, variation_id: variant } = experiment;
+  // PostHog reads the variant from this property on every event.
+  const flag = adapter === 'posthog' ? { [`$feature/${id}`]: variant } : {};
+  if (sent.result) {
+    const result = RESULTS[sent.result];
+    const event =
+      sent.format === 'descriptive'
+        ? descriptiveEvent(adapter, 'Test Result Recorded', {
+            'Test Result': result,
+            'Is Correction': sent.correction === true,
+          })
+        : {
+            name: 'Community: Test result',
+            properties: { result, correction: sent.correction === true },
+          };
+    return { ...event, properties: { ...event.properties, ...experiment, ...flag } };
+  }
+  if (adapter === 'amplitude')
+    return {
+      name: '$exposure',
+      // The outcome is the flag. Each of its versions is an experiment on it.
+      properties: { ...experiment, flag_key: id.slice(0, 36), experiment_key: id, variant },
+    };
+  if (adapter === 'mixpanel')
+    return {
+      name: '$experiment_started',
+      properties: {
+        ...experiment,
+        // Mixpanel joins on the name. Two tests can share one, so add the
+        // start of the outcome's ID and its version.
+        'Experiment name': `${experiment.experiment_name} (${id.slice(0, 8)}${id.slice(36)})`,
+        'Variant name': variant,
+      },
+    };
+  return {
+    name: adapter === 'posthog' ? 'community_experiment_viewed' : 'Experiment Viewed',
+    properties: { ...experiment, ...flag },
+  };
+}
+
 export function descriptiveActivity(input: {
   adapter: string;
   source: string;

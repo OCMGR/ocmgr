@@ -10,6 +10,7 @@ export {
   SinkTopicError,
 } from '../errors.js';
 export { previewSinkBackfill } from './analytics-backfill.js';
+export { sweepTestEntries } from './analytics-tests.js';
 export { type BackfillSinkPageResult, backfillSink, backfillSinkPage } from './backfill.js';
 export {
   type CreateSinkInput,

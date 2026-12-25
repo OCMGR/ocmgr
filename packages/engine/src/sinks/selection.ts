@@ -287,7 +287,7 @@ async function enqueueEventDeliveries(
       : holders
         ? subject === 'organisation'
           ? await sinksHoldingOrganisationCopies(tx, targets)
-          : await sinksHoldingCopies(tx, targets)
+          : await sinksHoldingCopies(tx, targets, action === 'redact')
         : await tx
             .select()
             .from(sinks)
@@ -999,13 +999,13 @@ export const asIds = (value: unknown): string[] | undefined =>
  * the sink off in June still has a copy of Ada in HubSpot in July, and the one
  * delivery that *has* to happen is the one a disabled sink would have skipped.
  *
- * A sink that never sent this member is not here: there is nothing over there
- * to blank, and a tombstone row for somebody a warehouse never held is noise a
- * reader would have to explain.
+ * Redaction also visits unsent tests to scrub local history. Only evidence
+ * of a possible vendor copy can enqueue a remote deletion.
  */
 export async function sinksHoldingCopies(
   tx: TenantTx,
   memberIds: readonly string[],
+  includeUnsentTests = false,
 ): Promise<SinkRow[]> {
   if (memberIds.length === 0) return [];
   return tx
@@ -1015,7 +1015,8 @@ export async function sinksHoldingCopies(
       sql`exists (
         select 1 from ${sinkDeliveries} d
         where d.sink_id = ${sinks.id}
-          and ${possibleSinkCopy('d')}
+          and (${possibleSinkCopy('d')}
+            ${includeUnsentTests ? sql`or d.analytics_event ? 'caseId'` : sql``})
           and d.member_id in (${sql.join(
             memberIds.map((id) => sql`${id}::uuid`),
             sql`, `,

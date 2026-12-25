@@ -12,7 +12,7 @@ import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import { VOCABULARY_ACTIVITY_TYPES } from '../activity-types.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { activityOrganisationIds } from '../sinks-render.js';
-import { rearmActivityDeliveries } from './activity-backfill.js';
+import { rearmDeliveries } from './activity-backfill.js';
 import { audience } from './analytics-backfill.js';
 import { analyticsActivityEvent, analyticsMemberEligible } from './analytics-render.js';
 import type { BackfillSinkPageResult } from './backfill.js';
@@ -450,9 +450,9 @@ export async function warehouseActivityBackfillPage(
   }));
   const created = await insertSinkDeliveries(tx, rows);
   // A skipped upsert would never go again under the unique key: re-arm it.
-  const rearmed = await rearmActivityDeliveries(tx, sink.id, page, now);
+  const rearmed = await rearmDeliveries(tx, sink.id, page, now);
   const byActivity = new Map(created.map((d) => [d.activityId, d.deliveryId]));
-  for (const row of rearmed) byActivity.set(row.activity_id, row.id);
+  for (const row of rearmed) byActivity.set(row.ref, row.id);
   const deliveries = page.flatMap((a) => {
     const id = byActivity.get(a.id);
     return id ? [{ id, subjectId: a.member_id, memberId: a.member_id }] : [];

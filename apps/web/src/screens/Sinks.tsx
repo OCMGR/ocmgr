@@ -534,8 +534,14 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         >
           {sink.kind === 'analytics' ? (
             <>
-              Checks both project keys against the privacy status endpoint for today. No user is
-              created and no deletion is requested.
+              {sink.mapping === 'segment'
+                ? 'Checks the Public API token, if there is one.'
+                : sink.mapping === 'mixpanel'
+                  ? 'Checks the GDPR token.'
+                  : sink.mapping === 'posthog'
+                    ? 'Checks the personal API key.'
+                    : 'Checks the API key and the secret key.'}{' '}
+              No user is created and no deletion is requested.
             </>
           ) : sink.mapping === 'bigquery' ? (
             <>
@@ -1928,6 +1934,7 @@ export function SinkForm({
               ['include_titles', 'Include activity titles'],
               ['groups', 'Send organization groups'],
               ['segment_events', 'Track segment entries and departures'],
+              ['outcome_tests', 'Send Outcomes test groups and results'],
             ] as const
           ).map(([key, label]) => (
             <Checkbox
@@ -1938,6 +1945,13 @@ export function SinkForm({
               onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
             />
           ))}
+          {analytics.outcome_tests && (
+            <p className="text-muted">
+              Run a backfill to include people who already joined a test.
+              {segmentId !== '' &&
+                ' This sink selects an audience. If a test changes who is in it, the results are wrong.'}
+            </p>
+          )}
           {!personal && (
             <p className="text-muted">
               Personal data in events is off. Choose member ID or turn it on in Destinations to use

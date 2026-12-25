@@ -20,5 +20,11 @@ export const AnalyticsSinkConfig = z.strictObject({
       'New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.',
     ),
   segment_events: z.boolean().default(false),
+  outcome_tests: z
+    .boolean()
+    .default(false)
+    .describe(
+      'Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.',
+    ),
 });
 export type AnalyticsSinkConfig = z.infer<typeof AnalyticsSinkConfig>;

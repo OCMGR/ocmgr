@@ -2320,7 +2320,7 @@ The sink routes accept `amplitude`, `mixpanel`, `segment` and `posthog` mappings
 (`kind: analytics`, `subject: activity`). Each mapping requires a write-only connection.
 
 Use `config` to set `user_key`, `missing_key`, `lowercase_email`, `include_titles`,
-`groups`, `group_type`, `event_format` and `segment_events`.
+`groups`, `group_type`, `event_format`, `segment_events` and `outcome_tests`.
 For `user_key`, choose `verified_email`, `member_id` or `custom_field:<key>`.
 Verified email keys and activity titles require `events_include_personal_data`.
 Datum returns `CONFIG` with a hint if permission is missing.
@@ -2357,6 +2357,39 @@ Segment uses the same event names and snake_case keys such as `community_source`
 PostHog also uses snake_case for events, such as `community_message_sent`.
 Both formats keep the same user IDs, group keys and profile properties such as `ocmgr_segments` and `ocmgr_tags`.
 
+### Outcomes tests
+
+Set `outcome_tests: true` to send who joined which group of an Outcomes test, and their result.
+It covers outcomes that compare two or more groups, including a group with no action.
+
+Joining a group uses the event that each tool's experiment report reads:
+
+| Tool | Event | Experiment | Group |
+| --- | --- | --- | --- |
+| Amplitude | `$exposure` | `flag_key` is the outcome ID, `experiment_key` adds its version | `variant` |
+| Mixpanel | `$experiment_started` | `Experiment name` | `Variant name` |
+| PostHog | `community_experiment_viewed` | The key in `$feature/<experiment_id>` | The value of `$feature/<experiment_id>` |
+| Segment | `Experiment Viewed` | `experiment_id`, `experiment_name` | `variation_id`, `variation_name` |
+
+The group is `A`, `B`, `C` or `D`. Every event also has `experiment_id`, `experiment_name`, `variation_id` and `variation_name`.
+Create the experiment in Amplitude or PostHog yourself, with the same key and groups.
+
+In PostHog, you must set `community_experiment_viewed` as the experiment's custom exposure event.
+
+Filter the result property to `Met` to count successes. If a late sync changes the result, Datum sends another event with the correction property set to true.
+
+| Format | Tool | Result event | Result property | Correction property |
+| --- | --- | --- | --- | --- |
+| Descriptive | Amplitude, Mixpanel | `Community: Test Result Recorded` | `Community Test Result` | `Community Is Correction` |
+| Descriptive | Segment | `Community: Test Result Recorded` | `community_test_result` | `community_is_correction` |
+| Descriptive | PostHog | `community_test_result_recorded` | `community_test_result` | `community_is_correction` |
+| Classic | All four tools | `Community: Test result` | `result` | `correction` |
+
+Send tests to a sink with no audience filter. If a test changes who is in the audience, the results are wrong.
+Name an outcome before its test starts. Mixpanel shows a renamed test as a second experiment.
+Figures can differ from Datum, which leaves out people whose accounts were merged and reads its verdict from the first people to finish.
+Run a backfill to include people who joined before you turned this on.
+
 ### Backfill and erasure
 
 `POST /v1/sinks/{id}/backfill` with `{"preview":true}` returns
@@ -2364,7 +2397,7 @@ Both formats keep the same user IDs, group keys and profile properties such as `
 without starting a backfill. MCP `backfill_sink` takes the same `preview`
 field; CLI `ocmgr sink backfill <sink> --preview --json` exposes the same counts.
 A normal backfill identifies users and optional groups before sending historical
-activities oldest-first. Backfill remains free.
+activities oldest-first, then test groups and results. Backfill remains free.
 
 To list analytics erasure requests that Datum sent, use one of these calls.
 
