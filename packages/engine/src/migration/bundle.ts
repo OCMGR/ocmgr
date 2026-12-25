@@ -40,17 +40,19 @@ const parseLine = (text: string): unknown => {
  * unparseable first JSONL line or CLI JSON file. The CSV parser drops it (`bom`).
  */
 const withoutBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+/** What is wrong with the bundle, naming its own files and never their contents. */
+const badBundle = (problem: string) => new MigrationSourceError('contract', 0, problem);
 /**
  * A whole JSON file of the bundle's own — the manifest, or a CLI JSON page.
  * Unlike a JSONL line there is no record to reject on its own: a file that is
  * not JSON breaks the bundle's contract. A bare `SyntaxError` would be
  * classified INTERNAL ("a bug in ocmgr") for an operator's truncated file.
  */
-const parseJsonFile = (text: string): unknown => {
+const parseJsonFile = (text: string, name: string): unknown => {
   try {
     return JSON.parse(withoutBom(text)) as unknown;
   } catch {
-    throw new MigrationSourceError('contract');
+    throw badBundle(`${name} is not valid JSON.`);
   }
 };
 /** Read a bounded line at a time, tracking bytes rather than UTF-16 character offsets. */
@@ -147,26 +149,32 @@ export async function openMigrationBundle(
   const root = await realpath(directory);
   const manifestPath = join(root, 'manifest.json');
   if ((await lstat(manifestPath)).size > 4 * 1024 * 1024)
-    throw new MigrationSourceError('contract');
+    throw badBundle('manifest.json is larger than 4 MiB.');
   const manifest = MigrationBundleManifest.parse(
-    parseJsonFile(await readFile(manifestPath, 'utf8')),
+    parseJsonFile(await readFile(manifestPath, 'utf8'), 'manifest.json'),
   );
   const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
   const paths = new Map<string, string>();
   const signatures = new Map<string, string>();
   for (const file of manifest.files) {
-    if (paths.has(file.name) || !file.complete) throw new MigrationSourceError('contract');
+    if (paths.has(file.name)) throw badBundle(`manifest.json lists ${file.name} twice.`);
+    if (!file.complete)
+      throw badBundle(`manifest.json says ${file.name} is not complete. Export the whole file.`);
     const path = resolve(root, file.name),
       stat = await lstat(path);
     if (!stat.isFile() || stat.isSymbolicLink() || (await realpath(path)) !== path)
-      throw new MigrationSourceError('contract');
+      throw badBundle(`${file.name} is not an ordinary file in the bundle directory.`);
     if (file.dialect === 's3') {
       const marker = await lstat(join(root, '_completion_marker_')).catch(() => null);
-      if (!marker?.isFile() || marker.isSymbolicLink()) throw new MigrationSourceError('contract');
+      if (!marker?.isFile() || marker.isSymbolicLink())
+        throw badBundle(
+          'The S3 export has no _completion_marker_ file, so it may be unfinished. Copy the whole export.',
+        );
     }
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path)) hash.update(chunk);
-    if (hash.digest('hex') !== file.sha256) throw new MigrationSourceError('contract');
+    if (hash.digest('hex') !== file.sha256)
+      throw badBundle(`${file.name} does not match its sha256 in manifest.json.`);
     paths.set(file.name, path);
     signatures.set(file.name, [stat.size, stat.mtimeMs, stat.ino].join(':'));
   }
@@ -199,18 +207,19 @@ export async function openMigrationBundle(
           stat.isSymbolicLink() ||
           [stat.size, stat.mtimeMs, stat.ino].join(':') !== signatures.get(file.name)
         )
-          throw new MigrationSourceError('contract');
+          throw badBundle(`${file.name} changed while it was being read.`);
         let rows: AsyncIterable<{ value: unknown; offset: number }>;
         if (file.format === 'cli-json') {
-          if (stat.size > 16 * 1024 * 1024) throw new MigrationSourceError('contract');
+          if (stat.size > 16 * 1024 * 1024) throw badBundle(`${file.name} is larger than 16 MiB.`);
           const data = z
             .object({
               records: z.array(z.unknown()).max(1000),
               nextCursor: z.string().nullable().optional(),
               truncated: z.boolean().optional(),
             })
-            .parse(parseJsonFile(await readFile(path, 'utf8')));
-          if (data.nextCursor || data.truncated) throw new MigrationSourceError('contract');
+            .parse(parseJsonFile(await readFile(path, 'utf8'), file.name));
+          if (data.nextCursor || data.truncated)
+            throw badBundle(`${file.name} is only one page of a longer result. Export every page.`);
           const start = state.row;
           rows = (async function* () {
             for (let i = start; i < data.records.length; i++)
@@ -247,7 +256,9 @@ export async function openMigrationBundle(
         }
         if (exhausted) {
           if (file.records !== undefined && state.row !== file.records)
-            throw new MigrationSourceError('contract');
+            throw badBundle(
+              `${file.name} holds ${state.row} records and manifest.json says ${file.records}.`,
+            );
           state = { bundle: digest, file: state.file + 1, offset: 0, row: 0 };
         }
         if (records.length + rejected >= 500) break;

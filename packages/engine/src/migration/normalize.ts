@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { filterInstant } from '@ocmgr/core';
 import { z } from 'zod';
 import { type MigrationDataset, MigrationRecord } from './types.js';
 
@@ -6,10 +7,11 @@ const obj = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const string = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : undefined;
+/** Read as UTC when the export names no zone, never as the importing machine's. */
 const iso = (v: unknown): string | undefined => {
   const s = string(v);
-  if (!s || !/^\d{4}-\d{2}-\d{2}/.test(s) || !Number.isFinite(Date.parse(s))) return undefined;
-  return new Date(s).toISOString();
+  if (!s || !/^\d{4}-\d{2}-\d{2}/.test(s)) return undefined;
+  return filterInstant(s)?.at.toISOString();
 };
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export interface NormalizeContext {

@@ -1889,13 +1889,24 @@ export class MigrationStateError extends Error {
   }
 }
 
+const MIGRATION_SOURCE_PROBLEMS = {
+  auth: 'Common Room did not accept the stored sign-in.',
+  permission: 'This Common Room account may not read that data.',
+  rate_limit: 'Common Room asked Datum to slow down.',
+  network: 'Common Room could not be reached or did not answer.',
+  contract: 'The Common Room data was not in the form Datum expects.',
+  workspace: 'That is not the Common Room workspace this connection is for.',
+} as const;
+
 export class MigrationSourceError extends Error {
   constructor(
-    readonly kind: 'auth' | 'permission' | 'rate_limit' | 'network' | 'contract' | 'workspace',
+    readonly kind: keyof typeof MIGRATION_SOURCE_PROBLEMS,
     readonly retryAfterSeconds = 0,
+    /** Our own sentence about what was wrong, in place of the general one. */
+    problem?: string,
   ) {
     // Never include provider bodies, URLs, tokens or arbitrary source text in errors.
-    super(`Common Room migration source: ${kind}`);
+    super(problem ?? MIGRATION_SOURCE_PROBLEMS[kind]);
     this.name = 'MigrationSourceError';
   }
 }
