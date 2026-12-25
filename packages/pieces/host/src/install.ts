@@ -299,9 +299,13 @@ export async function inspectInstalled(
   }
   return { ...saved, directory: dir };
 }
-/** npm could not fetch or install a reviewed pin: the network, the registry or a missing npm. */
+/** Keep only the failure code and how npm stopped. Its output can contain credentials. */
 export class PieceInstallError extends Error {
-  constructor(mappingId: string, npmCode: string | undefined) {
+  constructor(
+    mappingId: string,
+    readonly npmCode: string | undefined,
+    readonly reason?: 'missing' | 'timeout' | NodeJS.Signals,
+  ) {
     super(
       npmCode === undefined
         ? `npm could not install ${mappingId}`
@@ -332,6 +336,17 @@ export async function locatePiece(
   }
   throw new PieceNotInstalledError(mapping.id);
 }
+
+const CERTIFICATE_CODES = new Set([
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+]);
+
 export async function installPiece(
   root: string,
   mapping: PieceMapping,
@@ -394,21 +409,52 @@ export async function installPiece(
         env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: npmHome },
         stdio: ['ignore', 'ignore', 'pipe'],
       });
-      // Only npm's own error code is kept: the rest of its output can name local paths.
       let npmCode: string | undefined;
-      let tail = '';
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-        tail = (tail + chunk).slice(-4096);
-        npmCode ??= /npm (?:error|ERR!) code ([A-Z0-9_]{2,40})\b/.exec(tail)?.[1];
-      });
-      const timer = setTimeout(() => child.kill('SIGKILL'), 300000);
+      let line: string | undefined = '';
+      function readStderr(chunk: string) {
+        for (let start = 0; start < chunk.length && npmCode === undefined; ) {
+          const end = chunk.indexOf('\n', start);
+          const stop = end === -1 ? chunk.length : end;
+          // Discard an overlong line through its newline, including any code-like suffix.
+          if (line !== undefined)
+            line = line.length + stop - start <= 64 ? line + chunk.slice(start, stop) : undefined;
+          if (end === -1) return;
+          if (line !== undefined) {
+            const code = /^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,39})\r?$/.exec(line)?.[1];
+            if (code && (code.startsWith('E') || CERTIFICATE_CODES.has(code))) npmCode = code;
+          }
+          line = '';
+          start = end + 1;
+        }
+      }
+      child.stderr.setEncoding('utf8').on('data', readStderr);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      }, 300000);
       child.once('error', (error: NodeJS.ErrnoException) => {
         clearTimeout(timer);
-        rej(new PieceInstallError(mapping.id, error.code));
+        rej(
+          new PieceInstallError(
+            mapping.id,
+            error.code,
+            error.code === 'ENOENT' ? 'missing' : undefined,
+          ),
+        );
       });
-      child.once('close', (code) => {
+      child.once('close', (code, signal) => {
         clearTimeout(timer);
-        code === 0 ? res() : rej(new PieceInstallError(mapping.id, npmCode));
+        readStderr('\n');
+        if (code === 0) res();
+        else
+          rej(
+            new PieceInstallError(
+              mapping.id,
+              npmCode,
+              timedOut ? 'timeout' : (signal ?? undefined),
+            ),
+          );
       });
     });
     if (

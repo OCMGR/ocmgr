@@ -206,3 +206,47 @@ it.each([
     output.mockRestore();
   }
 });
+
+it.each([['agents'], ['admin', 'agent']])(
+  'checks an empty workspace before %s reconnect',
+  async (...path) => {
+    const exitCode = process.exitCode;
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({}));
+    vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(async function* () {
+      yield 'session=test';
+    });
+    const error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      for (const flags of [['--workspace', ''], []]) {
+        vi.stubEnv('OCMGR_WORKSPACE', flags.length ? '00000000-0000-4000-8000-000000000001' : '');
+        const program = new Command().option('--json').option('--workspace <id>');
+        registerAgents(program);
+        registerAgentReconnect(program.command('admin').command('agent'));
+        error.mockClear();
+        await program.parseAsync(
+          [
+            '--json',
+            ...flags,
+            ...path,
+            'reconnect',
+            '--client-id',
+            'client',
+            '--grant-id',
+            'grant',
+            '--url',
+            'https://datum.example.com',
+            '--session-cookie-stdin',
+          ],
+          { from: 'user' },
+        );
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(JSON.parse(String(error.mock.calls[0]?.[0])).error.code).toBe('USAGE');
+      }
+    } finally {
+      process.exitCode = exitCode;
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  },
+);

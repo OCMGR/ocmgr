@@ -80,3 +80,23 @@ it.each([
     output.mockRestore();
   }
 });
+
+it('previews a provider test offline', async () => {
+  const program = new Command().option('--json').option('--dry-run');
+  registerSso(program);
+  const exitCode = process.exitCode;
+  const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+  try {
+    await program.parseAsync(['--json', '--dry-run', 'sso', 'provider', 'test'], { from: 'user' });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(JSON.parse(output.mock.calls.map(([text]) => text).join(''))).toEqual({
+      dryRun: true,
+      tool: 'test_sso_provider',
+    });
+  } finally {
+    process.exitCode = exitCode;
+    output.mockRestore();
+    fetcher.mockRestore();
+  }
+});

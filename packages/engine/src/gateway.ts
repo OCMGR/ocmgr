@@ -5,7 +5,7 @@ import { egressPolicy } from '@ocmgr/egress';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
 import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { RequestRefusedError, uniqueViolation } from './errors.js';
+import { RequestRefusedError, UniqueConflictError, uniqueViolation } from './errors.js';
 import { expireGatewayReferences } from './gateway-ephemeral.js';
 import {
   checkPieceReferenceProps,
@@ -307,11 +307,12 @@ async function lockPieceTarget(tx: TenantTx, connectionId: string) {
 /** Say which slug is taken; row-level security keeps the value out of Postgres' own error. */
 function refuseTakenSlug(slug: string | undefined) {
   return (error: unknown): never => {
-    if (uniqueViolation(error)?.constraint !== 'gateway_servers_live_slug_idx') throw error;
-    throw new RequestRefusedError(
-      'CONFLICT',
+    const constraint = uniqueViolation(error)?.constraint;
+    if (constraint !== 'gateway_servers_live_slug_idx') throw error;
+    throw new UniqueConflictError(
       `A gateway server with the slug "${slug}" already exists.`,
       'Choose another slug, or update that server.',
+      { columns: 'slug', constraint, table: 'gateway_servers' },
     );
   };
 }

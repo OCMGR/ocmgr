@@ -1,4 +1,5 @@
 import { workspaceAccess } from '@ocmgr/auth';
+import { OAUTH_APP_CREDENTIAL_NAMES } from '@ocmgr/connector-oauth';
 import { GitHubRedeliverInput, githubRedeliverFailed } from '@ocmgr/engine';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import { terminalActor } from '../actor.js';
@@ -147,7 +148,14 @@ function warnUnknownCredentials(
   const named = inputs.filter((input) => input.kind === 'secret').map((input) => input.name);
   const oauth =
     auth?.kind === 'oauth2'
-      ? ['clientId', 'clientSecret', 'accessToken', 'refreshToken', ...(auth.tokenInputs ?? [])]
+      ? [
+          ...OAUTH_APP_CREDENTIAL_NAMES,
+          'accessToken',
+          'refreshToken',
+          'access_token',
+          'refresh_token',
+          ...(auth.tokenInputs ?? []),
+        ]
       : [];
   const known = [...new Set([...named, ...oauth])];
   const unknown = Object.entries(credentials)
@@ -416,7 +424,7 @@ export function registerAdmin(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions) => {
         const { authEnv, openAuth } = await import('../system/auth.js');
-        const h = openAuth(authEnv(), databaseUrl());
+        const h = openAuth(authEnv(), databaseUrl(), opts.dryRun);
         try {
           out.result(
             await workspaceAccess(h.auth, {
@@ -437,7 +445,7 @@ export function registerAdmin(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions) => {
         const { authEnv, openAuth } = await import('../system/auth.js');
-        const auth = openAuth(authEnv(), databaseUrl());
+        const auth = openAuth(authEnv(), databaseUrl(), opts.dryRun);
         const h = openHandles();
         try {
           const workspaceId = requireWorkspace(opts.workspace);
@@ -486,7 +494,7 @@ export function registerAdmin(program: Command): void {
                 ? { workspace: opts.workspaceEndpoint === true, gateways: opts.gateway ?? [] }
                 : undefined;
           const { authEnv, openAuth } = await import('../system/auth.js');
-          const h = openAuth(authEnv(), databaseUrl());
+          const h = openAuth(authEnv(), databaseUrl(), opts.dryRun);
           const handles = openHandles();
           try {
             const access = workspaceAccess(

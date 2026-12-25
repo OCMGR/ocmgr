@@ -5,7 +5,11 @@ import {
   nextMicrosecond,
   postgresMicrosecondBound,
   preciseIsoTimestamp,
+  requestInstant,
 } from '../src/filter-instant.js';
+import { parseOrganisationFilter } from '../src/organisation-filter.js';
+import { filterDateInput, legacyToFilter } from '../src/segment-description.js';
+import { parseSegmentFilter } from '../src/segment-filter.js';
 
 /**
  * Numeric offsets may omit the colon or minutes, or touch the time with no
@@ -36,18 +40,15 @@ const CASES: Array<[string, string | undefined]> = [
   ['2026-03-03 11:23 -7', '2026-03-03T18:23:00.000Z'],
   ['2026-02-30 11:23 +1:00', undefined],
   ['3-7-2026', '2026-03-07T00:00:00.000Z'],
-  // No year written: V8 reads these as 2001, or as January of a month number.
-  ['Dec 20', undefined],
-  ['12/01', undefined],
-  ['week 7', undefined],
-  ['7', undefined],
-  ['-7', undefined],
-  ['0', undefined],
   // A year on its own, a month and year, and a two-digit year all name one.
   ['2026', '2026-01-01T00:00:00.000Z'],
+  ['2026-06', '2026-06-01T00:00:00.000Z'],
+  ['+010000-01', '+010000-01-01T00:00:00.000Z'],
   ['December 2026', '2026-12-01T00:00:00.000Z'],
   ['12/1/26', '2026-12-01T00:00:00.000Z'],
   ['1 Dec 2026', '2026-12-01T00:00:00.000Z'],
+  ['1-Dec-2026', '2026-12-01T00:00:00.000Z'],
+  ['Dec-1-2026', '2026-12-01T00:00:00.000Z'],
   ['Mar 3 2026', '2026-03-03T00:00:00.000Z'],
   ['2026-3-3', '2026-03-03T00:00:00.000Z'],
   // Zone-less: UTC on every host.
@@ -59,9 +60,11 @@ const CASES: Array<[string, string | undefined]> = [
   ['6/1/2026', '2026-06-01T00:00:00.000Z'],
   // Named zones keep their zone.
   ['2026-06-01T10:00:00Z', '2026-06-01T10:00:00.000Z'],
+  ['June 1, 2026 10:00:00Z', '2026-06-01T10:00:00.000Z'],
   ['June 1, 2026 10:00 GMT+0100', '2026-06-01T09:00:00.000Z'],
   ['June 1, 2026 10:00 PDT', '2026-06-01T17:00:00.000Z'],
   ['Mon, 01 Jun 2026 00:00:00 GMT', '2026-06-01T00:00:00.000Z'],
+  ['Fri, 21 Nov 1997 23:55:06 -0600', '1997-11-22T05:55:06.000Z'],
   // Days that do not exist are still refused.
   ['2026-02-30', undefined],
   ['2026-02-29Z', undefined],
@@ -87,7 +90,7 @@ it('advances one database tick even when a clear has no fractional digits', () =
   expect(nextMicrosecond('2026-06-01T23:59:59.999999Z')).toBe('2026-06-02T00:00:00.000Z');
 });
 
-const ZONES = ['UTC', 'Europe/London', 'America/Los_Angeles'];
+const ZONES = ['UTC', 'Europe/London', 'America/Los_Angeles', 'Asia/Kathmandu'];
 it('keeps UTC ISO outputs while binding expanded and BC years in PostgreSQL notation', () => {
   const last = '9999-12-31T23:59:59.9999991Z';
   expect(microsecondBound(last, 'ceil')).toBe('+010000-01-01T00:00:00.000Z');
@@ -139,5 +142,58 @@ describe.each(ZONES)('filterInstant under TZ=%s', (zone) => {
   it.each(CASES)('%s', (value, expected) => {
     process.env.TZ = zone;
     expect(filterInstant(value)?.text).toBe(expected);
+    expect(requestInstant(value)?.text).toBe(expected);
+  });
+
+  it('keeps the cutoff of a saved filter without a year', () => {
+    process.env.TZ = zone;
+    const value = 'Dec 20';
+    expect(filterInstant(value)?.text).toBe('2001-12-20T00:00:00.000Z');
+    expect(filterDateInput(value)).toBe('2001-12-20');
+    const member = legacyToFilter({ activeSince: value });
+    expect(parseSegmentFilter(member)).toEqual(member);
+    const organisation = { field: 'organisation.last_seen', op: 'after', value };
+    expect(parseOrganisationFilter(organisation)).toEqual(organisation);
+  });
+
+  it.each([
+    'Dec 20',
+    '12/01',
+    'week 7',
+    '7',
+    '-7',
+    '0',
+    'Dec 1 9:5',
+    'Dec 1 1:2',
+    'Dec 20 1:02:3',
+    '12/20 1:2',
+    'Dec 1 10:00:1',
+    'Dec 1 (2)',
+    'Dec 1 (2026)',
+    'Jan 1, 10:00 GMT (+1)',
+    'June 1, 2026 10:00 (PDT)',
+    '2026-002',
+    '2026-012',
+    'Dec 0020',
+    'Dec 0001',
+    '0001/06',
+    '0012.10',
+    '1/Jun/0020',
+  ])('refuses %s as a new date bound', (value) => {
+    process.env.TZ = zone;
+    expect(requestInstant(value)).toBeUndefined();
+  });
+
+  it.each([
+    ['-000001', '-000001-01-01T00:00:00.000Z'],
+    ['+000001', '0001-01-01T00:00:00.000Z'],
+    ['2026-Jun-01', '2026-06-01T00:00:00.000Z'],
+    ['2026 Jun 1', '2026-06-01T00:00:00.000Z'],
+    ['1/Jun/2026', '2026-06-01T00:00:00.000Z'],
+    ['Dec 20,2026', '2026-12-20T00:00:00.000Z'],
+    ['0001-06', '0001-06-01T00:00:00.000Z'],
+  ])('uses the written year of %s', (value, expected) => {
+    process.env.TZ = zone;
+    expect(requestInstant(value)?.text).toBe(expected);
   });
 });

@@ -1,4 +1,4 @@
-import { filterInstant } from '@ocmgr/core';
+import { requestInstant } from '@ocmgr/core';
 import { CliError } from './cli-error.js';
 
 /** A date flag as the UTC timestamp the engine takes: a day, or any timestamp with a year. */
@@ -6,7 +6,7 @@ export function isoDate(raw: string, flag: string): string;
 export function isoDate(raw: string | undefined, flag: string): string | undefined;
 export function isoDate(raw: string | undefined, flag: string): string | undefined {
   if (raw === undefined) return undefined;
-  const instant = filterInstant(raw);
+  const instant = requestInstant(raw);
   if (!instant) {
     throw new CliError(
       'USAGE',

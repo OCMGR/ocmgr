@@ -9,23 +9,15 @@ import { parseJsonFlag } from './context.js';
 import { isoDate } from './date-flag.js';
 import { CliError } from './errors.js';
 
-/** Options whose empty value has a meaning, or a message of its own that says more. */
-const BLANK_ALLOWED = new Set([
-  // Empty is the first page, so a paging loop can start with an unset variable.
-  'cursor',
-  // Empty clears it.
-  'description',
-  'displayName',
-  'eventTypes',
-  // The command says what it takes.
-  'actor',
-  'name',
-  'reason',
-  'sections',
-  'teamDomains',
-  'topics',
-  'workspace',
-]);
+// Some options use the exact empty string to clear a value or override a default.
+const emptyOptions: Record<string, string[]> = {
+  backup: ['recipient'],
+  serve: ['trustProxy'],
+  'sso provider set': ['displayName'],
+  'routing rule create': ['template', 'channelName', 'userName'],
+  'routing rule update': ['eventTypes', 'template', 'channelName', 'userName'],
+  'sink update': ['fields'],
+};
 
 /**
  * Refuse an option that takes a value and was given an empty one.
@@ -34,16 +26,29 @@ const BLANK_ALLOWED = new Set([
  * Read as "no segment", it would widen a bulk tag or an export from one segment
  * to the whole community.
  */
-function refuseBlankValues(command: Command): void {
+function refuseBlankValues(command: Command, path: string): void {
   for (let current: Command | null = command; current; current = current.parent) {
     for (const option of current.options) {
       const key = option.attributeName();
-      if (!option.required || current.getOptionValueSource(key) !== 'cli') continue;
-      if (BLANK_ALLOWED.has(key) || (key === 'fields' && command.name() === 'update')) continue;
+      if (!option.required && (!option.optional || option.variadic)) continue;
+      if (current.getOptionValueSource(key) !== 'cli') continue;
       const value: unknown = current.getOptionValue(key);
-      // A tab or a space is a delimiter; only nothing at all is not.
-      const blank = (text: unknown) =>
-        typeof text === 'string' && (key === 'delimiter' ? text : text.trim()) === '';
+      if (
+        value === '' &&
+        (key === 'description' || key === 'note' || emptyOptions[path]?.includes(key))
+      )
+        continue;
+      // Cursors start at the first page. The remaining flags have their own validation.
+      if (['cursor', 'workspace', 'actor', 'reason'].includes(key)) continue;
+      if (path === 'digest' && key === 'sections') continue;
+      if ((path === 'sink create' || path === 'sink update') && key === 'topics') continue;
+      const blank = (text: unknown) => {
+        if (typeof text !== 'string') return false;
+        // A list with no entries would select every event or every field.
+        if (key === 'eventTypes' || (key === 'fields' && path.startsWith('sink ')))
+          return !text.split(',').some((entry) => entry.trim());
+        return (key === 'delimiter' ? text : text.trim()) === '';
+      };
       if (Array.isArray(value) ? value.some(blank) : blank(value))
         throw new CliError(
           'USAGE',
@@ -84,7 +89,15 @@ export async function validateToolFlags(command: Command, options: object): Prom
         throw new CliError('USAGE', `${option.long} is unavailable for activity ${action}.`);
     }
   }
-  refuseBlankValues(command);
+  const names: string[] = [];
+  for (let current: Command | null = command; current?.parent; current = current.parent)
+    names.unshift(current.name());
+  const path = names.join(' ');
+  refuseBlankValues(command, path);
+  if (path === 'members search' && command.args[0]?.trim() === '')
+    throw new CliError('USAGE', 'The search query cannot be empty. Omit it to list all members.');
+  if (path === 'pieces install' && command.args[0]?.trim() === '')
+    throw new CliError('USAGE', 'The piece name cannot be empty. Omit it to install all pieces.');
   parseFlag(IdempotencyKey, flags.idempotencyKey, '--idempotency-key');
   parseFlag(IdempotencyEventId, flags.eventId, '--event-id');
   for (const key of ['since', 'until'] as const)
@@ -103,11 +116,8 @@ export async function validateToolFlags(command: Command, options: object): Prom
     'createdBy',
   ] as const;
   if (!fields.some((field) => flags[field] !== undefined)) return;
-  const names: string[] = [];
-  for (let current: Command | null = command; current?.parent; current = current.parent)
-    names.unshift(current.name());
   const { TOOLS } = await import('@ocmgr/mcp');
-  const tool = TOOLS.find((tool) => tool.cli === `ocmgr ${names.join(' ')}`);
+  const tool = TOOLS.find((tool) => tool.cli === `ocmgr ${path}`);
   if (!(tool?.input instanceof z.ZodObject)) return;
   for (const field of fields) {
     const value = flags[field];

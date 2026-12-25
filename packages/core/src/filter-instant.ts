@@ -18,10 +18,6 @@
  *   knows only `Z`, `UT`, `UTC`, `GMT` (optionally with an offset), the eight
  *   US zones and a numeric offset, which {@link NAMED_ZONE} matches.
  *
- * A form that writes no year is refused: V8 fills in 2001 (`Dec 20`, `12/01`),
- * and a bare number is a month or a year of its own choosing (`7`, `0`), so
- * `--since 'Dec 20'` would silently reach back a quarter of a century.
- *
  * A calendar date that does not exist is refused, where `Date` rolls it over
  * (`2026-02-30` becomes 2 March; Postgres refuses it): the date part's fields
  * must survive the round trip.
@@ -161,24 +157,6 @@ function writtenDay(text: string, read: Date): boolean {
   return true;
 }
 
-/**
- * Whether a legacy-form date wrote the year it was read as: all of its digits,
- * or the last two (`12/1/26`) beside a month and a day of their own.
- */
-function writtenYear(text: string, read: Date): boolean {
-  const words = text.replace(TIME_OF_DAY, ' ').replace(NAMED_ZONE, ' ');
-  const numbers = words.match(/\d+/g) ?? [];
-  const year = read.getUTCFullYear();
-  if (numbers.some((n) => n.length >= 3 && Number(n) === year)) return true;
-  const named = (words.toLowerCase().match(/[a-z]{3,}/g) ?? []).some((w) =>
-    MONTHS.some((month) => w.startsWith(month)),
-  );
-  return (
-    numbers.length >= (named ? 2 : 3) &&
-    numbers.some((n) => n.length <= 2 && Number(n) === year % 100)
-  );
-}
-
 /** An ISO zone as `Date` reads it strictly: `Z`, or `+hh:mm` (`+01` and `+0100` spelled out). */
 function isoOffset(zone: string | undefined): string {
   if (zone === undefined || zone.toUpperCase() === 'Z') return 'Z';
@@ -230,7 +208,47 @@ export function filterInstant(value: unknown): { at: Date; text: string } | unde
   // The day as written: read without its time and zone, so a zone that moves
   // the instant across midnight is not taken for a rolled-over date.
   const wall = Date.parse(`${text.replace(TIME_OF_DAY, ' ').replace(NAMED_ZONE, ' ')} UTC`);
-  const day = Number.isFinite(wall) ? new Date(wall) : at;
-  if (!writtenDay(text, day) || !writtenYear(text, day)) return undefined;
+  if (Number.isFinite(wall) && !writtenDay(text, new Date(wall))) return undefined;
   return { at, text: at.toISOString() };
+}
+
+const MONTH_NAME = `(?:${MONTHS.join('|')})[a-z]*`;
+const MONTH_FIRST = new RegExp(
+  `^${MONTH_NAME}[ ./-](?:\\d{4}|\\d{1,2}[ ./-](?:\\d{2}|\\d{4}))$`,
+  'i',
+);
+const DAY_FIRST = new RegExp(`^\\d{1,2}[ ./-]${MONTH_NAME}[ ./-](?:\\d{2}|\\d{4})$`, 'i');
+const YEAR_FIRST = new RegExp(`^\\d{4}[ ./-]${MONTH_NAME}[ ./-]\\d{1,2}$`, 'i');
+
+/** Only new bounds require a year. Saved filters can rely on V8 reading Dec 20 as 2001. */
+export function requestInstant(value: unknown): ReturnType<typeof filterInstant> {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  if (ISO_DATE.test(text) || ISO_DATE_TIME.test(text)) return filterInstant(text);
+  // Complete partial ISO dates before V8 can interpret a small year as a month.
+  const partial = /^(\d{4}|[+-]\d{6})(?:-(\d{2}))?$/.exec(text);
+  if (partial) return filterInstant(`${partial[1]}-${partial[2] ?? '01'}-01`);
+
+  // V8 ignores comments, even when they contain the only year or zone.
+  if (/[()]/.test(text)) return undefined;
+  const date = text
+    .replace(/(?<=\d)Z$/i, '')
+    .replace(NAMED_ZONE, ' ')
+    .replace(TIME_OF_DAY, ' ')
+    .trim()
+    .replace(/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i, '')
+    .replace(/,$/, '')
+    .replace(/,\s*|\s+/g, ' ');
+  // Outside ISO syntax V8 can read a small year as a day or month.
+  if (/\b00\d{2}\b/.test(date)) return undefined;
+  if (
+    /^\d{4}(?:[ ./-]\d{1,2}){0,2}$/.test(date) ||
+    /^\d{1,2}[ ./-]\d{1,2}[ ./-](?:\d{2}|\d{4})$/.test(date) ||
+    MONTH_FIRST.test(date) ||
+    DAY_FIRST.test(date) ||
+    YEAR_FIRST.test(date)
+  ) {
+    return filterInstant(text);
+  }
+  return undefined;
 }

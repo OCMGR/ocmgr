@@ -417,7 +417,9 @@ export function registerRouting(program: Command): void {
               ...(opts.channelName !== undefined
                 ? { destinationChannelName: opts.channelName }
                 : {}),
-              ...(opts.template !== undefined ? { template: opts.template } : {}),
+              ...(opts.template !== undefined
+                ? { template: opts.template === '' ? null : opts.template }
+                : {}),
               ...(enabled !== undefined ? { enabled } : {}),
               actor: terminalActor(),
             }),

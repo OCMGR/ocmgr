@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { processIo } from './output.js';
 import { run } from './program.js';
 
 /**
@@ -8,14 +9,11 @@ import { run } from './program.js';
  * command closes its pool in a `finally`, so nothing else holds it open.
  */
 
-/**
- * `ocmgr export | head`: the reader has what it wanted and closed the pipe.
- * That is the end of the output, not a failure to print a stack trace about.
- */
-for (const stream of [process.stdout, process.stderr])
-  stream.on('error', (error: NodeJS.ErrnoException) => {
+// Let commands finish their cleanup. MCP also listens for stdout errors to close its transport.
+for (const name of ['stdout', 'stderr'] as const)
+  process[name].on('error', (error: NodeJS.ErrnoException) => {
     if (error.code !== 'EPIPE') throw error;
-    process.exit();
+    processIo[name] = () => {};
   });
 
 process.exitCode = await run(process.argv.slice(2));

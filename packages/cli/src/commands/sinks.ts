@@ -630,18 +630,21 @@ export function registerSinks(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions, id: string, subject: string) => {
         const ws = requireWorkspace(opts.workspace);
+        const billingMode = process.env.OCMGR_BILLING === 'polar' ? 'polar' : 'off';
         const h = openHandles();
         try {
           // As `verify`: the side effect is a record in a CRM, so the dry run
           // reads the sink and stops rather than pretending to roll one back.
           if (opts.dryRun === true) {
-            const preview = await h.db.tenant(ws, (tx) => previewSinkTest(tx, id, subject));
+            const preview = await h.db.tenant(ws, (tx) =>
+              previewSinkTest(tx, id, subject, { billingMode }),
+            );
             out.result({ dryRun: true, ...preview });
             return;
           }
           out.result(
             await sendSinkTest(h.db, ws, id, subject, {
-              billingMode: process.env.OCMGR_BILLING === 'polar' ? 'polar' : 'off',
+              billingMode,
               ...(opts.eventId === undefined ? {} : { event_id: opts.eventId }),
               ...(opts.idempotencyKey === undefined
                 ? {}

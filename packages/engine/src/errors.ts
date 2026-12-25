@@ -329,6 +329,16 @@ export class CustomFieldSubjectError extends Error {
 
 export { RequestRefusedError } from '@ocmgr/core';
 
+export class UniqueConflictError extends RequestRefusedError {
+  constructor(
+    message: string,
+    hint: string,
+    readonly details: Required<Pick<UniqueViolation, 'columns' | 'constraint' | 'table'>>,
+  ) {
+    super('CONFLICT', message, hint);
+  }
+}
+
 /** One-time CSV responses cannot be reconstructed from committed recipient hashes. */
 export class PartialRecipientMintError extends Error {
   readonly kind: ErrorKind;
@@ -379,7 +389,61 @@ export class IntakeUnavailableError extends Error {
   }
 }
 
+function pieceInstallHint({ npmCode, reason }: PieceInstallError): string {
+  if (reason === 'missing') return 'npm was not found. Install npm or put it on PATH and retry.';
+  if (reason === 'timeout')
+    return 'The npm install reached its five-minute limit. Check the registry connection and retry.';
+  if (reason) return `npm was stopped by ${reason}. Check the system logs before retrying.`;
+  if (npmCode && ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS'].includes(npmCode))
+    return 'Check free disk space, quota and write permissions in the pieces and temporary directories.';
+  return 'Check that npm is installed and that this machine can reach https://registry.npmjs.org, then run the command again.';
+}
+
+/** Drizzle includes bound parameters. Data and constraint errors can quote stored values too. */
+function databaseMessage(err: unknown, { code, message }: ClassifiedError): string {
+  const seen = new Set<object>();
+  let database = code === 'DATABASE';
+  let reported = message.includes('Failed query:') ? undefined : message;
+  while (typeof err === 'object' && err !== null && seen.size < 8 && !seen.has(err)) {
+    seen.add(err);
+    const e = err as {
+      code?: unknown;
+      message?: unknown;
+      cause?: unknown;
+      severity?: unknown;
+      routine?: unknown;
+    };
+    if (typeof e.message === 'string' && e.message) {
+      if (e.message.includes('Failed query:')) database = true;
+      else reported ??= e.message;
+    }
+    // Providers can use the same five characters as a SQLSTATE.
+    if (
+      typeof e.code === 'string' &&
+      /^(22|23)[0-9A-Z]{3}$/.test(e.code) &&
+      (database || typeof e.severity === 'string' || typeof e.routine === 'string')
+    )
+      return e.code.startsWith('22')
+        ? `The database rejected a value (${e.code}).`
+        : `A database constraint was violated (${e.code}).`;
+    err = e.cause ?? (err instanceof AggregateError ? err.errors[0] : undefined);
+  }
+  return reported ?? 'The database request failed.';
+}
+
 export function classifyError(err: unknown): ClassifiedError {
+  const result = classify(err);
+  if (result.kind === 'unique_violation') return result;
+  if (
+    result.code === 'DATABASE' ||
+    err instanceof ConnectorError ||
+    result.message.includes('Failed query:')
+  )
+    result.message = databaseMessage(err, result);
+  return result;
+}
+
+function classify(err: unknown): ClassifiedError {
   if (err instanceof IntakeUnavailableError)
     return {
       kind: 'database_unreachable',
@@ -432,10 +496,11 @@ export function classifyError(err: unknown): ClassifiedError {
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
   if (err instanceof RequestRefusedError)
     return {
-      kind: 'invalid_input',
+      kind: err instanceof UniqueConflictError ? 'unique_violation' : 'invalid_input',
       code: err.code,
       message: err.message,
       ...(err.hint === undefined ? {} : { hint: err.hint }),
+      ...(err instanceof UniqueConflictError ? { details: err.details } : {}),
       ...(err instanceof MissingConnectionInputsError ? { details: { missing: err.missing } } : {}),
     };
   if (err instanceof ManualConnectionError)
@@ -936,7 +1001,7 @@ export function classifyError(err: unknown): ClassifiedError {
       kind: 'connector_failed',
       code: 'CONNECTOR',
       message: err.message,
-      hint: 'Check that npm is installed and that this machine can reach https://registry.npmjs.org, then run the command again.',
+      hint: pieceInstallHint(err),
     };
   }
   if (err instanceof PieceCredentialError) {
@@ -1070,12 +1135,7 @@ export function classifyError(err: unknown): ClassifiedError {
       details: connectorDetails(err),
     };
   }
-  // Drizzle's own message is the statement with its parameters: what the caller
-  // needs is what Postgres said, and the parameters may be somebody's address.
-  const wrapped =
-    err instanceof Error && err.message.startsWith('Failed query:') && err.cause instanceof Error;
   const message = err instanceof Error ? err.message : String(err);
-  const reported = wrapped ? (err.cause as Error).message : message;
   // A name already taken is the caller's to fix, not the database's: it is not
   // a `DATABASE` failure and "check the connection string" is the wrong thing
   // to say. Generic on purpose — every unique constraint gets a `CONFLICT`
@@ -1128,11 +1188,11 @@ export function classifyError(err: unknown): ClassifiedError {
     return {
       kind: missing ? 'migrations_missing' : 'database_unreachable',
       code: 'DATABASE',
-      message: reported,
+      message,
       ...(Object.keys(details).length > 0 ? { details } : {}),
     };
   }
-  return { kind: 'internal', code: 'INTERNAL', message: reported };
+  return { kind: 'internal', code: 'INTERNAL', message };
 }
 
 export class AnalyticsQueryError extends TypeError {

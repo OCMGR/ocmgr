@@ -43,12 +43,41 @@ async function refusal(...args: string[]) {
 }
 
 describe('an empty value', () => {
+  it('uses the default fixture size when the flag stands alone', async () => {
+    const result = await cli('judgment', 'eval', '--fixture', '--dry-run', '--json');
+    expect(result.exit, result.err).toBe(0);
+    expect(JSON.parse(result.out).source).toBe('fixture');
+  });
+
+  it.each(['--template', '--channel-name', '--user-name'])(
+    'allows an empty %s on a new rule',
+    async (flag) => {
+      const result = await refusal(
+        'routing',
+        'rule',
+        'create',
+        'R',
+        '--source',
+        'github',
+        '--connection',
+        ID,
+        ...(flag === '--user-name' ? ['--user', 'U1'] : ['--channel', 'C1']),
+        flag,
+        '',
+      );
+      expect(result.message).not.toContain('needs a value');
+    },
+  );
+
   // `--segment "$SEGMENT"` with the variable unset would otherwise act on everybody.
   it.each([
     ['--segment', ['tags', 'bulk', 'vip', '--segment', '']],
     ['--segment', ['segments', 'add', 'S', '--segment', '  ']],
     ['--segment', ['export', '--segment', '']],
     ['--tag', ['members', 'search', '--tag', '']],
+    ['--name', ['connection', 'create', '--kind', 'github', '--name', '  ']],
+    ['--name', ['sink', 'update', ID, '--name', '  ']],
+    ['--fixture', ['judgment', 'eval', '--dry-run', '--fixture', '']],
     ['--company', ['segments', 'create', 'S', '--company', '']],
     ['--max-confidence', ['merge', 'bulk-undo', '--max-confidence', '', '--reason', 'x']],
     ['--min-score', ['review', 'list', '--min-score', '']],
@@ -63,6 +92,12 @@ describe('an empty value', () => {
   });
 
   it.each([
+    ['allows a tag without description', ['tags', 'create', 'Tag', '--description', '']],
+    [
+      'allows a link without a note',
+      ['links', 'create', '--target', 'https://example.com', '--channel', 'email', '--note', ''],
+    ],
+    ['allows a blank link note on update', ['links', 'update', ID, '--note', '']],
     ['clears a description', ['tags', 'update', ID, '--description', '']],
     ['clears a rule’s event types', ['routing', 'rule', 'update', ID, '--event-types', '']],
     ['clears a sink’s fields', ['sink', 'update', ID, '--fields', '']],
@@ -209,5 +244,78 @@ describe('words written for another surface', () => {
   });
   it('names both options that take an event position', () => {
     expect(cliText('position is not one this endpoint issued')).toContain('--cursor or --after');
+  });
+});
+
+describe('explicit selectors and overrides', () => {
+  it.each([
+    [
+      'routing',
+      'rule',
+      'create',
+      'R',
+      '--connection',
+      ID,
+      '--source',
+      'github',
+      '--channel',
+      'C1',
+      '--event-types',
+    ],
+    ['sink', 'create', 'S', '--mapping', 's3', '--connection', ID, '--fields'],
+    ['sink', 'update', ID, '--fields'],
+  ])('%s %s refuses a list with no entries', async (...args) => {
+    for (const list of args.includes('update') ? ['  ', ', ,'] : ['', '  ', ', ,']) {
+      const result = await refusal(...args, list);
+      expect(result.code).toBe('USAGE');
+      expect(result.message).toContain(args.at(-1));
+    }
+  });
+
+  it.each([
+    ['members', 'search'],
+    ['pieces', 'install'],
+  ])('%s %s refuses a blank argument', async (...command) => {
+    for (const value of ['', '  ']) {
+      expect(await refusal(...command, value, '--dry-run')).toMatchObject({
+        exit: 2,
+        code: 'USAGE',
+      });
+    }
+  });
+
+  it('still previews every piece when no name is given', async () => {
+    const result = await cli('pieces', 'install', '--dry-run', '--json');
+    expect(JSON.parse(result.out).pieces.length).toBeGreaterThan(1);
+  });
+
+  it('checks the spike limit before showing the plan', async () => {
+    const result = await refusal(
+      'spike',
+      '--name',
+      'Demo',
+      '--fixture',
+      '3',
+      '--limit',
+      '-1',
+      '--dry-run',
+    );
+    expect(result.exit).toBe(2);
+    expect(result.message).toContain('--limit');
+  });
+
+  it('allows an empty backup recipient to override the environment', async () => {
+    vi.stubEnv('OCMGR_BACKUP_PUBKEY', 'configured');
+    const result = await cli('backup', '--recipient', '', '--no-upload', '--dry-run', '--json');
+    expect(result.exit, result.err).toBe(0);
+    expect(JSON.parse(result.out).encrypted).toBe(false);
+  });
+
+  it('allows the server to ignore a configured proxy', async () => {
+    vi.stubEnv('OCMGR_TRUST_PROXY', '1');
+    vi.stubEnv('OCMGR_AUTH_SECRET', '');
+    const result = await cli('serve', '--trust-proxy', '', '--dry-run', '--json');
+    expect(result.exit, result.err).toBe(0);
+    expect(JSON.parse(result.out).trustProxy).toContain('no proxy trusted');
   });
 });

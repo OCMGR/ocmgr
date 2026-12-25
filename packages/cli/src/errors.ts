@@ -184,9 +184,9 @@ function missingProgram(err: unknown): string | undefined {
  */
 function uuidCastMessage(err: unknown): string | undefined {
   for (
-    let e: unknown = err;
-    typeof e === 'object' && e !== null;
-    e = (e as { cause?: unknown }).cause
+    let e: unknown = err, depth = 0;
+    typeof e === 'object' && e !== null && depth < 8;
+    e = (e as { cause?: unknown }).cause, depth++
   ) {
     const { code, message, where } = e as { code?: unknown; message?: unknown; where?: unknown };
     /*

@@ -7,7 +7,8 @@ import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
 import { feedbackNotifyFromEnv } from '../feedback-mailer.js';
 import { collectOption } from '../option-parsers.js';
-import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
+import { type GlobalOptions, withOutput } from './shared.js';
+import { write } from './tenant.js';
 
 type SendOptions = GlobalOptions & {
   type?: string;
@@ -95,18 +96,14 @@ export function registerFeedback(program: Command) {
               .join('; ')}`,
           );
         if (opts.dryRun) {
-          const preview = openHandles();
-          try {
-            await preview.db.tenant(requireWorkspace(opts.workspace), async (tx) => {
-              await submitFeedback(tx, parsed.data, { actor: terminalActor(), surface: 'cli' });
-              throw new DryRunRollback(undefined);
+          const preview = await write(requireWorkspace(opts.workspace), true, async (tx) => {
+            const { id, createdAt, ...wouldSend } = await submitFeedback(tx, parsed.data, {
+              actor: terminalActor(),
+              surface: 'cli',
             });
-          } catch (error) {
-            if (!isDryRunRollback(error)) throw error;
-          } finally {
-            await preview.close();
-          }
-          out.result({ dryRun: true, wouldSend: parsed.data });
+            return { wouldSend };
+          });
+          out.result(preview);
           return;
         }
         const notify = feedbackNotifyFromEnv((m) => out.note(m));

@@ -186,6 +186,8 @@ export interface OAuthApp {
 }
 
 export interface CreateAuthOptions {
+  /** Terminal previews read configuration without seeding OAuth resources. */
+  skipOAuthInit?: boolean;
   /** Test-only transport for locally served IdP JWKS. Never a runtime setting. */
   idpAssertionTestFetch?: typeof fetch;
   /**
@@ -744,6 +746,13 @@ export function createAuth(options: CreateAuthOptions) {
           .href,
       );
     }
+  }
+
+  function provider(config: Parameters<typeof mcp>[0]) {
+    const plugin = mcp(config);
+    if (!options.skipOAuthInit) return plugin;
+    const { init, ...withoutInit } = plugin;
+    return withoutInit;
   }
 
   const auth = betterAuth({
@@ -1580,7 +1589,7 @@ export function createAuth(options: CreateAuthOptions) {
        * prefix of them.
        */
       jwt(jwtOptions),
-      mcp({
+      provider({
         extensions: [
           enterpriseOAuth({
             db,
