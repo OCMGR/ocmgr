@@ -56,6 +56,7 @@ export {
   joinDemoWorkspace,
   type MembershipEndActor,
   needsWorkspaceFactor,
+  recordWorkspaceUserChange,
   type SessionFactorEvidence,
 } from './workspace-access.js';
 export {

@@ -68,7 +68,12 @@ export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
       const parsed = original.safeParse(normalize(value));
       if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ ...issue });
     })
-    .overwrite((value) => original.parse(normalize(value)));
+    // This still runs after the refinement above refused the value. Throwing here
+    // would replace its issues with a bare ZodError, so leave a refused value be.
+    .overwrite((value) => {
+      const parsed = original.safeParse(normalize(value));
+      return parsed.success ? parsed.data : value;
+    });
   const metadata = original.meta();
   return (metadata ? result.meta(metadata) : result) as unknown as I;
 }

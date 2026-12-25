@@ -586,6 +586,22 @@ describe('recipe URLs cannot be pointed elsewhere', () => {
     expect(result.details).toMatchObject({ credentialsAccepted: false });
   });
 
+  // PostgreSQL's piece says "invalid" for a wrong port or host as well.
+  it('does not blame the credentials when a database cannot be reached', async () => {
+    const connector = createPieceConnector(pieceMapping('postgres'), {
+      invoke: async () => ({ ok: true, result: { valid: false }, store: {} }),
+    });
+    const result = await connector.verify({
+      connectionId: 'c',
+      ingestRunId: 'r',
+      config: connector.configSchema.parse({ host: 'db.example.com', database: 'd' }),
+      credentials: { username: 'u', password: 'p' },
+      now: () => new Date().toISOString(),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/could not connect to the database.*host, port/);
+  });
+
   it('refuses a dot segment as a substituted path value', async () => {
     for (const dots of ['.', '..'])
       expect(() => substitute({ url: '/r/{subreddit}/new' }, { subreddit: dots } as never)).toThrow(

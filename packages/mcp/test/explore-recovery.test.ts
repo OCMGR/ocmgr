@@ -40,7 +40,7 @@ describe.skipIf(databaseUrl() === null)('explore recovery over tenant activity r
       const code = (limit: number) => `let {cursor,rows=[]}=ocmgr.resume() || {};
       for(;;){const p=await ocmgr.call('list_activity',{cursor,limit:${limit},until:ocmgr.cutoff()},{pick:['events.id','nextCursor']});
         if(p.error) return p; rows.push(...p.events.map(e=>e.id)); cursor=p.nextCursor;
-        if(rows.length%2===0) ocmgr.checkpoint({cursor,rows}); if(!cursor)return {rows,cutoff:ocmgr.cutoff()};}`;
+        if(!cursor) return {rows,cutoff:ocmgr.cutoff()}; if(rows.length%2===0) ocmgr.checkpoint({cursor,rows});}`;
       const ctx = directContext({
         db: t.db,
         workspaceId,

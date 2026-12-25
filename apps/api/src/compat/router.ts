@@ -15,6 +15,7 @@ import { intakeRetry } from '@ocmgr/engine';
  * over the same engine calls `/v1`, the CLI and the MCP tools use.
  */
 
+import { filterInstant } from '@ocmgr/core';
 import { schema, type TenantTx, withoutDatabaseDeadline } from '@ocmgr/db';
 import {
   addToSegment,
@@ -196,9 +197,10 @@ export function communityV1Router(deps: ServerDeps): Hono<ApiEnv> {
     // in the receipt hash; mapActivity normalizes the instant for live writes and replay.
     const timestamp = parsed.data.timestamp;
     if (timestamp !== undefined && timestamp !== null && timestamp.trim() !== '') {
-      const instant = new Date(timestamp);
-      const year = instant.getUTCFullYear();
-      if (Number.isNaN(instant.getTime()) || year < 1 || year > 9999)
+      // `filterInstant` rather than `Date`, which reads 30 February as 2 March
+      // and a time with no zone in the server's own.
+      const year = filterInstant(timestamp)?.at.getUTCFullYear();
+      if (year === undefined || year < 1 || year > 9999)
         throw badRequest(
           `"${timestamp}" is not a timestamp`,
           'Send an ISO-8601 instant, e.g. 2026-09-01T12:00:00.000Z, or omit it for "now".',

@@ -3,7 +3,13 @@ import { createHmac, hkdfSync, randomUUID, timingSafeEqual } from 'node:crypto';
 import { runWithTransaction, tryGetCurrentAuthEndpointContext } from '@better-auth/core/context';
 import type { BetterAuthPluginDBSchema } from '@better-auth/core/db';
 import { type SCIMPlugin, scim } from '@better-auth/scim';
-import { endWorkspaceMembership, schema, type TenantDb, type Tx } from '@ocmgr/db';
+import {
+  endWorkspaceMembership,
+  recordWorkspaceUserChange,
+  schema,
+  type TenantDb,
+  type Tx,
+} from '@ocmgr/db';
 import type { DBAdapter, DBTransactionAdapter } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -418,11 +424,41 @@ export function createScimRuntime(
         .where(and(eq(t.member.organizationId, member.organizationId), eq(t.member.role, 'owner')));
       refuseLastScimOwner(current.role, owners?.n ?? 0);
     }
+    const personActor = (fallback?: string) => {
+      const id = tryGetCurrentAuthEndpointContext()?.context.session?.user.id ?? fallback;
+      return id ? { type: 'user' as const, id } : { type: 'system' as const };
+    };
+    async function emailOf(userId: string): Promise<{ email?: string }> {
+      const user = await base.findOne<{ email: string }>({
+        model: 'user',
+        where: [{ field: 'id', value: userId }],
+      });
+      return user ? { email: maskEmail(user.email) } : {};
+    }
+    /**
+     * History for changes a person makes in the app, in the transaction that
+     * makes them. SCIM requests write their own `scim.person.*` rows.
+     */
+    async function record(
+      change: Omit<Parameters<typeof recordWorkspaceUserChange>[1], 'actor'> & {
+        actor?: ReturnType<typeof personActor>;
+      },
+    ) {
+      if (requests.getStore()) return;
+      await recordWorkspaceUserChange(transaction().tx as unknown as Tx, {
+        actor: personActor(),
+        ...change,
+      });
+    }
     wrapped.delete = (async (args: Parameters<A['delete']>[0]) => {
       if (args.model === 'member') {
         if (!transactions.getStore() && 'transaction' in base)
           return base.transaction((tx) => wrapAdapter(tx).delete(args));
-        const member = await base.findOne<{ id: string; organizationId: string; userId: string }>({
+        const member = await base.findOne<{
+          id: string;
+          organizationId: string;
+          userId: string;
+        }>({
           model: 'member',
           where: args.where,
         });
@@ -430,13 +466,19 @@ export function createScimRuntime(
         await lockMember(member, true);
         // Remove-member and leave: one helper ends every membership, so the
         // person's API keys in this workspace go in this same transaction.
-        const actor = tryGetCurrentAuthEndpointContext()?.context.session?.user.id;
-        await endWorkspaceMembership(transaction().tx as unknown as Tx, {
+        const { ended, role } = await endWorkspaceMembership(transaction().tx as unknown as Tx, {
           memberId: member.id,
           workspaceId: member.organizationId,
           userId: member.userId,
-          actor: actor ? { type: 'user', id: actor } : { type: 'system' },
+          actor: personActor(),
         });
+        if (ended)
+          await record({
+            workspaceId: member.organizationId,
+            action: 'workspace_user.removed',
+            subjects: { userId: member.userId },
+            before: { ...(await emailOf(member.userId)), role },
+          });
         return;
       }
       return base.delete(args);
@@ -501,10 +543,45 @@ export function createScimRuntime(
         if (!transactions.getStore() && 'transaction' in base)
           return base.transaction((tx) => wrapAdapter(tx).create(args));
         knownRole(args.data.role);
-        await lockMember(
-          { organizationId: String(args.data.organizationId), userId: String(args.data.userId) },
-          false,
-        );
+        const workspaceId = String(args.data.organizationId);
+        const userId = String(args.data.userId);
+        await lockMember({ organizationId: workspaceId, userId }, false);
+        const created = await base.create(args);
+        const path = tryGetCurrentAuthEndpointContext()?.path;
+        await record({
+          workspaceId,
+          // Joining by single sign-on has no earlier session: the person acts.
+          actor: personActor(userId),
+          action: 'workspace_user.added',
+          subjects: { userId },
+          after: {
+            ...(await emailOf(userId)),
+            role: String(args.data.role),
+            ...(path === '/organization/accept-invitation'
+              ? { source: 'invitation' }
+              : path?.startsWith('/sso/')
+                ? { source: 'sso' }
+                : {}),
+          },
+        });
+        return created;
+      }
+      if (args.model === 'invitation') {
+        if (!transactions.getStore() && 'transaction' in base)
+          return base.transaction((tx) => wrapAdapter(tx).create(args));
+        const created = await base.create<Record<string, unknown>, { id: string }>(args);
+        await record({
+          workspaceId: String(args.data.organizationId),
+          action: 'workspace_user.invited',
+          subjects: { invitationId: created.id },
+          after: {
+            email: maskEmail(String(args.data.email)),
+            role: String(args.data.role),
+            inviterId: String(args.data.inviterId),
+            expiresAt: new Date(args.data.expiresAt as string | Date).toISOString(),
+          },
+        });
+        return created;
       }
       return base.create(args);
     }) as A['create'];
@@ -513,12 +590,26 @@ export function createScimRuntime(
         if (!transactions.getStore() && 'transaction' in base)
           return base.transaction((tx) => wrapAdapter(tx).update(args));
         if (args.update.role !== undefined) knownRole(args.update.role);
-        const member = await base.findOne<{ organizationId: string; userId: string }>({
-          model: 'member',
-          where: args.where,
-        });
-        if (member)
+        const target = { model: 'member', where: args.where };
+        type Member = { organizationId: string; userId: string; role: string };
+        const member = await base.findOne<Member>(target);
+        if (member) {
           await lockMember(member, args.update.role !== undefined && args.update.role !== 'owner');
+          // Read again under the lock: a concurrent change may have set the role.
+          const before = (await base.findOne<Member>(target))?.role;
+          const updated = await base.update(args);
+          if (updated && args.update.role !== undefined && args.update.role !== before) {
+            const email = await emailOf(member.userId);
+            await record({
+              workspaceId: member.organizationId,
+              action: 'workspace_user.role_changed',
+              subjects: { userId: member.userId },
+              before: { ...email, role: String(before) },
+              after: { ...email, role: String(args.update.role) },
+            });
+          }
+          return updated;
+        }
       }
       if (requests.getStore() && (args.model === 'user' || args.model === 'scimUser')) {
         const before = await base.findOne<Record<string, unknown>>({
@@ -541,6 +632,33 @@ export function createScimRuntime(
       }
       return base.update(args);
     }) as A['update'];
+    // How the organization plugin writes an invitation's status.
+    wrapped.incrementOne = (async (args: Parameters<A['incrementOne']>[0]) => {
+      if (args.model !== 'invitation' || args.set?.status !== 'canceled')
+        return base.incrementOne(args);
+      if (!transactions.getStore() && 'transaction' in base)
+        return base.transaction((tx) => wrapAdapter(tx).incrementOne(args));
+      const updated = await base.incrementOne<{ id: string; organizationId: string }>({
+        ...args,
+        where: [...args.where, { field: 'status', value: 'pending' }],
+      });
+      if (!updated) {
+        const invitation = await base.findOne<{ status: string }>({
+          model: 'invitation',
+          where: args.where,
+        });
+        if (!invitation || invitation.status === 'canceled') return invitation;
+        throw new APIError('CONFLICT', { message: 'This invitation is no longer pending.' });
+      }
+      await record({
+        workspaceId: updated.organizationId,
+        action: 'workspace_user.invitation_canceled',
+        subjects: { invitationId: updated.id },
+        before: { status: 'pending' },
+        after: { status: 'canceled' },
+      });
+      return updated;
+    }) as A['incrementOne'];
     function scopeSessions<T extends Parameters<A['findMany']>[0]>(args: T): T {
       const request = requests.getStore();
       return request && args.model === 'session'

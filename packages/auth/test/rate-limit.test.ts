@@ -76,6 +76,29 @@ describe.skipIf(databaseUrl() === null)('the sign-in budget', () => {
   });
 });
 
+describe.skipIf(databaseUrl() === null)('the budget for opening a sign-in link', () => {
+  let h: AuthHarness;
+  beforeAll(async () => {
+    h = await authHarness({ rateLimit: true });
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+
+  it('lets a team behind one address open as many links as it can ask for', async () => {
+    const open = () =>
+      h.auth.handler(
+        new Request(`${PUBLIC_URL}/auth/magic-link/verify?token=nope&callbackURL=%2F`, {
+          headers: { [CLIENT_IP_HEADER]: '198.51.100.88' },
+        }),
+      );
+    const statuses: number[] = [];
+    for (let i = 0; i < MAGIC_LINKS_PER_MINUTE + 1; i++) statuses.push((await open()).status);
+    expect(statuses.slice(0, MAGIC_LINKS_PER_MINUTE)).not.toContain(429);
+    expect(statuses.at(-1)).toBe(429);
+  });
+});
+
 /**
  * The other unauthenticated write, and the other shared bucket.
  *

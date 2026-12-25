@@ -1,7 +1,7 @@
 /**
- * A NUL in a source’s record must not fail its ingest page. Postgres text
- * and jsonb cannot hold U+0000, so a NUL in a name, title or payload must be
- * removed before insertion to avoid failing the whole page on every retry.
+ * A NUL or half an emoji in a source’s record must not fail its ingest page.
+ * jsonb cannot hold either, so one in a name, title or payload must be made
+ * storable before insertion to avoid failing the whole page on every retry.
  */
 import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
@@ -41,7 +41,7 @@ describe.skipIf(databaseUrl() === null)('ingest and NUL characters', () => {
     });
   });
 
-  it('drops NUL from every value instead of failing the page', async () => {
+  it('stores a page holding NUL and half an emoji instead of failing it', async () => {
     const ws = await seedWorkspace(t.system);
     const stored = await t.db.tenant(ws, async (tx) => {
       const c = await seedConnection(tx, 'slack');
@@ -80,7 +80,7 @@ describe.skipIf(databaseUrl() === null)('ingest and NUL characters', () => {
             identityExternalId: 'u\u00001',
             type: 'message',
             occurredAt: at,
-            payload: { title: 'Hello\u0000 world', 'k\u0000ey': ['a\u0000b'] },
+            payload: { title: 'Cut here \ud83d', 'k\u0000ey': ['a\u0000b'] },
             ingestRunId: run,
           },
         ],
@@ -93,9 +93,17 @@ describe.skipIf(databaseUrl() === null)('ingest and NUL characters', () => {
         .select({ externalId: schema.identities.externalId })
         .from(schema.identities)
         .where(eq(schema.identities.connectionId, c));
-      return { obs: obs.map((o) => o.value).sort(), identity: identity?.externalId };
+      const [activity] = await tx
+        .select({ payload: schema.activityEvents.payload })
+        .from(schema.activityEvents);
+      return {
+        obs: obs.map((o) => o.value).sort(),
+        identity: identity?.externalId,
+        payload: activity?.payload,
+      };
     });
     expect(stored.obs).toEqual(['Ada Lovelace', 'adal'].sort());
     expect(stored.identity).toBe('u1');
+    expect(stored.payload).toMatchObject({ title: 'Cut here \ufffd' });
   });
 });

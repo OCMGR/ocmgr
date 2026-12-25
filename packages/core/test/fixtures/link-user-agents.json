@@ -3,6 +3,26 @@
   "agents": [
     {
       "class": "browser",
+      "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 13_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Snapchat/10.72.0.2 (like Safari/604.1)"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UD1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.102 Mobile Safari/537.36 Line/14.19.0/IAB"
+    },
+    {
+      "class": "unknown",
+      "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/15.12.1"
+    },
+    {
+      "class": "preview",
+      "ua": "Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots"
+    },
+    {
+      "class": "preview",
+      "ua": "facebookexternalhit/1.1;line-poker/1.0"
+    },
+    {
+      "class": "browser",
       "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
     },
     {

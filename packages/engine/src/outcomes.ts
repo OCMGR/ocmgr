@@ -414,7 +414,7 @@ export async function previewOutcome(
         ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
         : d.start === 'question'
           ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
-          : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
+          : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind::text=${d.startSource}` : sql``}`;
   const test = isTest(d);
   // How often people reached the goal lately, for those whose time is up.
   const [segment] =

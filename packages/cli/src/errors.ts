@@ -122,6 +122,43 @@ function filesystemError(err: unknown): string | undefined {
   return FS_HINTS[code];
 }
 
+/**
+ * A server that could not take its address. The port is somebody's to free or
+ * change, so it is configuration (exit 2), not a bug in this command.
+ */
+const LISTEN_PROBLEMS: Record<string, { problem: string; hint: string }> = {
+  EADDRINUSE: {
+    problem: 'another program is already using it',
+    hint: 'Stop the other program, or choose another port. `serve` takes --port; OCMGR_METRICS_PORT sets the metrics port.',
+  },
+  EACCES: {
+    problem: 'this user may not open that port',
+    hint: 'Choose a port above 1023, or run it behind a proxy.',
+  },
+  EADDRNOTAVAIL: {
+    problem: 'this machine does not have that address',
+    hint: 'Use an address of this machine, 127.0.0.1 for this machine alone, or 0.0.0.0 for every interface.',
+  },
+};
+
+function listenError(err: unknown): CliError | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const { code, syscall, address, port } = err as {
+    code?: unknown;
+    syscall?: unknown;
+    address?: unknown;
+    port?: unknown;
+  };
+  if (syscall !== 'listen' || typeof code !== 'string') return undefined;
+  const found = LISTEN_PROBLEMS[code];
+  if (found === undefined) return undefined;
+  return new CliError(
+    'CONFIG',
+    `Could not listen on ${address ?? 'the address'}${port === undefined ? '' : ` port ${port}`}: ${found.problem}.`,
+    found.hint,
+  );
+}
+
 /** `spawn pg_dump ENOENT`: a program this command runs is not on PATH. */
 function missingProgram(err: unknown): string | undefined {
   if (typeof err !== 'object' || err === null) return undefined;
@@ -217,6 +254,8 @@ export function toCliError(err: unknown): CliError {
   // The instance judgment variables are wrong: the operator's to fix, and the
   // message and hint name the variable, never its value.
   if (err instanceof JudgmentConfigError) return new CliError('CONFIG', err.message, err.hint);
+  const listening = listenError(err);
+  if (listening !== undefined) return listening;
   const c = classifyError(err);
   const fsHint = c.code === 'INTERNAL' ? filesystemError(err) : undefined;
   if (fsHint !== undefined) return new CliError('USAGE', c.message, fsHint);

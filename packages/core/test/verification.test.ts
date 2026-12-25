@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest';
 import { ConnectorMonthlyBudgetError, ConnectorRateLimitError } from '../src/connector.js';
+import { AddEnterpriseClientInput } from '../src/enterprise-client.js';
 import {
   accountLookupFailure,
   ConnectorRequestError,
+  DATABASE_REFUSED_MESSAGE,
   setupVerificationMessage,
   sourceSaveGuidance,
   verificationFailure,
@@ -78,3 +80,21 @@ it.each(['network', 'timeout', 'response', 'redirect', 403] as const)(
     expect(setupVerificationMessage('bettermode', message, {})).toBe(message);
   },
 );
+
+it('keeps the refused advice for a database that did not accept the connection', () => {
+  expect(setupVerificationMessage('piece:postgres', DATABASE_REFUSED_MESSAGE, {})).toBe(
+    verificationFailure('piece:postgres', undefined, 'refused'),
+  );
+});
+
+it('says which way round a gateway client got its keys wrong', () => {
+  const base = { name: 'Gateway', allowedGrants: ['token_exchange'] };
+  const refusal = (input: object) =>
+    AddEnterpriseClientInput.safeParse({ ...base, ...input }).error?.issues.map((i) => i.message);
+  expect(refusal({ authMethod: 'private_key_jwt' })).toEqual([
+    'private_key_jwt needs the HTTPS URL of the client’s public keys (JWKS).',
+  ]);
+  expect(
+    refusal({ authMethod: 'client_secret_basic', jwksUri: 'https://gateway.example.com/jwks' }),
+  ).toEqual(['Only private_key_jwt uses a JWKS URL. Leave it out for a client secret.']);
+});

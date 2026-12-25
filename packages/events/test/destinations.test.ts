@@ -67,6 +67,26 @@ describe('native destinations through HTTP', () => {
     ).rejects.toBeInstanceOf(DestinationConfigError);
     expect(fake.tenants.get('w1')?.get(destination.id)?.config).toMatchObject(input.config);
   });
+  it.each([
+    ['text that is not a JSON object', '{SECRET-MARKER', /Invalid webhook header map/],
+    ['a name with a space', '{"bad header":"SECRET-MARKER"}', /"bad header" is not a header name/],
+    ['a name the service sets', '{"Content-Type":"SECRET-MARKER"}', /"Content-Type" is set by/],
+    ['an empty value', '{"X-Key":""}', /"X-Key" needs a value/],
+    ['a line break in a value', '{"X-Key":"SECRET-MARKER\\n"}', /"X-Key" has a line break/],
+  ])('refuses %s before the delivery service sees it', async (_name, custom_headers, message) => {
+    const create = client.createDestination('w1', {
+      ...input,
+      config: { ...input.config, custom_headers },
+    });
+    await expect(create).rejects.toBeInstanceOf(DestinationConfigError);
+    await expect(create).rejects.toThrow(message);
+    await expect(create).rejects.not.toThrow(/SECRET-MARKER/);
+    expect(fake.tenants.get('w1')?.size ?? 0).toBe(0);
+    const { destination } = await client.createDestination('w1', input);
+    await expect(
+      client.updateDestination('w1', destination.id, { config: { custom_headers } }),
+    ).rejects.toThrow(message);
+  });
   it('does not advertise or silently accept secret headers the SDK cannot serialize', async () => {
     fake.useWebhookHeaderMerging();
     const webhook = (await client.destinationTypes()).find((t) => t.type === 'webhook');

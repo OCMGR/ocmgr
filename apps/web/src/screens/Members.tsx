@@ -248,7 +248,7 @@ export function Members() {
             <WriteAccess>
               <Control onClick={() => void navigate({ to: '/import' })}>Import CSV</Control>
             </WriteAccess>
-            {/* Keep the download address shareable; handle a large export's file envelope. */}
+            {/* Keep the download address shareable; show a refusal on this page. */}
             <a
               href={membersExportHref(filter)}
               aria-disabled={download.isPending}
@@ -256,9 +256,6 @@ export function Members() {
                 event.preventDefault();
                 if (!download.isPending)
                   download.mutate(event.currentTarget.href, {
-                    onSuccess: (message) => {
-                      if (message) toast({ message });
-                    },
                     onError: (error) => toast({ message: error.message }),
                   });
               }}

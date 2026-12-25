@@ -266,10 +266,14 @@ describe('safeFailureReason', () => {
   });
 
   it('summarises a driver failure and keeps OCMGR’s own refusal', () => {
-    const driver = Object.assign(new Error(`insert into x values ($1) -- params: ["${SECRET}"]`), {
-      cause: Object.assign(new Error(`invalid byte sequence ${SECRET}`), { code: '22021' }),
-    });
-    expect(safeFailureReason(driver)).toBe('The database request failed. (22021)');
+    const driver = (code: string) =>
+      Object.assign(new Error(`insert into x values ($1) -- params: ["${SECRET}"]`), {
+        cause: Object.assign(new Error(`refused ${SECRET}`), { code }),
+      });
+    expect(safeFailureReason(driver('23514'))).toBe('The database request failed. (23514)');
+    // A character Postgres cannot store has a fix, so it is named; the value is not.
+    expect(safeFailureReason(driver('22021'))).toMatch(/^A value contains a character/);
+    expect(safeFailureReason(driver('22021'))).not.toContain(SECRET);
     expect(safeFailureReason(new Error(SECRET))).toBe(
       'Unexpected failure (Error); see the server log.',
     );

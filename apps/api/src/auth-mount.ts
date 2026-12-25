@@ -386,6 +386,15 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         c.header('location', '/?error=invalid_callback');
       }
     }
+    // Somebody opened their email link and the budget refused it. The link is
+    // still unused, so show a page that says so rather than a JSON error.
+    if (
+      c.res.status === 429 &&
+      c.req.method === 'GET' &&
+      path === '/auth/magic-link/verify' &&
+      (c.req.header('accept') ?? '').includes('text/html')
+    )
+      c.res = new Response(null, { status: 302, headers: { location: '/?error=SIGN_IN_LIMIT' } });
     // Library-rendered error pages need no active content. Preserve the
     // flow-specific directives on SSO and SAML documents.
     if (isHtmlDocument(c.res) && !c.res.headers.has('content-security-policy'))

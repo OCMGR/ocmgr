@@ -254,6 +254,10 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
         expect(merged.memberId).toBe(account.memberId);
         survivor = account.memberId;
       }
+      // A decision still naming the first of them, as an archive taken before
+      // a rebuild chose another survivor would.
+      const tag = await createTag(tx, { name: 'Left behind' });
+      await tx.insert(schema.memberTags).values({ memberId: first.memberId, tagId: tag.id });
       return { first: first.memberId, survivor, membership: membership.id, segment: segment.id };
     });
     const otherWorkspace = await seedWorkspace(s.source.system);
@@ -285,17 +289,21 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     const target = await s.restore(nightly);
     await s.overlay(target.url, hourly);
     const restored = await target.pool.query(
-      'select sm.member_id, m.status from segment_memberships sm join members m on m.id = sm.member_id where sm.id = $1',
-      [seeded.membership],
+      'select mt.member_id, m.status from member_tags mt join members m on m.id = mt.member_id',
     );
-    expect(restored.rows).toEqual([{ member_id: seeded.survivor, status: 'active' }]);
-    const historyPage = await target.db.tenant(s.ws, (tx) =>
-      segmentHistoryFor(tx, seeded.segment, { limit: 500 }),
+    expect(restored.rows).toContainEqual({ member_id: seeded.survivor, status: 'active' });
+    // What already happened stays with the member it happened to, as it does
+    // in the database the archive came from.
+    const membership =
+      'select member_id, left_at, left_reason from segment_memberships where id = $1';
+    expect((await target.pool.query(membership, [seeded.membership])).rows).toEqual(
+      (await s.source.superuser.query(membership, [seeded.membership])).rows,
     );
+    const historyOf = (db: typeof target.db) =>
+      db.tenant(s.ws, (tx) => segmentHistoryFor(tx, seeded.segment, { limit: 500 }));
+    const historyPage = await historyOf(target.db);
     expect(historyPage.transitions.length).toBeGreaterThan(0);
-    expect([...new Set(historyPage.transitions.map((row) => row.memberId))]).toEqual([
-      seeded.survivor,
-    ]);
+    expect(historyPage.transitions).toEqual((await historyOf(s.source.db)).transitions);
     expect(
       (await target.pool.query('select member_id, body from notes where id = $1', [bystander.note]))
         .rows,
@@ -491,6 +499,8 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
         { targetType: 'member', targetId: a.memberId, body: 'met at conf', requestId: 'r1' },
         { type: 'user', id: 'u1' },
       );
+      const segment = await createSegment(tx, { name: 'Regulars' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [a.memberId, b.memberId] });
       return { c, a, b, note: note.id };
     });
     const nightly = await s.nightly();
@@ -521,13 +531,24 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
           'select t.member_id, m.status from member_tags t join members m on m.id = t.member_id',
         )
       ).rows,
+      memberships: (
+        await target.pool.query<{ member_id: string; left_at: Date | null }>(
+          'select id, member_id, left_at from segment_memberships order by id',
+        )
+      ).rows,
     });
     const first = await state();
     expect(first.notes).toEqual([{ member_id: first.survivor, status: 'active' }]);
     expect(first.tags).toEqual([{ member_id: first.survivor, status: 'active' }]);
+    expect(first.memberships.filter((row) => row.left_at === null)).toMatchObject([
+      { member_id: first.survivor },
+    ]);
 
     const second = await s.overlay(target.url, hourly);
-    expect(second.tables.filter((t) => t.inserted + t.updated > 0).map((t) => t.table)).toEqual([]);
+    // Both were added to the segment by hand, moments apart. The survivor's row
+    // may take the archive's time, which changes nobody's membership.
+    const changed = second.tables.filter((t) => t.inserted + t.updated > 0).map((t) => t.table);
+    expect(changed.filter((table) => table !== 'segment_members')).toEqual([]);
     expect(await state()).toEqual(first);
   }, 300_000);
 

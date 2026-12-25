@@ -6,6 +6,7 @@
  * really reaches the router, and `close()` really lets the process exit — the
  * three things that only fail when there is a real server.
  */
+import { connect } from 'node:net';
 import { createApiKey } from '@ocmgr/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -65,6 +66,31 @@ describe.skipIf(databaseUrl() === null)('ocmgr serve', () => {
     });
     expect(authenticated.status).toBe(200);
     expect(await authenticated.json()).toMatchObject({ members: [], total: 0 });
+  });
+
+  it('stops soon after its last request, though that connection stays open', async () => {
+    const own = await startServer({ db: t.db, port: 0, hostname: '127.0.0.1' });
+    const socket = connect(own.port, '127.0.0.1');
+    try {
+      let answer = '';
+      socket.on('data', (chunk) => {
+        answer += String(chunk);
+      });
+      socket.write(
+        `POST /v1/members/search HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${token}\r\n` +
+          'content-type: application/json\r\ncontent-length: 2\r\n\r\n{',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const started = Date.now();
+      const closed = own.close();
+      socket.write('}');
+      await closed;
+      expect(answer).toContain('HTTP/1.1 ');
+      // Well inside the keep-alive timeout the idle connection would wait for.
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      socket.destroy();
+    }
   });
 
   it('reports the port it actually bound', () => {

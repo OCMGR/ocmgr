@@ -1,15 +1,19 @@
 import { createHash } from 'node:crypto';
+import { filterInstant } from '@ocmgr/core';
 import { z } from 'zod';
+import { withoutNul } from '../without-nul.js';
 import { type MigrationDataset, MigrationRecord } from './types.js';
 
 const obj = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const string = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : undefined;
+/** Read as UTC when the export names no zone, never as the importing machine's. */
 const iso = (v: unknown): string | undefined => {
   const s = string(v);
-  if (!s || !/^\d{4}-\d{2}-\d{2}/.test(s) || !Number.isFinite(Date.parse(s))) return undefined;
-  return new Date(s).toISOString();
+  const at = filterInstant(s)?.at;
+  if (!at || at.getUTCFullYear() < 1 || at.getUTCFullYear() > 9999) return undefined;
+  return at.toISOString();
 };
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export interface NormalizeContext {
@@ -22,7 +26,7 @@ export interface NormalizeContext {
 }
 /** Vendor data is never spread into stored records: bodies and sales output are excluded. */
 export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): MigrationRecord {
-  const r = obj(raw);
+  const r = obj(withoutNul(raw));
   const pick = (...keys: string[]) =>
     keys.map((k) => r[k]).find((v) => v !== undefined && v !== null && v !== '');
   const str = (...keys: string[]) => string(pick(...keys));
@@ -67,8 +71,15 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
   attr('company', 'companyName', 'organization_name', 'Company', 'Organization', 'company');
   attr('company_domain', 'companyWebsite', 'organization_domain', 'Company Domain');
   attr('avatar_url', 'avatarUrl', 'avatar_url', 'Avatar URL');
-  attr('joined_at', 'first_activity_date', 'firstActivityDate', 'First Active');
-  attr('reported_last_activity', 'last_activity_date', 'lastActivityDate', 'Last Active');
+  const dateAttr = (key: string, ...keys: string[]) => {
+    const raw = pick(...keys);
+    if (raw === undefined) return;
+    const value = iso(raw);
+    if (value) attrs[key] = value;
+    else warnings.push(`Invalid ${key} excluded.`);
+  };
+  dateAttr('joined_at', 'first_activity_date', 'firstActivityDate', 'First Active');
+  dateAttr('reported_last_activity', 'last_activity_date', 'lastActivityDate', 'Last Active');
   const location = pick('location', 'Location');
   if (typeof location === 'string') attrs.location = location;
   else
@@ -142,9 +153,9 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
   }
   const contactId = str('contactId', 'contact_id', 'Contact ID');
   const contactToken = str('contact_token', 'Contact Token');
-  const activityTime = iso(
-    pick('activityTime', 'activity_timestamp', 'occurredAt', 'timestamp', 'Date'),
-  );
+  const timestamp = str('activityTime', 'activity_timestamp', 'occurredAt', 'timestamp', 'Date');
+  const activityTime =
+    timestamp && /^\d{4}-\d{2}-\d{2}/.test(timestamp) ? iso(timestamp) : undefined;
   const url = str('url', 'URL', 'activity_url', 'Activity URL');
   const domainRaw = str(
     'primaryDomain',

@@ -11,7 +11,7 @@ import {
 } from '@ocmgr/engine';
 import { isNull } from 'drizzle-orm';
 import { ActInput, ActOutput } from '../act/protocol.js';
-import { type ActServices, executeAct } from '../act/runtime.js';
+import { type ActServices, CatalogueLimitError, executeAct } from '../act/runtime.js';
 import { agentModeOf } from '../agent-privacy.js';
 import { ToolAccessError, type ToolContext } from '../context.js';
 import { exploreEnabled } from '../explore/config.js';
@@ -67,24 +67,21 @@ export function actServices(ctx: ToolContext, runId?: string): ActServices {
       ),
     preview: (server, tool, args) =>
       ctx.run((tx) => previewResolution(tx, { server: server.id, tool, arguments: args })),
-    list: async (server, check) => {
+    list: async (server, check, deadline) => {
       const row = await serverById(server.id);
       const tools = [];
       let cursor: string | undefined;
       for (let page = 0; page < 10; page++) {
         check?.();
-        const result = await gatewayListTools(db, ctx.workspaceId, row, cursor);
+        const result = await gatewayListTools(db, ctx.workspaceId, row, cursor, deadline);
         tools.push(...result.tools);
         if (tools.length > 1000 || Buffer.byteLength(JSON.stringify(tools)) > 256 * 1024)
-          throw new ToolAccessError(
-            'FORBIDDEN',
-            'Upstream tool discovery exceeds its bounded size.',
-          );
+          throw new CatalogueLimitError('Upstream tool discovery exceeds its bounded size.');
         cursor = result.nextCursor;
         if (!cursor)
           return tools.filter((t) => !server.policy.tools || server.policy.tools.includes(t.name));
       }
-      throw new ToolAccessError('FORBIDDEN', 'Upstream tool discovery exceeds ten pages.');
+      throw new CatalogueLimitError('Upstream tool discovery exceeds ten pages.');
     },
     call: async (server, tool, args, runKey, ordinal, beforeResolve, onResolved) =>
       gatewayCallTool(

@@ -885,7 +885,9 @@ describe.skipIf(databaseUrl() === null)('hostile parameters', () => {
     '10000-01-01T00:00:00Z',
     '+010000-01-01T00:00:00Z',
     '-000001-01-01T00:00:00Z',
-  ])('a timestamp Postgres cannot store (%s) is a 400 too', async (timestamp) => {
+    '2026-02-30',
+    'June 31 2026',
+  ])('a timestamp no day or column has (%s) is a 400 too', async (timestamp) => {
     const res = await h.request(
       '/community/v1/source/1/activity',
       post({ id: 'far-time', activityType: 'logged_in', user: { id: 'p-1' }, timestamp }),

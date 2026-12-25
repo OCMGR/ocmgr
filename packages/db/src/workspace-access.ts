@@ -58,6 +58,39 @@ export async function joinDemoWorkspace(db: TenantDb, workspaceId: string, userI
   });
 }
 
+/**
+ * Record a change to who can use a workspace, in the transaction that makes it.
+ * Same roles as {@link endWorkspaceMembership}: the audit row is written as
+ * `ocmgr_app` under that workspace, and `tx` is handed back as `ocmgr_auth`.
+ */
+export async function recordWorkspaceUserChange(
+  tx: Tx,
+  input: {
+    workspaceId: string;
+    actor: MembershipEndActor;
+    action:
+      | 'workspace_user.added'
+      | 'workspace_user.invited'
+      | 'workspace_user.invitation_canceled'
+      | 'workspace_user.role_changed'
+      | 'workspace_user.removed';
+    subjects: Record<string, string>;
+    before?: Record<string, string> | null;
+    after?: Record<string, string> | null;
+  },
+): Promise<void> {
+  await setRole(tx, APP_ROLE, undefined, { 'app.workspace_id': input.workspaceId });
+  await tx.insert(schema.auditEvents).values({
+    actorType: input.actor.type,
+    actorId: input.actor.id ?? null,
+    action: input.action,
+    subjects: input.subjects,
+    before: input.before ?? null,
+    after: input.after ?? null,
+  });
+  await setRole(tx, AUTH_ROLE);
+}
+
 /** Who ended a membership, for the audit rows it leaves behind. */
 export interface MembershipEndActor {
   type: 'user' | 'scim' | 'operator' | 'system';
@@ -91,9 +124,12 @@ export interface MembershipEndActor {
 export async function endWorkspaceMembership(
   tx: Tx,
   input: { memberId: string; workspaceId: string; userId: string; actor: MembershipEndActor },
-): Promise<{ ended: boolean; apiKeysRevoked: number }> {
+): Promise<
+  | { ended: true; role: string; apiKeysRevoked: number }
+  | { ended: false; role?: never; apiKeysRevoked: 0 }
+> {
   await setRole(tx, AUTH_ROLE);
-  const ended = await tx
+  const [ended] = await tx
     .delete(schema.authMember)
     .where(
       and(
@@ -102,8 +138,8 @@ export async function endWorkspaceMembership(
         eq(schema.authMember.userId, input.userId),
       ),
     )
-    .returning({ id: schema.authMember.id });
-  if (ended.length === 0) return { ended: false, apiKeysRevoked: 0 };
+    .returning({ role: schema.authMember.role });
+  if (!ended) return { ended: false, apiKeysRevoked: 0 };
   await setRole(tx, APP_ROLE, undefined, { 'app.workspace_id': input.workspaceId });
   const now = new Date();
   const revoked = await tx
@@ -129,5 +165,5 @@ export async function endWorkspaceMembership(
       })),
     );
   await setRole(tx, AUTH_ROLE);
-  return { ended: true, apiKeysRevoked: revoked.length };
+  return { ended: true, role: ended.role, apiKeysRevoked: revoked.length };
 }

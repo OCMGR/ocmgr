@@ -18,6 +18,7 @@ import {
   ConnectorRateLimitError,
   CRM_CLEAR_MODE_KEY,
   CrmClearMode,
+  DATABASE_REFUSED_MESSAGE,
   IngestValidationError,
   PIECE_GATEWAY_SECRET_MIN_LENGTH,
   PieceCredentialError,
@@ -1095,7 +1096,14 @@ export function createPieceConnector(
       let salesforceLimitsForbidden = false;
       const validated = await callPiece(mapping, ctx, { kind: 'verify' }, runtime);
       if (record(validated.result).valid === false)
-        return { ok: false, message: 'The piece rejected these credentials.', details: {} };
+        return {
+          ok: false,
+          message:
+            mapping.piece.name === '@activepieces/piece-postgres'
+              ? DATABASE_REFUSED_MESSAGE
+              : 'The piece rejected these credentials.',
+          details: {},
+        };
       if (mapping.piece.name === '@activepieces/piece-salesforce') {
         // This pin has no auth.validate. Probe the real API rather than treating
         // the runner's {valid:null} as proof that Salesforce accepted a session.

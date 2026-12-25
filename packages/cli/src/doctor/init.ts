@@ -10,6 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { publicUrlOriginProblem } from '@ocmgr/auth';
+import { CliError } from '../errors.js';
 
 /**
  * A step for whoever is driving. ADR 0019's shape, with `human_url` optional:
@@ -537,9 +538,10 @@ export interface InitOptions {
 export async function initEnvFile(path: string, options: InitOptions = {}): Promise<InitResult> {
   const publicUrl = options.publicUrl?.trim() || DEFAULT_PUBLIC_URL;
   const problem = publicUrlOriginProblem(publicUrl);
-  if (problem) throw new Error(problem);
+  if (problem) throw new CliError('USAGE', problem);
   if (publicUrl.includes('$'))
-    throw new Error(
+    throw new CliError(
+      'USAGE',
       'Use a literal HTTP(S) origin for --public-url. Compose expands dollar expressions in the generated file.',
     );
   const existingText = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -562,14 +564,16 @@ export async function initEnvFile(path: string, options: InitOptions = {}): Prom
         !assignment.raw.startsWith("'") &&
         /\$(?:[A-Za-z_{]|\$)/.test(assignment.value)
       )
-        throw new Error(
+        throw new CliError(
+          'CONFIG',
           `Cannot reconstruct DATABASE_URL from interpolated ${key}. Set DATABASE_URL explicitly or use literal PostgreSQL settings; the file was not changed.`,
         );
     }
     const database = existing.get('POSTGRES_DB') || 'ocmgr';
     const path = new URL(`postgres://db/${encodeURI(database)}`);
     if (path.search || path.hash || decodeURI(path.pathname.slice(1)) !== database)
-      throw new Error(
+      throw new CliError(
+        'CONFIG',
         'Cannot reconstruct DATABASE_URL without changing POSTGRES_DB in the connection parser. Set DATABASE_URL explicitly; the file was not changed.',
       );
   }

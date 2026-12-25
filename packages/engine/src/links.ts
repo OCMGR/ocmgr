@@ -30,6 +30,7 @@ import {
   normaliseSlug,
   RANDOM_SLUG_ALPHABET,
   RANDOM_SLUG_LENGTH,
+  setQueryValue,
   slugSuggestionCandidates,
   TakedownTrackedLinkInput,
   TrackedLinkIdInput,
@@ -304,8 +305,7 @@ export function finalUrl(link: {
   ];
   for (const [key, value] of pairs) {
     if (value === null) continue;
-    if (link.utmPolicy === 'override' || !url.searchParams.has(key))
-      url.searchParams.set(key, value);
+    if (link.utmPolicy === 'override' || !url.searchParams.has(key)) setQueryValue(url, key, value);
   }
   return url.href;
 }

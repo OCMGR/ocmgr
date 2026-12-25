@@ -59,7 +59,8 @@ it.skipIf(databaseUrl() === null)(
       const create = join(dir, 'create.json');
       const patch = join(dir, 'patch.json');
       await writeFile(create, JSON.stringify(input), { mode: 0o600 });
-      await writeFile(patch, JSON.stringify({ config: { custom_headers: 'SECRET-MARKER' } }), {
+      const headers = JSON.stringify({ 'x-api-key': 'SECRET-MARKER' });
+      await writeFile(patch, JSON.stringify({ config: { custom_headers: headers } }), {
         mode: 0o600,
       });
       const callsBefore = fake.calls.length;

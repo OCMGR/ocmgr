@@ -86,6 +86,7 @@ export async function gatewayListTools(
   workspace: string,
   row: ServerRow,
   cursor?: string,
+  deadline?: number,
 ) {
   requireGatewayConnected(row);
   if (row.kind === 'piece') {
@@ -105,15 +106,17 @@ export async function gatewayListTools(
     };
   }
   const token = await gatewayUpstreamToken(db, workspace, row.id, undefined, row);
+  const timeoutMs = deadline === undefined ? 30_000 : Math.min(30_000, deadline - Date.now());
+  if (timeoutMs <= 0) throw new BoundedMcpError('network');
   return withBoundedMcpClient(
     { url: row.url, auth: row.authMode },
     token,
-    { clientName: 'datum-gateway' },
+    { clientName: 'datum-gateway', timeoutMs },
     async (client, signal) => {
       await db.tenant(workspace, async (tx) => sameServer(row, await gatewayServerRow(tx, row.id)));
       const result = await client.listTools(cursor === undefined ? {} : { cursor }, {
         signal,
-        timeout: 30000,
+        timeout: timeoutMs,
       });
       return {
         ...result,

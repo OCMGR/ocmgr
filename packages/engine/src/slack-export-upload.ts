@@ -28,10 +28,11 @@ import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { ConnectionNotFoundError, pgError, RequestRefusedError } from './errors.js';
-import { recordInbound, storableText, unstorableText } from './inbound.js';
+import { recordInbound } from './inbound.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { ingestSavepoint } from './ingest-transaction.js';
 import { recordNonPersonEvidence } from './non-person-accounts.js';
+import { storableText, unstorableText } from './without-nul.js';
 
 /**
  * A busy refusal is retryable, although its code is CONFLICT: nothing was

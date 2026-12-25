@@ -232,7 +232,7 @@ export interface paths {
      * Take a tracked link down
      * @description Take one link down: it answers 410 within a minute, records nothing and no longer sends anyone to its target, and no other link on the host is affected. Stronger than archive_tracked_link: nothing can be changed on it afterwards, and only the instance operator can restore it (restore: true, at a terminal, where `ocmgr links takedown` also finds a link by its short URL across workspaces). The reason goes on the audit row. For a link that should never have existed: a phishing redirect, or one reported as abuse. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
-     *     Needs the `write` scope. The same capability is `takedown_tracked_link` over MCP and `ocmgr links takedown` at a terminal.
+     *     Needs the `admin` scope. The same capability is `takedown_tracked_link` over MCP and `ocmgr links takedown` at a terminal.
      */
     post: operations['takedown_tracked_link'];
     delete?: never;
@@ -254,7 +254,7 @@ export interface paths {
      * Clear a shared-token mark
      * @description A recipient token opened from three networks in a UTC day has that day's clicks marked shared_token, so they stop counting as the member's. If it was one person, clear it: those clicks count again, their conversions are re-resolved, and today is exempt. Audited. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
-     *     Needs the `write` scope. The same capability is `clear_link_click_suspect` over MCP and `ocmgr links clear-suspect` at a terminal.
+     *     Needs the `admin` scope. The same capability is `clear_link_click_suspect` over MCP and `ocmgr links clear-suspect` at a terminal.
      */
     post: operations['clear_link_click_suspect'];
     delete?: never;
@@ -430,7 +430,7 @@ export interface paths {
      * Rebuild conversion attribution
      * @description Resolve every conversion again (or one member's, or those since an instant) and replace the stored answers. The answers are derived from activity, clicks and links, so nothing a source sent or a person decided is changed. The five-minute sweep only looks a week back, so run this after turning links on for older conversions, or to settle drift explain_attribution shows. dry_run resolves and counts, then rolls back. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
-     *     Needs the `write` scope. The same capability is `rebuild_attribution` over MCP and `ocmgr attribution rebuild` at a terminal.
+     *     Needs the `admin` scope. The same capability is `rebuild_attribution` over MCP and `ocmgr attribution rebuild` at a terminal.
      */
     post: operations['rebuild_attribution'];
     delete?: never;
@@ -928,7 +928,7 @@ export interface paths {
      * Export observed event attendance
      * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.
      */
@@ -976,7 +976,7 @@ export interface paths {
      * Exclude an organisation
      * @description Admin: mark one exact key as not an organisation. Retains its row and history, leaves people untouched, and dissolves its downstream organisation records. Reversible with restore_organisation; already excluded is CONFLICT.
      *
-     *     Needs the `write` scope. The same capability is `exclude_organisation` over MCP and `ocmgr organisations exclude` at a terminal.
+     *     Needs the `admin` scope. The same capability is `exclude_organisation` over MCP and `ocmgr organisations exclude` at a terminal.
      */
     post: operations['exclude_organisation'];
     delete?: never;
@@ -998,7 +998,7 @@ export interface paths {
      * Restore an organisation
      * @description Admin: end an exclusion, retaining its history and emitting an organisation update to restore downstream eligibility. Rebuilds its memberships and counts immediately from retained evidence, keeping its id. Returns restored: false when no exclusion is active.
      *
-     *     Needs the `write` scope. The same capability is `restore_organisation` over MCP and `ocmgr organisations restore` at a terminal.
+     *     Needs the `admin` scope. The same capability is `restore_organisation` over MCP and `ocmgr organisations restore` at a terminal.
      */
     post: operations['restore_organisation'];
     delete?: never;
@@ -1898,7 +1898,7 @@ export interface paths {
      * Update a custom field definition
      * @description Rename or describe a custom field, or choose whether its values may reach agents in pseudonymous mode. Admin only. Existing values and the field key stay intact.
      *
-     *     Needs the `write` scope. The same capability is `update_custom_field` over MCP and `ocmgr custom-fields update` at a terminal.
+     *     Needs the `admin` scope. The same capability is `update_custom_field` over MCP and `ocmgr custom-fields update` at a terminal.
      */
     patch: operations['update_custom_field'];
     trace?: never;
@@ -3833,7 +3833,7 @@ export interface paths {
      * Export activity
      * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.
      */
@@ -3857,7 +3857,7 @@ export interface paths {
      * Export members
      * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.
      */
@@ -3939,7 +3939,7 @@ export interface paths {
      * Alias an organisation
      * @description Admin: reversibly link an alternate key to a canonical company before derivation. Refuses chains.
      *
-     *     Needs the `write` scope. The same capability is `alias_organisation` over MCP and `ocmgr organisations alias` at a terminal.
+     *     Needs the `admin` scope. The same capability is `alias_organisation` over MCP and `ocmgr organisations alias` at a terminal.
      */
     post: operations['alias_organisation'];
     delete?: never;
@@ -3961,7 +3961,7 @@ export interface paths {
      * Remove an organisation alias
      * @description Admin: end a link and derive the separate companies again. Keeps link history.
      *
-     *     Needs the `write` scope. The same capability is `unalias_organisation` over MCP and `ocmgr organisations unalias` at a terminal.
+     *     Needs the `admin` scope. The same capability is `unalias_organisation` over MCP and `ocmgr organisations unalias` at a terminal.
      */
     post: operations['unalias_organisation'];
     delete?: never;
@@ -4069,7 +4069,7 @@ export interface paths {
      * Export organisations
      * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. If the export exceeds the inline size limit, the JSON envelope instead contains the server file path.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.
      */

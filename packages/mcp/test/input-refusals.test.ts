@@ -96,3 +96,16 @@ it('send_member_card accepts exactly one destination and keeps activity separate
     expect(schema.safeParse({ ...base, ...destination }).success).toBe(false);
   }
 });
+
+it('reports a missing or wrong value as issues on every tool, aliased spellings included', () => {
+  // A schema that throws out of safeParse reaches an MCP client as raw JSON.
+  for (const { name, input } of TOOLS)
+    for (const value of [{}, { member_id: 7 }, { memberId: 7 }])
+      expect(() => input.safeParse(value), name).not.toThrow();
+  const refused = tool('explain_link').input.safeParse({});
+  expect(refused.success).toBe(false);
+  expect(refused.error?.issues.map((issue) => issue.path)).toEqual([['member_id']]);
+  expect(
+    tool('explain_link').input.parse({ memberId: '00000000-0000-4000-8000-000000000002' }),
+  ).toEqual({ member_id: '00000000-0000-4000-8000-000000000002' });
+});

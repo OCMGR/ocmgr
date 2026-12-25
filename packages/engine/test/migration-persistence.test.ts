@@ -97,6 +97,30 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
     );
     return { ws, connectionId, run };
   }
+  it.each(['bundle', 'direct'])('cleans %s records before storage and retry', async (path) => {
+    const { ws, run } = await setup(['contacts']);
+    const input = {
+      id: run.id,
+      dataset: 'contacts' as const,
+      cursor: null,
+      page: page([{ ...contact(), id: 'c\0_1', name: 'Ada\ud800', aliases: ['token:o\0ne'] }]),
+    };
+    const clean = { ...contact(), name: 'Ada�', aliases: ['token:one'] };
+    if (path === 'bundle') {
+      await t.db.tenant(ws, (tx) => stageMigrationPage(tx, input));
+      expect(
+        await t.db.tenant(ws, (tx) => stageMigrationPage(tx, { ...input, page: page([clean]) })),
+      ).toMatchObject({ duplicate: true });
+      expect(await runMigrationStep(t.db, ws, run.id)).toMatchObject({ status: 'processed' });
+    } else {
+      await t.db.tenant(ws, (tx) => commitMigrationPage(tx, input));
+    }
+    await t.db.tenant(ws, async (tx) => {
+      const [row] = await tx.select().from(schema.migrationRecords);
+      expect(row?.externalId).toBe('c_1');
+      expect(row?.data).toMatchObject({ name: 'Ada�', aliases: ['token:one'] });
+    });
+  });
   it('skips reserved imported tags from normalized names, dictionary IDs and membership rows', async () => {
     const { ws, run } = await setup(['tags', 'contacts', 'memberships']);
     const record = (dataset: MigrationDataset, id: string, fields: Partial<MigrationRecord>) =>

@@ -102,6 +102,15 @@ describe('intake database retries', () => {
     const missing = classifyError(Object.assign(new Error('relation'), { code: '42P01' }));
     expect(missing).toMatchObject({ kind: 'migrations_missing', code: 'DATABASE' });
     expect(missing.details).toEqual({ pgCode: '42P01' });
+    // A wrong database name or login is not a missing migration.
+    for (const [code, message] of [
+      ['3D000', 'database "nosuchdb" does not exist'],
+      ['28000', 'role "nobody" does not exist'],
+    ])
+      expect(classifyError(Object.assign(new Error(message), { code }))).toMatchObject({
+        kind: 'database_unreachable',
+        code: 'DATABASE',
+      });
     expect(classifyError(new Error('Failed query: select 1')).code).toBe('INTERNAL');
   });
   it.each(['23505', '42501', '22P02'])('does not retry permanent SQLSTATE %s', async (code) => {

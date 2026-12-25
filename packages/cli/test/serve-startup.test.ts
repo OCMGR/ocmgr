@@ -178,6 +178,29 @@ it.each(
   expect(mocks.authOpen).not.toHaveBeenCalled();
   expect(mocks.serverStart).not.toHaveBeenCalled();
 });
+it.each([false, true])(
+  'refuses a public address it cannot use before startup with dry-run=%s',
+  async (dry) => {
+    await expect(run(dry, ['--public-url', 'community'])).rejects.toMatchObject({
+      code: 'CONFIG',
+      message: expect.stringContaining('OCMGR_PUBLIC_URL is not a URL'),
+    });
+    expect(mocks.handlesOpen).not.toHaveBeenCalled();
+  },
+);
+it('blames --host, not the database, for a name that is not an address', async () => {
+  mocks.serverStart.mockRejectedValue(
+    Object.assign(new Error('getaddrinfo ENOTFOUND 999.1.1.1'), {
+      code: 'ENOTFOUND',
+      syscall: 'getaddrinfo',
+      hostname: '999.1.1.1',
+    }),
+  );
+  await expect(run(false, ['--host', '999.1.1.1'])).rejects.toMatchObject({
+    code: 'USAGE',
+    message: expect.stringContaining('--host "999.1.1.1"'),
+  });
+});
 it('accepts the highest valid port', async () => {
   mocks.workerStart.mockRejectedValue(mocks.failure);
   await expect(run(false, ['--port', '65535'])).rejects.toBe(mocks.failure);

@@ -4,6 +4,7 @@ import { lockWorkspace as lockErasure } from '@ocmgr/vault';
 import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MigrationSourceError, MigrationStateError } from '../errors.js';
+import { withoutNul } from '../without-nul.js';
 import { applyMigrationRecords } from './apply.js';
 import { migrationLiveEvidence } from './cutover-evidence.js';
 import { migrationCursorKey, migrationHash, migrationRun, migrationStatus } from './state.js';
@@ -43,7 +44,7 @@ export async function commitMigrationPage(
     leaseToken?: string;
   },
 ) {
-  const page = MigrationPage.parse(input.page);
+  const page = MigrationPage.parse(withoutNul(input.page));
   if (page.records.some((r) => r.dataset !== input.dataset))
     throw new MigrationSourceError('contract');
   // Fetched pages need the same erasure fence as staged pages, before graph/row locks.

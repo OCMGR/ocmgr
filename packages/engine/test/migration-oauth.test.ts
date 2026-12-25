@@ -341,7 +341,9 @@ describe.skipIf(databaseUrl() === null)('Common Room OAuth security', () => {
           }),
         ),
     );
-    await expect(oversized('https://mcp.commonroom.io/mcp')).rejects.toThrow('contract');
+    await expect(oversized('https://mcp.commonroom.io/mcp')).rejects.toMatchObject({
+      kind: 'contract',
+    });
     expect(pulled).toBeLessThan(20);
     expect(cancelled).toBe(true);
 

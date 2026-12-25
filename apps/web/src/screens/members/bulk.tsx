@@ -278,9 +278,6 @@ export function MembersBulk({
                   onClick={(event) => {
                     event.preventDefault();
                     download.mutate(event.currentTarget.href, {
-                      onSuccess: (message) => {
-                        if (message) toast({ message });
-                      },
                       onError: (error) => toast({ message: error.message }),
                     });
                   }}

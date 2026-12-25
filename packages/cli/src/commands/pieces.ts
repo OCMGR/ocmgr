@@ -1,5 +1,6 @@
 import { pieceInventory, schema } from '@ocmgr/db';
 import {
+  allPieceMappings,
   dataPiecesDir,
   installPiece,
   listPieces,
@@ -12,6 +13,21 @@ import { eq } from 'drizzle-orm';
 import { openHandles } from '../context.js';
 import { CliError } from '../errors.js';
 import { type GlobalOptions, withOutput } from './shared.js';
+
+/** A name nobody reviewed is the caller's typo, not a fault in Datum. */
+function namedPiece(name: string) {
+  const known = allPieceMappings().some(
+    (m) => m.id === name || `piece:${m.id}` === name || m.piece.name === name,
+  );
+  if (!known)
+    throw new CliError(
+      'NOT_FOUND',
+      `no reviewed piece is called ${JSON.stringify(name)}`,
+      'Run `ocmgr pieces list` for the names this instance can install.',
+    );
+  return pieceMapping(name);
+}
+
 export function registerPieces(program: Command) {
   const command = program.command('pieces').description('Reviewed, pinned Activepieces sources');
   command
@@ -23,7 +39,7 @@ export function registerPieces(program: Command) {
     .description('Install a reviewed pin into the instance data volume')
     .action(
       withOutput(async (out, opts: GlobalOptions, name?: string) => {
-        const mappings = name ? [pieceMapping(name)] : pieceMappings();
+        const mappings = name ? [namedPiece(name)] : pieceMappings();
         if (opts.dryRun) {
           out.result({
             dryRun: true,
@@ -53,7 +69,7 @@ export function registerPieces(program: Command) {
     .description('Remove an unused pin from the data volume')
     .action(
       withOutput(async (out, opts: GlobalOptions, name: string) => {
-        const mapping = pieceMapping(name),
+        const mapping = namedPiece(name),
           h = openHandles();
         try {
           const targets = await h.db.sweeper((tx) =>

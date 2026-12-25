@@ -117,7 +117,7 @@ export class V2NotImplemented extends ApiError {
     readonly what: string,
     readonly why: string,
   ) {
-    super('NOT_IMPLEMENTED', `${what} is not implemented in ocmgr: ${why}`, `See ${V2_DOCS}.`);
+    super('NOT_IMPLEMENTED', `${what} is not implemented in Datum: ${why}`, `See ${V2_DOCS}.`);
     this.name = 'V2NotImplemented';
   }
 }

@@ -8,7 +8,7 @@ import { renderSinkSubjects } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
 import { rearmableActivityDelivery, rearmDeliveries } from './activity-backfill.js';
 import { analyticsUserKey } from './analytics-render.js';
-import { backfillTestEntries, testEntries, testEvents } from './analytics-tests.js';
+import { testEntries, testEvents } from './analytics-tests.js';
 import type { BackfillSinkPageResult } from './backfill.js';
 import {
   organisationSinkPredicate,
@@ -200,7 +200,46 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
   return result;
 }
 
-type Position = { phase: 'users' | 'groups' | 'events' | 'tests'; id?: string; time?: string };
+type Position = {
+  phase: 'users' | 'groups' | 'events' | 'tests' | 'reconcile';
+  id?: string;
+  time?: string;
+  through?: { id: string; time: string };
+};
+
+async function lateIdentifies(
+  tx: TenantTx,
+  sinkId: string,
+  run: string,
+  pos: Position,
+  members: string[],
+): Promise<PendingSinkDelivery[]> {
+  if (!members.length) return [];
+  // Lock all holders in order before inserts or rearms can take member locks.
+  // Live writes wait for the walk. Only sent identifies satisfy the prerequisite.
+  // Stop after a vendor refusal or exhausted retries in this run. Leaving the
+  // audience skips locally, before analytics reserves a far ID.
+  const { rows } = await tx.execute<{ id: string; needed: boolean }>(sql`
+    select m.id, not exists (
+      select 1 from sink_deliveries d where d.sink_id = ${sinkId}::uuid and d.member_id = m.id
+        and d.action = 'upsert' and d.activity_id is null and d.analytics_event is null
+        and (d.status = 'sent' or (d.usage_backfill and d.created_at >= ${run}::timestamptz
+          and (d.status = 'failed' or (d.status = 'skipped' and d.far_id is not null))))
+    ) as needed from members m where m.id = any(${sql.param(members)}::uuid[])
+    order by m.id for key share of m`);
+  return rows
+    .filter((m) => m.needed)
+    .map(({ id }) => ({
+      sinkId,
+      eventId: deterministicId('analytics-late-identify', sinkId, id, run, pos.phase, pos.id ?? ''),
+      subjectKind: 'member',
+      subjectId: id,
+      memberId: id,
+      action: 'upsert',
+      usageBackfill: true,
+    }));
+}
+
 /** Each phase drains before the next. Activity keysets use (occurred_at,id),
  * bounded by created_at at run start, so silent historical imports are included. */
 export async function analyticsBackfillPage(
@@ -235,9 +274,8 @@ export async function analyticsBackfillPage(
   const activityEligible = (await notErasedActivitySql(tx)) ?? sql`true`;
   const selected = sql`select m.id from members m left join member_profiles p on p.member_id = m.id where ${predicate}`;
   const rows: PendingSinkDelivery[] = [];
-  let activities: { id: string; member_id: string; occurred_at: string }[] = [];
+  let rearm: { id: string; member_id: string }[] = [];
   let last: Position | undefined;
-  let tests: { id: string; memberId: string }[] = [];
   if (pos.phase === 'users') {
     for (const m of (
       await tx.execute<{
@@ -279,20 +317,55 @@ export async function analyticsBackfillPage(
   } else if (pos.phase === 'tests') {
     if (config.outcome_tests) {
       const { page, last: id } = await testEntries(tx, pos.id, size, predicate);
-      tests = await backfillTestEntries(tx, sink, page, now);
+      const events = await testEvents(tx, sink, page, true);
+      rows.push(...events.rows);
+      rearm = events.rearm;
       if (id) last = { phase: 'tests', id };
     }
   } else {
-    activities = (
+    const after =
+      pos.id && pos.time
+        ? sql`and (a.occurred_at, a.id) > (${pos.time}::timestamptz, ${pos.id}::uuid)`
+        : sql``;
+    let scope = after;
+    if (pos.phase === 'reconcile') {
+      // Freeze the upper bound even if live imports keep extending the index.
+      // Scan up to ten raw pages so sparse audiences need fewer jobs.
+      const keys = sql`select a.id, a.occurred_at::text as time from activity_events a
+        where a.workspace_id = ${tx.workspaceId}`;
+      type Key = NonNullable<Position['through']>;
+      const through =
+        pos.through ??
+        (await tx.execute<Key>(sql`${keys} order by a.occurred_at desc, a.id desc limit 1`))
+          .rows[0];
+      const window = through
+        ? (
+            await tx.execute<Key>(sql`${keys} ${after}
+        and (a.occurred_at, a.id) <= (${through.time}::timestamptz, ${through.id}::uuid)
+        order by a.occurred_at, a.id limit ${10 * size}`)
+          ).rows
+        : [];
+      const end = window.at(-1);
+      if (end && through) last = { phase: 'reconcile', ...end, through };
+      scope = sql`and a.id = any(${sql.param(window.map((a) => a.id))}::uuid[])
+        and not exists (select 1 from sink_deliveries d where d.sink_id = ${sink.id}::uuid
+          and d.activity_id = a.id and not ${rearmableActivityDelivery('d', sql`i.member_id`)})`;
+    }
+    const activities = (
       await tx.execute<{
         id: string;
         member_id: string;
         occurred_at: string;
       }>(sql`select a.id, i.member_id, a.occurred_at::text as occurred_at from activity_events a join identities i on i.id = a.identity_id
       where i.member_id in (${selected}) and ${activityEligible} and a.created_at <= ${run}::timestamptz
-      ${pos.id && pos.time ? sql`and (a.occurred_at, a.id) > (${pos.time}::timestamptz, ${pos.id}::uuid)` : sql``}
-      order by a.occurred_at, a.id limit ${size}`)
+      ${scope} order by a.occurred_at, a.id limit ${size}`)
     ).rows;
+    // A full page can leave more matches in the window. Only a short page
+    // proves we can advance past the remaining raw keys.
+    const tail = activities.at(-1);
+    if (tail && (pos.phase === 'events' || activities.length === size))
+      last = { ...last, phase: pos.phase, id: tail.id, time: tail.occurred_at };
+    rearm = activities;
     for (const a of activities) {
       rows.push({
         sinkId: sink.id,
@@ -313,19 +386,74 @@ export async function analyticsBackfillPage(
         action: 'upsert',
         usageBackfill: true,
       });
-      last = { phase: 'events', id: a.id, time: a.occurred_at };
     }
   }
-  const created = await insertSinkDeliveries(tx, rows);
-  // As for warehouse activities: a skipped upsert would never go again under
-  // the unique key, so the walk re-arms it.
-  const rearmed = await rearmDeliveries(tx, sink.id, activities, now);
-  const subjects = new Map(activities.map((a) => [a.id, a.member_id]));
+
+  const tests = pos.phase === 'tests';
+  const members = rearm.map((r) => r.member_id);
+  if (tests) members.push(...rows.map((r) => r.subjectId));
+  const identifies = await lateIdentifies(tx, sink.id, run, pos, members);
+  // If prerequisites would exceed the reconcile budget, drain them first
+  // and revisit the same window with its original upper bound.
+  const identifyFirst = pos.phase === 'reconcile' && identifies.length + rows.length > size;
+  const created = await insertSinkDeliveries(
+    tx,
+    identifyFirst ? identifies : [...identifies, ...rows],
+  );
+  if (identifyFirst) {
+    if (created.length && last?.through) {
+      last = { ...pos, through: last.through };
+      rows.length = 0;
+      rearm = [];
+    } else {
+      // A replay can find every deterministic identify already recorded.
+      created.push(...(await insertSinkDeliveries(tx, rows)));
+    }
+  }
+  const rearmed = new Map(
+    (await rearmDeliveries(tx, sink.id, rearm, now, tests ? 'event_id' : 'activity_id')).map(
+      (r) => [r.ref, r.id],
+    ),
+  );
+  const deliveries: BackfillSinkPageResult['deliveries'] = [];
+  const activities = new Map<string, string>();
+  for (const row of created) {
+    if (row.activityId) activities.set(row.activityId, row.deliveryId);
+    else if (!row.analyticsEvent)
+      deliveries.push({
+        id: row.deliveryId,
+        subjectId: row.subjectId,
+        ...(row.memberId ? { memberId: row.memberId } : {}),
+      });
+  }
+  const firstEvent = deliveries.length;
+  // Activities retain page order. A rearmed test join precedes a new result.
+  for (const row of rearm) {
+    const id = rearmed.get(row.id) ?? activities.get(row.id);
+    if (id) deliveries.push({ id, memberId: row.member_id, subjectId: row.member_id });
+  }
+  for (const row of created)
+    if (row.analyticsEvent && !row.activityId)
+      deliveries.push({ id: row.deliveryId, memberId: row.subjectId, subjectId: row.subjectId });
+  if (rearmed.size) {
+    // Rearming keeps the old sequence. Claims and recovery must see the same
+    // order as the jobs, including an identify inserted on this page.
+    const ids = deliveries.slice(firstEvent).map((d) => d.id);
+    await tx.execute(sql`with ordered as (
+      select id, nextval('sink_deliveries_sequence_seq') as seq
+      from unnest(${sql.param(ids)}::uuid[]) with ordinality as page(id, n) order by n
+    ) update sink_deliveries d set sequence = ordered.seq from ordered where d.id = ordered.id`);
+  }
   // The final nonempty page must drain too before streaming resumes.
-  const phases = ['users', 'groups', 'events', ...(config.outcome_tests ? ['tests'] : [])];
+  const phases = [
+    'users',
+    'groups',
+    'events',
+    ...(config.outcome_tests || tests ? ['tests'] : []),
+    'reconcile',
+  ];
   const following = phases[phases.indexOf(pos.phase) + 1];
-  // Turning the option off mid-walk leaves a phase that is no longer listed.
-  const done = !last && (following === undefined || !phases.includes(pos.phase));
+  const done = !last && following === undefined;
   const next = last ?? { phase: following };
   const cursor = done ? null : JSON.stringify(next);
   await tx
@@ -334,20 +462,9 @@ export async function analyticsBackfillPage(
     .where(eq(schema.sinks.id, sink.id));
   return {
     ...base,
-    subjects: rows.length + tests.length,
-    enqueued: created.length + rearmed.length + tests.length,
-    deliveries: [
-      ...created.map((d) => ({
-        id: d.deliveryId,
-        subjectId: d.subjectId,
-        ...(d.memberId ? { memberId: d.memberId } : {}),
-      })),
-      ...rearmed.map((d) => {
-        const memberId = subjects.get(d.ref) as string;
-        return { id: d.id, subjectId: memberId, memberId };
-      }),
-      ...tests.map((d) => ({ ...d, subjectId: d.memberId })),
-    ],
+    subjects: tests ? deliveries.length : rows.length + identifies.length,
+    enqueued: deliveries.length,
+    deliveries,
     cursor,
     done,
   };

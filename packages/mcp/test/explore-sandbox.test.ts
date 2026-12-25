@@ -78,6 +78,29 @@ describe('explore sandbox security', { timeout: L.wallMs * 2 }, () => {
     expect(peakKiB).toBeGreaterThan(0);
     expect(peakKiB).toBeLessThan(200 * 1024);
   });
+  it('says what a script threw, and where', async () => {
+    const message = async (code: string) => (await run(code)).error;
+    expect(await message('const a = 1;\nreturn a + missing;')).toEqual({
+      code: 'SANDBOX',
+      message: "JavaScript failed: ReferenceError: 'missing' is not defined (line 2)",
+    });
+    expect((await message('return (((;'))?.message).toMatch(
+      /^JavaScript failed: SyntaxError: .*\(line 1\)$/,
+    );
+    expect((await message('throw new Error("no page")'))?.message).toMatch(
+      /^JavaScript failed: Error: no page/,
+    );
+    expect((await message('throw "plain"'))?.message).toBe('JavaScript failed: plain');
+    expect((await message('for(let i=0;i<101;i++) await ocmgr.search("")'))?.message).toContain(
+      'Explore message limit exceeded',
+    );
+    expect((await message('throw new Error("x".repeat(5000))'))?.message.length).toBeLessThan(400);
+    // An error that will not describe itself still ends cleanly.
+    expect((await message('throw {get message(){throw new Error("nested")}}'))?.message).toContain(
+      'JavaScript failed',
+    );
+    expect(await message('return () => 1')).toMatchObject({ code: 'SERIALIZATION' });
+  });
   it('contains deep recursion', async () => {
     expect((await run('function f(){return 1+f()} return f()')).error?.code).toBe('SANDBOX');
   });
@@ -175,6 +198,25 @@ describe('explore sandbox security', { timeout: L.wallMs * 2 }, () => {
       reason: 'LIMIT',
       error: { code: 'LIMIT' },
     });
+  });
+  it('disables checkpoint, requests and logs before reading error getters', async () => {
+    const dispatch = vi.fn(async () => ({}));
+    const result = await runSandbox(
+      `ocmgr.checkpoint({cursor:2});
+       throw {get message() {
+         ocmgr.checkpoint({cursor:3});
+         ocmgr.call("test");
+         console.log("late");
+         return "failed";
+       }}`,
+      dispatch,
+    );
+    expect(result).toMatchObject({
+      value: { cursor: 2 },
+      error: { code: 'SANDBOX', message: 'JavaScript failed: failed' },
+      logs: [],
+    });
+    expect(dispatch).not.toHaveBeenCalled();
   });
   it('preserves checkpoints on wall and CPU stops', async () => {
     for (const code of [

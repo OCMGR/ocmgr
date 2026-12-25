@@ -43,6 +43,61 @@ describe('Common Room migration extraction', () => {
     await expect(source.workspace()).resolves.toBe('community-1');
   });
 
+  it('cleans identifiers, token aliases and nested fields before normalization', () => {
+    const record = contact({
+      id: 'c\0_1',
+      contactTokens: ['a\ud800', 'b\0c'],
+      customFields: { note: ['x\0y\udc00😀'] },
+    });
+    expect(record.id).toBe('c_1');
+    expect(record.aliases).toEqual(['token:a�', 'token:bc']);
+    expect(record.customFields).toEqual({ note: ['xy�😀'] });
+  });
+
+  it('stores profile dates in UTC and warns about invalid values', () => {
+    const valid = contact({
+      id: 'c',
+      firstActivityDate: 'Mar 3 2026',
+      lastActivityDate: '2026-03-03 11:23 +1:00',
+    });
+    expect(valid.attributes).toEqual({
+      joined_at: '2026-03-03T00:00:00.000Z',
+      reported_last_activity: '2026-03-03T10:23:00.000Z',
+    });
+    const invalid = contact({
+      id: 'c',
+      first_activity_date: '0000-02-29',
+      last_activity_date: '2026-02-30',
+    });
+    expect(invalid.attributes).toEqual({});
+    expect(invalid.warnings).toEqual([
+      'Invalid joined_at excluded.',
+      'Invalid reported_last_activity excluded.',
+    ]);
+  });
+
+  it('reads an activity time without a zone as UTC and refuses a day that does not exist', () => {
+    const at = (activity_timestamp: string) =>
+      normalizeMigrationRecord(
+        { id: 'a_1', contact_token: 't1', type: 'message', activity_timestamp },
+        { dataset: 'activities', dialect: 's3', extractedAt, fallbackId: 'unused' },
+      ).occurredAt;
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      expect(at('2024-01-05 10:22:33.120')).toBe('2024-01-05T10:22:33.120Z');
+      expect(at('2024-01-05T10:22:33-05:00')).toBe('2024-01-05T15:22:33.000Z');
+      expect(at('0001-01-01')).toBe('0001-01-01T00:00:00.000Z');
+      expect(at('0099-01-01')).toBe('0099-01-01T00:00:00.000Z');
+      expect(() => at('0000-02-29')).toThrow('requires a timestamp');
+      expect(() => at('9999-12-31T23:00:00-02:00')).toThrow('requires a timestamp');
+      expect(() => at('2024-02-30')).toThrow('requires a timestamp');
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
   it('preserves v2 dictionary identifiers and primary organization domains', () => {
     const c = contact({
       id: 'c_1',
@@ -498,7 +553,10 @@ describe('immutable streaming migration bundles', () => {
       1,
     );
     try {
-      await expect(openMigrationBundle(dir)).rejects.toMatchObject({ kind: 'contract' });
+      await expect(openMigrationBundle(dir)).rejects.toMatchObject({
+        kind: 'contract',
+        message: expect.stringContaining('_completion_marker_'),
+      });
       await writeFile(join(dir, '_completion_marker_'), '');
       const source = await openMigrationBundle(dir);
       const page = await source.page('contacts', null);
@@ -569,10 +627,19 @@ describe('immutable streaming migration bundles', () => {
     );
     try {
       const source = await openMigrationBundle(dir);
-      await expect(source.page('contacts', null)).rejects.toMatchObject({ kind: 'contract' });
+      await expect(source.page('contacts', null)).rejects.toMatchObject({
+        kind: 'contract',
+        message: 'contacts.cli-json is only one page of a longer result. Export every page.',
+      });
       await writeFile(join(dir, 'contacts.cli-json'), 'changed');
-      await expect(source.page('contacts', null)).rejects.toMatchObject({ kind: 'contract' });
-      await expect(openMigrationBundle(dir)).rejects.toMatchObject({ kind: 'contract' });
+      await expect(source.page('contacts', null)).rejects.toMatchObject({
+        kind: 'contract',
+        message: 'contacts.cli-json changed while it was being read.',
+      });
+      await expect(openMigrationBundle(dir)).rejects.toMatchObject({
+        kind: 'contract',
+        message: 'contacts.cli-json does not match its sha256 in manifest.json.',
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

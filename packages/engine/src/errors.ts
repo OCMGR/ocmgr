@@ -1072,6 +1072,22 @@ export function classifyError(err: unknown): ClassifiedError {
     return { kind: 'unique_violation', code: 'CONFLICT', message: what, details: conflict };
   }
   const code = pgError(err)?.code;
+  // Text Postgres cannot store: a NUL in a string (22021) or in jsonb (22P05),
+  // or half of an emoji in jsonb (22P02, told from a bad cast by its detail).
+  // The value is the caller's, so sending it again fails the same way. The
+  // driver's message is the SQL with its parameters, so it is not repeated.
+  if (
+    code === '22021' ||
+    code === '22P05' ||
+    (code === '22P02' && /surrogate/.test(pgError(err)?.detail ?? ''))
+  )
+    return {
+      kind: 'invalid_input',
+      code: 'USAGE',
+      message:
+        'A value contains a character that cannot be stored or searched: NUL (U+0000) or an incomplete emoji.',
+      hint: 'Remove that character and send the request again.',
+    };
   // A failover, a lost session, a full pool or an overloaded server: retrying
   // later can succeed, so the caller is told when (503 with Retry-After) rather
   // than handed a 500 that reads as a bug. node-postgres reports most of these
@@ -1082,7 +1098,11 @@ export function classifyError(err: unknown): ClassifiedError {
     transient ||
     /ECONNREFUSED|ENOTFOUND|password authentication|does not exist/.test(message)
   ) {
-    const missing = code === '42P01' || (!transient && /does not exist/.test(message));
+    // "database X does not exist" and "role X does not exist" are the address or
+    // the login being wrong, which no migration fixes.
+    const wrongAddress = code === '3D000' || code === '28000';
+    const missing =
+      code === '42P01' || (!transient && !wrongAddress && /does not exist/.test(message));
     const details = {
       ...(code !== undefined ? { pgCode: code } : {}),
       ...(transient ? { retryAfterSeconds: DATABASE_RETRY_AFTER_SECONDS } : {}),
@@ -1873,13 +1893,24 @@ export class MigrationStateError extends Error {
   }
 }
 
+const MIGRATION_SOURCE_PROBLEMS = {
+  auth: 'Common Room did not accept the stored sign-in.',
+  permission: 'This Common Room account may not read that data.',
+  rate_limit: 'Common Room asked Datum to slow down.',
+  network: 'Common Room could not be reached or did not answer.',
+  contract: 'The Common Room data was not in the form Datum expects.',
+  workspace: 'That is not the Common Room workspace this connection is for.',
+} as const;
+
 export class MigrationSourceError extends Error {
   constructor(
-    readonly kind: 'auth' | 'permission' | 'rate_limit' | 'network' | 'contract' | 'workspace',
+    readonly kind: keyof typeof MIGRATION_SOURCE_PROBLEMS,
     readonly retryAfterSeconds = 0,
+    /** Our own sentence about what was wrong, in place of the general one. */
+    problem?: string,
   ) {
     // Never include provider bodies, URLs, tokens or arbitrary source text in errors.
-    super(`Common Room migration source: ${kind}`);
+    super(problem ?? MIGRATION_SOURCE_PROBLEMS[kind]);
     this.name = 'MigrationSourceError';
   }
 }

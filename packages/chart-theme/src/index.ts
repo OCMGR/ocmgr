@@ -197,6 +197,31 @@ function marksOf(node: Record<string, unknown>): string[] {
     child && typeof child === 'object' ? marksOf(child as Record<string, unknown>) : [],
   );
 }
+// A layer can transform a field it inherits from the shared encoding.
+function transformsRows(node: Record<string, unknown>): boolean {
+  return (
+    (Array.isArray(node.transform) && node.transform.some((step) => !step.filter)) ||
+    (Array.isArray(node.layer) && node.layer.some(transformsRows))
+  );
+}
+/**
+ * A measure that is zero in every row gives Vega an axis from 0 to 0, whose one
+ * label reads `0.000000`. Such an axis runs from 0 to 1 instead.
+ */
+function openZeroAxis(
+  channel: Record<string, unknown> | undefined,
+  rows: Record<string, unknown>[],
+): void {
+  if (channel?.type !== 'quantitative' || typeof channel.field !== 'string') return;
+  if (channel.aggregate || channel.bin || channel.timeUnit || channel.stack) return;
+  const field = channel.field;
+  const scale = channel.scale as Record<string, unknown> | null | undefined;
+  if (scale === null || scale?.domain !== undefined || scale?.domainMax !== undefined) return;
+  const values = rows.map((r) => r[field]).filter((v) => v !== null && v !== undefined);
+  if (values.length === 0 || values.some((v) => Number(v) !== 0)) return;
+  channel.scale = { ...scale, domainMax: 1 };
+  if (channel.axis !== null) channel.axis = { ...((channel.axis as object) ?? {}), tickCount: 1 };
+}
 export function themedSpec(
   chart: Record<string, unknown>,
   rows: Record<string, unknown>[],
@@ -207,7 +232,8 @@ export function themedSpec(
   fonts: { sans: string; mono: string } = appFonts,
 ): Record<string, unknown> {
   const styled = structuredClone(chart);
-  const decorate = (node: Record<string, unknown>) => {
+  const decorate = (node: Record<string, unknown>, transformed = false) => {
+    transformed ||= transformsRows(node);
     const encoding = node.encoding as Record<string, Record<string, unknown>> | undefined;
     const x = encoding?.x;
     if (x?.type === 'temporal' && typeof x.field === 'string') {
@@ -253,6 +279,10 @@ export function themedSpec(
         };
       }
     }
+    if (!transformed) {
+      openZeroAxis(encoding?.x, rows);
+      openZeroAxis(encoding?.y, rows);
+    }
     const color = encoding?.color;
     if (color && typeof color.field === 'string') {
       const field = color.field;
@@ -273,7 +303,8 @@ export function themedSpec(
     for (const key of ['layer', 'hconcat', 'vconcat', 'concat'])
       if (Array.isArray(node[key]))
         for (const child of node[key])
-          if (child && typeof child === 'object') decorate(child as Record<string, unknown>);
+          if (child && typeof child === 'object')
+            decorate(child as Record<string, unknown>, transformed);
   };
   decorate(styled);
   return {

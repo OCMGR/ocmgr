@@ -1,5 +1,3 @@
-import { createReadStream } from 'node:fs';
-import { Readable } from 'node:stream';
 import { auditActorNames, authNoteMentions, workspaceMemberContact } from '@ocmgr/auth';
 /**
  * `/v1` — the native API. Every address is a capability, zero new logic:
@@ -40,6 +38,7 @@ import { sessionQueryFields } from '../workspace-precondition.js';
 import { apiKeyCapabilities } from './api-keys.js';
 import { TAG_PARAMS } from './bindings/shared.js';
 import { boundRoutes } from './bindings.js';
+import { openThenUnlink } from './csv-download.js';
 import { queryInput, rejectUnknownQuery } from './query.js';
 
 export { actorFor } from '../principal.js';
@@ -59,9 +58,12 @@ function wantsCsvFile(c: Context<ApiEnv>, parsed: unknown): boolean {
   const format = (parsed as { format?: unknown }).format;
   if (format !== undefined && format !== 'csv') return false;
   if (c.req.query('download') === '1') return true;
-  return (c.req.header('accept') ?? '')
-    .split(',')
-    .some((part) => part.trim().toLowerCase().startsWith('text/csv'));
+  return (c.req.header('accept') ?? '').split(',').some((part) => {
+    const [type, ...parameters] = part.split(';');
+    if (type?.trim().toLowerCase() !== 'text/csv') return false;
+    const quality = parameters.find((parameter) => /^\s*q\s*=/i.test(parameter));
+    return quality === undefined || Number(quality.split('=')[1]) > 0;
+  });
 }
 
 export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiEnv> {
@@ -139,7 +141,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       const principal = c.get('principal');
       // Hono discards the GET body for HEAD. Avoid opening an unread file stream
       // or creating a member export and disclosure receipt for a metadata probe.
-      if ((route.csvFile || route.tool === 'export_members') && c.req.method === 'HEAD') {
+      if ((route.csvFile || route.csvAttachment) && c.req.method === 'HEAD') {
         c.header('Cache-Control', 'private, no-store');
         c.header('Allow', 'GET');
         return c.body(null, 405);
@@ -304,13 +306,6 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
           : {}),
       });
       const result = await invokeTool(route.definition, ctx, parsed);
-      if (route.csvFile) {
-        const { path } = result as { path: string };
-        c.header('Content-Type', 'text/csv; charset=utf-8');
-        c.header('Cache-Control', 'private, no-store');
-        c.header('Content-Disposition', `attachment; filename="${route.csvFile}"`);
-        return c.body(Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>);
-      }
       if (route.responseFormat) {
         const rendered = result as { data: string; mime_type: string };
         c.header('Content-Type', rendered.mime_type);
@@ -322,20 +317,28 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : rendered.data,
         );
       }
-      if (route.csvAttachment !== undefined && wantsCsvFile(c, parsed)) {
-        const envelope = result as { content?: unknown; truncated?: boolean };
+      if (route.csvFile || (route.csvAttachment && wantsCsvFile(c, parsed))) {
+        const envelope = result as { content?: unknown; path?: unknown };
         /*
-         * Only the inline answer becomes a file. Past the inline cap the tool
-         * has written the export to disk on the server and the envelope is the
-         * path and the size — which is the whole of the answer, and is what
-         * this hands back, with its 200, rather than streaming a community
-         * through a browser because a link was clicked.
+         * A caller that asked for the file gets the file, whatever its size.
+         * Past the inline cap the tool has written it to this server's disk,
+         * and a path there is no answer to somebody who cannot log in to the
+         * server. It is unlinked once open: the response is the only copy
+         * anybody asked for, so none waits for the hourly sweep.
          */
-        if (envelope.truncated !== true && typeof envelope.content === 'string') {
+        const file =
+          typeof envelope.path === 'string'
+            ? await openThenUnlink(envelope.path, c.req.raw.signal)
+            : undefined;
+        if (file === null) return c.body(null);
+        if (file !== undefined || typeof envelope.content === 'string') {
           c.header('Content-Type', 'text/csv; charset=utf-8');
           c.header('Cache-Control', 'private, no-store');
-          c.header('Content-Disposition', `attachment; filename="${route.csvAttachment}"`);
-          return c.body(envelope.content);
+          c.header(
+            'Content-Disposition',
+            `attachment; filename="${route.csvFile ?? route.csvAttachment}"`,
+          );
+          return c.body(file ?? (envelope.content as string));
         }
       }
       const status =

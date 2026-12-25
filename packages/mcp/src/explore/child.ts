@@ -3,6 +3,7 @@ import {
   newQuickJSWASMModule,
   newVariant,
   type QuickJSDeferredPromise,
+  type QuickJSHandle,
   type QuickJSWASMModule,
   RELEASE_SYNC,
 } from 'quickjs-emscripten';
@@ -168,7 +169,9 @@ async function start(start: {
       const pop = Function.prototype.call.bind(Array.prototype.pop);
       delete globalThis.__rpc; delete globalThis.__log;
       delete globalThis.__budget; delete globalThis.__checkpoint;
+      let active = true;
       const request = async (op, name, args, pick, server) => {
+        if (!active) return;
         if (typeof name !== 'string' || name.length > 256)
           return {error:{code:'USAGE',message:op + ' requires a string name of at most 256 characters'}};
         return parse(await rpc(stringify({op, name, args, pick, server})));
@@ -200,24 +203,50 @@ async function start(start: {
         budget: () => parse(budget()),
         resume: () => parse(resume),
         cutoff: () => cutoff,
-        checkpoint: value => checkpoint(serialize(value))
+        checkpoint: value => { if (active) checkpoint(serialize(value)); }
       });
-      globalThis.console = Object.freeze({ log: (...args) => log(slice(stringify(args), 0, ${L.logBytes + 1})) });
-      return { serialize, parse };
+      globalThis.console = Object.freeze({
+        log: (...args) => { if (active) log(slice(stringify(args), 0, ${L.logBytes + 1})); }
+      });
+      // What the script threw, as one bounded line. Intrinsics are captured, and
+      // a hostile getter only spends the script's own remaining time.
+      const text = String, exec = Function.prototype.call.bind(RegExp.prototype.exec);
+      const describe = thrown => {
+        // Reading the error can run guest getters.
+        active = false;
+        const isError = thrown !== null && typeof thrown === 'object' && 'message' in thrown;
+        const said = isError ? (thrown.name ? text(thrown.name) + ': ' : '') + text(thrown.message) : text(thrown);
+        const at = isError ? exec(/explore\\.js:(\\d+)/, text(thrown.stack)) : null;
+        // The wrapper adds one line above the script.
+        return slice(said, 0, 300) + (at && at[1] > 1 ? ' (line ' + (at[1] - 1) + ')' : '');
+      };
+      return { serialize, parse, describe };
     })()`),
     );
     const serialize = vm.getProp(bootstrap, 'serialize');
+    const describe = vm.getProp(bootstrap, 'describe');
+    /** The failure an author can act on: a script that ran out of memory, stack or
+     * time may be unable to describe itself, and then only the limits are named. */
+    const thrown = (error: QuickJSHandle) => {
+      let said = '';
+      const described = vm.callFunction(describe, vm.undefined, error);
+      if (described.error) described.error.dispose();
+      else {
+        if (vm.typeof(described.value) === 'string') said = vm.getString(described.value);
+        described.value.dispose();
+      }
+      error.dispose();
+      return failure(
+        'SANDBOX',
+        said && !/^InternalError: (out of memory|stack overflow|interrupted)/.test(said)
+          ? `JavaScript failed: ${said}`
+          : 'JavaScript failed or exceeded its memory limit, stack limit or CPU limit',
+      );
+    };
     const parse = vm.getProp(bootstrap, 'parse');
     const evaluated = vm.evalCode(`(async () => {\n${start.code}\n})()`, 'explore.js');
     if (evaluated.error) {
-      evaluated.error.dispose();
-      send({
-        type: 'done',
-        result: failure(
-          'SANDBOX',
-          'JavaScript failed or exceeded its memory limit, stack limit or CPU limit',
-        ),
-      });
+      send({ type: 'done', result: thrown(evaluated.error) });
       return;
     }
     const resultPromise = evaluated.value;
@@ -250,29 +279,23 @@ async function start(start: {
     pump();
     const settled = await resolved;
     if (settled.error) {
-      settled.error.dispose();
-      send({
-        type: 'done',
-        result: {
-          ...failure(
-            'SANDBOX',
-            'JavaScript failed or exceeded its memory limit, stack limit or CPU limit',
-          ),
-          logs,
-          logsTruncated,
-        },
-      });
+      send({ type: 'done', result: { ...thrown(settled.error), logs, logsTruncated } });
     } else {
       const encoded = vm.callFunction(serialize, vm.undefined, settled.value);
       settled.value.dispose();
-      if (encoded.error) {
-        encoded.error.dispose();
+      // A function or a symbol has no JSON, and stringify answers undefined for it.
+      if (encoded.error || vm.typeof(encoded.value) !== 'string') {
+        (encoded.error ?? encoded.value).dispose();
         send({
           type: 'done',
-          result: failure(
-            'SERIALIZATION',
-            'Return value must be JSON serializable with nesting at most 64',
-          ),
+          result: {
+            ...failure(
+              'SERIALIZATION',
+              'Return value must be JSON serializable with nesting at most 64',
+            ),
+            logs,
+            logsTruncated,
+          },
         });
       } else {
         const json = vm.getString(encoded.value);
@@ -288,6 +311,7 @@ async function start(start: {
     resultPromise.dispose();
     serialize.dispose();
     parse.dispose();
+    describe.dispose();
     bootstrap.dispose();
   } catch {
     send({

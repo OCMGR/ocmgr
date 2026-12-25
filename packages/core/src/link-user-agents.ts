@@ -69,9 +69,10 @@ export const PREVIEW_AGENTS: readonly UserAgentRule[] = [
   { pattern: /Google-PageRenderer|Google Chat|GoogleDocs/i, name: 'Google Chat, Docs' },
   { pattern: /vkShare/i, name: 'VK' },
   { pattern: /Viber/i, name: 'Viber' },
-  { pattern: /SnapchatAds|Snapchat/i, name: 'Snapchat' },
+  // Not a bare `Snapchat/…` or `Line/…`: those are people in the apps' own browsers.
+  { pattern: /SnapchatAds|Snap URL Preview/i, name: 'Snapchat' },
   { pattern: /Pinterestbot/i, name: 'Pinterest' },
-  { pattern: /Line-poker|\bLine\/\d/i, name: 'LINE' },
+  { pattern: /Line-poker/i, name: 'LINE' },
   { pattern: /Applebot/i, name: 'Apple (Spotlight, Siri suggestions)' },
 ];
 

@@ -222,3 +222,18 @@ it('preserves both protocol variants in the SSO request body', () => {
   expect(JSON.stringify(body)).toContain('saml');
   expect(JSON.stringify(body)).toContain('oidc');
 });
+
+it('says admin for every route whose tool only an admin may use', () => {
+  const document = openApiDocument() as {
+    paths: Record<string, Record<string, { description?: string }>>;
+  };
+  const adminOnly = boundRoutes().filter((route) => route.definition.adminOnly);
+  expect(adminOnly.map((route) => route.tool)).toContain('exclude_organisation');
+  const descriptions = Object.values(document.paths).flatMap((path) =>
+    Object.values(path).map((operation) => operation.description ?? ''),
+  );
+  for (const route of adminOnly) {
+    const said = descriptions.filter((text) => text.includes(`is \`${route.tool}\` over MCP`));
+    for (const text of said) expect(text, route.tool).toContain('Needs the `admin` scope');
+  }
+});

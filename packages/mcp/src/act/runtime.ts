@@ -11,6 +11,12 @@ import { type ExploreRequest, failure, SandboxStop } from '../explore/protocol.j
 import { runSandbox, type SandboxOptions } from '../explore/runner.js';
 import type { ActInput, ActOutput, ActPlanEntry } from './protocol.js';
 
+export class CatalogueLimitError extends ToolAccessError {
+  constructor(message: string) {
+    super('FORBIDDEN', message);
+  }
+}
+
 export interface ActServer {
   id: string;
   slug: string;
@@ -45,6 +51,7 @@ export interface ActServices {
   list(
     server: ActServer,
     check?: () => void,
+    deadline?: number,
   ): Promise<{ name: string; description?: string; inputSchema: unknown }[]>;
   call(
     server: ActServer,
@@ -91,6 +98,24 @@ export function canonicalPlanEntry(
     ),
   };
 }
+function gatewayError(error: unknown) {
+  const text = gatewayErrorText(error);
+  const split = text.indexOf(':');
+  return { code: text.slice(0, split), message: text.slice(split + 1).trim() };
+}
+/** What the vendor said, from the already redacted result a direct call returns whole. */
+function upstreamErrorMessage(result: object) {
+  const blocks = 'content' in result && Array.isArray(result.content) ? result.content : [];
+  const said = blocks
+    .flatMap((block) =>
+      block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [],
+    )
+    .join(' ')
+    .trim();
+  return said
+    ? `Upstream tool reported an error: ${said.length > 1000 ? `${said.slice(0, 1000)}…` : said}`
+    : 'Upstream tool reported an error.';
+}
 /** Gateway operations are serialised in guest request order. */
 export class ActExecution {
   readonly plan: z.infer<typeof ActPlanEntry>[] = [];
@@ -113,6 +138,7 @@ export class ActExecution {
     readonly expected?: CanonicalEntry[],
     readonly confirmed = false,
     readonly reviewedRefusals?: ReadonlyMap<number, { code: string; message: string }>,
+    readonly unavailableServers = new Map<string, { code: string; message: string }>(),
   ) {}
   checkTime() {
     if (this.stopped || Date.now() >= this.deadline)
@@ -125,6 +151,27 @@ export class ActExecution {
     this.chain = pending.catch(() => {});
     return pending;
   };
+  // Bound the entire discovery, including token refresh and all catalogue pages.
+  private async searchServer(server: ActServer) {
+    const deadline = Math.min(this.deadline, Date.now() + 10_000);
+    const timeout = new Error('Discovery timed out');
+    const check = () => {
+      this.checkTime();
+      if (Date.now() >= deadline) throw timeout;
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.services.list(server, check, deadline),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(timeout), deadline - Date.now());
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      this.checkTime();
+    }
+  }
   private async gateway(request: ExploreRequest) {
     try {
       this.checkTime();
@@ -133,10 +180,43 @@ export class ActExecution {
         const servers = request.server
           ? [await this.services.server(request.server)]
           : await this.services.servers();
-        const found = [];
+        const found: { server: string; name: string; description: string }[] = [];
+        // One vendor that is down or disconnected must not hide the others' tools.
+        const unavailable: { server: string; code: string; message: string }[] = [];
+        const answer = (truncated: boolean) => ({
+          tools: found,
+          truncated,
+          ...(unavailable.length ? { unavailable } : {}),
+        });
         for (const server of servers) {
           this.checkTime();
-          for (const tool of await this.services.list(server, () => this.checkTime())) {
+          const previous = !request.server && this.unavailableServers.get(server.id);
+          if (previous) {
+            unavailable.push({ server: server.slug, ...previous });
+            continue;
+          }
+          let tools: Awaited<ReturnType<ActServices['list']>>;
+          try {
+            tools = request.server
+              ? await this.services.list(server, () => this.checkTime())
+              : await this.searchServer(server);
+          } catch (error) {
+            if (
+              request.server ||
+              error instanceof SandboxStop ||
+              (error instanceof ToolAccessError && !(error instanceof CatalogueLimitError)) ||
+              error instanceof ExploreRateLimitError
+            )
+              throw error;
+            const failure =
+              error instanceof CatalogueLimitError
+                ? { code: 'UPSTREAM', message: error.message }
+                : gatewayError(error);
+            if (this.dry) this.unavailableServers.set(server.id, failure);
+            unavailable.push({ server: server.slug, ...failure });
+            continue;
+          }
+          for (const tool of tools) {
             if (
               `${tool.name} ${tool.description ?? ''}`
                 .toLowerCase()
@@ -147,10 +227,10 @@ export class ActExecution {
                 name: tool.name,
                 description: (tool.description ?? '').split('\n')[0]?.slice(0, 240) ?? '',
               });
-            if (found.length >= 50) return { tools: found, truncated: true };
+            if (found.length >= 50) return answer(true);
           }
         }
-        return { tools: found, truncated: false };
+        return answer(false);
       }
       if (!request.server)
         return {
@@ -282,10 +362,7 @@ export class ActExecution {
       if (result && typeof result === 'object' && 'isError' in result && result.isError === true)
         return {
           ok: false,
-          error: {
-            code: 'UPSTREAM',
-            message: 'Upstream tool reported an error; its redacted result was journaled.',
-          },
+          error: { code: 'UPSTREAM', message: upstreamErrorMessage(result) },
         };
       return { ok: true, result };
     } catch (error) {
@@ -301,12 +378,7 @@ export class ActExecution {
             message: error.message,
           },
         };
-      const text = gatewayErrorText(error);
-      const split = text.indexOf(':');
-      return {
-        ok: false,
-        error: { code: text.slice(0, split), message: text.slice(split + 1).trim() },
-      };
+      return { ok: false, error: gatewayError(error) };
     }
   }
 }
@@ -399,6 +471,7 @@ export async function executeAct(
     dry.canonical,
     !!input.plan_hash,
     input.plan_hash ? dry.refusals : undefined,
+    dry.unavailableServers,
   );
   const result = await run(real, true);
   if (

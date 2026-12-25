@@ -435,3 +435,19 @@ describe('capped member output contract', () => {
     );
   });
 });
+
+it('keeps the spelling of a request parameter that shares its name with a tool', () => {
+  const text = 'segment_status needs segment. Accepted parameters: segment, segment_status, sort.';
+  expect(guidanceText(text, 'rest')).toBe(text);
+  expect(guidanceText(text, 'cli')).toBe(text);
+
+  // No other parameter may collide with a tool name unnoticed.
+  const tools = new Set(Object.keys(TOOL_DEFINITIONS));
+  const collisions = new Set<string>();
+  for (const tool of Object.values(TOOL_DEFINITIONS)) {
+    const shape = (tool.input as { shape?: Record<string, unknown> }).shape ?? {};
+    for (const name of Object.keys(shape)) if (tools.has(name)) collisions.add(name);
+  }
+  for (const name of collisions) expect(guidanceText(name, 'rest')).toBe(name);
+  expect(collisions).toContain('segment_status');
+});

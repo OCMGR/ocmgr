@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { chunk } from '../chunk.js';
 import { ConnectionNotFoundError, MigrationSourceError, MigrationStateError } from '../errors.js';
 import { startIngestRun } from '../runs.js';
+import { withoutNul } from '../without-nul.js';
 import {
   MigrationDataset,
   type MigrationInspection,
@@ -222,7 +223,7 @@ export async function changeMigrationState(tx: TenantTx, id: string, action: 're
 }
 /** Upload normalized, bounded pages; domain import is performed by the same worker as REST/MCP. */
 export async function stageMigrationPage(tx: TenantTx, raw: z.infer<typeof MigrationUploadInput>) {
-  const input = MigrationUploadInput.parse(raw);
+  const input = MigrationUploadInput.parse({ ...raw, page: withoutNul(raw.page) });
   if (Buffer.byteLength(JSON.stringify(input.page)) > 8 * 1024 * 1024)
     throw new MigrationSourceError('contract');
   // Tombstone reads and payload writes share the redactor's fence, before graph/row locks.

@@ -570,8 +570,8 @@ describe('Members download and incremental states', () => {
     },
   );
 
-  it('downloads the filtered CSV and reports a large export path without leaving Members', async () => {
-    let large = false;
+  it('downloads the filtered CSV and reports a refusal without leaving Members', async () => {
+    let refused = false;
     server.use(
       http.get('/v1/export', ({ request }) => {
         recorded.push({
@@ -579,13 +579,11 @@ describe('Members download and incremental states', () => {
           path: '/v1/export',
           search: new URL(request.url).searchParams,
         });
-        return large
-          ? HttpResponse.json({
-              rows: 20000,
-              bytes: 2000000,
-              path: '/exports/members.csv',
-              truncated: true,
-            })
+        return refused
+          ? HttpResponse.json(
+              { error: { code: 'FORBIDDEN', message: 'This export needs write access.' } },
+              { status: 403 },
+            )
           : new HttpResponse('name\nAda\n', { headers: { 'content-type': 'text/csv' } });
       }),
     );
@@ -604,9 +602,9 @@ describe('Members download and incremental states', () => {
       await waitFor(() => expect(create).toHaveBeenCalledOnce());
       expect(recorded.find((r) => r.path === '/v1/export')?.search.get('source')).toBe('github');
       expect(recorded.find((r) => r.path === '/v1/export')?.search.get('team')).toBe('false');
-      large = true;
+      refused = true;
       await user.click(screen.getByRole('link', { name: 'Export' }));
-      expect(await screen.findByText('Export saved to /exports/members.csv')).toBeVisible();
+      expect(await screen.findByText('This export needs write access.')).toBeVisible();
       expect(router.state.location.pathname).toBe('/members');
     } finally {
       vi.unstubAllGlobals();

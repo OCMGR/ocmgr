@@ -25,10 +25,14 @@ export const AddEnterpriseClientInput = z
     authMethod: EnterpriseClientAuthMethod,
     jwksUri: jwksUri.optional(),
   })
-  .refine(
-    (value) => (value.authMethod === 'private_key_jwt') === (value.jwksUri !== undefined),
-    'Only private_key_jwt requires a JWKS URI.',
-  );
+  .refine((value) => value.authMethod !== 'private_key_jwt' || value.jwksUri !== undefined, {
+    path: ['jwksUri'],
+    message: 'private_key_jwt needs the HTTPS URL of the client’s public keys (JWKS).',
+  })
+  .refine((value) => value.authMethod === 'private_key_jwt' || value.jwksUri === undefined, {
+    path: ['jwksUri'],
+    message: 'Only private_key_jwt uses a JWKS URL. Leave it out for a client secret.',
+  });
 export const UpdateEnterpriseClientInput = z
   .strictObject({
     name: fields.name.optional(),

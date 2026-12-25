@@ -10,6 +10,12 @@ export function registerToolGuidance(tool: GuidanceTool): void {
   vocabulary.set(tool.name, tool);
 }
 
+/**
+ * Tools that share their name with a request parameter. An error that says
+ * `segment_status` means the filter the caller typed, so it keeps its spelling.
+ */
+const PARAMETER_NAMES: ReadonlySet<string> = new Set(['segment_status']);
+
 /** Surface vocabulary for authored guidance only, never graph or provider data. */
 export function guidanceText(text: string, surface: 'rest' | 'mcp' | 'cli'): string {
   const tools = [...vocabulary.values()];
@@ -31,7 +37,7 @@ export function guidanceText(text: string, surface: 'rest' | 'mcp' | 'cli'): str
   }
   if (surface !== 'mcp')
     result = result.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (name) => {
-      const tool = vocabulary.get(name);
+      const tool = PARAMETER_NAMES.has(name) ? undefined : vocabulary.get(name);
       return tool ? nameFor(tool) : name;
     });
   return result;

@@ -227,7 +227,11 @@ export function mapUser(user: ApiUser, ctx: MapContext): MappedUser {
   if (raw !== undefined) hold('profile', 'rawLocation', raw);
 
   for (const tag of user.tags ?? []) {
-    const name = tag?.type === 'name' ? text(tag.name) : text(tag?.id);
+    // `type` picks between the two when both are there; without it, whichever is.
+    const name =
+      tag?.type === 'id'
+        ? text(tag.id)
+        : (text(tag?.name) ?? (tag?.type ? undefined : text(tag?.id)));
     if (name !== undefined) hold('tag', name, null);
   }
   for (const field of user.customFields ?? []) {
@@ -263,9 +267,7 @@ const URL_RE = /https?:\/\/[^\s<>"')]+/g;
 
 export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity {
   const timestamp = text(input.timestamp);
-  const occurredAt = timestamp
-    ? preciseIsoTimestamp(timestamp, new Date(timestamp).toISOString())
-    : ctx.observedAt;
+  const occurredAt = timestamp ? preciseIsoTimestamp(timestamp) : ctx.observedAt;
   const user = mapUser(input.user, { ...ctx, observedAt: occurredAt });
   const type = String(input.activityType);
 
