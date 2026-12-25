@@ -293,6 +293,27 @@ export async function analyticsBackfillPage(
       ${pos.id && pos.time ? sql`and (a.occurred_at, a.id) > (${pos.time}::timestamptz, ${pos.id}::uuid)` : sql``}
       order by a.occurred_at, a.id limit ${size}`)
     ).rows;
+    // Somebody who joined the audience after the users phase passed them has no
+    // identify yet, and an event before its identify is refused for good.
+    const memberIds = [...new Set(activities.map((a) => a.member_id))];
+    if (memberIds.length)
+      for (const m of (
+        await tx.execute<{ id: string }>(sql`select m.id from members m where m.id in (${sql.join(
+          memberIds.map((id) => sql`${id}::uuid`),
+          sql`, `,
+        )}) and not exists (select 1 from sink_deliveries d where d.sink_id = ${sink.id}::uuid and d.member_id = m.id
+          and d.action = 'upsert' and d.activity_id is null and d.analytics_event is null
+          and d.status in ('pending', 'sent')) order by m.id`)
+      ).rows)
+        rows.push({
+          sinkId: sink.id,
+          eventId: backfillEventId(sink.id, m.id, run),
+          subjectKind: 'member',
+          subjectId: m.id,
+          memberId: m.id,
+          action: 'upsert',
+          usageBackfill: true,
+        });
     for (const a of activities) {
       rows.push({
         sinkId: sink.id,

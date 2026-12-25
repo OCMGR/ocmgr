@@ -15,7 +15,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
-import { createTag, tagMember } from '../src/labels.js';
+import { createTag, tagMember, untagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
 import { deterministicId, SINK_DELIVERY_LOCK_CLASS } from '../src/sinks/shared.js';
@@ -1801,6 +1801,41 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         .where(eq(schema.auditEvents.action, 'sink.delivery_requeued')),
     );
     expect(requeued.map((e) => e.after)).toEqual([{ action: 'upsert', attempts: 1 }]);
+  });
+
+  it('identifies somebody who joins the audience after the users phase, before their history', async () => {
+    const f = await fixture();
+    const mine = await activity(f, '2020-01-01T00:00:00Z');
+    const other = await member(f.ws, f.connection.id);
+    const theirs = await activity({ ...f, ...other }, '2020-01-02T00:00:00Z');
+    const tag = await t.db.tenant(f.ws, async (tx) => {
+      const created = await createTag(tx, { name: 'team' });
+      await tagMember(tx, { memberId: other.memberId, tag: created.id });
+      return created.id;
+    });
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    const order: string[] = [];
+    let done = false;
+    for (let i = 0; i < 10 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) => backfillSinkPage(tx, f.sink.id));
+      for (const d of page.deliveries) {
+        expect(await deliverSink(t.db, f.ws, d.id, f.runtime)).toMatchObject({ status: 'sent' });
+        const [row] = await t.db.tenant(f.ws, (tx) =>
+          tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, d.id)),
+        );
+        order.push(row?.activityId ?? `identify ${row?.memberId}`);
+      }
+      // The users phase has passed; now they are no longer staff.
+      if (page.cursor?.includes('groups'))
+        await t.db.tenant(f.ws, (tx) => untagMember(tx, { memberId: other.memberId, tag }));
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(order).toHaveLength(4);
+    expect(order[0]).toBe(`identify ${f.memberId}`);
+    expect(order).toContain(mine);
+    expect(order).toContain(`identify ${other.memberId}`);
+    expect(order.indexOf(theirs)).toBeGreaterThan(order.indexOf(`identify ${other.memberId}`));
   });
 
   it('previews without mutations and backfills silent activities oldest first after all identifies, free of usage', async () => {
