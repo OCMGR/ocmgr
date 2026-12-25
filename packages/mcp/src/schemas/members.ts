@@ -662,7 +662,11 @@ export const BulkMemberFilter = ExportMembersInput.shape.filter
   .omit({ member_ids: true })
   .superRefine((filter, ctx) => {
     const selectors = Object.entries(filter);
-    if (!selectors.some(([key, value]) => key !== 'show_snoozed' && value !== undefined)) {
+    // `show_snoozed` narrows nothing by itself, and `team: false` is the
+    // default: either one alone is still the whole community.
+    const narrows = ([key, value]: [string, unknown]) =>
+      value !== undefined && key !== 'show_snoozed' && !(key === 'team' && value === false);
+    if (!selectors.some(narrows)) {
       ctx.addIssue({
         code: 'custom',
         message: 'Give a member filter or use all: true to select the whole community.',

@@ -313,6 +313,8 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
           { tags: [' '] },
           {},
           { show_snoozed: true },
+          { team: false },
+          { team: false, show_snoozed: true },
         ]) {
           const res = await h.request(path, post({ filter, dry_run: true }));
           expect(await res.json(), JSON.stringify({ path, filter })).toMatchObject({
@@ -325,7 +327,17 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
         expect(
           await h.json(path, post({ filter: { query: 'Grace Hopper' }, dry_run: true })),
         ).toMatchObject({ selected: 1, dryRun: true });
+        expect(
+          await h.json(
+            path,
+            post({ filter: { query: 'Grace Hopper', team: false }, dry_run: true }),
+          ),
+        ).toMatchObject({ selected: 1, dryRun: true });
       }
+    });
+
+    it('reads a JSON null body as no body', async () => {
+      expect((await h.request(`/v1/segments/${segmentId}/refresh`, post(null))).status).toBe(200);
     });
 
     it('refuses a discarded preview on a path-only POST', async () => {

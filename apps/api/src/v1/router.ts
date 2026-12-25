@@ -199,7 +199,8 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       const parsed = route.definition.input.parse(raw);
       // Path-only bindings and schemas that strip unknown keys can both drop
       // preview flags. A raw push or identity fragment is data, not options.
-      if (route.bodyKey === undefined && body !== undefined) {
+      // JSON null is how some clients send no body, and it can carry no flag.
+      if (route.bodyKey === undefined && body !== undefined && body !== null) {
         const options = object(body, 'the request body');
         for (const key of ['dry_run', 'dryRun'] as const) {
           if (!Object.hasOwn(options, key)) continue;
