@@ -38,9 +38,9 @@ import type { Command } from 'commander';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
 import { toCliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
+import { positiveInt } from '../number-flag.js';
 import { withResources } from '../resources.js';
 import { buildWorker } from '../worker.js';
-import { positiveInt } from './pipeline.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 export function registerJobs(program: Command): void {

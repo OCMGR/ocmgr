@@ -47,11 +47,12 @@ import { SEGMENT_FIELD_GROUPS, SegmentHistoryInput, UpdateCustomFieldInput } fro
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
+import { positiveInt } from '../number-flag.js';
 import type { Output } from '../output.js';
 import { submitSegmentRefresh } from '../worker.js';
 import { memberSelectionFlags, selectedMembers, selectionBatches } from './member-selection.js';
-import { isoDate, positiveInt } from './members.js';
 import type { ExportFilterOptions } from './read.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 

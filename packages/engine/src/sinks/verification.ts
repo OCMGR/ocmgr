@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { lockWorkspace as lockGraph, readUsageLimit, schema, type TenantDb } from '@ocmgr/db';
+import {
+  lockWorkspace as lockGraph,
+  readUsageLimit,
+  schema,
+  type TenantDb,
+  type TenantTx,
+} from '@ocmgr/db';
 import {
   AMPLITUDE_CREDENTIAL_ERROR,
   analyticsNotice,
@@ -696,6 +702,35 @@ export interface SendSinkTestResult {
  * organisation mapping with no properties, creating a blank Company keyed on
  * a person. Read the subject here to keep resolution and delivery consistent.
  */
+/** Refuse what `sendSinkTest` would refuse about the sink itself or the subject. */
+async function sinkTestSubject(
+  tx: TenantTx,
+  sink: Pick<Awaited<ReturnType<typeof sinkRow>>, 'subject' | 'verifiedAt'>,
+  subjectRef: string,
+): Promise<{ subjectKind: SinkSubjectKind; subjectId: string }> {
+  if (sink.verifiedAt === null) {
+    throw new SinkNotVerifiedError(
+      'this sink has not been verified. Run `ocmgr sink verify` first, or a test may create a ' +
+        'duplicate record rather than updating one.',
+    );
+  }
+  // An activity sink's test names the member whose activity it sends.
+  return sink.subject === 'organisation'
+    ? { subjectKind: 'organisation', subjectId: await resolveOrganisationRef(tx, subjectRef) }
+    : { subjectKind: 'member', subjectId: await resolveMemberId(tx, subjectRef) };
+}
+
+/** Who a test would send, without claiming the cooldown or contacting the vendor. */
+export async function previewSinkTest(tx: TenantTx, sinkRef: string, subjectRef: string) {
+  const sink = await sinkRow(tx, await resolveSinkRef(tx, sinkRef));
+  const { subjectKind, subjectId } = await sinkTestSubject(tx, sink, subjectRef);
+  return {
+    sinkId: sink.id,
+    subjectKind,
+    ...(subjectKind === 'organisation' ? { organisationId: subjectId } : { memberId: subjectId }),
+  };
+}
+
 export async function sendSinkTest(
   db: TenantDb,
   workspaceId: string,
@@ -755,12 +790,7 @@ async function sendSinkTestOnce(
       };
     }
     if (capped) throw capRefusal();
-    if (sink.verifiedAt === null) {
-      throw new SinkNotVerifiedError(
-        'this sink has not been verified. Run `ocmgr sink verify` first, or a test may create a ' +
-          'duplicate record rather than updating one.',
-      );
-    }
+    const { subjectKind, subjectId } = await sinkTestSubject(tx, sink, subjectRef);
     const claimed = await tx
       .update(sinks)
       .set({ lastTestAt: now(), updatedAt: now() })
@@ -772,12 +802,6 @@ async function sendSinkTestOnce(
       )
       .returning({ id: sinks.id });
     if (claimed.length === 0) throw new SinkTestCooldownError(SINK_TEST_COOLDOWN_SECONDS);
-    const subjectKind: SinkSubjectKind =
-      sink.subject === 'organisation' ? 'organisation' : 'member';
-    const subjectId =
-      subjectKind === 'organisation'
-        ? await resolveOrganisationRef(tx, subjectRef)
-        : await resolveMemberId(tx, subjectRef);
     const loaded = await loadSink(tx, sinkId, runtime);
     // Before the row exists: a test is somebody at a terminal, and the honest
     // answer to a misconfigured connection is CONFIG and the repair, not a

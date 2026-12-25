@@ -234,7 +234,9 @@ export function toCliError(err: unknown): CliError {
         i.path[0] === 'scope_version'
           ? '--scope-version must be the 64-character scopeVersion returned by the erasure preview'
           : i.path[0] === 'member_id'
-            ? 'member id must be the full UUID from `ocmgr members search`'
+            ? i.message.includes('received undefined')
+              ? 'member_id is missing'
+              : 'member id must be the full UUID from `ocmgr members search`'
             : `${i.path.join('.')}: ${i.message}`,
       )
       .join('; ');

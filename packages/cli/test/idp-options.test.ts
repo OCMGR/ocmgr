@@ -3,7 +3,6 @@ import { expect, it, vi } from 'vitest';
 import { registerAgentReconnect, registerAgents, registerIdp } from '../src/commands/idp.js';
 
 it.each([
-  ['list', 'list_trusted_issuers'],
   [
     'add',
     'add_trusted_issuer',
@@ -145,8 +144,6 @@ it('renders a person-only REST refusal as a CLI FORBIDDEN JSON error', async () 
 });
 
 it.each([
-  ['list', 'list_enterprise_clients'],
-  ['list', 'list_enterprise_clients', '--id', 'registration'],
   [
     'add',
     'add_enterprise_client',

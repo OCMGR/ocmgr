@@ -167,7 +167,7 @@ export function registerSso(program: Command): void {
             throw new CliError('USAGE', 'SAML options require --protocol saml.');
           }
           const parsed = tool.input.parse(input);
-          if (opts.dryRun) {
+          if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }

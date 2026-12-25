@@ -18,6 +18,10 @@
  *   knows only `Z`, `UT`, `UTC`, `GMT` (optionally with an offset), the eight
  *   US zones and a numeric offset, which {@link NAMED_ZONE} matches.
  *
+ * A form that writes no year is refused: V8 fills in 2001 (`Dec 20`, `12/01`),
+ * and a bare number is a month or a year of its own choosing (`7`, `0`), so
+ * `--since 'Dec 20'` would silently reach back a quarter of a century.
+ *
  * A calendar date that does not exist is refused, where `Date` rolls it over
  * (`2026-02-30` becomes 2 March; Postgres refuses it): the date part's fields
  * must survive the round trip.
@@ -157,6 +161,24 @@ function writtenDay(text: string, read: Date): boolean {
   return true;
 }
 
+/**
+ * Whether a legacy-form date wrote the year it was read as: all of its digits,
+ * or the last two (`12/1/26`) beside a month and a day of their own.
+ */
+function writtenYear(text: string, read: Date): boolean {
+  const words = text.replace(TIME_OF_DAY, ' ').replace(NAMED_ZONE, ' ');
+  const numbers = words.match(/\d+/g) ?? [];
+  const year = read.getUTCFullYear();
+  if (numbers.some((n) => n.length >= 3 && Number(n) === year)) return true;
+  const named = (words.toLowerCase().match(/[a-z]{3,}/g) ?? []).some((w) =>
+    MONTHS.some((month) => w.startsWith(month)),
+  );
+  return (
+    numbers.length >= (named ? 2 : 3) &&
+    numbers.some((n) => n.length <= 2 && Number(n) === year % 100)
+  );
+}
+
 /** An ISO zone as `Date` reads it strictly: `Z`, or `+hh:mm` (`+01` and `+0100` spelled out). */
 function isoOffset(zone: string | undefined): string {
   if (zone === undefined || zone.toUpperCase() === 'Z') return 'Z';
@@ -208,6 +230,7 @@ export function filterInstant(value: unknown): { at: Date; text: string } | unde
   // The day as written: read without its time and zone, so a zone that moves
   // the instant across midnight is not taken for a rolled-over date.
   const wall = Date.parse(`${text.replace(TIME_OF_DAY, ' ').replace(NAMED_ZONE, ' ')} UTC`);
-  if (Number.isFinite(wall) && !writtenDay(text, new Date(wall))) return undefined;
+  const day = Number.isFinite(wall) ? new Date(wall) : at;
+  if (!writtenDay(text, day) || !writtenYear(text, day)) return undefined;
   return { at, text: at.toISOString() };
 }

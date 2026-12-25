@@ -299,6 +299,18 @@ export async function inspectInstalled(
   }
   return { ...saved, directory: dir };
 }
+/** npm could not fetch or install a reviewed pin: the network, the registry or a missing npm. */
+export class PieceInstallError extends Error {
+  constructor(mappingId: string, npmCode: string | undefined) {
+    super(
+      npmCode === undefined
+        ? `npm could not install ${mappingId}`
+        : `npm could not install ${mappingId} (${npmCode})`,
+    );
+    this.name = 'PieceInstallError';
+  }
+}
+
 export class PieceNotInstalledError extends Error {
   constructor(mappingId: string) {
     super(`Piece is not installed at its reviewed pin; run ocmgr pieces install ${mappingId}`);
@@ -380,16 +392,23 @@ export async function installPiece(
       const child = spawn(options.npm ?? 'npm', args, {
         cwd: temp,
         env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: npmHome },
-        stdio: ['ignore', 'ignore', 'ignore'],
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      // Only npm's own error code is kept: the rest of its output can name local paths.
+      let npmCode: string | undefined;
+      let tail = '';
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        tail = (tail + chunk).slice(-4096);
+        npmCode ??= /npm (?:error|ERR!) code ([A-Z0-9_]{2,40})\b/.exec(tail)?.[1];
       });
       const timer = setTimeout(() => child.kill('SIGKILL'), 300000);
-      child.once('error', () => {
+      child.once('error', (error: NodeJS.ErrnoException) => {
         clearTimeout(timer);
-        rej(new Error('Piece installation could not start'));
+        rej(new PieceInstallError(mapping.id, error.code));
       });
       child.once('close', (code) => {
         clearTimeout(timer);
-        code === 0 ? res() : rej(new Error('Piece installation failed'));
+        code === 0 ? res() : rej(new PieceInstallError(mapping.id, npmCode));
       });
     });
     if (

@@ -5,7 +5,7 @@ import { egressPolicy } from '@ocmgr/egress';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
 import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { RequestRefusedError } from './errors.js';
+import { RequestRefusedError, uniqueViolation } from './errors.js';
 import { expireGatewayReferences } from './gateway-ephemeral.js';
 import {
   checkPieceReferenceProps,
@@ -304,6 +304,17 @@ async function lockPieceTarget(tx: TenantTx, connectionId: string) {
     .for('share');
   if (!target) throw new RequestRefusedError('USAGE', 'Gateway piece connection does not exist.');
 }
+/** Say which slug is taken; row-level security keeps the value out of Postgres' own error. */
+function refuseTakenSlug(slug: string | undefined) {
+  return (error: unknown): never => {
+    if (uniqueViolation(error)?.constraint !== 'gateway_servers_live_slug_idx') throw error;
+    throw new RequestRefusedError(
+      'CONFLICT',
+      `A gateway server with the slug "${slug}" already exists.`,
+      'Choose another slug, or update that server.',
+    );
+  };
+}
 export async function createGatewayServer(
   tx: TenantTx,
   input: z.input<typeof GatewayCreateInput>,
@@ -322,7 +333,7 @@ export async function createGatewayServer(
     await gatewayPieceConnection(tx, target, parsed.mapping as string);
   }
   const id = randomUUID();
-  await tx.insert(servers).values({
+  const created = tx.insert(servers).values({
     id,
     slug: parsed.slug,
     displayName: parsed.display_name,
@@ -339,6 +350,7 @@ export async function createGatewayServer(
     createdByType: actor.type,
     createdById: actor.id ?? null,
   });
+  await created.catch(refuseTakenSlug(parsed.slug));
   if (parsed.credentials)
     await saveGatewayCredentials(tx, id, {
       clientId: parsed.credentials.clientId,
@@ -412,7 +424,8 @@ export async function updateGatewayServer(
         : {}),
       updatedAt: new Date(),
     })
-    .where(eq(servers.id, row.id));
+    .where(eq(servers.id, row.id))
+    .catch(refuseTakenSlug(parsed.slug));
   if (parsed.credentials)
     await saveGatewayCredentials(tx, row.id, {
       clientId: parsed.credentials.clientId,

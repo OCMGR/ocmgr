@@ -67,7 +67,7 @@ export function registerIdp(program: Command): void {
                     : { id, enabled: name === 'enable' },
           );
           // Match SSO's terminal preview: validate input without opening pools or doing discovery.
-          if (opts.dryRun) {
+          if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }
@@ -159,7 +159,7 @@ function registerClients(idp: Command): void {
                     : { id },
           );
           // Like idp trust, terminal previews validate without opening pools or fetching keys.
-          if (opts.dryRun) {
+          if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }

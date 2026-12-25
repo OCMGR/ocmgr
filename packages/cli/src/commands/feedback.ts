@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { ListFeedbackInput, SubmitFeedbackInput } from '@ocmgr/engine';
+import { ListFeedbackInput, SubmitFeedbackInput, submitFeedback } from '@ocmgr/engine';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
@@ -7,7 +7,7 @@ import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
 import { feedbackNotifyFromEnv } from '../feedback-mailer.js';
 import { collectOption } from '../option-parsers.js';
-import { type GlobalOptions, withOutput } from './shared.js';
+import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 type SendOptions = GlobalOptions & {
   type?: string;
@@ -94,6 +94,21 @@ export function registerFeedback(program: Command) {
               .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
               .join('; ')}`,
           );
+        if (opts.dryRun) {
+          const preview = openHandles();
+          try {
+            await preview.db.tenant(requireWorkspace(opts.workspace), async (tx) => {
+              await submitFeedback(tx, parsed.data, { actor: terminalActor(), surface: 'cli' });
+              throw new DryRunRollback(undefined);
+            });
+          } catch (error) {
+            if (!isDryRunRollback(error)) throw error;
+          } finally {
+            await preview.close();
+          }
+          out.result({ dryRun: true, wouldSend: parsed.data });
+          return;
+        }
         const notify = feedbackNotifyFromEnv((m) => out.note(m));
         const h = openHandles();
         try {

@@ -38,6 +38,7 @@ import {
   listSinks,
   liveCheckSink,
   previewSinkBackfill,
+  previewSinkTest,
   ResolveHubspotConflictInput,
   resolveHubspotConflict,
   retrySinkDelivery,
@@ -52,9 +53,10 @@ import { CloseSinkErasureInput, ListSinkDeliveriesInput } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
+import { positiveInt } from '../number-flag.js';
 import { submitSinkBackfill } from '../worker.js';
-import { positiveInt } from './members.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 import { read, write } from './tenant.js';
 
@@ -541,7 +543,7 @@ export function registerSinks(program: Command): void {
           const limit = positiveInt(opts.limit, '--limit');
           const status = opts.status;
           const { since, offset } = ListSinkDeliveriesInput.parse({
-            ...(opts.since !== undefined ? { since: opts.since } : {}),
+            ...(opts.since !== undefined ? { since: isoDate(opts.since, '--since') } : {}),
             ...(opts.offset !== undefined ? { offset: Number(opts.offset) } : {}),
           });
           if (status !== undefined && !(STATUSES as readonly string[]).includes(status)) {
@@ -633,15 +635,8 @@ export function registerSinks(program: Command): void {
           // As `verify`: the side effect is a record in a CRM, so the dry run
           // reads the sink and stops rather than pretending to roll one back.
           if (opts.dryRun === true) {
-            const found = await h.db.tenant(ws, (tx) => getSink(tx, id));
-            out.result({
-              dryRun: true,
-              sinkId: found.id,
-              subjectKind: found.subject,
-              ...(found.subject === 'organisation'
-                ? { organisationId: subject }
-                : { memberId: subject }),
-            });
+            const preview = await h.db.tenant(ws, (tx) => previewSinkTest(tx, id, subject));
+            out.result({ dryRun: true, ...preview });
             return;
           }
           out.result(

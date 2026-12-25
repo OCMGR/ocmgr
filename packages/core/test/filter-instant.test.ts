@@ -36,6 +36,18 @@ const CASES: Array<[string, string | undefined]> = [
   ['2026-03-03 11:23 -7', '2026-03-03T18:23:00.000Z'],
   ['2026-02-30 11:23 +1:00', undefined],
   ['3-7-2026', '2026-03-07T00:00:00.000Z'],
+  // No year written: V8 reads these as 2001, or as January of a month number.
+  ['Dec 20', undefined],
+  ['12/01', undefined],
+  ['week 7', undefined],
+  ['7', undefined],
+  ['-7', undefined],
+  ['0', undefined],
+  // A year on its own, a month and year, and a two-digit year all name one.
+  ['2026', '2026-01-01T00:00:00.000Z'],
+  ['December 2026', '2026-12-01T00:00:00.000Z'],
+  ['12/1/26', '2026-12-01T00:00:00.000Z'],
+  ['1 Dec 2026', '2026-12-01T00:00:00.000Z'],
   ['Mar 3 2026', '2026-03-03T00:00:00.000Z'],
   ['2026-3-3', '2026-03-03T00:00:00.000Z'],
   // Zone-less: UTC on every host.

@@ -60,7 +60,6 @@ it('reads a local SAML metadata file before schema validation', async () => {
 });
 
 it.each([
-  ['status', 'get_scim_connection'],
   ['create', 'create_scim_connection', '--days', '30'],
   ['rotate', 'rotate_scim_token'],
   ['revoke', 'revoke_scim_token', 'credential-test'],

@@ -41,6 +41,7 @@ import {
 } from '@ocmgr/events';
 import type { SinkSubjectKind } from '@ocmgr/pieces-host';
 import {
+  PieceInstallError,
   PieceNotInstalledError,
   pieceFailureDetails,
   UnknownSinkMappingError,
@@ -62,7 +63,10 @@ export class KeysBehindError extends Error {
 /** Expand union branches so nested mapping typos retain their paths. */
 function flattenIssues(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
   return issues.flatMap((issue) =>
-    issue.code === 'invalid_union' ? issue.errors.flatMap(flattenIssues) : [issue],
+    // A discriminator that matches no branch has no branch problems to expand.
+    issue.code === 'invalid_union' && issue.errors.some((branch) => branch.length > 0)
+      ? issue.errors.flatMap(flattenIssues)
+      : [issue],
   );
 }
 
@@ -927,6 +931,14 @@ export function classifyError(err: unknown): ClassifiedError {
   if (err instanceof PieceNotInstalledError) {
     return { kind: 'piece_not_installed', code: 'CONFIG', message: err.message };
   }
+  if (err instanceof PieceInstallError) {
+    return {
+      kind: 'connector_failed',
+      code: 'CONNECTOR',
+      message: err.message,
+      hint: 'Check that npm is installed and that this machine can reach https://registry.npmjs.org, then run the command again.',
+    };
+  }
   if (err instanceof PieceCredentialError) {
     return { kind: 'sink_connection', code: 'USAGE', message: err.message };
   }
@@ -1058,7 +1070,12 @@ export function classifyError(err: unknown): ClassifiedError {
       details: connectorDetails(err),
     };
   }
+  // Drizzle's own message is the statement with its parameters: what the caller
+  // needs is what Postgres said, and the parameters may be somebody's address.
+  const wrapped =
+    err instanceof Error && err.message.startsWith('Failed query:') && err.cause instanceof Error;
   const message = err instanceof Error ? err.message : String(err);
+  const reported = wrapped ? (err.cause as Error).message : message;
   // A name already taken is the caller's to fix, not the database's: it is not
   // a `DATABASE` failure and "check the connection string" is the wrong thing
   // to say. Generic on purpose — every unique constraint gets a `CONFLICT`
@@ -1068,7 +1085,8 @@ export function classifyError(err: unknown): ClassifiedError {
     const what =
       conflict.columns !== undefined && conflict.value !== undefined
         ? `${conflict.columns} "${conflict.value}" already exists${conflict.table !== undefined ? ` in ${conflict.table}` : ''}`
-        : message;
+        : // Postgres withholds `detail` for tables with row-level security.
+          `the same value already exists${conflict.table !== undefined ? ` in ${conflict.table}` : ''}${conflict.constraint !== undefined ? ` (${conflict.constraint})` : ''}`;
     return { kind: 'unique_violation', code: 'CONFLICT', message: what, details: conflict };
   }
   const code = pgError(err)?.code;
@@ -1110,11 +1128,11 @@ export function classifyError(err: unknown): ClassifiedError {
     return {
       kind: missing ? 'migrations_missing' : 'database_unreachable',
       code: 'DATABASE',
-      message,
+      message: reported,
       ...(Object.keys(details).length > 0 ? { details } : {}),
     };
   }
-  return { kind: 'internal', code: 'INTERNAL', message };
+  return { kind: 'internal', code: 'INTERNAL', message: reported };
 }
 
 export class AnalyticsQueryError extends TypeError {

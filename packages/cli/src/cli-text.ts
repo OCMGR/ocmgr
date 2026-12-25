@@ -31,6 +31,8 @@ const COMMANDS: Record<string, string> = {
   list_destination_types: 'ocmgr events destination types',
   send_member_to_agent: 'ocmgr members send-agent <memberId>',
   send_organisation_to_agent: 'ocmgr organisations send-agent <organisationId>',
+  push_source_data: 'ocmgr sources push <id>',
+  prepare_connection_webhook: 'ocmgr connection webhook <id>',
   update_destination: 'ocmgr events destination update <id> --file <path>',
 };
 
@@ -62,6 +64,6 @@ export function cliText(text: string): string {
     )
     .replace(
       /\bposition is not one this endpoint issued\b/g,
-      '--cursor is not a cursor returned by events list',
+      '--cursor or --after is not a position returned by `ocmgr events list`',
     );
 }

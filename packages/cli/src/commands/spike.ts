@@ -44,10 +44,10 @@ import type { Command } from 'commander';
 import { connectorByName, credentialsFor } from '../connectors.js';
 import { openHandles } from '../context.js';
 import { CliError } from '../errors.js';
+import { nonNegativeInt } from '../number-flag.js';
 import type { Output } from '../output.js';
 import { createWorkspace, slugify } from '../system/workspace.js';
 import { writePrivateFile } from './private-file.js';
-import { nonNegativeInt } from './review.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 interface SpikeOptions extends GlobalOptions {
