@@ -12,12 +12,13 @@ function register<I extends z.ZodType, O extends z.ZodType>(
   name: string,
   title: string,
   tool: ToolDefinition<I, O>,
+  idFlag = '--id <uuid>',
 ) {
   root
     .command(name)
     .description(title)
     .option('--input <json>', 'JSON object matching the REST or MCP input')
-    .option('--id <uuid>', 'Record identifier')
+    .option(idFlag, 'Record identifier')
     .option('--limit <n>', 'Page size')
     .option('--cursor <cursor>', 'Next page')
     .action(
@@ -36,14 +37,18 @@ function register<I extends z.ZodType, O extends z.ZodType>(
             throw new CliError('USAGE', 'Provide a JSON object with --input.');
           // An explicit flag overrides --input even when a shell variable
           // expands to an empty string. Never fall back to another record.
-          if (opts.cursor !== undefined && !opts.cursor.trim())
-            throw new CliError('USAGE', '--cursor requires a non-empty page token.');
-          const q = tool.input.parse({
+          const input = {
             ...body,
             ...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
             ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }),
             ...(opts.id === undefined ? {} : { id: opts.id }),
-          });
+          };
+          // Subscription IDs and some cursors accept opaque strings.
+          if (typeof input.id === 'string' && !input.id.trim())
+            throw new CliError('USAGE', 'Provide a non-empty record ID in --id or --input.');
+          if (opts.cursor !== undefined && !opts.cursor.trim())
+            throw new CliError('USAGE', '--cursor requires a non-empty page token.');
+          const q = tool.input.parse(input);
           if (opts.dryRun && tool.write) {
             out.result({ dryRun: true, action: tool.name });
             return;
@@ -100,6 +105,7 @@ export function eventsCommands(root: Command) {
     'reporting',
     'Configure opt-in progress reporting for an event subscription',
     TOOL_DEFINITIONS.configure_workflow_reporting,
+    '--id <subscriptionId>',
   );
   register(
     run,

@@ -79,18 +79,13 @@ describe.skipIf(databaseUrl() === null)('members terminal parity', () => {
     expect(await call('notes', 'delete', note.id)).toMatchObject({ deleted: true });
   });
   it('refuses a blank bulk selector instead of implicitly selecting all members', async () => {
-    await expect(
-      call('tags', 'bulk', 'champion', '--query', '   ', '--dry-run'),
-    ).rejects.toMatchObject({
+    await expect(call('tags', 'bulk', 'champion', '--query', '   ')).rejects.toMatchObject({
       code: 2,
       stderr: expect.stringContaining('--query'),
     });
-    await expect(
-      call('segments', 'add', randomUUID(), '--organisation', '', '--dry-run'),
-    ).rejects.toMatchObject({
-      code: 2,
-      stderr: expect.stringContaining('--organisation'),
-    });
+    expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.memberTags))).toMatchObject([
+      { memberId: staff },
+    ]);
     expect(await call('tags', 'bulk', 'champion', '--all', '--dry-run')).toMatchObject({
       selected: 1,
     });
@@ -105,6 +100,10 @@ describe.skipIf(databaseUrl() === null)('members terminal parity', () => {
       selected: 1,
     });
     const segment = await call('segments', 'create', 'Speakers');
+    await expect(call('segments', 'add', segment.id, '--organisation', '')).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining('--organisation'),
+    });
     expect(
       await call('segments', 'add', segment.id, '--filter', filter, '--dry-run'),
     ).toMatchObject({ selected: 1, added: 1 });

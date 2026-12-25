@@ -267,7 +267,7 @@
         "description": "JSON object matching the REST or MCP input"
       },
       {
-        "flags": "--id <uuid>",
+        "flags": "--id <subscriptionId>",
         "description": "Record identifier"
       },
       {
