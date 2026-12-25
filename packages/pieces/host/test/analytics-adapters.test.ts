@@ -620,11 +620,30 @@ describe('reviewed analytics adapters', () => {
         { ...ctx, admissionDeadline },
         { kind: 'event', value: event({ insertId }), batch: true },
       );
-    const [late, live] = await Promise.all([send(0, 'late'), send(Infinity, 'live')]);
-    expect(late).toMatchObject({ status: 'retry', paced: true, waitReason: 'admission_deadline' });
-    expect(live?.status).toBe('ok');
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(payload(fetch).batch).toHaveLength(1);
+    const deadline = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, 'now');
+    fetch.mockImplementationOnce(async () => {
+      clock.mockReturnValue(deadline);
+      return Response.json({});
+    });
+    try {
+      const [first, late, live] = await Promise.all([
+        dispatch(adapter, ctx, { kind: 'event', value: event(), batch: false }),
+        send(deadline, 'late'),
+        send(Infinity, 'live'),
+      ]);
+      expect(first?.status).toBe('ok');
+      expect(late).toMatchObject({
+        status: 'retry',
+        paced: true,
+        waitReason: 'admission_deadline',
+      });
+      expect(live?.status).toBe('ok');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(payload(fetch, 1).batch).toMatchObject([{ uuid: 'live' }]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

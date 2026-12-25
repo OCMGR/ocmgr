@@ -644,6 +644,15 @@ export async function redactMember(
       .update(actionEvidence)
       .set({ memberId: null })
       .where(sql`${actionEvidence.memberId} = any(${sql.param(scope.memberIds)}::uuid[])`);
+    // Either dispatch deletion can cascade to the runs anchoring outcome cases.
+    const workflowRunIds = await tx.execute<{ id: string }>(sql`
+      select r.id from activity_events a join outbound_events e
+        on e.workspace_id = a.workspace_id and e.activity_id = a.id::text
+          and e.topic = 'activity.created' and e.redacted_at is null
+      join workflow_dispatches d on d.workspace_id = e.workspace_id and d.event_key = e.id::text
+      join workflow_runs r on r.dispatch_id = d.id
+      where a.workspace_id = ${tx.workspaceId}::uuid
+        and a.identity_id = any(${sql.param(identityIds)}::uuid[])`);
     // A note a teammate sent an agent about this person (`member.sent`).
     await tx
       .delete(schema.agentMemberSends)
@@ -1111,7 +1120,8 @@ export async function redactMember(
         observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,
         sink_due=false,state='erased'
       where member_id = any(${sql.param(scope.memberIds)}::uuid[])
-        and ${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}
+        and (${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}
+          or anchor_id = any(${sql.param(workflowRunIds.rows.map((r) => r.id))}::uuid[]))
       returning id`);
     await tx.execute(
       sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
@@ -1122,7 +1132,10 @@ export async function redactMember(
             and data->>'case_id' = any(${sql.param(cases.rows.map((c) => c.id))}::text[]))
           -- So can a run that their activity started and that ended after it.
           or (topic like 'workflow.%'
-            and data->>'trigger_ref' = any(${sql.param(activityEventIds.rows.map((e) => e.id))}::text[]))))
+            and data->>'trigger_ref' = any(${sql.param(activityEventIds.rows.map((e) => e.id))}::text[]))
+          -- Another erasure may already have stripped the triggering event.
+          or (data ? 'identity_ref' and data->>'identity_ref' in (
+            select outcome_ref(hook_id, account, 'identity:') from unnest(${sql.param(identityIds)}::uuid[]) account))))
         or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
           and exists(select from unnest(related_members) r(id)
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,

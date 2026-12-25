@@ -1,7 +1,6 @@
 import { type Actor, preciseIsoTimestamp } from '@ocmgr/core';
 import { inSet, readUsageLimit, type TenantTx, type Tx } from '@ocmgr/db';
 
-import { SEGMENT_NO_DELETION_TOKEN } from '@ocmgr/pieces-host';
 import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import { HELD_UNTIL_ACTIVE } from '../connection-status.js';
@@ -18,7 +17,7 @@ import {
   connections,
   type DeliveryRow,
   deliveryView,
-  erasureRepairHoldSql,
+  heldDeliverySql,
   iso,
   isTimedErasureHold,
   MAX_SINK_ATTEMPTS,
@@ -55,11 +54,6 @@ export interface ListSinkDeliveriesOptions {
   offset?: number;
   limit?: number;
 }
-
-const heldDeliverySql = sql`(${sinkDeliveries.lastError} = ${SINK_RECONNECT_ERROR}
-  or ${sinkDeliveries.lastError} = ${SINK_ERASURE_AWAITING_ADMIN}
-  or ${sinkDeliveries.lastError} = ${SEGMENT_NO_DELETION_TOKEN}
-  or ${erasureRepairHoldSql})`;
 
 export async function listSinkDeliveries(
   tx: TenantTx,

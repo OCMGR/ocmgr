@@ -87,6 +87,8 @@ export async function pollAutomation(run: TenantRunner, id: string, fetchImpl?: 
     fetchImpl,
   );
   await run(async (tx) => {
+    // A provider result can start a run after erasure has collected its anchors.
+    await lockWorkspace(tx, 'shared');
     const current = await live(tx, id);
     if (
       !current ||
