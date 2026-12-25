@@ -19503,7 +19503,7 @@
     "cliOptions": [
       {
         "flags": "--config <json>",
-        "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, event_format [descriptive or classic])"
+        "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, outcome_tests, event_format [descriptive or classic])"
       },
       {
         "flags": "--mapping <id>",
@@ -19703,6 +19703,11 @@
                 },
                 "segment_events": {
                   "default": false,
+                  "type": "boolean"
+                },
+                "outcome_tests": {
+                  "default": false,
+                  "description": "Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.",
                   "type": "boolean"
                 }
               },
@@ -19914,6 +19919,11 @@
                 },
                 "segment_events": {
                   "default": false,
+                  "type": "boolean"
+                },
+                "outcome_tests": {
+                  "default": false,
+                  "description": "Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.",
                   "type": "boolean"
                 }
               },

@@ -70,6 +70,9 @@ export const outcomeCases = pgTable(
     // Delivery status of the workflow Datum started for this person. Kept here
     // because routine deliveries expire after 30 days.
     workflowState: text('workflow_state'),
+    // Set by a trigger when an analytics sink still has to hear about this
+    // entry's group or result. The sink sweep clears it.
+    sinkDue: boolean('sink_due').notNull().default(false),
     updatedAt: writeStamp('updated_at'),
   },
   (t) => [
@@ -84,6 +87,7 @@ export const outcomeCases = pgTable(
     index('outcome_due').on(t.workspaceId, t.nextCheck, t.id).where(sql`next_check is not null`),
     index('outcome_activity').on(t.workspaceId, t.activityId),
     index('outcome_observation').on(t.workspaceId, t.observedId),
+    index('outcome_sink_due').on(t.workspaceId, t.id).where(sql`sink_due`),
   ],
 );
 // Isolated Outpost tenants have no portal. URLs and signing secrets live in Outpost only.

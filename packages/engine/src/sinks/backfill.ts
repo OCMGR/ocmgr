@@ -1,5 +1,5 @@
 import type { Actor } from '@ocmgr/core';
-import type { TenantTx } from '@ocmgr/db';
+import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import {
   assertPieceEgress,
   type SinkMapping,
@@ -96,6 +96,8 @@ export async function backfillSinkPage(
   // lock while waiting for the sweep mutex: a concurrent cleanup could own
   // that mutex while waiting for our row lock, deadlocking both transactions.
   const selected = await sinkRow(tx, sinkId);
+  // Keep erasure outside the sink -> case -> member lock order.
+  if (selected.kind === 'analytics') await lockWorkspace(tx, 'shared');
   if (selected.subject === 'organisation') await lockSinkReconciliation(tx, selected.id);
   const sink = await sinkRow(tx, selected.id, false, true);
   sinkId = sink.id;

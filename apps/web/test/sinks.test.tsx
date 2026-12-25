@@ -578,6 +578,9 @@ describe('Destinations → Sinks', () => {
       expect(screen.getByText(/Update saved charts/)).toBeVisible();
       await user.selectOptions(format, 'classic');
       expect(screen.queryByText(/Update saved charts/)).toBeNull();
+      expect(screen.queryByText(/already joined a test/)).toBeNull();
+      await user.click(screen.getByLabelText('Send Outcomes test groups and results'));
+      expect(screen.getByText(/already joined a test/)).toHaveTextContent(/selects an audience/);
     } else expect(screen.queryByLabelText('Event format')).toBeNull();
     await user.type(screen.getByLabelText('Call it'), ' renamed');
     const save = screen.getByRole('button', { name: 'Save' });

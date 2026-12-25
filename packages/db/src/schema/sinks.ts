@@ -218,6 +218,10 @@ export const sinkDeliveries = pgTable(
       type: string;
       time: number;
       segmentId?: string;
+      /** The entry of an Outcomes test, and for a result what was sent about it. */
+      caseId?: string;
+      result?: 'met' | 'missed' | 'unknown';
+      correction?: boolean;
       /** Set at enqueue. Unmarked rows retain classic analytics names on retry. */
       format?: 'descriptive';
     }>(),

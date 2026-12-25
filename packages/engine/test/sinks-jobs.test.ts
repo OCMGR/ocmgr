@@ -43,6 +43,7 @@ describe('sync.sweep retry budget', () => {
           throw error;
         })
         .mockResolvedValueOnce({ created: [], more: false, fullSinkIds: [] })
+        .mockResolvedValueOnce({ created: [], more: false }) // test entries
         .mockResolvedValueOnce([]); // incomplete backfills
       const ctx: JobContext = {
         db: { tenant } as unknown as TenantDb,
@@ -54,7 +55,7 @@ describe('sync.sweep retry budget', () => {
       };
       try {
         await jobs.sweep.run({ workspaceId: '018f0000-0000-7000-8000-000000000001' }, ctx);
-        expect(tenant).toHaveBeenCalledTimes(4);
+        expect(tenant).toHaveBeenCalledTimes(5);
         expect(ctx.log).toHaveBeenNthCalledWith(1, 'sink: retrying a contended sweep page', {
           attempt: 1,
           code,
@@ -213,6 +214,7 @@ describe('sync.sweep delivery retention', () => {
       const tenant = vi
         .fn()
         .mockResolvedValueOnce({ created: [], more: false, fullSinkIds: [] })
+        .mockResolvedValueOnce({ created: [], more: false })
         .mockResolvedValueOnce([]);
       const ctx: JobContext = {
         db: { tenant } as unknown as TenantDb,
