@@ -27,6 +27,7 @@ export const binding90 = bindTool(TOOL_DEFINITIONS.get_migration_status, {
 export const binding91 = bindTool(TOOL_DEFINITIONS.resume_migration, {
   method: 'POST',
   path: '/migrations/:id/resume',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),
@@ -35,6 +36,7 @@ export const binding91 = bindTool(TOOL_DEFINITIONS.resume_migration, {
 export const binding92 = bindTool(TOOL_DEFINITIONS.cancel_migration, {
   method: 'POST',
   path: '/migrations/:id/cancel',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),
@@ -73,6 +75,7 @@ export const binding95 = bindTool(TOOL_DEFINITIONS.list_migration_records, {
 export const binding96 = bindTool(TOOL_DEFINITIONS.run_migration_page, {
   method: 'POST',
   path: '/migrations/:id/run',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),

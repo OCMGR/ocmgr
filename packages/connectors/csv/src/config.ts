@@ -125,7 +125,7 @@ export type CsvCursor = z.infer<typeof CsvCursor>;
 export function serverPath(config: Pick<CsvConfig, 'path' | 'browserUpload'>): string {
   if (config.path) return config.path;
   throw new ConnectorSetupError(
-    'This CSV source imports files uploaded in the browser, so there is no server file to read. Upload the file on the source page, or send batches with `ocmgr csv upload`.',
+    'This CSV source imports files uploaded in the browser, so there is no server file to read. Upload the file on the source page, or send batches with `ocmgr csv import <connectionId> --file <path>`.',
     true,
   );
 }

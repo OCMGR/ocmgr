@@ -1060,7 +1060,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -1475,7 +1475,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -3372,7 +3372,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -4538,7 +4538,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -5269,7 +5269,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -5755,7 +5755,7 @@
                         },
                         "memberRef": {
                           "type": "string",
-                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                         },
                         "memberLabel": {
                           "type": "string"
@@ -5843,7 +5843,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -5921,7 +5921,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -7226,7 +7226,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -7726,7 +7726,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -8728,7 +8728,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -10653,7 +10653,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -10983,7 +10983,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -11454,7 +11454,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -11663,7 +11663,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -13527,7 +13527,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -15897,7 +15897,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -17661,7 +17661,7 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 80,
-                        "pattern": "^[\\p{L}\\p{N} _-]+$/u"
+                        "pattern": "^[\\p{L}\\p{N} _-]+$"
                       },
                       "steps": {
                         "type": "array",
@@ -17676,7 +17676,7 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 80,
-                              "pattern": "^[\\p{L}\\p{N} _-]+$/u"
+                              "pattern": "^[\\p{L}\\p{N} _-]+$"
                             },
                             "optional": {
                               "type": "boolean",
@@ -18072,7 +18072,7 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 80,
-                            "pattern": "^[\\p{L}\\p{N} _-]+$/u"
+                            "pattern": "^[\\p{L}\\p{N} _-]+$"
                           },
                           "optional": {
                             "type": "boolean",
@@ -18427,7 +18427,7 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 80,
-                            "pattern": "^[\\p{L}\\p{N} _-]+$/u"
+                            "pattern": "^[\\p{L}\\p{N} _-]+$"
                           },
                           "optional": {
                             "type": "boolean",
@@ -19290,7 +19290,7 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 80,
-                            "pattern": "^[\\p{L}\\p{N} _-]+$/u"
+                            "pattern": "^[\\p{L}\\p{N} _-]+$"
                           },
                           "optional": {
                             "type": "boolean",
@@ -19621,7 +19621,7 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 80,
-                            "pattern": "^[\\p{L}\\p{N} _-]+$/u"
+                            "pattern": "^[\\p{L}\\p{N} _-]+$"
                           },
                           "optional": {
                             "type": "boolean",
@@ -20050,7 +20050,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -20720,7 +20720,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -21012,7 +21012,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -21245,7 +21245,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -24394,7 +24394,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -25041,7 +25041,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -25275,7 +25275,7 @@
                                 },
                                 "memberRef": {
                                   "type": "string",
-                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                 },
                                 "memberLabel": {
                                   "type": "string"
@@ -26069,7 +26069,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 60,
-              "pattern": "^[^\\p{Cc}]+$/u",
+              "pattern": "^[^\\p{Cc}]+$",
               "description": "Shared tag, exact match ignoring case."
             },
             "required": false,
@@ -26185,7 +26185,7 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 60,
-                              "pattern": "^[^\\p{Cc}]+$/u"
+                              "pattern": "^[^\\p{Cc}]+$"
                             },
                             "maxItems": 20
                           },
@@ -26352,7 +26352,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 60,
-                      "pattern": "^[^\\p{Cc}]+$/u"
+                      "pattern": "^[^\\p{Cc}]+$"
                     },
                     "maxItems": 20,
                     "default": [],
@@ -26444,7 +26444,7 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 60,
-                        "pattern": "^[^\\p{Cc}]+$/u"
+                        "pattern": "^[^\\p{Cc}]+$"
                       },
                       "maxItems": 20
                     },
@@ -26552,7 +26552,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -27874,7 +27874,7 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 60,
-                        "pattern": "^[^\\p{Cc}]+$/u"
+                        "pattern": "^[^\\p{Cc}]+$"
                       },
                       "maxItems": 20
                     },
@@ -28042,7 +28042,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 60,
-                      "pattern": "^[^\\p{Cc}]+$/u"
+                      "pattern": "^[^\\p{Cc}]+$"
                     },
                     "maxItems": 20,
                     "description": "Replace all shared tags. Send [] to clear them or omit to preserve."
@@ -28053,7 +28053,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 60,
-                      "pattern": "^[^\\p{Cc}]+$/u"
+                      "pattern": "^[^\\p{Cc}]+$"
                     },
                     "minItems": 1,
                     "maxItems": 20,
@@ -28065,7 +28065,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 60,
-                      "pattern": "^[^\\p{Cc}]+$/u"
+                      "pattern": "^[^\\p{Cc}]+$"
                     },
                     "minItems": 1,
                     "maxItems": 20,
@@ -28156,7 +28156,7 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 60,
-                        "pattern": "^[^\\p{Cc}]+$/u"
+                        "pattern": "^[^\\p{Cc}]+$"
                       },
                       "maxItems": 20
                     },
@@ -28377,7 +28377,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -28769,7 +28769,7 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 60,
-                            "pattern": "^[^\\p{Cc}]+$/u"
+                            "pattern": "^[^\\p{Cc}]+$"
                           },
                           "maxItems": 20
                         },
@@ -29554,7 +29554,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -29578,7 +29578,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -30288,7 +30288,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -30363,7 +30363,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -31218,7 +31218,7 @@
                                   },
                                   "memberRef": {
                                     "type": "string",
-                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                   },
                                   "memberLabel": {
                                     "type": "string"
@@ -31442,7 +31442,7 @@
                                   },
                                   "memberRef": {
                                     "type": "string",
-                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                   },
                                   "memberLabel": {
                                     "type": "string"
@@ -31666,7 +31666,7 @@
                                   },
                                   "memberRef": {
                                     "type": "string",
-                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                   },
                                   "memberLabel": {
                                     "type": "string"
@@ -32085,7 +32085,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -32326,7 +32326,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -32556,7 +32556,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -32919,7 +32919,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -33103,7 +33103,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -33336,7 +33336,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -33423,7 +33423,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -34005,7 +34005,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -35285,7 +35285,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -35411,7 +35411,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -36576,7 +36576,7 @@
                                 },
                                 "memberRef": {
                                   "type": "string",
-                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                 },
                                 "memberLabel": {
                                   "type": "string"
@@ -36651,7 +36651,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -36902,7 +36902,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -36932,7 +36932,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -37320,7 +37320,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -37627,7 +37627,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -38220,7 +38220,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -38977,7 +38977,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -39751,7 +39751,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -40268,7 +40268,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -40388,7 +40388,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -40774,7 +40774,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -41052,7 +41052,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -41355,7 +41355,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -41542,7 +41542,7 @@
                         },
                         "memberRef": {
                           "type": "string",
-                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                         },
                         "memberLabel": {
                           "type": "string"
@@ -41597,7 +41597,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -41784,7 +41784,7 @@
                                   },
                                   "memberRef": {
                                     "type": "string",
-                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                   },
                                   "memberLabel": {
                                     "type": "string"
@@ -41918,7 +41918,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -42021,7 +42021,7 @@
                                   },
                                   "memberRef": {
                                     "type": "string",
-                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                    "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                   },
                                   "memberLabel": {
                                     "type": "string"
@@ -42115,7 +42115,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -42293,7 +42293,7 @@
                             },
                             "memberRef": {
                               "type": "string",
-                              "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                              "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                             },
                             "memberLabel": {
                               "type": "string"
@@ -42427,7 +42427,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -42643,7 +42643,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -43739,7 +43739,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -44034,7 +44034,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -44187,7 +44187,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -46044,7 +46044,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -47446,7 +47446,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -47548,7 +47548,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -47880,7 +47880,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -48425,7 +48425,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -48950,7 +48950,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -49162,7 +49162,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -49350,7 +49350,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -49690,7 +49690,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -49800,7 +49800,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -49959,7 +49959,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -50150,7 +50150,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -50198,7 +50198,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -50465,7 +50465,7 @@
                                 },
                                 "memberRef": {
                                   "type": "string",
-                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                 },
                                 "memberLabel": {
                                   "type": "string"
@@ -50533,7 +50533,7 @@
                                 },
                                 "memberRef": {
                                   "type": "string",
-                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                  "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                                 },
                                 "memberLabel": {
                                   "type": "string"
@@ -51626,7 +51626,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -52308,7 +52308,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -55164,7 +55164,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -57666,7 +57666,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -59298,7 +59298,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -59993,7 +59993,7 @@
                         },
                         "memberRef": {
                           "type": "string",
-                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                         },
                         "memberLabel": {
                           "type": "string"
@@ -60390,7 +60390,7 @@
                         },
                         "memberRef": {
                           "type": "string",
-                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                         },
                         "memberLabel": {
                           "type": "string"
@@ -60944,7 +60944,7 @@
                         },
                         "memberRef": {
                           "type": "string",
-                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                         },
                         "memberLabel": {
                           "type": "string"
@@ -61508,7 +61508,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -61637,7 +61637,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -62161,7 +62161,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -62460,7 +62460,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -62564,7 +62564,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -62674,7 +62674,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -62868,7 +62868,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -64154,7 +64154,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -64406,7 +64406,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -65872,7 +65872,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -65976,7 +65976,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -67722,7 +67722,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -69345,7 +69345,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -69718,7 +69718,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -69957,7 +69957,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -71959,7 +71959,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -72242,7 +72242,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -72516,7 +72516,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -73004,7 +73004,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -73291,7 +73291,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -73525,7 +73525,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -73727,7 +73727,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -73975,7 +73975,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -76063,7 +76063,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -76190,7 +76190,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -76380,7 +76380,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -76651,7 +76651,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -77249,7 +77249,7 @@
                           },
                           "memberRef": {
                             "type": "string",
-                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                           },
                           "memberLabel": {
                             "type": "string"
@@ -77520,7 +77520,7 @@
                               },
                               "memberRef": {
                                 "type": "string",
-                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                               },
                               "memberLabel": {
                                 "type": "string"
@@ -77685,7 +77685,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -77866,7 +77866,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"
@@ -78180,7 +78180,7 @@
                         },
                         "memberRef": {
                           "type": "string",
-                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                         },
                         "memberLabel": {
                           "type": "string"
@@ -78407,7 +78407,7 @@
                     },
                     "memberRef": {
                       "type": "string",
-                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                      "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
                     },
                     "memberLabel": {
                       "type": "string"

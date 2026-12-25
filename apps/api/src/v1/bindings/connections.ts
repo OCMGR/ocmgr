@@ -5,6 +5,7 @@ import { bindTool, bool, int, object, only, str } from './shared.js';
 export const binding19 = bindTool(TOOL_DEFINITIONS.run_backfill, {
   method: 'POST',
   path: '/connections/:id/backfill',
+  optionalBody: true,
   provides: ['id'],
   status: 202,
   input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
@@ -13,6 +14,7 @@ export const binding19 = bindTool(TOOL_DEFINITIONS.run_backfill, {
 export const binding21 = bindTool(TOOL_DEFINITIONS.verify_connection, {
   method: 'POST',
   path: '/connections/:id/verify',
+  optionalBody: true,
   provides: ['id'],
   input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
 });
@@ -28,6 +30,7 @@ export const binding25 = bindTool(TOOL_DEFINITIONS.create_connection, {
 export const binding26 = bindTool(TOOL_DEFINITIONS.connect_connection, {
   method: 'POST',
   path: '/connections/:id/connect',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
@@ -36,6 +39,7 @@ export const binding26 = bindTool(TOOL_DEFINITIONS.connect_connection, {
 export const binding27 = bindTool(TOOL_DEFINITIONS.prepare_connection_webhook, {
   method: 'POST',
   path: '/connections/:id/webhook',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
@@ -122,6 +126,7 @@ export const binding101 = bindTool(TOOL_DEFINITIONS.get_inbound_event, {
 export const binding102 = bindTool(TOOL_DEFINITIONS.replay_inbound, {
   method: 'POST',
   path: '/inbound/:id/replay',
+  optionalBody: true,
   provides: ['id'],
   status: 202,
   input: (c, body) => ({ ...object(body ?? {}, 'the replay request'), id: c.req.param('id') }),
@@ -169,6 +174,7 @@ export const bindingSlackExport = bindTool(TOOL_DEFINITIONS.import_slack_export_
 export const bindingVerifyConnections = bindTool(TOOL_DEFINITIONS.verify_connections, {
   method: 'POST',
   path: '/connections/verify',
+  optionalBody: true,
   input: (_c, body) => object(body ?? {}, 'the verification request'),
 });
 

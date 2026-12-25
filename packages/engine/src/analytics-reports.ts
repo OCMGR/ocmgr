@@ -24,12 +24,15 @@ export const ChartSpec = z.record(z.string(), z.unknown()).superRefine((value, c
     ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : 'Invalid chart' });
   }
 });
+// OpenAPI patterns are regex sources. The generator otherwise appends "/u".
+const tagPattern = /^[^\p{Cc}]+$/u;
 const ReportTag = z
   .string()
   .trim()
   .min(1)
   .max(60)
-  .regex(/^[^\p{Cc}]+$/u);
+  .regex(tagPattern)
+  .meta({ pattern: tagPattern.source });
 const ReportTags = z
   .array(ReportTag)
   .max(20, 'A report can have up to 20 tags. Choose fewer tags and try again.');
@@ -359,8 +362,15 @@ export async function updateReport(
   raw: z.input<typeof UpdateReportInput>,
   actor: Actor,
 ): Promise<z.infer<typeof ReportOutput>> {
-  const { id, starred, add_tags, remove_tags, ...patch } = UpdateReportInput.parse(raw);
-  if (patch.tags !== undefined && (add_tags || remove_tags))
+  const {
+    id,
+    starred,
+    tags: replacement,
+    add_tags,
+    remove_tags,
+    ...patch
+  } = UpdateReportInput.parse(raw);
+  if (replacement !== undefined && (add_tags || remove_tags))
     throw new AnalyticsQueryError(
       'Use tags alone to replace tags, or add_tags and remove_tags to edit them',
     );
@@ -382,7 +392,7 @@ export async function updateReport(
   // Apply the editor's changes to the latest tags under the same lock as other writers.
   const removed = new Set(remove_tags?.map((tag) => tag.toLowerCase()));
   const kept = before.tags.filter((tag) => !removed.has(tag.toLowerCase()));
-  const tags = uniqueTags(patch.tags ?? [...kept, ...(add_tags ?? [])]);
+  const tags = uniqueTags(replacement ?? [...kept, ...(add_tags ?? [])]);
   // A personal star or a retried tag edit must leave the shared clock and audit alone.
   if (
     !Object.keys(patch).length &&

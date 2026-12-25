@@ -81,16 +81,22 @@ export function linkRedirectParts(
 }
 
 /**
- * Set one query parameter and leave the rest of the query exactly as it was
+ * Set one query parameter (null removes it) and leave the rest exactly as it was
  * written. `URLSearchParams` would write all of it again: `?/topic/12-hello/`,
  * how Invision and other forums address a page, would become
  * `?%2Ftopic%2F12-hello%2F=`, and a signed query would no longer match.
  */
-export function setQueryValue(url: URL, key: string, value: string): void {
-  const pair = new URLSearchParams([[key, value]]).toString();
+export function setQueryValue(url: URL, key: string, value: string | null): void {
   const parts = url.search.slice(1).split('&');
   const named = (part: string) => new URLSearchParams(`?${part}`).has(key);
   const first = parts.findIndex(named);
+  if (value === null) {
+    if (first === -1) return;
+    const kept = parts.filter((part) => !named(part));
+    url.search = kept.length ? `?${kept.join('&')}` : '';
+    return;
+  }
+  const pair = new URLSearchParams([[key, value]]).toString();
   if (first === -1) url.search = url.search === '' ? pair : `${url.search}&${pair}`;
   else {
     const updated = parts.flatMap((p, i) => (i === first ? [pair] : named(p) ? [] : [p]));

@@ -304,7 +304,7 @@ export async function evaluateActivity(
       offset 0
     ) tagged
     cross join lateral (
-      select atg.created_at from activity_tags atg
+      select atg.tag_id, atg.created_at from activity_tags atg
       where atg.workspace_id=tagged.workspace_id and atg.activity_event_id=tagged.id
         and atg.removed_at is null offset 0
     ) atg
@@ -314,29 +314,31 @@ export async function evaluateActivity(
     join activity_events tagged on tagged.id = atg.activity_event_id
     join activity_events a on a.id = ${activityId}::uuid
     where ${sameActivityThreadSql()} and atg.removed_at is null`;
-  const [tagTime] = (
-    await tx.execute<{ at: string | null }>(sql`
-    select max(atg.created_at)::text as at ${tagTimeFrom}
-      and (atg.created_at > a.created_at or exists (
-        select 1 from ingest_runs ir
-        where ir.workspace_id = a.workspace_id and ir.id = a.ingest_run_id
-          and ir.kind in ('webhook', 'poll')))
-  `)
-  ).rows;
   const afterConnection =
     candidate.connectionCreatedAt === undefined ||
     Date.parse(candidate.connectionCreatedAt) <= noEarlierThan.getTime();
-  const rules = (
-    await tx.execute<RuleConfigurationRow>(
-      sql`${RULE_CONFIGURATION_SELECT} where r.enabled and r.deleted_at is null
-          ${options.replyRuleId ? sql`and r.id = ${options.replyRuleId}::uuid and r.filter ? 'needs_reply'` : sql`and not (r.filter ? 'needs_reply')`}
-          ${options.activityTagged ? sql`and r.filter ? 'activity_tags'` : sql``}
-          ${options.toneWritten ? sql`and r.filter ? 'tone'` : sql``}
-          and (r.source_kind = ${candidate.source} or (r.source_kind is null and r.segment_id is null and (r.filter ? 'member' or r.filter ? 'organisation_tags')))
-          and ((${afterConnection} and r.created_at <= ${noEarlierThan.toISOString()}::timestamptz)
-            or (r.filter ? 'activity_tags' and r.created_at <= ${tagTime?.at ?? null}::timestamptz))`,
+  // The exception belongs to the matching tag. Adding an unrelated tag
+  // after import cannot make an earlier tag eligible. Keep both timestamp
+  // comparisons in Postgres (microseconds), then resolve legacy filter names.
+  const ordinary = sql`(${afterConnection} and r.created_at <= ${noEarlierThan.toISOString()}::timestamptz)`;
+  const rows = await tx.execute<RuleConfigurationRow & { eligible_tags: string[] | null }>(sql`
+    with tag_times as materialized (
+      select atg.tag_id, max(atg.created_at) as added_at ${tagTimeFrom}
+        and (atg.created_at > a.created_at or exists (
+          select 1 from ingest_runs ir
+          where ir.workspace_id = a.workspace_id and ir.id = a.ingest_run_id
+            and ir.kind in ('webhook', 'poll')))
+      group by atg.tag_id
     )
-  ).rows.map(ruleConfigurationView);
+    select r.*, case when ${ordinary} then null else
+      array(select tag_id from tag_times where added_at >= r.created_at) end as eligible_tags
+    from (${RULE_CONFIGURATION_SELECT}) r
+    where r.enabled and r.deleted_at is null
+      ${options.replyRuleId ? sql`and r.id = ${options.replyRuleId}::uuid and r.filter ? 'needs_reply'` : sql`and not (r.filter ? 'needs_reply')`}
+      ${options.activityTagged ? sql`and r.filter ? 'activity_tags'` : sql``}
+      ${options.toneWritten ? sql`and r.filter ? 'tone'` : sql``}
+      and (r.source_kind = ${candidate.source} or (r.source_kind is null and r.segment_id is null and (r.filter ? 'member' or r.filter ? 'organisation_tags')))
+      and (${ordinary} or (r.filter ? 'activity_tags' and r.created_at <= (select max(added_at) from tag_times)))`);
   /*
    * A watched member is stored as the id somebody picked, and merges are
    * followed here. One batch walk for every watch this activity is checked
@@ -345,7 +347,19 @@ export async function evaluateActivity(
    * otherwise pay two queries per watch on every event.
    */
   const resolve = filterReferences(tx, 'legacy');
-  for (const rule of rules) rule.filter = await resolve(rule.filter);
+  const rules = [];
+  for (const row of rows.rows) {
+    const rule = ruleConfigurationView(row);
+    rule.filter = await resolve(rule.filter);
+    if (
+      row.eligible_tags &&
+      !rule.filter.activity_tags?.some(
+        (id) => row.eligible_tags?.includes(id) && candidate.activityTags?.includes(id),
+      )
+    )
+      continue;
+    rules.push(rule);
+  }
   const watched = rules.flatMap((r) => (r.filter.member === undefined ? [] : [r.filter.member]));
   if (watched.length > 0) {
     const survivors = await resolveMemberIds(tx, watched);

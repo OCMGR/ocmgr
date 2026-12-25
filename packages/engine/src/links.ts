@@ -295,6 +295,9 @@ export function finalUrl(link: {
   utmTerm: string | null;
 }): string {
   const url = new URL(link.targetUrl);
+  // A pasted destination may contain a previous visitor's token. Only the
+  // redirect can add a fresh one after checking GPC and the user agent.
+  if (url.searchParams.has('oc_click')) setQueryValue(url, 'oc_click', null);
   if (link.utmPolicy === 'off') return url.href;
   const pairs: [string, string | null][] = [
     ['utm_source', link.utmSource],

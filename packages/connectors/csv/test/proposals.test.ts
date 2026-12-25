@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { ConnectorContext } from '@ocmgr/core';
 import { afterEach, expect, it } from 'vitest';
+import { serverPath } from '../src/config.js';
 import {
   CsvConfig,
   createCsvConnector,
@@ -246,6 +247,12 @@ it('reuses a single upload plan after a rename and preserves a dedicated ID acro
     'headers changed',
   );
 });
+it('points browser sources to the local CSV import command', () => {
+  expect(() => serverPath({ browserUpload: true })).toThrow(
+    'ocmgr csv import <connectionId> --file <path>',
+  );
+});
+
 it('refuses unknown CSV mappings before saving', async () => {
   await expect(
     prepareCsvConfig(CsvConfig.parse({ browserUpload: true, mapping: 'missing' })),

@@ -490,9 +490,10 @@ export const set_workspace_settings = defineTool({
       )),
       teamTag: TEAM_TAG,
     }));
-    // A team-domain change marks every filter segment for a walk; ask a worker
-    // for it now, after the commit, rather than leaving it to the hourly sweep.
-    if (teamDomains !== undefined) await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
+    // Team and needs_reply filters both depend on workspace settings.
+    // Ask a worker for the deferred walk once the change has committed.
+    if (teamDomains !== undefined || replySlaHours !== undefined)
+      await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
     return saved;
   },
 });

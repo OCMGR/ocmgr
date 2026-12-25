@@ -2,6 +2,26 @@ import { execFileSync } from 'node:child_process';
 import { expect, it } from 'vitest';
 import { read } from './workspace.js';
 
+it('supplies the required arguments in Inspector examples', () => {
+  const doc = read('docs/mcp-smoke.md').replaceAll('\\\n', ' ');
+  expect(doc.indexOf('WRITE="$INSPECT')).toBeGreaterThanOrEqual(0);
+  expect(doc.indexOf('WRITE="$INSPECT')).toBeLessThan(doc.indexOf('$WRITE --method'));
+  const tools: { name: string; input: { required?: string[] } }[] = JSON.parse(
+    read('docs/reference/tools.json'),
+  );
+  const required = new Map(tools.map(({ name, input }) => [name, input.required ?? []]));
+  const missing = [];
+  for (const line of doc.split('\n')) {
+    const name = /--tool-name ([a-z_]+)/.exec(line)?.[1];
+    if (!name) continue;
+    const args = new Set([...line.matchAll(/--tool-arg\s+['"]?(\w+)=/g)].map((m) => m[1]));
+    for (const key of required.get(name) ?? []) {
+      if (!args.has(key)) missing.push(`${name}.${key}`);
+    }
+  }
+  expect(missing).toEqual([]);
+});
+
 it('runs each review smoke invocation as a separate complete shell command', () => {
   const doc = read('docs/mcp-smoke.md');
   const block = doc.slice(

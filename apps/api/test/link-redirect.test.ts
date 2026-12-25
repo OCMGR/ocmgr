@@ -259,7 +259,7 @@ describe.skipIf(databaseUrl() === null)('the tracked-link redirect', () => {
 
   it('honours Sec-GPC: the token is not linked and no visitor hash is kept', async () => {
     const link = await create({
-      target_url: 'https://example.com/gpc',
+      target_url: 'https://example.com/gpc?oc_click=AbCdEfGhIjKlMnOp&keep=1',
       channel: 'email',
       pass_click_token: true,
     });
@@ -267,7 +267,9 @@ describe.skipIf(databaseUrl() === null)('the tracked-link redirect', () => {
     const res = await get(`https://${POOL}/${link.slug}/${token}`, { 'sec-gpc': '1' });
     expect(res.status).toBe(302);
     // No click token either: it would tie a later conversion back to this click.
-    expect(new URL(res.headers.get('location') ?? '').searchParams.has('oc_click')).toBe(false);
+    const target = new URL(res.headers.get('location') ?? '');
+    expect(target.searchParams.get('keep')).toBe('1');
+    expect(target.searchParams.has('oc_click')).toBe(false);
     const [click] = await clicks(link.id);
     expect(click).toMatchObject({ recipientId: null, identityId: null, visitorDayHash: null });
     // Without GPC the same link passes oc_click, and it is the recorded one.
@@ -278,8 +280,15 @@ describe.skipIf(databaseUrl() === null)('the tracked-link redirect', () => {
   });
 
   it('records a Slack unfurl, or any HEAD, as a preview row and never as a click', async () => {
-    const link = await create({ target_url: 'https://example.com/unfurl', channel: 'slack' });
-    expect((await get(`https://${POOL}/${link.slug}`, { 'user-agent': SLACK })).status).toBe(302);
+    const link = await create({
+      target_url: 'https://example.com/unfurl?oc_click=AbCdEfGhIjKlMnOp',
+      channel: 'slack',
+      utm_policy: 'off',
+      pass_click_token: true,
+    });
+    const preview = await get(`https://${POOL}/${link.slug}`, { 'user-agent': SLACK });
+    expect(preview.status).toBe(302);
+    expect(preview.headers.get('location')).toBe('https://example.com/unfurl');
     expect((await get(`https://${POOL}/${link.slug}`, {}, 'HEAD')).status).toBe(302);
     const rows = await clicks(link.id);
     expect(rows.map((row) => row.uaClass)).toEqual(['preview', 'preview']);

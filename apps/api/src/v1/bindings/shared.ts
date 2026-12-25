@@ -70,6 +70,8 @@ export interface RouteBinding {
    * `{fragment: {…}}`.
    */
   bodyKey?: string;
+  /** The POST binding and its tool accept a request with no body. */
+  optionalBody?: true;
   /** Also accept an optional JSON body on a DELETE, keeping query compatibility. */
   optionalDeleteBody?: boolean;
   /** Build the tool's input from the request. Throws `ApiError` on bad input. */

@@ -70,6 +70,17 @@ export interface MappedRecord {
  */
 const SEP = '\u0000';
 
+// Existing fallback IDs include V8's millisecond reading of long fractions.
+// Keep those bytes only in keys. A re-import must not create a second event.
+function timestampKey(raw: string, parsed: string): string {
+  const fraction = /:\d\d\.(\d{10,})/.exec(raw)?.[1];
+  if (!fraction) return parsed;
+  // Node 22 kept nine significant digits, then read that number as
+  // nanoseconds. Reproduce its key even if the host date parser changes.
+  const nanos = fraction.replace(/^0+/, '').slice(0, 9).padStart(9, '0');
+  return `${parsed.slice(0, -4)}${nanos.slice(0, 3)}Z`;
+}
+
 function sha256(parts: readonly string[], budget: MappingBudget): string {
   const h = createHash('sha256');
   for (const p of parts) {
@@ -335,6 +346,7 @@ export function applyRecord(
   const accepted = new Set<number>();
   /** Every mapped value, in column order, for the row hash and the dedupe key. */
   const mappedByColumn = new Map<string, string[]>();
+  const keyOverrides = new Map<string, string[]>();
 
   const emit = (field: IdentityFragment['field'], value: string, verified: boolean): void => {
     budget.text(value, 1);
@@ -371,6 +383,11 @@ export function applyRecord(
         continue;
       }
       budget.text(value, 1);
+      if (column.transform === 'datetime' && !column.prefix && !column.map) {
+        const key = timestampKey(raw, value);
+        if (key !== value && !keyOverrides.has(columnId)) keyOverrides.set(columnId, [...values]);
+        keyOverrides.get(columnId)?.push(key);
+      }
       values.push(value);
     }
     if (values.length === 0) continue;
@@ -431,7 +448,8 @@ export function applyRecord(
     }
   }
 
-  const hashParts = [...mappedByColumn.entries()]
+  const keys = keyOverrides.size ? new Map([...mappedByColumn, ...keyOverrides]) : mappedByColumn;
+  const hashParts = [...keys.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([columnId, values]) => [columnId, ...values]);
   // Operator-unmapped cells still distinguish rows with no stable key.
@@ -443,7 +461,7 @@ export function applyRecord(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flat();
   const { externalId, noUsableKey } = externalIdFor(
-    mappedByColumn,
+    keys,
     stream,
     hashParts,
     customParts,
@@ -470,11 +488,12 @@ export function applyRecord(
       ? null
       : roleDedupe
         ? sha256([...hashParts, ...customParts], budget)
-        : dedupeHash(mappedByColumn, stream.dedupe_key, budget);
+        : dedupeHash(keys, stream.dedupe_key, budget);
 
   const activities: ActivityEvent[] = [];
   if (externalId !== null && (stream.kind === 'activity' || stream.occurred_at !== undefined)) {
     const activity = activityFor(mapping, stream, row, plan, ctx, mappedByColumn, custom, budget, {
+      keys,
       // An identity row is its own actor: the date column says when *this*
       // person was active, and there is nobody else in the row to attribute it
       // to.
@@ -545,7 +564,7 @@ function activityFor(
   mapped: ReadonlyMap<string, string[]>,
   custom: readonly CustomValue[],
   budget: MappingBudget,
-  options: { actor: string | null },
+  options: { actor: string | null; keys: ReadonlyMap<string, string[]> },
 ): ActivityEvent | null {
   const raw = (columnId: string | undefined): string => {
     if (columnId === undefined) return '';
@@ -606,7 +625,7 @@ function activityFor(
   let declaredId = raw(stream.activity_id);
   if (stream.activity_key.length > 0) {
     // One fact per person per event: the key's mapped values, who, and what.
-    const parts = stream.activity_key.map((id) => mapped.get(id)?.[0] ?? '');
+    const parts = stream.activity_key.map((id) => options.keys.get(id)?.[0] ?? '');
     if (parts.some((part) => part.length === 0)) return null;
     declaredId = [...parts, actor, type].join(':');
   }
@@ -617,15 +636,16 @@ function activityFor(
   // columns describe the event, and two rows that differ in any of them are
   // two events, which is the only defence an export with no activity ids has
   // against collapsing distinct activity into one row.
+  const timeKey = timestampKey(occurredCell, occurredAt);
   const parts =
     stream.kind === 'identity'
-      ? [actor, type, occurredAt, ref]
+      ? [actor, type, timeKey, ref]
       : [
           actor,
           type,
-          occurredAt,
+          timeKey,
           ref,
-          ...[...mapped.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flat(2),
+          ...[...options.keys.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flat(2),
         ];
   const externalId = declaredId.length > 0 ? declaredId : sha256(parts, budget);
 

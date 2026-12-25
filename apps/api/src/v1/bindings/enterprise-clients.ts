@@ -20,6 +20,7 @@ export const enterpriseClientBindings = [
   bindTool(TOOL_DEFINITIONS.rotate_enterprise_client_secret, {
     method: 'POST',
     path: '/idp/clients/:id/rotate-secret',
+    optionalBody: true,
     scope: 'admin',
     provides: ['id'],
     input: (c, body) => ({ ...(body as object), id: c.req.param('id') }),

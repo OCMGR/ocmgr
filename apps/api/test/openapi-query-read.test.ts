@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { openApiDocument, queryParams } from '../src/openapi.js';
-import { boundRoutes } from '../src/v1/bindings.js';
+import { boundRoutes, openApiPath } from '../src/v1/bindings.js';
 
 function recordingContext(read: Set<string>) {
   return {
@@ -29,6 +29,29 @@ function recordingContext(read: Set<string>) {
     get: () => ({ kind: 'api_key', scopes: ['admin'], workspaceId: 'w' }),
   };
 }
+
+it('marks a POST body optional when the path alone supplies a valid input', () => {
+  const { paths } = openApiDocument() as {
+    paths: Record<string, { post?: { requestBody?: { required?: boolean } } }>;
+  };
+  const context = recordingContext(new Set());
+  context.req.param = () => '018f0000-0000-7000-8000-000000000010';
+  const mismatches: string[] = [];
+  for (const route of boundRoutes()) {
+    // A raw payload (such as a push) is checked by the receiving connector.
+    if (route.method !== 'POST' || route.bodyKey) continue;
+    let input: unknown;
+    try {
+      input = route.input(context as never, undefined);
+    } catch {
+      // The binding itself requires a body.
+    }
+    const acceptsEmpty = input !== undefined && route.definition.input.safeParse(input).success;
+    const body = paths[`/v1${openApiPath(route.path)}`]?.post?.requestBody;
+    if (!body || body.required !== !acceptsEmpty) mismatches.push(route.route);
+  }
+  expect(mismatches).toEqual([]);
+});
 
 describe('documented query parameters', () => {
   it('are all read by their GET or DELETE binding', () => {

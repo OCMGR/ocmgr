@@ -29,6 +29,7 @@ export const binding105 = bindTool(TOOL_DEFINITIONS.list_event_topics, {
 export const bindingStartEventDelivery = bindTool(TOOL_DEFINITIONS.start_event_delivery, {
   method: 'POST',
   path: '/events/delivery/start',
+  optionalBody: true,
   scope: 'admin',
   input: (_c, body) => TOOL_DEFINITIONS.start_event_delivery.input.parse(body ?? {}),
 });
@@ -36,6 +37,7 @@ export const bindingStartEventDelivery = bindTool(TOOL_DEFINITIONS.start_event_d
 export const binding106 = bindTool(TOOL_DEFINITIONS.publish_events, {
   method: 'POST',
   path: '/events/publish',
+  optionalBody: true,
   scope: 'admin',
   input: (_c, body) => (body === undefined ? {} : object(body, 'the request body')),
 });
@@ -79,6 +81,7 @@ export const binding111 = bindTool(TOOL_DEFINITIONS.delete_destination, {
 export const binding112 = bindTool(TOOL_DEFINITIONS.enable_destination, {
   method: 'POST',
   path: '/destinations/:id/enable',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
@@ -87,6 +90,7 @@ export const binding112 = bindTool(TOOL_DEFINITIONS.enable_destination, {
 export const binding113 = bindTool(TOOL_DEFINITIONS.disable_destination, {
   method: 'POST',
   path: '/destinations/:id/disable',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),
@@ -95,6 +99,7 @@ export const binding113 = bindTool(TOOL_DEFINITIONS.disable_destination, {
 export const binding114 = bindTool(TOOL_DEFINITIONS.rotate_destination_secret, {
   method: 'POST',
   path: '/destinations/:id/rotate-secret',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),
@@ -160,6 +165,7 @@ export const binding118 = bindTool(TOOL_DEFINITIONS.list_destinations, {
 export const binding119 = bindTool(TOOL_DEFINITIONS.create_destinations_portal, {
   method: 'POST',
   path: '/destinations/portal',
+  optionalBody: true,
   scope: 'admin',
   input: (_c, body) => (body === undefined ? {} : object(body, 'the request body')),
 });
@@ -230,6 +236,7 @@ export const bindingSendOrganisationToAgent = bindTool(
 export const bindingDestinationTest = bindTool(TOOL_DEFINITIONS.send_destination_test, {
   method: 'POST',
   path: '/destinations/:id/test',
+  optionalBody: true,
   scope: 'admin',
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),

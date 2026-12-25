@@ -1,4 +1,4 @@
-import { countPendingEvents, eventPageTiers } from '../src/log.js';
+import { countPendingEvents, eventPageTiers, positionAfter } from '../src/log.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 /**
  * `outbound_events` and the publish path, against a real database.
@@ -85,6 +85,25 @@ const merged = (memberId: string, loser: string) => ({
 
 const M1 = '018f0000-0000-7000-8000-000000000010';
 const M2 = '018f0000-0000-7000-8000-000000000011';
+
+it('rejects unusable log positions before binding them in either direction', () => {
+  const position = (seq: string, at: string) =>
+    Buffer.from(`p|${seq}|${at}|${M1}`).toString('base64url');
+  const at = '2030-01-01T00:00:00.000900Z';
+  expect(() => eventPageTiers({ after: position('9223372036854775807', at) })).not.toThrow();
+  expect(positionAfter(position('1', at), position('1', '2030-01-01T00:00:00Z'))).toBe(true);
+  expect(positionAfter(position('1', '2030-01-01T01:00:00.0009+01:00'), position('1', at))).toBe(
+    false,
+  );
+  for (const cursor of [
+    position('9223372036854775808', at),
+    position('1', '0000-01-01T00:00:00.000900Z'),
+    position('1', '2030-01-01T00:00:00.000900+22:00'),
+  ]) {
+    expect(() => eventPageTiers({ cursor })).toThrow(InvalidEventCursorError);
+    expect(() => eventPageTiers({ after: cursor })).toThrow(InvalidEventCursorError);
+  }
+});
 
 it('refuses impossible calendar dates and uses UTC for event log filters without a zone', () => {
   expect(() => eventPageTiers({ since: '2026-02-30T00:00:00Z' })).toThrow(ZodError);
