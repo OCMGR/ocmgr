@@ -25,6 +25,15 @@ describe('setQueryValue', () => {
     expect(new URL(to).searchParams.get('k')).toBe('A & B');
   });
 
+  it('preserves literal question marks in the path query and parameter names', () => {
+    expect(set('https://a.example/path??/topic&oc_click=old', 'oc_click', 'new')).toBe(
+      'https://a.example/path??/topic&oc_click=new',
+    );
+    expect(set('https://a.example/path??k=keep&k=old&?k=last', 'k', 'new')).toBe(
+      'https://a.example/path??k=keep&k=new&?k=last',
+    );
+  });
+
   it('replaces the first value in place and drops the others', () => {
     expect(set('https://a.example/x?a=%20&k=1&/b&%6B=2&kk=3', 'k', 'new')).toBe(
       'https://a.example/x?a=%20&k=new&/b&kk=3',

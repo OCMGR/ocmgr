@@ -11,6 +11,12 @@ import { type ExploreRequest, failure, SandboxStop } from '../explore/protocol.j
 import { runSandbox, type SandboxOptions } from '../explore/runner.js';
 import type { ActInput, ActOutput, ActPlanEntry } from './protocol.js';
 
+export class CatalogueLimitError extends ToolAccessError {
+  constructor(message: string) {
+    super('FORBIDDEN', message);
+  }
+}
+
 export interface ActServer {
   id: string;
   slug: string;
@@ -45,6 +51,7 @@ export interface ActServices {
   list(
     server: ActServer,
     check?: () => void,
+    deadline?: number,
   ): Promise<{ name: string; description?: string; inputSchema: unknown }[]>;
   call(
     server: ActServer,
@@ -131,6 +138,7 @@ export class ActExecution {
     readonly expected?: CanonicalEntry[],
     readonly confirmed = false,
     readonly reviewedRefusals?: ReadonlyMap<number, { code: string; message: string }>,
+    readonly unavailableServers = new Map<string, { code: string; message: string }>(),
   ) {}
   checkTime() {
     if (this.stopped || Date.now() >= this.deadline)
@@ -143,6 +151,27 @@ export class ActExecution {
     this.chain = pending.catch(() => {});
     return pending;
   };
+  // Bound the entire discovery, including token refresh and all catalogue pages.
+  private async searchServer(server: ActServer) {
+    const deadline = Math.min(this.deadline, Date.now() + 10_000);
+    const timeout = new Error('Discovery timed out');
+    const check = () => {
+      this.checkTime();
+      if (Date.now() >= deadline) throw timeout;
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.services.list(server, check, deadline),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(timeout), deadline - Date.now());
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      this.checkTime();
+    }
+  }
   private async gateway(request: ExploreRequest) {
     try {
       this.checkTime();
@@ -161,18 +190,30 @@ export class ActExecution {
         });
         for (const server of servers) {
           this.checkTime();
+          const previous = !request.server && this.unavailableServers.get(server.id);
+          if (previous) {
+            unavailable.push({ server: server.slug, ...previous });
+            continue;
+          }
           let tools: Awaited<ReturnType<ActServices['list']>>;
           try {
-            tools = await this.services.list(server, () => this.checkTime());
+            tools = request.server
+              ? await this.services.list(server, () => this.checkTime())
+              : await this.searchServer(server);
           } catch (error) {
             if (
               request.server ||
               error instanceof SandboxStop ||
-              error instanceof ToolAccessError ||
+              (error instanceof ToolAccessError && !(error instanceof CatalogueLimitError)) ||
               error instanceof ExploreRateLimitError
             )
               throw error;
-            unavailable.push({ server: server.slug, ...gatewayError(error) });
+            const failure =
+              error instanceof CatalogueLimitError
+                ? { code: 'UPSTREAM', message: error.message }
+                : gatewayError(error);
+            if (this.dry) this.unavailableServers.set(server.id, failure);
+            unavailable.push({ server: server.slug, ...failure });
             continue;
           }
           for (const tool of tools) {
@@ -430,6 +471,7 @@ export async function executeAct(
     dry.canonical,
     !!input.plan_hash,
     input.plan_hash ? dry.refusals : undefined,
+    dry.unavailableServers,
   );
   const result = await run(real, true);
   if (

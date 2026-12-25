@@ -89,10 +89,13 @@ export function linkRedirectParts(
 export function setQueryValue(url: URL, key: string, value: string): void {
   const pair = new URLSearchParams([[key, value]]).toString();
   const parts = url.search.slice(1).split('&');
-  const named = (part: string) => new URLSearchParams(part).has(key);
+  const named = (part: string) => new URLSearchParams(`?${part}`).has(key);
   const first = parts.findIndex(named);
   if (first === -1) url.search = url.search === '' ? pair : `${url.search}&${pair}`;
-  else url.search = parts.flatMap((p, i) => (i === first ? [pair] : named(p) ? [] : [p])).join('&');
+  else {
+    const updated = parts.flatMap((p, i) => (i === first ? [pair] : named(p) ? [] : [p]));
+    url.search = `?${updated.join('&')}`;
+  }
 }
 
 /** 4 to 48 characters of letters, digits and single hyphens, stored lower case. */

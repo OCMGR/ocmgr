@@ -25,10 +25,9 @@ it('configures bounded request and header timeouts while retaining upload time',
     expect(http.headersTimeout).toBe(HTTP_HEADERS_TIMEOUT_MS);
     expect(http.requestTimeout).toBe(120_000);
     expect(http.headersTimeout).toBe(15_000);
-    // A proxy in front keeps idle connections for 60 seconds. This side must
-    // not be the one that closes first.
+    // Let Caddy retire its idle upstream connections first.
     expect(http.keepAliveTimeout).toBe(HTTP_KEEP_ALIVE_TIMEOUT_MS);
-    expect(http.keepAliveTimeout).toBeGreaterThan(60_000);
+    expect(http.keepAliveTimeout).toBeGreaterThan(120_000);
   } finally {
     await running.close();
   }
