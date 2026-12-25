@@ -115,6 +115,39 @@ it('starts delivery only after confirming and calls the start endpoint', async (
   );
   await waitFor(() => expect(called).toBe(true));
 });
+it('uses the same rolling seven days for the replay preview and every send', async () => {
+  const bodies: { since: string; dry_run?: boolean }[] = [];
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { since: string; dry_run?: boolean };
+      bodies.push(body);
+      return HttpResponse.json({
+        configured: true,
+        matchedTotal: 3,
+        matched: 3,
+        published: bodies.length === 3 ? 2 : 0,
+        errors: [],
+      });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await screen.findByRole('button', { name: 'Replay 3 events' });
+  const before = Date.now();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Replay range' }), 'week');
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  const cutoff = bodies[1]?.since ?? '';
+  expect(Date.parse(cutoff)).toBeGreaterThanOrEqual(before - 7 * 86400000);
+  expect(Date.parse(cutoff)).toBeLessThanOrEqual(Date.now() - 7 * 86400000);
+  await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
+  await waitFor(() =>
+    expect(bodies.filter((body) => !body.dry_run)).toEqual([
+      { since: cutoff, limit: 500 },
+      { since: cutoff, limit: 500 },
+    ]),
+  );
+});
+
 it('previews a custom replay at local midnight and keeps the selected calendar date in the result', async () => {
   const since: string[] = [];
   server.use(
