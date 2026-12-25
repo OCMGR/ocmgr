@@ -40,6 +40,7 @@ import { recordingActor } from './actor.js';
 import { automaticDeliveryEligible, eventsDeliverySince } from './availability.js';
 import { ORGANISATION_IDENTITY_TOPICS, parsePayload, SPEC_VERSION, TOPICS } from './catalogue.js';
 import { eventCutoff } from './event-cutoff.js';
+import { nextEventId } from './event-id.js';
 import { lockPublicationBodies } from './publication-locks.js';
 import { publicationTimestamp } from './publish-stamp.js';
 
@@ -125,7 +126,7 @@ export async function recordEvent(tx: TenantTx, input: RecordEventInput): Promis
   assertOrganisationPrivacy(input);
   [input] = (await withEventFilters(tx, [input])) as [RecordEventInput];
   const occurredAt = eventInstant(input.occurredAt);
-  const id = crypto.randomUUID();
+  const id = nextEventId();
   const payload = parsePayload(input.topic, {
     ...input.data,
     specversion: SPEC_VERSION,
@@ -179,7 +180,7 @@ export async function recordEvents(
   inputs = await withEventFilters(tx, inputs);
   const rows = inputs.map((input) => {
     const occurredAt = eventInstant(input.occurredAt);
-    const id = crypto.randomUUID();
+    const id = nextEventId();
     const payload = parsePayload(input.topic, {
       ...input.data,
       specversion: SPEC_VERSION,

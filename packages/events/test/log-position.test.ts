@@ -11,7 +11,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
-import { listEvents, recordEvent } from '../src/index.js';
+import { listEvents, recordEvent, recordEvents } from '../src/index.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 const merged = (memberId: string, loser: string) => ({
@@ -171,5 +171,31 @@ describe.skipIf(databaseUrl() === null)('polling the event log', () => {
     await drain();
     expect(seen.length).toBe(new Set(seen).size);
     expect(new Set(seen)).toEqual(committed);
+  });
+
+  it('returns one transaction’s events at the same instant in the order they were recorded', async () => {
+    const poll = documentedPoller();
+    await poll();
+    const at = new Date('2026-09-01T12:00:00Z');
+    const move = (topic: string, n: number) => ({
+      topic,
+      occurredAt: at,
+      data: { segment_id: M(90), segment_name: 'Champions', member_id: M(n), kind: 'filter' },
+    });
+    // Everybody enters and leaves in one recompute, as when a company they
+    // belong to is replaced: a poller that reads the departure first keeps them.
+    const recorded = await t.db.tenant(ws, async (tx) => {
+      const ids: string[] = [];
+      for (let n = 10; n < 18; n++) {
+        ids.push((await recordEvent(tx, move('segment.member_entered', n))).id);
+        const [left, back] = await recordEvents(tx, [
+          move('segment.member_left', n),
+          move('segment.member_entered', n),
+        ]);
+        ids.push(left?.id ?? '', back?.id ?? '');
+      }
+      return ids;
+    });
+    expect(await poll()).toEqual(recorded);
   });
 });
