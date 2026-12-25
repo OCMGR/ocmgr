@@ -99,3 +99,20 @@ it.each([
   const app = authApp(new Response(null, { status: 302, headers: { location } }));
   expect((await app.request(path)).headers.get('location')).toBe(location);
 });
+
+it('shows a page, not JSON, when a sign-in link is opened past the budget', async () => {
+  const limited = () =>
+    authApp(Response.json({ message: 'Too many requests.' }, { status: 429 })).request(
+      '/auth/magic-link/verify?token=one&callbackURL=%2F',
+      { headers: { accept: 'text/html,application/xhtml+xml' } },
+    );
+  const page = await limited();
+  expect(page.status).toBe(302);
+  expect(page.headers.get('location')).toBe('/?error=SIGN_IN_LIMIT');
+  expect(page.headers.get('cache-control')).toContain('no-store');
+  // A script keeps the status it can back off on.
+  const script = await authApp(
+    Response.json({ message: 'Too many requests.' }, { status: 429 }),
+  ).request('/auth/magic-link/verify?token=one&callbackURL=%2F');
+  expect(script.status).toBe(429);
+});

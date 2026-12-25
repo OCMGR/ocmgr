@@ -46,6 +46,12 @@ function explain(
           : 'Your domain requires single sign-on for Datum.',
         agent: false,
       };
+    case 'SIGN_IN_LIMIT':
+      return {
+        title: 'Too many people are signing in right now',
+        body: 'Your sign-in link still works. Wait a minute, then open it from your email again.',
+        agent: false,
+      };
     case 'sso_request_expired':
       return {
         title: 'That sign-in took too long to finish',

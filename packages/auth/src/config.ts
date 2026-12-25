@@ -1032,6 +1032,10 @@ export function createAuth(options: CreateAuthOptions) {
         '/two-factor/verify-totp': { window: 60, max: 5 },
         '/two-factor/verify-backup-code': { window: 60, max: 5 },
         '/sign-in/magic-link': { window: 60, max: MAGIC_LINKS_PER_MINUTE },
+        // Opening a link mails nobody and its token cannot be guessed. The
+        // plugin's own five a minute refuses the sixth colleague behind one
+        // office address, or on the whole instance where no address resolves.
+        '/magic-link/verify': { window: 60, max: MAGIC_LINKS_PER_MINUTE },
         // The other unauthenticated write, and the other shared bucket. See
         // CLIENT_REGISTRATIONS_PER_MINUTE for why the provider's five is not a
         // per-client five.

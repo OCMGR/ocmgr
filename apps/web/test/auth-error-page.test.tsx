@@ -38,6 +38,10 @@ it.each([
   ['UNVERIFIED_SSO_EMAIL', 'Verify your email with your identity provider, then sign in again.'],
   ['SSO_DOMAIN_MISMATCH', "This address isn't on the domain this sign-in is set up for."],
   [
+    'SIGN_IN_LIMIT',
+    'Your sign-in link still works. Wait a minute, then open it from your email again.',
+  ],
+  [
     'UNVERIFIED_SSO_DOMAIN',
     "Your workspace's SSO domain isn't verified yet. Ask a workspace owner to verify it, then sign in again.",
   ],
