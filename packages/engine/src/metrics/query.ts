@@ -1,3 +1,4 @@
+import { CalendarDay } from '@ocmgr/core';
 import { z } from 'zod';
 import { QueryInput } from '../analytics-guard.js';
 import { fillMetricBuckets } from './buckets.js';
@@ -40,7 +41,7 @@ export const MetricInput = z
   .strictObject({
     name: MetricName,
     period: z
-      .strictObject({ start: z.iso.date(), end: z.iso.date() })
+      .strictObject({ start: CalendarDay, end: CalendarDay })
       .describe('UTC dates: start inclusive, end exclusive; at most ten years.'),
     grain: z
       .enum(grains)

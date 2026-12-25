@@ -9,7 +9,12 @@ import { type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { notErasureTombstoneSql } from './erasedGuard.js';
-import { PresenceSourceOutput, PresenceWindowInput, presenceContext } from './presence.js';
+import {
+  PresenceSourceOutput,
+  PresenceWindowInput,
+  presenceContext,
+  presenceLookback,
+} from './presence.js';
 import { segmentPredicate } from './segment-filter.js';
 import { isTeamMemberSetSql, nonPersonMemberIdsSql } from './team-state.js';
 
@@ -52,8 +57,8 @@ export async function getPresenceSummary(tx: TenantTx, raw: z.input<typeof Prese
     activityGuard,
     presenceWindow,
   } = await presenceContext(tx, input);
-  const length = Date.parse(to) - Date.parse(from) + 86400000;
-  const start = new Date(Date.parse(from) - length).toISOString().slice(0, 10);
+  const length = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
+  const start = presenceLookback(from, length);
   // Both windows share the same source and population. Only the current
   // window needs contributions, and a quiet visit on ANY source qualifies.
   // Keep staff for the excluded count, omitting classified bots from both.

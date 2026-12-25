@@ -47,7 +47,7 @@ const HEADER = [
   'Email',
   'User ID',
 ];
-const row = (name: string, days: number, last: string, id: string) =>
+const row = (name: string, days: number | string, last: string, id: string) =>
   [
     `Private ${name}`,
     'Reads a lot',
@@ -143,6 +143,18 @@ describe.skipIf(databaseUrl() === null)("Slack's member analytics export as pres
     ]);
   });
 
+  it('counts unreadable cells as invalid without losing valid visits in the same export', async () => {
+    const path = file('bad-cells.csv', [
+      HEADER.join(','),
+      row('Ada', 1, '2026-09-26T23:59:00-05:00', 'U0ADA'),
+      row('Bo', '2,,1', 'Sep 26, 2026', 'U0BO'),
+      row('Cy', 2, '2026-09-27 TBD', 'U0CY'),
+    ]);
+    expect(await readSlackAnalytics(path, { from: '2026-09-21', to: '2026-09-28' })).toMatchObject({
+      invalid: 2,
+      records: [{ externalId: 'U0ADA', day: '2026-09-26', basis: 'last_seen' }],
+    });
+  });
   it('records one date-only last_seen per active member on the last-active day of a weekly export, and nothing else', async () => {
     const s = await setup();
     const path = file('week.csv', [
@@ -493,6 +505,12 @@ describe('the export header mapping', () => {
     expect(slackAnalyticsDay('2026-02-30')).toBeNull();
     expect(slackAnalyticsDay('')).toBeNull();
   });
+  it.each(['Septemberish 26, 2026', '2026-09-26 TBD', '2026-09-26T25:65:00Z'])(
+    'does not invent a visit for an unreadable last-active cell %s',
+    (value) => {
+      expect(slackAnalyticsDay(value)).toBeNull();
+    },
+  );
   it('refuses a file it cannot open instead of hanging on an unhandled stream error', async () => {
     // A served path can resolve inside the import directory without naming a
     // readable file. `pipe` does not forward the read stream's error to the

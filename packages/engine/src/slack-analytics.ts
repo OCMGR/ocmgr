@@ -21,7 +21,7 @@
  * matcher evidence is created: unknown user ids are counted, never made.
  */
 import { createReadStream } from 'node:fs';
-import type { ImportedPresenceSignal } from '@ocmgr/core';
+import { CalendarDay, type ImportedPresenceSignal } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { parse } from 'csv-parse';
 import { eq } from 'drizzle-orm';
@@ -77,8 +77,8 @@ export const ImportSlackAnalyticsInput = z
      */
     file: z.string().min(1).max(4096),
     /** The first and last UTC day the export covers, as chosen in Slack. */
-    from: z.iso.date(),
-    to: z.iso.date(),
+    from: CalendarDay,
+    to: CalendarDay,
     /** Report what would be recorded and write nothing. */
     dry_run: z.boolean().default(false),
   })
@@ -180,7 +180,21 @@ export function mapSlackAnalyticsHeaders(
   return { index, columns };
 }
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTHS = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+];
+const lastActiveTime = z.iso.datetime({ local: true, offset: true });
 
 /**
  * The UTC day a last-active cell names: an ISO date (with or without a time,
@@ -190,25 +204,20 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
  */
 export function slackAnalyticsDay(cell: string): string | null {
   const value = cell.trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(value);
-  const named = /^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})$/.exec(value);
-  let y: number;
-  let m: number;
-  let d: number;
-  if (iso) {
-    y = Number(iso[1]);
-    m = Number(iso[2]);
-    d = Number(iso[3]);
-  } else if (named) {
-    m = MONTHS.indexOf((named[1] ?? '').toLowerCase()) + 1;
-    d = Number(named[2]);
-    y = Number(named[3]);
-    if (m === 0) return null;
-  } else return null;
-  const date = new Date(Date.UTC(y, m - 1, d));
-  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d)
+  const named = /^([a-z]+)\.? (\d{1,2}),? (\d{4})$/i.exec(value);
+  if (named) {
+    const name = named[1]?.toLowerCase();
+    const month =
+      MONTHS.findIndex(
+        (m) => m === name || m.slice(0, 3) === name || (m === 'september' && name === 'sept'),
+      ) + 1;
+    const date = `${named[3]}-${String(month).padStart(2, '0')}-${named[2]?.padStart(2, '0')}`;
+    return CalendarDay.safeParse(date).data ?? null;
+  }
+  // Validate the whole timestamp, retaining the day printed in the report.
+  if (value.length > 10 && !lastActiveTime.safeParse(value.toUpperCase().replace(' ', 'T')).success)
     return null;
-  return date.toISOString().slice(0, 10);
+  return CalendarDay.safeParse(value.slice(0, 10)).data ?? null;
 }
 
 /** The export file itself could not be read, as opposed to its contents. */
@@ -283,12 +292,12 @@ export async function readSlackAnalytics(
         return i === null || i === undefined ? '' : (row[i] ?? '').trim();
       };
       const userId = cell('userId');
-      const daysText = cell('daysActive').replace(/,/g, '');
-      if (!/^[A-Z0-9]{2,64}$/i.test(userId) || !/^\d+$/.test(daysText)) {
+      const daysText = cell('daysActive');
+      if (!/^[A-Z0-9]{2,64}$/i.test(userId) || !/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(daysText)) {
         out.invalid += 1;
         continue;
       }
-      if (Number(daysText) === 0) {
+      if (!/[1-9]/.test(daysText)) {
         out.inactive += 1;
         continue;
       }

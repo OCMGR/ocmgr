@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Actor } from '@ocmgr/core';
+import { type Actor, CalendarDay, instantMillis } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
@@ -115,7 +115,10 @@ export const SegmentMemberStatusInput = z
     memberIds: z.array(z.uuid()).min(1).optional(),
     status: z.string().trim().min(1).max(100).nullable().optional(),
     snooze_until: z
-      .union([z.iso.date(), z.iso.datetime()])
+      .union([
+        CalendarDay,
+        z.iso.datetime().refine((at) => !at.startsWith('0000-'), 'Use a year from 0001 to 9999.'),
+      ])
       .nullable()
       .optional()
       .describe(
@@ -456,7 +459,9 @@ export async function setSegmentMemberStatus(
   } else if (outside.length && input.snooze_until != null)
     throw new SegmentStatusError('snooze_until: only current segment members can be snoozed');
   const snooze =
-    input.snooze_until == null ? input.snooze_until : new Date(input.snooze_until).toISOString();
+    input.snooze_until == null
+      ? input.snooze_until
+      : new Date(instantMillis(input.snooze_until)).toISOString();
   const changed = (r: StatusRow) =>
     (input.status !== undefined &&
       (r.status !== input.status ||

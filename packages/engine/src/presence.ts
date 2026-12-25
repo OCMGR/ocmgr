@@ -1,5 +1,11 @@
 import { GenericConfig, genericMapping } from '@ocmgr/connector-generic';
-import { type Actor, ImportedPresenceSignal, maskEmailsIn, PresenceSignal } from '@ocmgr/core';
+import {
+  type Actor,
+  CalendarDay,
+  ImportedPresenceSignal,
+  maskEmailsIn,
+  PresenceSignal,
+} from '@ocmgr/core';
 import {
   anyEstimateDisproved,
   requireGraphFence,
@@ -74,8 +80,8 @@ export const PushPresenceOutput = z.strictObject({
 });
 export const PresenceWindowInput = z.strictObject({
   connectionId: z.uuid().optional().describe('Limit visits to this source connection UUID.'),
-  from: z.iso.date().optional().describe('First UTC day, inclusive (YYYY-MM-DD).'),
-  to: z.iso.date().optional().describe('Last UTC day, inclusive (YYYY-MM-DD).'),
+  from: CalendarDay.optional().describe('First UTC day, inclusive (YYYY-MM-DD).'),
+  to: CalendarDay.optional().describe('Last UTC day, inclusive (YYYY-MM-DD).'),
   includeTeam: z.boolean().default(false).describe('Include your own staff in visitor counts.'),
 });
 export const ListPresenceInput = z
@@ -576,7 +582,7 @@ function decodePresenceCursor(value: string | undefined) {
   if (!value) return undefined;
   try {
     return z
-      .strictObject({ day: z.iso.date(), connectionId: z.uuid(), memberId: z.uuid() })
+      .strictObject({ day: CalendarDay, connectionId: z.uuid(), memberId: z.uuid() })
       .parse(JSON.parse(Buffer.from(value, 'base64url').toString('utf8')));
   } catch {
     throw new PresenceError(
@@ -598,13 +604,18 @@ async function underestimatedPresenceRelation(tx: TenantTx): Promise<boolean> {
   );
 }
 
+// A default window or its comparison period can precede the first representable day.
+export function presenceLookback(day: string, days: number): string {
+  return new Date(Math.max(Date.parse('0001-01-01'), Date.parse(day) - days * 86400000))
+    .toISOString()
+    .slice(0, 10);
+}
+
 export async function presenceContext(tx: TenantTx, raw: z.input<typeof ListPresenceInput>) {
   const input = ListPresenceInput.parse(raw),
     now = new Date(),
     to = input.to ?? now.toISOString().slice(0, 10),
-    from =
-      input.from ??
-      new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10);
+    from = input.from ?? presenceLookback(to, 29);
   if (Date.parse(to) - Date.parse(from) > 365 * 86400000)
     throw new PresenceError('USAGE', 'Read at most 366 days per request.');
   if (from > to) throw new PresenceError('USAGE', 'from must precede to');
@@ -865,7 +876,7 @@ async function listPresencePeople(tx: TenantTx, read: Awaited<ReturnType<typeof 
       cursor = z
         .strictObject({
           scope: z.string(),
-          value: z.union([z.iso.date(), z.number().int().nonnegative()]),
+          value: z.union([CalendarDay, z.number().int().nonnegative()]),
           connectionId: z.uuid(),
           memberId: z.uuid(),
         })
