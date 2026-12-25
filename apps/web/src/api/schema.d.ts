@@ -926,7 +926,7 @@ export interface paths {
     };
     /**
      * Export observed event attendance
-     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
+     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.
      *
      *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
@@ -2405,7 +2405,7 @@ export interface paths {
     };
     /**
      * Export community presence
-     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.
+     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment, and the CLI writes a private file. Local MCP has no admin access, so it refuses this tool. Hosted MCP points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.
      *
      *     Over REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.
      *
@@ -3831,7 +3831,7 @@ export interface paths {
     };
     /**
      * Export activity
-     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
+     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.
      *
      *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *

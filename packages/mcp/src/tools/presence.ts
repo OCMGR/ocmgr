@@ -133,7 +133,7 @@ export const export_presence = defineTool({
   privacy: TOOL_PRIVACY.export_presence,
   title: 'Export community presence',
   description:
-    'Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.',
+    'Export all observed member/community rows as CSV. REST returns a text/csv attachment, and the CLI writes a private file. Local MCP has no admin access, so it refuses this tool. Hosted MCP points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.',
   input: PresenceWindowInput,
   output: ExportPresenceOutput,
   annotations: READ('Export presence'),
