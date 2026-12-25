@@ -189,6 +189,10 @@ export function registerLinks(program: Command) {
       withOutput(async (out, opts: Options, id: string) => {
         if (opts.note !== undefined && opts.clearNote)
           throw new CliError('USAGE', 'Choose --note or --clear-note, not both.');
+        if (opts.campaign !== undefined && opts.clearCampaign)
+          throw new CliError('USAGE', 'Choose --campaign or --clear-campaign, not both.');
+        if (opts.content !== undefined && opts.clearContent)
+          throw new CliError('USAGE', 'Choose --content or --clear-content, not both.');
         if (opts.event !== undefined && opts.clearEvent)
           throw new CliError('USAGE', 'Choose --event or --clear-event, not both.');
         out.result(
