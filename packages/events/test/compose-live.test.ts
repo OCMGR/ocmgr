@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { parseEnv } from 'node:util';
 import { Webhook } from 'standardwebhooks';
 import { describe, expect, it } from 'vitest';
-import { CATALOGUE, createOutpostClient } from '../src/index.js';
+import { CATALOGUE, createOutpostClient, TOPICS } from '../src/index.js';
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected live test result');
@@ -66,6 +66,7 @@ describe.skipIf(!live)('the events profile, live', () => {
       expect(fresh?.destinationIds.sort()).toEqual([...destinations].sort());
     } finally {
       for (const id of destinations) await client.deleteDestination(ws, id);
+      server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
@@ -113,7 +114,10 @@ describe.skipIf(!live)('the events profile, live', () => {
       expect(JSON.stringify(await client.destination(ws, destinationId))).not.toContain(
         created.signingSecret,
       );
-      await client.updateDestination(ws, destinationId, { topics: '*' });
+      // Wildcards cover native topics only. Compatibility deliveries require explicit opt-in.
+      expect(await client.hasCommonRoomDestination?.(ws)).toBe(false);
+      await client.updateDestination(ws, destinationId, { topics: TOPICS });
+      expect(await client.hasCommonRoomDestination?.(ws)).toBe(true);
       expect(
         (await client.setDestinationEnabled(ws, destinationId, false)).disabledAt,
       ).not.toBeNull();
@@ -122,7 +126,7 @@ describe.skipIf(!live)('the events profile, live', () => {
       for (const item of CATALOGUE) {
         const id = randomUUID();
         eventIds.push(id);
-        await client.publish({
+        const published = await client.publish({
           id,
           workspaceId: ws,
           topic: item.topic,
@@ -130,6 +134,7 @@ describe.skipIf(!live)('the events profile, live', () => {
           createdAt: new Date().toISOString(),
           occurredAt: new Date(),
         });
+        expect(published?.destinationIds, item.topic).toEqual([destinationId]);
       }
       await waitUntil(() => received.length >= CATALOGUE.length);
       for (const receivedEvent of received)
@@ -160,7 +165,10 @@ describe.skipIf(!live)('the events profile, live', () => {
         workspaceId: ws,
         topic: 'member.created',
         data: {
-          ...(required(CATALOGUE[0]).sample as Record<string, unknown>),
+          ...(required(CATALOGUE.find((item) => item.topic === 'member.created')).sample as Record<
+            string,
+            unknown
+          >),
           event_id: rotationId,
         },
         createdAt: new Date().toISOString(),
@@ -177,7 +185,7 @@ describe.skipIf(!live)('the events profile, live', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
-  it('expires both retained log copies after 30 days while retaining recent deliveries', () => {
+  it('expires both retained log copies after 14 days while retaining recent deliveries', () => {
     const id = randomUUID();
     const compose = [
       'compose',
@@ -205,10 +213,11 @@ describe.skipIf(!live)('the events profile, live', () => {
         { input: statement, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] },
       ).trim();
     sql(`INSERT INTO outpost.events (id,tenant_id,time,topic,eligible_for_retry,data,metadata)
-      VALUES ('${id}', '${id}', now()-interval '31 days','member.created',true,'{}','{}'),
-             ('${id}-recent', '${id}', now(),'member.created',true,'{}','{}');
+      VALUES ('${id}', '${id}', now()-interval '14 days 1 hour','member.created',true,'{}','{}'),
+             ('${id}-recent', '${id}', now()-interval '13 days 23 hours','member.created',true,'{}','{}');
       INSERT INTO outpost.attempts (id,event_id,destination_id,status,time,tenant_id,topic,event_time,eligible_for_retry,event_data,event_metadata)
-      VALUES ('${id}', '${id}', 'synthetic','success',now(),'${id}','member.created',now()-interval '31 days',true,'{}','{}');`);
+      VALUES ('${id}', '${id}', 'synthetic','success',now(),'${id}','member.created',now()-interval '14 days 1 hour',true,'{}','{}'),
+             ('${id}-recent', '${id}-recent', 'synthetic','success',now(),'${id}','member.created',now()-interval '13 days 23 hours',true,'{}','{}');`);
     execFileSync(
       'docker',
       [...compose, 'run', '--rm', '--no-deps', '-e', 'RETENTION_ONCE=1', 'outpost-retention'],
@@ -216,8 +225,9 @@ describe.skipIf(!live)('the events profile, live', () => {
     );
     expect(
       sql(
-        `SELECT count(*) FROM outpost.events WHERE id='${id}'; SELECT count(*) FROM outpost.attempts WHERE id='${id}'; SELECT count(*) FROM outpost.events WHERE id='${id}-recent';`,
+        `SELECT id FROM outpost.events WHERE tenant_id='${id}';
+         SELECT id FROM outpost.attempts WHERE tenant_id='${id}';`,
       ),
-    ).toBe('0\n0\n1');
+    ).toBe(`${id}-recent\n${id}-recent`);
   });
 });
