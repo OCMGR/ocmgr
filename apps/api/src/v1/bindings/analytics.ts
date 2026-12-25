@@ -63,6 +63,7 @@ export const binding5 = bindTool(TOOL_DEFINITIONS.update_report, {
 export const binding6 = bindTool(TOOL_DEFINITIONS.delete_report, {
   method: 'POST',
   path: '/reports/:id/delete',
+  optionalBody: true,
   provides: ['id'],
   input: (c) => ({ id: c.req.param('id') }),
 });
@@ -89,6 +90,7 @@ export const binding9 = bindTool(TOOL_DEFINITIONS.describe_analytics, {
 export const bindingRestoreDefaults = bindTool(TOOL_DEFINITIONS.restore_default_reports, {
   method: 'POST',
   path: '/reports/restore-defaults',
+  optionalBody: true,
   input: (_c, body) => body ?? {},
 });
 

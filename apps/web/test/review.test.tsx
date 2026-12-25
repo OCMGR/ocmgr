@@ -97,36 +97,69 @@ describe('the queue', () => {
     await waitFor(() => expect(selected()).toHaveTextContent('Mei Tanaka ↔ Mei Tanaka'));
   });
 
-  it('stops paging towards a linked pair when a page fails, rather than asking forever', async () => {
-    const { server, http, HttpResponse } = await import('./failing.js');
-    let laterPages = 0;
-    server.use(
-      http.get('*/v1/review', ({ request }) => {
-        if (new URL(request.url).searchParams.get('min_score') === '0.95')
-          return HttpResponse.json({ items: [], total: 0 });
-        if (new URL(request.url).searchParams.get('cursor') === 'page-2') {
-          laterPages += 1;
-          return HttpResponse.json(
-            { error: { code: 'INTERNAL', message: 'the queue fell over' } },
-            { status: 500 },
-          );
-        }
-        return HttpResponse.json({
-          items: ITEMS.slice(0, 1),
-          total: ITEMS.length,
-          statusCounts: {},
-          nextCursor: 'page-2',
-        });
-      }),
-    );
-    mountAt(`/review?item=rev-3&status=${status}`);
-    await waitFor(() => expect(laterPages).toBeGreaterThan(0));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(laterPages).toBe(1);
-    // Nothing is selected: the top of the queue is not the pair the link named.
+  it('checks a decided link again when returning through browser history', async () => {
+    const { user, router } = mountAt('/review?item=rev-2');
+    await waitFor(() => expect(selected()).toHaveTextContent('Tomasz Wiśniewski ↔ tomwis'));
+    await user.keyboard('n');
+    await waitFor(() => expect(decides()).toHaveLength(1));
+    const status = await screen.findByLabelText('Which items');
+    await user.selectOptions(status, 'linked');
+    await waitFor(() => expect(status).toHaveValue('linked'));
+    router.history.back();
+    await screen.findByText(/The item you followed is not in this queue/);
     expect(selected()).toBeNull();
-    expect(await screen.findByText('Could not read the queue. Try again.')).toBeVisible();
+    await user.keyboard('m');
+    expect(decides()).toHaveLength(1);
   });
+
+  it('waits for a new selection when a linked pair is missing', async () => {
+    const { user } = mountAt('/review?item=rev-missing');
+    await screen.findByText(/The item you followed is not in this queue/);
+    expect(selected()).toBeNull();
+    await user.keyboard('mns');
+    expect(decides()).toHaveLength(0);
+    await user.keyboard('j');
+    await waitFor(() => expect(selected()).toHaveTextContent('Priya Raghunathan ↔ priyar'));
+    await user.keyboard('s');
+    await waitFor(() => expect(decides()).toHaveLength(1));
+  });
+
+  it.each(['regular', 'near-certain'])(
+    'stops searching for a linked pair after a failed %s page',
+    async (lane) => {
+      const { server, http, HttpResponse } = await import('./failing.js');
+      let laterPages = 0;
+      server.use(
+        http.get('*/v1/review', ({ request }) => {
+          if (
+            (new URL(request.url).searchParams.get('min_score') === '0.95') !==
+            (lane === 'near-certain')
+          )
+            return HttpResponse.json({ items: [], total: 0 });
+          if (new URL(request.url).searchParams.get('cursor') === 'page-2') {
+            laterPages += 1;
+            return HttpResponse.json(
+              { error: { code: 'INTERNAL', message: 'the queue fell over' } },
+              { status: 500 },
+            );
+          }
+          return HttpResponse.json({
+            items: ITEMS.slice(0, 1),
+            total: ITEMS.length,
+            statusCounts: {},
+            nextCursor: 'page-2',
+          });
+        }),
+      );
+      mountAt('/review?item=rev-3&status=open');
+      await waitFor(() => expect(laterPages).toBeGreaterThan(0));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(laterPages).toBe(1);
+      // Nothing is selected: the top of the queue is not the pair the link named.
+      expect(selected()).toBeNull();
+      expect(await screen.findByText('Could not read the queue. Try again.')).toBeVisible();
+    },
+  );
 
   it('stops looking for a linked pair once it has been found and decided', async () => {
     const { server, http, HttpResponse } = await import('./failing.js');

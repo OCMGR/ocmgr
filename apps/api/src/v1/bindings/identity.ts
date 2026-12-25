@@ -156,6 +156,7 @@ export const binding61 = bindTool(TOOL_DEFINITIONS.undo_bulk_action, {
 
   method: 'POST',
   path: '/audit-groups/:id/undo',
+  optionalBody: true,
   provides: ['group_id'],
   scope: 'admin',
   input: (c, body) => ({
@@ -169,6 +170,7 @@ export const bindingClassifyNonPersonAccounts = bindTool(
   {
     method: 'POST',
     path: '/non-person-accounts/classify',
+    optionalBody: true,
     scope: 'admin',
     input: (_c, body) => (body === undefined ? {} : object(body, 'the request body')),
   },
@@ -177,6 +179,7 @@ export const bindingClassifyNonPersonAccounts = bindTool(
 export const bindingClearNonPersonAccount = bindTool(TOOL_DEFINITIONS.clear_non_person_account, {
   method: 'POST',
   path: '/members/:id/clear-non-person',
+  optionalBody: true,
   provides: ['member_id'],
   scope: 'admin',
   input: (c, body) => ({

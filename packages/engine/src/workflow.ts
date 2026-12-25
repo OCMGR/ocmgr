@@ -22,12 +22,14 @@ const definitions = schema.workflowDefinitions,
   runs = schema.workflowRuns,
   steps = schema.workflowSteps,
   addresses = schema.agentLinkAddresses;
+const titlePattern = /^[\p{L}\p{N} _-]+$/u;
 const title = z
   .string()
   .trim()
   .min(1)
   .max(80)
-  .regex(/^[\p{L}\p{N} _-]+$/u);
+  .regex(titlePattern)
+  .meta({ pattern: titlePattern.source });
 const plan = z.strictObject({
   agent: z
     .enum(['Hermes', 'OpenClaw', 'Claude', 'Other', 'ChatGPT', 'Zapier', 'n8n', 'Discourse'])

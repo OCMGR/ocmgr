@@ -184,7 +184,9 @@ describe.skipIf(databaseUrl() === null)('resolveReviewItem after the merge was u
       caught = err;
     }
     expect(caught).toBeInstanceOf(ReviewDecisionConflictError);
-    expect((caught as ReviewDecisionConflictError).hint).toContain('split');
+    expect((caught as ReviewDecisionConflictError).hint).toContain(
+      'ocmgr merge split <identityId>',
+    );
 
     // And `merge` on it is now simply true: the item follows the graph.
     const merged = await t.db.tenant(seeded.ws, (tx) =>

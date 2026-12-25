@@ -175,6 +175,31 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
         );
     });
   });
+  it('reports the exact activity range when the source writes long fractional seconds', async () => {
+    const { ws, run } = await setup(['activities']);
+    // `Date` alone reads this fraction as .640 (see `instantMillis`).
+    const activity = normalizeMigrationRecord(
+      {
+        activityId: 'a_1',
+        contactId: 'c_1',
+        activityTime: '2026-09-01T00:15:00.06405700001Z',
+        type: 'SlackPost',
+      },
+      { dataset: 'activities', dialect: 'api', extractedAt: time, fallbackId: 'unused' },
+    );
+    await t.db.tenant(ws, (tx) =>
+      commitMigrationPage(tx, {
+        id: run.id,
+        dataset: 'activities',
+        cursor: null,
+        page: page([activity]),
+      }),
+    );
+    const status = await t.db.tenant(ws, (tx) => migrationStatus(tx, run.id));
+    expect(status.datasets).toMatchObject([
+      { oldestAt: '2026-09-01T00:15:00.064Z', newestAt: '2026-09-01T00:15:00.064Z' },
+    ]);
+  });
   it('erases unresolved snapshots through later contact aliases without attributing activity', async () => {
     const { ws, connectionId, run } = await setup(['activities']);
     const activity = MigrationRecord.parse({

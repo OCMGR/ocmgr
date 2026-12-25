@@ -163,6 +163,7 @@ export const binding67 = bindTool(TOOL_DEFINITIONS.export_members, {
 export const binding86 = bindTool(TOOL_DEFINITIONS.enrich_member, {
   method: 'POST',
   path: '/members/:id/enrich',
+  optionalBody: true,
   provides: ['id'],
   status: 202,
   input: (c, body) => ({ ...object(body ?? {}, 'the enrichment request'), id: c.req.param('id') }),

@@ -117,6 +117,7 @@ export const binding50 = bindTool(TOOL_DEFINITIONS.segment_history, {
 export const binding51 = bindTool(TOOL_DEFINITIONS.refresh_segment, {
   method: 'POST',
   path: '/segments/:id/refresh',
+  optionalBody: true,
   provides: ['segment'],
   input: (c) => ({ segment: c.req.param('id') }),
 });

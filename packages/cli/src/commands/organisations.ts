@@ -1001,8 +1001,8 @@ export function registerWorkspaceSettings(program: Command): void {
               billingFromEnv().mode,
             ),
           );
-          // A team-domain change marks every filter segment for a full walk.
-          if (teamDomains !== undefined && opts.dryRun !== true)
+          // Team domains and the reply window both affect segment filters.
+          if ((teamDomains !== undefined || replySlaHours !== undefined) && opts.dryRun !== true)
             await queueDeferredSegments(out, ws);
           out.result({ ...result, teamTag: TEAM_TAG });
         },

@@ -174,36 +174,20 @@ function ReviewQueue({
    */
   const [reachedFor, setReachedFor] = useState<string | undefined>(undefined);
   useEffect(() => {
-    if (present) {
-      setReachedFor(wanted);
-    }
-  }, [present, wanted]);
-  const missing =
-    wanted !== undefined &&
-    reachedFor !== wanted &&
-    !present &&
-    !queue.isPending &&
-    (filter.status !== 'open' || !lane.isPending);
-  /*
-   * While paging towards the linked pair, nothing is selected. Falling back to
-   * the first row would let a decision key act on that row before the requested
-   * pair arrives.
-   */
-  const seeking =
-    wanted !== undefined &&
-    selectedId === wanted &&
-    (queue.isPending ||
-      (filter.status === 'open' && lane.isPending) ||
-      (missing &&
-        (queue.hasNextPage ||
-          queue.isFetchingNextPage ||
-          (filter.status === 'open' && (lane.hasNextPage || lane.isFetchingNextPage)))));
+    // Leaving the link ends that visit. Back must check the pair again, even
+    // if the reviewer already saw and decided it on the previous visit.
+    if (present) setReachedFor(wanted);
+    else if (wanted !== reachedFor) setReachedFor(undefined);
+  }, [present, wanted, reachedFor]);
+  const following = wanted !== undefined && reachedFor !== wanted;
+  const seeking = following && !present;
+  const missing = seeking && !queue.isPending && (filter.status !== 'open' || !lane.isPending);
 
   // The selection follows the queue rather than the other way round: when the
   // decided row disappears, the item that slid into its place is selected, so
   // holding M works. Falling back to the first item also covers the first load
   // and a filter change.
-  const asked = items.find((item) => item.id === selectedId);
+  const asked = items.find((item) => item.id === (following ? wanted : selectedId));
   // A pair link chooses its own lane. Desktop and historical queues use the full list.
   const phoneLane =
     phone && filter.status === 'open'
@@ -220,7 +204,14 @@ function ReviewQueue({
         : items.filter((item) => item.score >= BULK_FLOOR === (phoneLane === 'certain')),
     [items, phoneLane],
   );
+  // Exhausting the queue does not make its first pair the one in the link.
+  // Wait for the reviewer to choose a replacement before accepting decisions.
   const selected = seeking ? undefined : (asked ?? laneItems[0]);
+  const failed =
+    queue.isError ||
+    (filter.status === 'open' && (phoneLane === 'certain' || seeking) && lane.isError);
+  const missingTarget =
+    missing && !queue.hasNextPage && (filter.status !== 'open' || !lane.hasNextPage) && !failed;
   const preview = useReviewPreview(selected, canWrite);
   const mergeRefused = preview.error instanceof ApiError && preview.error.code === 'CONFLICT';
   const visibleLane = laneLoaded.filter((item) => matchesQuery(item, find));
@@ -255,7 +246,7 @@ function ReviewQueue({
     (delta: number) => {
       if (laneItems.length === 0) return;
       const at = laneItems.findIndex((i) => i.id === selectedId);
-      const next = Math.min(laneItems.length - 1, Math.max(0, (at < 0 ? 0 : at) + delta));
+      const next = Math.min(laneItems.length - 1, Math.max(0, at < 0 ? 0 : at + delta));
       const item = laneItems[next];
       if (item !== undefined) select(item.id);
     },
@@ -560,25 +551,28 @@ function ReviewQueue({
             failed={queue.isError}
           />
         </div>
-        {missing && !queue.hasNextPage && !lane.hasNextPage && (
-          <p className="border-b border-rule bg-wash px-6 py-3 text-base text-ink">
-            The item you followed is not in this queue — it has probably been decided already. Try{' '}
-            <button
-              type="button"
-              className="text-accent-text hover:underline"
-              onClick={() => void navigate({ to: '/review', search: { status: 'linked' } })}
-            >
-              the merged items
-            </button>
-            .
-          </p>
-        )}
-        {selected === undefined ? (
+        {missingTarget ? (
+          <div className="grow bg-wash px-6 py-3 text-base text-ink">
+            <p>
+              The item you followed is not in this queue — it has probably been decided already. Try{' '}
+              <button
+                type="button"
+                className="text-accent-text hover:underline"
+                onClick={() => void navigate({ to: '/review', search: { status: 'linked' } })}
+              >
+                the merged items
+              </button>
+              .
+            </p>
+            {laneItems[0] && (
+              <Control className="mt-3" onClick={() => move(1)}>
+                Open the first pair
+              </Control>
+            )}
+          </div>
+        ) : selected === undefined ? (
           <div className="flex grow flex-col gap-3">
-            <Empty
-              loading={(queue.isPending || seeking) && !queue.isError}
-              failed={queue.isError || (phoneLane === 'certain' && lane.isError)}
-            />
+            <Empty loading={(queue.isPending || seeking) && !failed} failed={failed} />
             {(queue.isError || lane.isError) && (
               <Control
                 className="self-center md:hidden"
