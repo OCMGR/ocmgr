@@ -649,6 +649,24 @@ export const setupRuntime = (ctx: ToolContext) => ({
   publicUrl: ctx.publicUrl ?? 'http://localhost:3000',
 });
 
+const ACCESS_CODES = ['FORBIDDEN', 'CONFIG', 'CONFLICT', 'NOT_FOUND', 'USAGE'] as const;
+/**
+ * A refusal from the sign-in service (SSO, SCIM, trusted issuers, gateway
+ * clients), as one every surface can render. Its CONFIG means the workspace's
+ * own setup is not right yet, such as a TXT record not found, so the caller
+ * can fix it: CONFIG here is only for what the instance operator must set.
+ */
+export function accessRefusal(error: unknown): unknown {
+  if (!(error instanceof Error) || !('code' in error)) return error;
+  const code = ACCESS_CODES.find((known) => known === error.code);
+  if (code === undefined) return error;
+  return new RequestRefusedError(
+    code === 'CONFIG' ? 'USAGE' : code,
+    error.message,
+    'hint' in error && typeof error.hint === 'string' ? error.hint : undefined,
+  );
+}
+
 export function requireMigrationAdmin(ctx: ToolContext) {
   if (!ctx.adminEnabled)
     throw new ToolAccessError('FORBIDDEN', 'Migration controls require admin authorization.');

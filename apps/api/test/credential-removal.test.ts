@@ -47,12 +47,12 @@ describe.skipIf(databaseUrl() === null)('credential removal surface parity', () 
         {
           kind: 'github',
           config: { org: 'example' },
-          credentials: { token: 'keep-private', webhookSecret: 'remove-private' },
+          credentials: { token: 'keep-private', webhook_secret: 'remove-private' },
         },
         github,
       ),
     );
-    const input = { id: row.id, credentials: { webhookSecret: null } };
+    const input = { id: row.id, credentials: { webhook_secret: null } };
     let result: unknown;
     if (surface === 'REST') {
       const forbidden = await h.request(`/v1/connections/${row.id}`, {

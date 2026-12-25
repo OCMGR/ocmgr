@@ -11,7 +11,7 @@ import {
   EnterpriseClientUpdate,
 } from '../enterprise-client-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
@@ -36,13 +36,7 @@ async function run<T>(
     await service.assertOwner();
     return await fn(service);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      ['FORBIDDEN', 'CONFIG', 'CONFLICT', 'NOT_FOUND', 'USAGE'].includes(String(error.code))
-    )
-      throw new RequestRefusedError(error.code as 'FORBIDDEN', error.message);
-    throw error;
+    throw accessRefusal(error);
   }
 }
 export const list_enterprise_clients = defineTool({

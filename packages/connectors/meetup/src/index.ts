@@ -169,7 +169,7 @@ export function createMeetupConnector(
   ): Promise<T> => {
     if (!ctx.credentials.accessToken)
       throw new Error(
-        'Meetup access token missing. Run ocmgr connect meetup or set MEETUP_ACCESS_TOKEN.',
+        'Meetup access token missing. Connect the Meetup source again or store an accessToken credential.',
       );
     const data = await new ApiClient(
       ctx.config.baseUrl,

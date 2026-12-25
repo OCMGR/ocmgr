@@ -287,7 +287,7 @@ export function outpostConfig(env: NodeJS.ProcessEnv = process.env): OutpostConf
  */
 export class OutpostNotConfiguredError extends Error {
   readonly hint =
-    'Outbound webhooks need the events profile. Every event is still recorded: poll `ocmgr events list` or GET /v1/events. See https://ocmgr.com/docs/events/operations.';
+    'Outbound webhooks need the events profile. Every event is still recorded: poll `ocmgr events list`. See https://ocmgr.com/docs/events/operations.';
 
   constructor() {
     super('Event delivery is not configured on this instance');

@@ -30,6 +30,11 @@ export async function migrationCutover(
   if (input.action === 'prepare') {
     if (run.status !== 'ready')
       throw new MigrationStateError('CONFLICT', 'Finish extraction before preparing cutover.');
+    if (input.plan === undefined)
+      throw new MigrationStateError(
+        'USAGE',
+        'Preparing a cutover needs a plan: its live sources and workflows.',
+      );
     const plan = MigrationCutoverPlan.parse(input.plan);
     const now = new Date().toISOString();
     if (plan.sources.some((s) => compareInstants(s.liveAfter, now) > 0))

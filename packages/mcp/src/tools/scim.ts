@@ -10,7 +10,7 @@ import {
   ScimTokenOutput,
 } from '../scim-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
@@ -28,13 +28,7 @@ async function run<T>(
   try {
     return await fn(ctx.scimAccess);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      ['FORBIDDEN', 'CONFIG', 'CONFLICT', 'NOT_FOUND', 'USAGE'].includes(String(error.code))
-    )
-      throw new RequestRefusedError(error.code as 'FORBIDDEN', error.message);
-    throw error;
+    throw accessRefusal(error);
   }
 }
 export const get_scim_connection = defineTool({

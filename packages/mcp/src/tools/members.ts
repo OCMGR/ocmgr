@@ -36,6 +36,7 @@ import {
   renderExport,
   requestEnrichment,
   UpdateNoteInput,
+  UpdateNoteOutput,
   updateNoteWithMentions,
 } from '@ocmgr/engine';
 import { z } from 'zod';
@@ -453,7 +454,7 @@ export const update_note = defineTool({
   description:
     'Edit a note as its original author, retaining a revision. An API key can edit only notes it wrote. Only newly mentioned teammates are notified.',
   input: UpdateNoteInput,
-  output: NoteOutput,
+  output: UpdateNoteOutput,
   annotations: WRITE('Edit your note', true),
   write: true,
   cli: 'ocmgr notes update',
