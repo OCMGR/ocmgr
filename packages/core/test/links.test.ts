@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { setQueryValue } from '../src/links.js';
+
+const set = (href: string, key: string, value: string) => {
+  const url = new URL(href);
+  setQueryValue(url, key, value);
+  return url.href;
+};
+
+describe('setQueryValue', () => {
+  it.each([
+    ['https://a.example', 'https://a.example/?k=A+%26+B'],
+    ['https://a.example/x?', 'https://a.example/x?k=A+%26+B'],
+    ['https://a.example/x#part', 'https://a.example/x?k=A+%26+B#part'],
+    [
+      'https://forum.example/index.php?/topic/12-hello/',
+      'https://forum.example/index.php?/topic/12-hello/&k=A+%26+B',
+    ],
+    [
+      'https://a.example/x?q=a%20b&flag&sig=ab/~(1)%2B==',
+      'https://a.example/x?q=a%20b&flag&sig=ab/~(1)%2B==&k=A+%26+B',
+    ],
+  ])('adds to %s and leaves the rest as written', (from, to) => {
+    expect(set(from, 'k', 'A & B')).toBe(to);
+    expect(new URL(to).searchParams.get('k')).toBe('A & B');
+  });
+
+  it('replaces the first value in place and drops the others', () => {
+    expect(set('https://a.example/x?a=%20&k=1&/b&%6B=2&kk=3', 'k', 'new')).toBe(
+      'https://a.example/x?a=%20&k=new&/b&kk=3',
+    );
+  });
+});

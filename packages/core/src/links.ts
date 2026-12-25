@@ -80,6 +80,21 @@ export function linkRedirectParts(
   };
 }
 
+/**
+ * Set one query parameter and leave the rest of the query exactly as it was
+ * written. `URLSearchParams` would write all of it again: `?/topic/12-hello/`,
+ * how Invision and other forums address a page, would become
+ * `?%2Ftopic%2F12-hello%2F=`, and a signed query would no longer match.
+ */
+export function setQueryValue(url: URL, key: string, value: string): void {
+  const pair = new URLSearchParams([[key, value]]).toString();
+  const parts = url.search.slice(1).split('&');
+  const named = (part: string) => new URLSearchParams(part).has(key);
+  const first = parts.findIndex(named);
+  if (first === -1) url.search = url.search === '' ? pair : `${url.search}&${pair}`;
+  else url.search = parts.flatMap((p, i) => (i === first ? [pair] : named(p) ? [] : [p])).join('&');
+}
+
 /** 4 to 48 characters of letters, digits and single hyphens, stored lower case. */
 const CUSTOM_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const CUSTOM_SLUG_MIN = 4;

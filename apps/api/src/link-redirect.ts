@@ -45,6 +45,7 @@ import {
   linkRedirectParts,
   linkSettingsFrom,
   RECIPIENT_TOKEN,
+  setQueryValue,
   USER_AGENT_CAP,
 } from '@ocmgr/core';
 import { withStatementTimeout } from '@ocmgr/db';
@@ -581,7 +582,7 @@ export class LinkRedirector {
     const clickToken =
       resolved.passClickToken && counted && !gpc ? randomBytes(12).toString('base64url') : null;
     const target = new URL(finalUrl(resolved));
-    if (clickToken !== null) target.searchParams.set('oc_click', clickToken);
+    if (clickToken !== null) setQueryValue(target, 'oc_click', clickToken);
 
     const automationShaped =
       datacenterShapedUserAgent(userAgent) || (c.req.header('accept-language') ?? '') === '';
