@@ -6,6 +6,10 @@ import {
 import { FLARUM_SETUP_MESSAGES, flarumSetupMessage } from './flarum-setup.js';
 import { OAUTH_FAILURES, ZOOM_OAUTH_HINTS } from './oauth-failures.js';
 
+/** PostgreSQL's reviewed piece reports every failure to connect the same way. */
+export const DATABASE_REFUSED_MESSAGE =
+  'Datum could not connect to the database. Check the host, port, database, user, password and SSL setting, and that the database accepts connections from this instance.';
+
 // Only local copy goes into a failure. Never interpolate the kind, URL, provider
 // code, exception text or response. The setup form recognises this same finite set.
 const advice = new Map<string, string>([
@@ -343,7 +347,10 @@ export function setupVerificationMessage(
     const zoom = Object.values(ZOOM_OAUTH_HINTS).find((message) => message === value);
     if (zoom) return zoom;
   }
-  if (kind.startsWith('piece:') && value === 'The piece rejected these credentials.')
+  if (
+    kind.startsWith('piece:') &&
+    (value === 'The piece rejected these credentials.' || value === DATABASE_REFUSED_MESSAGE)
+  )
     return verificationFailure(kind, undefined, 'refused');
   return verificationFailure(kind);
 }

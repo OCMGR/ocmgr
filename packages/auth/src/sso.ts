@@ -288,7 +288,10 @@ export function ssoAccess(
           .for('share')
       : [];
     if (member?.role !== 'owner')
-      throw new SsoError('FORBIDDEN', 'SSO configuration requires a workspace owner.');
+      throw new SsoError(
+        'FORBIDDEN',
+        'Only a signed-in workspace owner can change sign-in settings. An API key cannot.',
+      );
   }
   // Serialize domain/provider changes for this workspace, including removals.
   async function mutate<T>(

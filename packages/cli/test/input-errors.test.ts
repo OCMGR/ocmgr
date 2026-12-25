@@ -12,6 +12,7 @@ import { registerMerge } from '../src/commands/merge.js';
 import { registerMigration } from '../src/commands/migration.js';
 import { registerNotes } from '../src/commands/notes.js';
 import { registerOrganisations, registerWorkspaceSettings } from '../src/commands/organisations.js';
+import { registerPieces } from '../src/commands/pieces.js';
 import { registerPresence } from '../src/commands/presence.js';
 import { registerReports } from '../src/commands/reports.js';
 import { registerReview } from '../src/commands/review.js';
@@ -213,6 +214,7 @@ describe('values the matching tool refuses', () => {
     registerMembers(program);
     registerLabels(program);
     registerSinks(program);
+    registerPieces(program);
     await program.parseAsync([...args, '--json', '--workspace', workspace], { from: 'user' });
     expect(mocks.tenant).not.toHaveBeenCalled();
     return JSON.parse(stderr.join('').trim().split('\n').pop() ?? '{}') as {
@@ -274,5 +276,17 @@ describe('values the matching tool refuses', () => {
     const result = await run([...args]);
     expect(result.error.code).toBe('USAGE');
     expect(process.exitCode).toBe(2);
+  });
+
+  it.each([
+    ['install', 'nope'],
+    ['remove', 'piece:nope'],
+  ])('says a piece name it does not know is not found (%s)', async (verb, name) => {
+    const result = await run(['pieces', verb, name]);
+    expect(result.error).toMatchObject({
+      code: 'NOT_FOUND',
+      message: `no reviewed piece is called "${name}"`,
+    });
+    expect(process.exitCode).toBe(3);
   });
 });
