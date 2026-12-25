@@ -15,7 +15,7 @@ import {
   isConnectorConfigError,
 } from '@ocmgr/engine';
 import { JudgmentConfigError } from '@ocmgr/judgment';
-import { McpConfigError, ToolAccessError } from '@ocmgr/mcp';
+import { McpConfigError, renderErrorMessage, ToolAccessError } from '@ocmgr/mcp';
 import { ZodError } from 'zod';
 import { CliError } from './cli-error.js';
 import { cliText } from './cli-text.js';
@@ -295,7 +295,7 @@ export function toCliError(err: unknown): CliError {
         : hint;
   return new CliError(
     c.code,
-    cliText(c.message),
+    renderErrorMessage(c, cliText),
     terminalHint === undefined ? undefined : cliText(terminalHint),
     c.details,
   );

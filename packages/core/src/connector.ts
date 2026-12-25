@@ -854,8 +854,7 @@ export class ConnectorSetupError extends Error {
 
 /** A saved position cannot be interpreted against the current source settings. */
 export class ConnectorCheckpointError extends Error {
-  readonly hint =
-    'Restart the backfill from the beginning: `ocmgr ingest <connectionId> --cursor null`.';
+  readonly hint = 'Restart the backfill with run_backfill and cursor: null.';
   constructor(message: string) {
     super(message);
     this.name = 'ConnectorCheckpointError';

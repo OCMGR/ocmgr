@@ -15,7 +15,7 @@
 
 import { OAuthClientError, OAuthStateError } from '@ocmgr/connector-oauth';
 import { DatabaseDeadlineError } from '@ocmgr/db';
-import type { ErrorCode as EngineErrorCode, ErrorKind } from '@ocmgr/engine';
+import type { ClassifiedError, ErrorCode as EngineErrorCode, ErrorKind } from '@ocmgr/engine';
 import { IntakeUnavailableError } from '@ocmgr/engine';
 import { publicError, ToolAccessError } from '@ocmgr/mcp';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -61,11 +61,12 @@ export interface ErrorBody {
 export class ApiError extends Error {
   constructor(
     readonly code: ApiErrorCode,
-    message: string,
+    message: string | ClassifiedError,
     readonly hint?: string,
     readonly details?: unknown,
   ) {
-    super(restText(message));
+    // publicError already rendered the classified message, including any literal name.
+    super(typeof message === 'string' ? restText(message) : message.message);
     if (hint !== undefined) this.hint = restText(hint);
     if (Array.isArray(details))
       this.details = details.map((issue) =>
@@ -176,7 +177,7 @@ export function toApiError(err: unknown): ApiError {
       'GET /v1/connectors/{kind} lists required inputs. Store credentials with PATCH /v1/connections/{id}, then POST /v1/connections/{id}/connect to authorise.',
     );
   const c = publicError(err, restText);
-  if (c.kind === 'sink_not_verified') return new ApiError('USAGE', c.message);
+  if (c.kind === 'sink_not_verified') return new ApiError('USAGE', c);
   /*
    * The one kind that changes code on the way out.
    *
@@ -192,11 +193,11 @@ export function toApiError(err: unknown): ApiError {
     c.kind === 'organisation_card_cooldown' ||
     c.kind === 'chart_renderer_busy'
   ) {
-    return new ApiError('RATE_LIMITED', c.message, HINTS[c.kind], c.details);
+    return new ApiError('RATE_LIMITED', c, HINTS[c.kind], c.details);
   }
   // The request format is only at fault when the request was refused as malformed.
   const hint = c.kind === 'invalid_input' && c.code !== 'USAGE' ? undefined : HINTS[c.kind];
-  return new ApiError(c.code, c.message, c.hint ?? hint, c.details);
+  return new ApiError(c.code, c, c.hint ?? hint, c.details);
 }
 
 export const unauthenticated = (message: string, hint?: string): ApiError =>

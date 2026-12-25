@@ -33,6 +33,7 @@ import { checkRoutingDestination, connectorForConnection, credentialsFor } from 
 import { type Actor, filterInstant, type LinkSettings, linkSettingsFrom } from '@ocmgr/core';
 
 import {
+  AccessServiceUnavailableError,
   BULK_MEMBER_LIMIT,
   BulkLimitError,
   connectionForRouting,
@@ -658,6 +659,7 @@ const ACCESS_CODES = ['FORBIDDEN', 'CONFIG', 'CONFLICT', 'NOT_FOUND', 'USAGE'] a
  */
 export function accessRefusal(error: unknown): unknown {
   if (!(error instanceof Error) || !('code' in error)) return error;
+  if (error.code === 'CONNECTOR') return new AccessServiceUnavailableError(error.message);
   const code = ACCESS_CODES.find((known) => known === error.code);
   if (code === undefined) return error;
   return new RequestRefusedError(

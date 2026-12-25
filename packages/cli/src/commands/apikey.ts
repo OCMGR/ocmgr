@@ -1,4 +1,5 @@
 /** API-key administration needs the database, not the HTTP server. */
+import { publicUrlOriginProblem } from '@ocmgr/auth';
 import {
   API_SCOPES,
   type ApiScope,
@@ -75,6 +76,7 @@ export function registerApiKeys(program: Command): void {
                 createdBy: terminalActor(),
               }),
             );
+            const publicUrl = process.env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000';
             // The one time this string exists outside the caller's memory. It is
             // on stdout with the rest of the result rather than shouted on
             // stderr, so `--json | jq -r .token` works, which is what an agent
@@ -89,7 +91,11 @@ export function registerApiKeys(program: Command): void {
               token: key.token,
               createdAt: key.createdAt.toISOString(),
               workspaceId: ws,
-              tryIt: `curl -H "Authorization: Bearer $OCMGR_API_KEY" ${(process.env.OCMGR_PUBLIC_URL || 'http://localhost:3000').replace(/\/+$/, '')}/v1/members`,
+              ...(publicUrlOriginProblem(publicUrl) === null
+                ? {
+                    tryIt: `curl -H "Authorization: Bearer $OCMGR_API_KEY" ${new URL(publicUrl).origin}/v1/members`,
+                  }
+                : {}),
             });
           } finally {
             await h.close();

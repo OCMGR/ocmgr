@@ -333,6 +333,8 @@ export class CustomFieldSubjectError extends Error {
 
 export { RequestRefusedError } from '@ocmgr/core';
 
+export class AccessServiceUnavailableError extends Error {}
+
 export class UniqueConflictError extends RequestRefusedError {
   constructor(
     message: string,
@@ -479,7 +481,7 @@ function classify(err: unknown): ClassifiedError {
       kind: 'invalid_input',
       code: 'USAGE',
       message: checkpoint.message,
-      hint: 'Restart the backfill with run_backfill and cursor: null.',
+      hint: checkpoint.hint,
     };
   /*
    * The workspace's stored keys are being rebuilt to the current key version:
@@ -498,6 +500,13 @@ function classify(err: unknown): ClassifiedError {
     return { kind: 'note_author', code: 'FORBIDDEN', message: err.message };
   if (err instanceof CustomFieldSubjectError)
     return { kind: 'invalid_input', code: 'USAGE', message: err.message };
+  if (err instanceof AccessServiceUnavailableError)
+    return {
+      kind: 'connector_failed',
+      code: 'CONNECTOR',
+      message: err.message,
+      hint: 'Retry shortly.',
+    };
   if (err instanceof RequestRefusedError)
     return {
       kind: err instanceof UniqueConflictError ? 'unique_violation' : 'invalid_input',
@@ -606,9 +615,9 @@ function classify(err: unknown): ClassifiedError {
   if (err instanceof MigrationStateError)
     return {
       code: err.code,
-      kind: err.code === 'NOT_FOUND' ? 'connection_not_found' : 'invalid_input',
+      kind: 'invalid_input',
       message: err.message,
-      ...(err.code === 'NOT_FOUND'
+      ...(err.code === 'NOT_FOUND' && err.message === 'Migration not found in this workspace.'
         ? { hint: 'Check the migration id: start_migration returns it.' }
         : {}),
     };
@@ -840,7 +849,12 @@ function classify(err: unknown): ClassifiedError {
     return { kind: 'connection_not_found', code: 'NOT_FOUND', message: err.message };
   }
   if (err instanceof RoutingRuleNotFoundError) {
-    return { kind: 'routing_rule_not_found', code: 'NOT_FOUND', message: err.message };
+    return {
+      kind: 'routing_rule_not_found',
+      code: 'NOT_FOUND',
+      message: err.message,
+      hint: 'Find the rule by name or id with list_routing_rules.',
+    };
   }
   // A rule whose trigger is not one (ADR 0036): the call's to fix, and the
   // message says which half — source or segment — it needs.
@@ -2010,6 +2024,13 @@ export class MigrationSourceError extends Error {
     // Never include provider bodies, URLs, tokens or arbitrary source text in errors.
     super(problem ?? MIGRATION_SOURCE_PROBLEMS[kind]);
     this.name = 'MigrationSourceError';
+  }
+}
+
+/** The source named another workspace, rather than failing to name one. */
+export class OtherSourceWorkspaceError extends MigrationSourceError {
+  constructor() {
+    super('workspace');
   }
 }
 

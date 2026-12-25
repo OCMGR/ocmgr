@@ -23,12 +23,12 @@ const PARAMETER_NAMES: ReadonlySet<string> = new Set(['segment_status']);
  */
 export function withoutTerminalAsides(text: string): string {
   return text
-    .replace(/\s*\(CLI: [^()]*\)/g, '')
+    .replace(/(?<!\s)\s*\(CLI: [^()]*\)/g, '')
     .replace(/; CLI: `[^`]*`/g, '')
-    .replace(/\s*\(`?--[a-z-]+`?\)/g, '')
+    .replace(/(?<!\s)\s*\(`?--[a-z-]+`?\)/g, '')
     .replace(/\(`--[a-z-]+`, or ([^()]*)\)/g, '($1)')
     .replace(/, or `--[a-z-]+` at a terminal/g, '')
-    .replace(/; at a terminal use --[^.]*\./g, '.');
+    .replace(/; at a terminal use --[^.;]*\./g, '.');
 }
 
 /** An argument authored guidance writes after a command that is not in backticks. */

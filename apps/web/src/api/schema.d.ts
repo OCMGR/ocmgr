@@ -9695,21 +9695,44 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @enum {string} */
-            format: 'csv' | 'json';
-            records: number;
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True means the complete export is in a private server file instead of inline. */
-            truncated: boolean;
-          };
+          'application/json':
+            | {
+                /** @enum {string} */
+                format: 'csv' | 'json';
+                records: number;
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True means the complete export is in a private server file instead of inline. */
+                truncated: boolean;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                records: {
+                  eventId: string;
+                  spaceId: string;
+                  /** Format: date-time */
+                  observedAt: string;
+                  occurredAt: null;
+                  /** @enum {string} */
+                  basis: 'circle_attended_live_event_workflow';
+                  /** Format: uuid */
+                  id: string;
+                  /** Format: uuid */
+                  memberId: string;
+                  /** Format: uuid */
+                  identityId: string;
+                  /** Format: uuid */
+                  connectionId: string;
+                  name: string | null;
+                }[];
+              };
           'text/csv': string;
         };
       };
@@ -24742,22 +24765,128 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @description The format produced. */
-            format: string;
-            /** @description Size of the export. */
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True when the export was written to a file rather than returned inline. */
-            truncated: boolean;
-            events: number;
-          };
+          'application/json':
+            | {
+                /** @description The format produced. */
+                format: string;
+                /** @description Size of the export. */
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True when the export was written to a file rather than returned inline. */
+                truncated: boolean;
+                events: number;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                /** @description Events in the requested sort order (newest by default). Message text is never included — Datum does not store it (ADR 0007). */
+                events: {
+                  /** @description The source connection that ingested this event. */
+                  connectionId?: string;
+                  /** @description The source event id, with embedded email addresses masked. */
+                  sourceEventId?: string;
+                  /**
+                   * Format: date-time
+                   * @description When this activity was first stored, independent of its source timestamp.
+                   */
+                  ingestedAt?: string;
+                  connectionName?: string;
+                  tone: {
+                    /** @enum {string} */
+                    label: 'positive' | 'neutral' | 'negative' | 'mixed';
+                    confidence: number;
+                  } | null;
+                  toneCalibrated: boolean;
+                  /** @description Labels on this activity thread. */
+                  tags: string[];
+                  /** @description The activity event id. */
+                  id: string;
+                  /** @description The member the event belongs to. */
+                  memberId: string;
+                  /** @description The account that performed it. */
+                  identityId: string;
+                  /** @description `source:externalId` of that account, with any email address in the id masked. */
+                  actor: string;
+                  /**
+                   * @description Where it happened.
+                   * @enum {string}
+                   */
+                  source:
+                    | 'self'
+                    | 'github'
+                    | 'slack'
+                    | 'discourse'
+                    | 'vanilla'
+                    | 'bevy'
+                    | 'gainsight-cc'
+                    | 'gradual'
+                    | 'bettermode'
+                    | 'circle'
+                    | 'flarum'
+                    | 'verint'
+                    | 'dev'
+                    | 'stackoverflow'
+                    | 'meetup'
+                    | 'luma'
+                    | 'discord'
+                    | 'generic'
+                    | 'csv'
+                    | 'enrichment';
+                  /** @description What kind of event it was, as the connector names it. */
+                  type: string;
+                  /**
+                   * Format: date-time
+                   * @description When it happened (ISO 8601).
+                   */
+                  occurredAt: string;
+                  /** @description Where to find it: a URL, channel, repo or category — whatever locates it. */
+                  ref?: string;
+                  /** @description `ref` when it is a link somebody can follow. */
+                  url?: string;
+                  /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007). */
+                  title?: string;
+                  /** @description The conversation this belongs to, when the connector recorded one. */
+                  threadRef?: string;
+                  /** @description Only with include:["actor"]. */
+                  actorName?: string;
+                  /** @description Only with include:["actor"]. Personal data. */
+                  actorTitle?: string;
+                  /** @description Only with include:["actor"]. */
+                  actorOrganisation?: string;
+                  /** @description Only with include:["actor"]. */
+                  actorTags?: string[];
+                  /** @description Only with include:["actor"]. One of the workspace’s own. */
+                  team?: boolean;
+                  /** @description Only with include:["status"], always true or false. Earliest observed initiated event across current identities, excluding team. History before backfill is unknown. */
+                  firstContribution?: boolean;
+                  /** @description Only with include:["status"]. Open review items for the actor’s member. */
+                  pendingReview?: number;
+                  /** @description Only with include:["status"]. A question from outside the team that nothing has landed after, past the workspace’s reply window. False — never absent — when the connector recorded no thread: "we cannot tell" must not read as "nobody answered". */
+                  needsReply?: boolean;
+                  /** @description On a conversion a tracked link is credited with: the link and the basis (exact false means inferred from the member’s own click). Only while OCMGR_LINKS=on. */
+                  attribution?: {
+                    /** Format: uuid */
+                    linkId: string;
+                    /** @description The short link, at its current slug. */
+                    url: string;
+                    channel: string;
+                    source: string;
+                    campaign: string | null;
+                    /** @description The item: which issue, post or poster. */
+                    content: string | null;
+                    /** @enum {string} */
+                    basis: 'click_token' | 'utm_link' | 'member_time';
+                    /** @description True for click_token and utm_link; false for member_time, which is inferred. */
+                    exact: boolean;
+                  };
+                }[];
+              };
           'text/csv': string;
         };
       };
@@ -24851,23 +24980,43 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @description The format produced. */
-            format: string;
-            /** @description How many members are in the export. */
-            members: number;
-            /** @description Size of the export. */
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True when the export was written to a file rather than returned inline. */
-            truncated: boolean;
-          };
+          'application/json':
+            | {
+                /** @description The format produced. */
+                format: string;
+                /** @description How many members are in the export. */
+                members: number;
+                /** @description Size of the export. */
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True when the export was written to a file rather than returned inline. */
+                truncated: boolean;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                members: {
+                  /** Format: uuid */
+                  memberId: string;
+                  attrs: {
+                    [key: string]: string | string[];
+                  };
+                  identities: {
+                    /** Format: uuid */
+                    id: string;
+                    source: string;
+                    /** Format: uuid */
+                    connectionId: string;
+                    externalId: string;
+                  }[];
+                }[];
+              };
           'text/csv': string;
         };
       };
@@ -25742,23 +25891,85 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @description The format produced. */
-            format: string;
-            /** @description How many organisations are in the export. */
-            organisations: number;
-            /** @description Size of the export. */
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True when it went to a file rather than coming back inline. */
-            truncated: boolean;
-          };
+          'application/json':
+            | {
+                /** @description The format produced. */
+                format: string;
+                /** @description How many organisations are in the export. */
+                organisations: number;
+                /** @description Size of the export. */
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True when it went to a file rather than coming back inline. */
+                truncated: boolean;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                /** @description Organisations derived from non-enrichment corporate email domains and GitHub org memberships. No source states an organisation; these are worked out, and freemail is excluded because gmail.com is not an employer. */
+                organisations: {
+                  /** @description A private stored thumbnail is available. */
+                  hasLogo?: boolean;
+                  /** @description The organisation id. */
+                  id: string;
+                  /** @description `domain:<domain>` or `github:<login>` — stable across rebuilds. */
+                  key: string;
+                  /**
+                   * @description Which derivation found it: a corporate email domain, or a GitHub org login.
+                   * @enum {string}
+                   */
+                  kind: 'email_domain' | 'github_org';
+                  /** @description What a person reads: "Acme" from acme.io, or the org login. */
+                  name: string;
+                  /** @description The email domain, for an email_domain organisation. */
+                  domain?: string;
+                  /** @description The org login, for a github_org organisation. */
+                  githubLogin?: string;
+                  /** @description Headcount, and **only** ever from a BYO enrichment provider. Absent means nobody has told us — it is never estimated from member count, because a guess reads exactly like a fact. */
+                  employees?: number;
+                  /** @description Community members. Organisation detail headline counts always exclude staff, independently of the people list. */
+                  members: number;
+                  /** @description Members whose first-seen falls in the last twelve weeks. */
+                  growth12w: number;
+                  /** @description That figure against the twelve weeks before it, as a percentage. Absent when nobody joined in the prior window — there is no denominator, and inventing one would be a lie about the shape of the growth. */
+                  growthPercent?: number;
+                  /** @description How many of its members are on each source: {"github": 12, "slack": 9}. */
+                  sources: {
+                    [key: string]: number;
+                  };
+                  /** @description Events from its members in the last ninety days. */
+                  activity90d: number;
+                  /** @description Distinct members in scope with a contribution in [now−90 days, now); erased members excluded. */
+                  activeMembers90d: number;
+                  /** @description Distinct members in scope with a contribution in [now−180 days, now−90 days). */
+                  activeMembersPrev90d: number;
+                  /** @description Distinct active community members per ISO week, Monday UTC, oldest first and current week last. Contribution rollup refreshes hourly; team is always excluded. */
+                  activeTrend12w: number[];
+                  /**
+                   * @description Quiet below max(2, ceil(10% of members)); otherwise warming with at least 2 more active members and 25% growth, cooling with at least 2 fewer and 20% decline, active otherwise. Compares consecutive 90-day contribution windows.
+                   * @enum {string}
+                   */
+                  engagement: 'warming' | 'active' | 'cooling' | 'quiet';
+                  /**
+                   * Format: date-time
+                   * @description When the first of them appeared.
+                   */
+                  firstSeen?: string;
+                  /**
+                   * Format: date-time
+                   * @description When the most recent of them was last seen.
+                   */
+                  lastSeen?: string;
+                  /** @description Tags on the organisation — the same tag vocabulary as people. */
+                  tags: string[];
+                }[];
+              };
           'text/csv': string;
         };
       };

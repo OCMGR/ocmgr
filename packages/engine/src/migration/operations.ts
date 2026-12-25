@@ -1,7 +1,12 @@
 import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
-import { ConnectionNotFoundError, MigrationSourceError, MigrationStateError } from '../errors.js';
+import {
+  ConnectionNotFoundError,
+  MigrationSourceError,
+  MigrationStateError,
+  OtherSourceWorkspaceError,
+} from '../errors.js';
 import { MigrationLiveEvidence } from './cutover-evidence.js';
 import { inspectMigration } from './inspect.js';
 import { commonRoomSourceForConnection } from './oauth.js';
@@ -18,6 +23,7 @@ import {
   MigrationDataset,
   type MigrationInspection,
   MigrationRecord,
+  type MigrationSource,
   MigrationTransport,
 } from './types.js';
 import { previewMigrationStep, runMigrationStep } from './worker.js';
@@ -175,17 +181,21 @@ export function migrationRuntime(db: TenantDb, workspaceId: string, publicUrl: s
           .map((c) => `Bundle coverage: ${c.dataset}: ${c.note}`),
       };
     }
-    const source = await commonRoomSourceForConnection(
-      db,
-      workspaceId,
-      row.id,
-      input.transport,
-      publicUrl,
-    );
+    let source: MigrationSource | undefined;
     try {
+      source = await commonRoomSourceForConnection(
+        db,
+        workspaceId,
+        row.id,
+        input.transport,
+        publicUrl,
+      );
       return await inspectMigration(source, String(row.config.sourceWorkspace));
+    } catch (error) {
+      if (error instanceof OtherSourceWorkspaceError) throw otherMigrationWorkspace();
+      throw error;
     } finally {
-      await source.close?.();
+      await source?.close?.();
     }
   }
   return {

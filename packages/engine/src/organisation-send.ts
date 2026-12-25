@@ -118,7 +118,7 @@ export async function sendableOrganisation(
   if (probe?.staff_only)
     throw new RequestRefusedError(
       'CONFLICT',
-      `Only your own team is in organisation ${organisation}, so it is not part of the community and is not sent (ADR 0036).`,
+      `Only your own team is in organisation ${organisation}, so it is not part of the community and is not sent.`,
       'Team is decided by workspace_settings.team_domains and the reserved team tag.',
     );
   return {

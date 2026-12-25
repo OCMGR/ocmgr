@@ -24,7 +24,15 @@
  * or GitHub. Only a connector may say that.
  */
 import { randomUUID } from 'node:crypto';
-import { type Actor, canonicalUrl, normaliseEmail, type ObservationField } from '@ocmgr/core';
+import { isIP } from 'node:net';
+import {
+  type Actor,
+  asciiDnsSeparators,
+  canonicalUrl,
+  isEmailField,
+  normaliseEmail,
+  type ObservationField,
+} from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
 import { and, eq, like, sql } from 'drizzle-orm';
@@ -136,23 +144,51 @@ async function anchorIdentity(tx: TenantTx, memberId: string): Promise<string | 
   return row?.id;
 }
 
-/** An address or link the matcher could never read is a typo, not a fact about the member. */
+/** Refuses only a value that neither the matcher nor its own syntax can read. */
 function assertFragmentValue(field: ObservationField, value: string): void {
-  if ((field === 'email' || field === 'commit_email') && normaliseEmail(value) === null)
-    throw new RequestRefusedError(
-      'USAGE',
-      `value: not an email address, which ${field} needs`,
-      'Send one address, such as ada@example.com.',
-    );
+  // The matcher also reads "Ada <ada@example.com>" and mailto: links.
+  if (isEmailField(field) && normaliseEmail(value) === null) {
+    const address = value.trim();
+    const at = address.lastIndexOf('@');
+    const local = address.slice(0, at);
+    const quoted = /^"(?:[^"\\\r\n]|\\.)*"$/.test(local);
+    const atoms = local.split('.').every((part) => /^[^\s"(),:;<>@[\]\\]+$/.test(part));
+    const domain = asciiDnsSeparators(address.slice(at + 1));
+    const literal = /^\[(?:IPv6:)?(.+)\]$/i.exec(domain)?.[1];
+    const validDomain = literal
+      ? isIP(literal) !== 0
+      : domain.includes('.') &&
+        domain
+          .split('.')
+          .every((label) => /^[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?$/u.test(label));
+    if (at <= 0 || (!quoted && !atoms) || !validDomain)
+      throw new RequestRefusedError(
+        'USAGE',
+        `value: not an email address, which ${field} needs`,
+        'Send one address, such as ada@example.com.',
+      );
+  }
   if (
     (field === 'url' || field === 'profile_url' || field === 'avatar_url') &&
     canonicalUrl(value) === null
-  )
-    throw new RequestRefusedError(
-      'USAGE',
-      `value: not a web address, which ${field} needs`,
-      'Send a full link, such as https://example.com/ada.',
-    );
+  ) {
+    const link = value.trim();
+    const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(link);
+    const url = URL.parse(full ? link : `https://${link}`);
+    if (
+      !url ||
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.username ||
+      url.password ||
+      !/[\p{L}\p{N}]/u.test(url.hostname) ||
+      (!full && !url.hostname.replace(/\.$/, '').includes('.'))
+    )
+      throw new RequestRefusedError(
+        'USAGE',
+        `value: not a web address, which ${field} needs`,
+        'Send a full link, such as https://example.com/ada.',
+      );
+  }
 }
 
 async function appendIdentityFragment(

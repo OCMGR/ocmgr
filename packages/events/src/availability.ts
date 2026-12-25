@@ -255,7 +255,7 @@ export class UnpublishedEventRetryError extends Error {
     this.hint =
       reason === 'history'
         ? `Send recorded history explicitly: \`ocmgr events publish --since ${occurredAt.toISOString()} --dry-run --json\`, then without --dry-run (REST POST /v1/events/publish with "since"; admin).`
-        : `Publish it first with publish_events and its event_id (CLI: \`ocmgr events publish --id ${base} --json\`), as an admin, then retry a destination's delivery if it still failed.`;
+        : `Publish it first with publish_events and \`event_id: "${base}"\` (CLI: \`ocmgr events publish --id ${base} --json\`), as an admin, then retry a destination's delivery if it still failed.`;
   }
 }
 
