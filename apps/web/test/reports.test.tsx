@@ -679,8 +679,8 @@ it.each([
       chart: null,
       default_key: defaultKey,
       sql: `select coalesce(${cast}, current_date), $2::text, '$2::date' as example,
-        lower($3)::date as converted /* $2::date */`,
-      params: { 1: null, 2: 'active', 3: '2026-01-01' },
+        lower($3)::date as converted, "lower"($4)::date as quoted /* $2::date */`,
+      params: { 1: null, 2: 'active', 3: '2026-01-01', 4: '2026-02-01' },
     });
     const calls: unknown[] = [];
     server.use(
@@ -702,6 +702,7 @@ it.each([
     const date = screen.getByRole('textbox', { name: label });
     expect(date).toHaveAttribute('placeholder', 'YYYY-MM-DD');
     expect(screen.getByRole('textbox', { name: 'Parameter 3' })).not.toHaveAttribute('placeholder');
+    expect(screen.getByRole('textbox', { name: 'Parameter 4' })).not.toHaveAttribute('placeholder');
     await user.type(date, '2026-11-01');
     await user.clear(date);
     await user.clear(screen.getByRole('textbox', { name: 'Parameter 2' }));

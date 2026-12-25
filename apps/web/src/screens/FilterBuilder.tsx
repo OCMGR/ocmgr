@@ -29,6 +29,7 @@ import {
   conditionFor,
   conditionsOf,
   customFieldName,
+  dayWindowValue,
   defaultValueFor,
   describeFilter,
   emptyGroup,
@@ -36,6 +37,7 @@ import {
   FILTER_DEPTH_LIMIT,
   filterDateInput,
   groupCost,
+  isDayWindow,
   type MatchKind,
   nodeId,
   replaceNode,
@@ -671,9 +673,7 @@ function Condition({
           <span className="text-muted">{label}</span> <span>{operatorLabel(condition.op)}</span>{' '}
           <strong>
             {conditionValue(condition.value, labels)}
-            {['within_last', 'within_next', 'not_within_last'].includes(condition.op)
-              ? ' days'
-              : ''}
+            {isDayWindow(condition.op) ? ' days' : ''}
           </strong>
           {condition.where && (
             <span className="block text-fine text-muted">
@@ -701,7 +701,8 @@ function Condition({
           onChange={(e) => {
             const op = e.target.value as SegmentCondition['op'];
             const next: SegmentCondition = { field: condition.field, op };
-            const value = field === undefined ? undefined : defaultValueFor(field, op);
+            const value =
+              field === undefined ? undefined : defaultValueFor(field, op, condition.value);
             if (takesValue(op) && value !== undefined) next.value = value;
             if (condition.where !== undefined) next.where = condition.where;
             onChange(next);
@@ -786,8 +787,8 @@ function Value({
   const { op, value } = condition;
   const label = `Value for ${field.label}`;
 
-  if (op === 'within_last' || op === 'not_within_last' || op === 'within_next') {
-    const days = typeof value === 'object' && !Array.isArray(value) ? value.days : 30;
+  if (isDayWindow(op)) {
+    const { days } = dayWindowValue(value);
     return (
       <span className="inline-flex items-center gap-1.5">
         <TextInput
