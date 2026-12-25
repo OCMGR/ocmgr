@@ -1,3 +1,4 @@
+import { microsecondBound } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -102,7 +103,8 @@ export async function migrationLiveEvidence(
             gte(d.postedAt, destination?.lastVerifyAt ?? new Date(preparedAt)),
             eq(a.connectionId, workflow.sourceConnectionId),
             eq(a.type, workflow.eventType),
-            sql`${a.occurredAt}>${source.liveAfter}::timestamptz`,
+            // A strict lower bound must not round up to the first live Postgres tick.
+            sql`${a.occurredAt}>${microsecondBound(source.liveAfter, 'floor')}::timestamptz`,
             sql`coalesce(${a.payload}->>'historical','false')!='true'`,
             workflow.categoryId
               ? sql`${a.payload}->>'category_id'=${workflow.categoryId}`

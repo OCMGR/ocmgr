@@ -105,7 +105,10 @@ describe.skipIf(databaseUrl() === null)('Migration cutover', () => {
       }),
     );
     const afterRepair = await t.db.tenant(ws, (tx) => tx.select().from(schema.outboundEvents));
-    const boundary = new Date(Date.now() - 10000).toISOString();
+    // The last historical instant and first live event are in the same millisecond.
+    const tick = new Date(Date.now() - 10000).toISOString().slice(0, -1);
+    const boundary = `${tick}0009Z`;
+    const firstLive = `${tick}001Z`;
     const historical = MigrationRecord.parse({
       version: 1,
       dataset: 'activities',
@@ -216,7 +219,11 @@ describe.skipIf(databaseUrl() === null)('Migration cutover', () => {
         connectionId: native,
         ingestRunId: ingestRun.id,
         fragments: [],
-        activities: [event('old', boundary), event('new', now), event('wrong-category', now, 9)],
+        activities: [
+          event('old', boundary),
+          event('new', firstLive),
+          event('wrong-category', now, 9),
+        ],
       }),
     );
     expect(result.activityEvents).toBe(2);
@@ -260,7 +267,7 @@ describe.skipIf(databaseUrl() === null)('Migration cutover', () => {
         connectionId: native,
         ingestRunId: ingestRun.id,
         fragments: [],
-        activities: [event('old', boundary), event('new', now)],
+        activities: [event('old', boundary), event('new', firstLive)],
       }),
     );
     expect(again.activityEvents).toBe(0);

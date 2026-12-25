@@ -1,4 +1,4 @@
-import type { ActivityEvent } from '@ocmgr/core';
+import { type ActivityEvent, compareInstants } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -84,8 +84,8 @@ export async function filterMigrationOverlap(
     if (!parsed.success) throw new Error('Stored migration boundary is invalid.');
     const source = parsed.data.plan.sources.find((s) => s.connectionId === connectionId);
     if (!source) continue;
-    const boundary = Date.parse(source.liveAfter);
-    const after = remaining.filter((e) => Date.parse(e.occurredAt) > boundary);
+    // The first native event can share a millisecond with the last historical one.
+    const after = remaining.filter((e) => compareInstants(e.occurredAt, source.liveAfter) > 0);
     const before = remaining.length - after.length;
     // Confirm an upstream identifier AND the exact upstream URL. Similar times or attributes
     // and Common Room's own a_* IDs never establish an event crosswalk.
