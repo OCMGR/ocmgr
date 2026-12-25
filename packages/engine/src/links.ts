@@ -1177,7 +1177,7 @@ export async function checkLinkSlug(
   requireLinks(settings);
   const input = CheckLinkSlugInput.parse(raw);
   const now = runtime.now?.() ?? new Date();
-  rateLimitCheck(workspaceId, now.getTime());
+  rateLimitCheck(workspaceId.toLowerCase(), now.getTime());
   const host = input.host;
   const slug = normaliseSlug(input.slug);
   const answer = (
@@ -1210,9 +1210,8 @@ export async function checkLinkSlug(
   const holder = held.get(slug);
   if (!holder) return answer('available');
   if (
-    holder.workspaceId === workspaceId &&
-    input.link_id !== undefined &&
-    holder.linkId === input.link_id
+    holder.workspaceId === workspaceId.toLowerCase() &&
+    holder.linkId === input.link_id?.toLowerCase()
   )
     return answer('yours', 'Already one of this link’s slugs; setting it makes it current again.');
   return answer('taken', 'Held by another link on this host, current or retired.', suggestions);

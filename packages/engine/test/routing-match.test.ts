@@ -96,6 +96,26 @@ describe('matchesRule', () => {
     expect(matchesRule(r, candidate({ firstOnSource: false }))).toBe(false);
   });
 
+  it('only treats a leading hash as optional for channels', () => {
+    const discourse = rule({
+      source: 'discourse',
+      filter: RoutingFilter.parse({ category_ids: ['support'] }),
+    });
+    expect(
+      matchesRule(discourse, candidate({ source: 'discourse', categoryName: '#support' })),
+    ).toBe(false);
+    expect(
+      matchesRule(discourse, candidate({ source: 'discourse', categoryName: 'Support' })),
+    ).toBe(true);
+    const repo = rule({ filter: RoutingFilter.parse({ repo_names: ['#org/repo'] }) });
+    expect(matchesRule(repo, candidate({ repoName: 'org/repo' }))).toBe(false);
+  });
+  it('matches a watched member regardless of UUID case', () => {
+    const memberId = 'abcdef00-0000-4000-8000-000000000002';
+    const watch = rule({ filter: RoutingFilter.parse({ member: memberId.toUpperCase() }) });
+    expect(matchesRule(watch, candidate({ memberId }))).toBe(true);
+  });
+
   it('matches a Slack channel by id or by name, with or without the hash', () => {
     const byId = rule({ source: 'slack', filter: RoutingFilter.parse({ channel_ids: ['C0123'] }) });
     const byName = rule({

@@ -245,6 +245,22 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
       { host: 'goto.community', slug: 'summit-2026', link_id: link.id },
       on,
     );
+    for (const [workspace, linkId] of [
+      [a.toUpperCase(), link.id],
+      [a, link.id.toUpperCase()],
+    ] as const) {
+      const same = await checkLinkSlug(
+        t.db,
+        workspace,
+        {
+          host: 'goto.community',
+          slug: 'summit-2026',
+          link_id: linkId,
+        },
+        on,
+      );
+      expect(same.answer).toBe('yours');
+    }
     expect(yours.answer).toBe('yours');
     expect(
       (await checkLinkSlug(t.db, b, { host: 'goto.community', slug: 'summit-2027' }, on)).answer,
