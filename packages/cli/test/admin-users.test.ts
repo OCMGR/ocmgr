@@ -62,6 +62,32 @@ describe.skipIf(databaseUrl() === null)('operator workspace access', () => {
     expect(retry).toMatchObject({ joined: false, role: 'member' });
   });
 
+  it('leaves the membership and History alone when the role is unchanged', async () => {
+    const email = 'owner@example.com';
+    const state = async () =>
+      (
+        await t.superuser.query(
+          `select m.xmin, (select count(*) from audit_events where workspace_id=$1
+           and action='workspace_user.role_changed' and subjects->>'userId'=m.user_id) as changes
+         from auth_member m join auth_user u on u.id=m.user_id
+         where m.organization_id=$1 and u.email=$2`,
+          [ws, email],
+        )
+      ).rows;
+    const before = await state();
+    expect(
+      await changeWorkspaceUser(t.pool, ws, { action: 'role', email, role: 'owner' }),
+    ).toMatchObject({
+      action: 'role',
+      email,
+      previousRole: 'owner',
+      role: 'owner',
+      removed: false,
+      dryRun: false,
+    });
+    expect(await state()).toEqual(before);
+  });
+
   it('creates a viewer at the terminal and preserves existing roles on retry', async () => {
     expect(
       await createAdminUser(t.pool, auth, {

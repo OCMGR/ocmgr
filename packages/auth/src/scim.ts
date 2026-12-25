@@ -433,7 +433,7 @@ export function createScimRuntime(
         model: 'user',
         where: [{ field: 'id', value: userId }],
       });
-      return user ? { email: user.email } : {};
+      return user ? { email: maskEmail(user.email) } : {};
     }
     /**
      * History for changes a person makes in the app, in the transaction that
@@ -458,7 +458,6 @@ export function createScimRuntime(
           id: string;
           organizationId: string;
           userId: string;
-          role: string;
         }>({
           model: 'member',
           where: args.where,
@@ -467,7 +466,7 @@ export function createScimRuntime(
         await lockMember(member, true);
         // Remove-member and leave: one helper ends every membership, so the
         // person's API keys in this workspace go in this same transaction.
-        const { ended } = await endWorkspaceMembership(transaction().tx as unknown as Tx, {
+        const { ended, role } = await endWorkspaceMembership(transaction().tx as unknown as Tx, {
           memberId: member.id,
           workspaceId: member.organizationId,
           userId: member.userId,
@@ -478,7 +477,7 @@ export function createScimRuntime(
             workspaceId: member.organizationId,
             action: 'workspace_user.removed',
             subjects: { userId: member.userId },
-            before: { ...(await emailOf(member.userId)), role: member.role },
+            before: { ...(await emailOf(member.userId)), role },
           });
         return;
       }
@@ -576,7 +575,7 @@ export function createScimRuntime(
           action: 'workspace_user.invited',
           subjects: { invitationId: created.id },
           after: {
-            email: String(args.data.email),
+            email: maskEmail(String(args.data.email)),
             role: String(args.data.role),
             inviterId: String(args.data.inviterId),
             expiresAt: new Date(args.data.expiresAt as string | Date).toISOString(),
@@ -639,20 +638,25 @@ export function createScimRuntime(
         return base.incrementOne(args);
       if (!transactions.getStore() && 'transaction' in base)
         return base.transaction((tx) => wrapAdapter(tx).incrementOne(args));
-      const invitation = await base.findOne<{
-        id: string;
-        organizationId: string;
-        status: string;
-      }>({ model: 'invitation', where: args.where });
-      const updated = await base.incrementOne(args);
-      if (invitation && updated && invitation.status !== 'canceled')
-        await record({
-          workspaceId: invitation.organizationId,
-          action: 'workspace_user.invitation_canceled',
-          subjects: { invitationId: invitation.id },
-          before: { status: invitation.status },
-          after: { status: 'canceled' },
+      const updated = await base.incrementOne<{ id: string; organizationId: string }>({
+        ...args,
+        where: [...args.where, { field: 'status', value: 'pending' }],
+      });
+      if (!updated) {
+        const invitation = await base.findOne<{ status: string }>({
+          model: 'invitation',
+          where: args.where,
         });
+        if (!invitation || invitation.status === 'canceled') return invitation;
+        throw new APIError('CONFLICT', { message: 'This invitation is no longer pending.' });
+      }
+      await record({
+        workspaceId: updated.organizationId,
+        action: 'workspace_user.invitation_canceled',
+        subjects: { invitationId: updated.id },
+        before: { status: 'pending' },
+        after: { status: 'canceled' },
+      });
       return updated;
     }) as A['incrementOne'];
     function scopeSessions<T extends Parameters<A['findMany']>[0]>(args: T): T {

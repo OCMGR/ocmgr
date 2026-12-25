@@ -228,7 +228,7 @@ export async function changeWorkspaceUser(
         'Cannot remove or demote the last owner.',
         'Add another owner first.',
       );
-    if (!dryRun) {
+    if (!dryRun && (input.action === 'remove' || member.role !== input.role)) {
       if (input.action === 'remove')
         await endWorkspaceMembership(tx, {
           memberId: member.id,

@@ -18,7 +18,7 @@ import {
   type Tx,
 } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { scimAccess } from '../src/scim.js';
 import { type AuthHarness, authHarness, databaseUrl, jar, PUBLIC_URL } from './harness.js';
 import { emailSignIn } from './two-factor-helpers.js';
@@ -280,19 +280,20 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
       }));
     const byOwner = ['user', f.ownerId];
     const userId = { userId: f.personId };
+    const email = `p•••@${f.domain}`;
     expect(history).toEqual([
       {
         action: 'role_changed',
         actor: byOwner,
         subjects: userId,
-        before: { email: f.email, role: 'owner' },
-        after: { email: f.email, role: 'viewer' },
+        before: { email, role: 'owner' },
+        after: { email, role: 'viewer' },
       },
       {
         action: 'removed',
         actor: byOwner,
         subjects: userId,
-        before: { email: f.email, role: 'viewer' },
+        before: { email, role: 'viewer' },
         after: null,
       },
       {
@@ -300,7 +301,7 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
         actor: byOwner,
         subjects: { invitationId: canceled.id },
         before: null,
-        after: expect.objectContaining({ email: `cancel@${f.domain}`, role: 'member' }),
+        after: expect.objectContaining({ email: `c•••@${f.domain}`, role: 'member' }),
       },
       {
         action: 'invitation_canceled',
@@ -314,14 +315,14 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
         actor: byOwner,
         subjects: { invitationId: invited.id },
         before: null,
-        after: expect.objectContaining({ email: f.email, role: 'member', inviterId: f.ownerId }),
+        after: expect.objectContaining({ email, role: 'member', inviterId: f.ownerId }),
       },
       {
         action: 'added',
         actor: ['user', f.personId],
         subjects: userId,
         before: null,
-        after: { email: f.email, role: 'member', source: 'invitation' },
+        after: { email, role: 'member', source: 'invitation' },
       },
     ]);
   });
@@ -344,6 +345,108 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
       actor: { type: 'system' as const },
     };
   }
+
+  async function waitForBlocked(pid: number, count = 1) {
+    await vi.waitFor(
+      async () => {
+        const waiting = await h.t.superuser.query(
+          'select 1 from pg_stat_activity where datname = current_database() and $1 = any(pg_blocking_pids(pid))',
+          [pid],
+        );
+        expect(waiting.rowCount).toBe(count);
+      },
+      { timeout: 5000 },
+    );
+  }
+
+  async function invitation(status: string) {
+    const f = await fixture();
+    const id = randomUUID();
+    await h.auth.db.insert(schema.authInvitation).values({
+      id,
+      organizationId: f.workspaceId,
+      email: `invite@${f.domain}`,
+      inviterId: f.ownerId,
+      expiresAt: new Date(Date.now() + 60_000),
+      status,
+      role: 'member',
+    });
+    const { adapter } = await h.auth.scimContext();
+    const cancel = () =>
+      adapter.incrementOne({
+        model: 'invitation',
+        where: [{ field: 'id', value: id }],
+        increment: {},
+        set: { status: 'canceled' },
+      });
+    const history = () =>
+      h.t.db.tenant(f.workspaceId, (tx) =>
+        tx
+          .select()
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'workspace_user.invitation_canceled')),
+      );
+    return { id, cancel, history };
+  }
+
+  it('records one cancellation when two callers cancel together', async () => {
+    const { id, cancel, history } = await invitation('pending');
+    let results: Promise<unknown[]> | undefined;
+    await h.t.system.transaction(async (tx) => {
+      // Allow both reads, but hold both writes until they are competing.
+      await tx.execute(sql`lock table auth_invitation in share mode`);
+      const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() pid`);
+      results = Promise.all([cancel(), cancel()]);
+      expect.assert(rows[0]);
+      await waitForBlocked(rows[0].pid, 2);
+    });
+    expect(await results).toMatchObject([
+      { id, status: 'canceled' },
+      { id, status: 'canceled' },
+    ]);
+    expect(await history()).toHaveLength(1);
+  });
+
+  it.each(['accepted', 'rejected'])(
+    'refuses to cancel an invitation already %s',
+    async (status) => {
+      const { id, cancel, history } = await invitation(status);
+      await expect(cancel()).rejects.toMatchObject({ statusCode: 409 });
+      const [row] = await h.auth.db
+        .select()
+        .from(schema.authInvitation)
+        .where(eq(schema.authInvitation.id, id));
+      expect(row?.status).toBe(status);
+      expect(await history()).toEqual([]);
+    },
+  );
+
+  it('records the role at removal after waiting for a role change', async () => {
+    const f = await fixture();
+    const { memberId } = await ending(f);
+    const { adapter } = await h.auth.scimContext();
+    let removal: Promise<void> | undefined;
+    await h.t.system.transaction(async (tx) => {
+      const { rows } = await tx.execute<{ pid: number }>(
+        sql`select pg_backend_pid() pid from auth_organization where id = ${f.workspaceId} for update`,
+      );
+      await tx
+        .update(schema.authMember)
+        .set({ role: 'viewer' })
+        .where(eq(schema.authMember.id, memberId));
+      removal = adapter.delete({ model: 'member', where: [{ field: 'id', value: memberId }] });
+      expect.assert(rows[0]);
+      await waitForBlocked(rows[0].pid);
+    });
+    await removal;
+    const rows = await h.t.db.tenant(f.workspaceId, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'workspace_user.removed')),
+    );
+    expect(rows).toMatchObject([{ before: { role: 'viewer' } }]);
+  });
 
   it('uses the production pool role shape and restores the auth role after commit', async () => {
     const f = await fixture();
@@ -403,7 +506,7 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     ).toHaveLength(0);
     const remove = () =>
       h.auth.db.transaction((tx) => endWorkspaceMembership(tx as unknown as Tx, input));
-    expect(await remove()).toEqual({ ended: true, apiKeysRevoked: 3 });
+    expect(await remove()).toEqual({ ended: true, role: 'owner', apiKeysRevoked: 3 });
     expect(await remove()).toEqual({ ended: false, apiKeysRevoked: 0 });
     await expectRevoked(f, { type: 'system', id: null });
   });
