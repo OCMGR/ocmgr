@@ -16,7 +16,7 @@ import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
 async function run<T>(
   ctx: ToolContext,
   dryRun: boolean,
-  credential: boolean,
+  secretCommand: 'add' | 'rotate-secret' | false,
   fn: (service: EnterpriseClientAccess) => Promise<T>,
 ): Promise<T> {
   if (!ctx.adminEnabled)
@@ -24,10 +24,10 @@ async function run<T>(
       'FORBIDDEN',
       'Gateway client administration requires admin scope.',
     );
-  if (credential && ctx.hosted)
+  if (secretCommand && ctx.hosted)
     throw new RequestRefusedError(
       'FORBIDDEN',
-      'Issue client secrets in Settings → Security → Gateway clients or with ocmgr idp client add / rotate-secret.',
+      `Issue client secrets in Settings → Security → Gateway clients or run \`ocmgr idp client ${secretCommand}\` at a terminal.`,
     );
   if (!ctx.enterpriseClientAccess)
     throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
@@ -69,10 +69,15 @@ export const add_enterprise_client = defineTool({
   cli: 'ocmgr idp client add',
   route: 'POST /v1/idp/clients',
   handler: (ctx, { dry_run, ...config }) =>
-    run(ctx, dry_run === true, config.authMethod !== 'private_key_jwt', async (s) => ({
-      ...(await s.add(config)),
-      ...(dry_run ? { dryRun: true } : {}),
-    })),
+    run(
+      ctx,
+      dry_run === true,
+      config.authMethod === 'private_key_jwt' ? false : 'add',
+      async (s) => ({
+        ...(await s.add(config)),
+        ...(dry_run ? { dryRun: true } : {}),
+      }),
+    ),
 });
 export const update_enterprise_client = defineTool({
   name: 'update_enterprise_client',
@@ -107,7 +112,7 @@ export const rotate_enterprise_client_secret = defineTool({
   cli: 'ocmgr idp client rotate-secret',
   route: 'POST /v1/idp/clients/{id}/rotate-secret',
   handler: (ctx, { id, dry_run }) =>
-    run(ctx, dry_run === true, true, async (s) => ({
+    run(ctx, dry_run === true, 'rotate-secret', async (s) => ({
       ...(await s.rotateSecret(id)),
       ...(dry_run ? { dryRun: true } : {}),
     })),

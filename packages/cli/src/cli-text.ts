@@ -2,6 +2,13 @@
 const COMMANDS: Record<string, string> = {
   tag_members: 'ocmgr tags bulk',
   list_custom_fields: 'ocmgr custom-fields list',
+  list_inbound: 'ocmgr inbound list',
+  list_routing_rules: 'ocmgr routing rule list',
+  publish_events: 'ocmgr events publish',
+  restore_organisation: 'ocmgr organisations restore',
+  merge_members: 'ocmgr members merge',
+  unmerge_link: 'ocmgr merge undo',
+  start_migration: 'ocmgr migration start',
   list_events: 'ocmgr events list',
   list_outbox_deliveries: 'ocmgr events outbox',
   list_delivery_attempts: 'ocmgr events attempts',
@@ -42,6 +49,7 @@ export function cliText(text: string): string {
       /Use explore with ocmgr\.help\("[^"]+"\) for the full schema\./g,
       'Run this command with --help for the full schema.',
     )
+    .replace(/run_backfill and cursor: null/g, 'ocmgr ingest <connectionId> --cursor null')
     .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (name) => COMMANDS[name] ?? name)
     .replace(/credentials\.token/g, '--secret-file <path> (JSON containing token)')
     .replace(/pinned: false/g, '--unpin')

@@ -44,7 +44,7 @@ const readsBody = (route: RouteBinding): boolean =>
  * into the real thing: `DELETE /v1/tags/{id}` with `{"dry_run": true}` deleted
  * the tag. An empty object is what many clients send for "no body".
  */
-function rejectUnreadBody(body: unknown, accepted: readonly string[]): void {
+export function rejectUnreadBody(body: unknown, accepted: readonly string[]): void {
   if (body === undefined || body === null) return;
   const fields = typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : undefined;
   if (fields?.length === 0) return;

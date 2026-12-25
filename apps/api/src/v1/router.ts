@@ -55,10 +55,14 @@ export { actorFor } from '../principal.js';
  * envelope names a file on the server, which no caller here can open.
  */
 function wantsFile(c: Context<ApiEnv>, parsed: unknown): boolean {
-  const download = c.req.query('download');
+  const values = c.req.queries('download') ?? [];
+  const [download] = values;
+  if (
+    values.length > 1 ||
+    (download !== undefined && !['true', 'false', '1', '0'].includes(download))
+  )
+    throw badRequest('Send download once, with a value of true, false, 1 or 0.');
   if (download === '1' || download === 'true') return true;
-  if (download !== undefined && download !== '' && download !== '0' && download !== 'false')
-    throw badRequest('download must be 1 or 0');
   const format = (parsed as { format?: unknown }).format;
   if (format !== undefined && format !== 'csv') return false;
   return (c.req.header('accept') ?? '').split(',').some((part) => {

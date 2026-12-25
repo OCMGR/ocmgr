@@ -16,8 +16,9 @@
  * disagree about. `https://ocmgr.com/docs/agents/compatibility` says what we implement of it.
  */
 import { OpenAPIHono, z } from '@hono/zod-openapi';
-import { WorkspaceRole } from '@ocmgr/core';
+import { AttendanceRecord, WorkspaceRole } from '@ocmgr/core';
 import { EntityImageInput, MemberAvatarInput } from '@ocmgr/engine';
+import { ListActivityOutput, ListOrganisationsOutput } from '@ocmgr/mcp';
 import type { ZodType } from 'zod';
 import { STATUS } from './errors.js';
 import { boundRoutes, openApiPath } from './v1/bindings.js';
@@ -25,6 +26,31 @@ import { VERSION } from './version.js';
 import { sessionQueryFields } from './workspace-precondition.js';
 
 export const OPENAPI_VERSION = '3.1.0';
+
+const exportDocument = z.object({ workspaceId: z.uuid() });
+const downloads: Record<string, ZodType> = {
+  export_members: exportDocument.extend({
+    members: z.array(
+      z.object({
+        memberId: z.uuid(),
+        attrs: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+        identities: z.array(
+          z.object({
+            id: z.uuid(),
+            source: z.string(),
+            connectionId: z.uuid(),
+            externalId: z.string(),
+          }),
+        ),
+      }),
+    ),
+  }),
+  export_activity: exportDocument.extend({ events: ListActivityOutput.shape.events }),
+  export_organisations: exportDocument.extend({
+    organisations: ListOrganisationsOutput.shape.organisations,
+  }),
+  export_event_attendance: exportDocument.extend({ records: z.array(AttendanceRecord) }),
+};
 
 interface ObjectLike {
   shape?: Record<string, ZodType>;
@@ -335,6 +361,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
 
   for (const route of boundRoutes()) {
     const path = `/v1${openApiPath(route.path)}`;
+    const download = downloads[route.tool];
     const provides = [...(route.provides ?? []), ...(route.responseFormat ? ['format'] : [])];
     const shape = shapeOf(route.definition.input) ?? {};
     const params = [...path.matchAll(/\{([a-zA-Z_]+)\}/g)].map((m) => m[1] as string);
@@ -483,7 +510,9 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
             ...(route.csvAttachment || route.csvFile
               ? {
                   'Content-Disposition': {
-                    description: 'Attachment filename when returning CSV.',
+                    description: route.csvAttachment
+                      ? 'Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope.'
+                      : 'Attachment filename when returning CSV.',
                     schema: { type: 'string' as const },
                   },
                 }
@@ -498,7 +527,11 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
             : route.csvFile
               ? { 'text/csv': { schema: z.string().meta({ format: 'binary' }) } }
               : {
-                  'application/json': { schema: route.definition.output },
+                  'application/json': {
+                    schema: download
+                      ? z.union([route.definition.output, download])
+                      : route.definition.output,
+                  },
                   ...(route.csvAttachment ? { 'text/csv': { schema: z.string() } } : {}),
                 },
         },

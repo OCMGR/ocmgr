@@ -168,14 +168,20 @@ it('refuses non-public issuer URLs before fetching, including when private egres
 });
 
 it('reports failed metadata/JWKS reads without echoing the response or transport error', async () => {
-  for (const fetcher of [
-    vi.fn<typeof fetch>(async () => new Response('secret-upstream-body', { status: 500 })),
-    vi.fn<typeof fetch>(async () => {
-      throw new Error('secret-upstream-error');
-    }),
-    vi.fn<typeof fetch>(async () => new Response('not json')),
-  ]) {
-    await expect(discoverTrustedIssuer(issuer, fetcher)).rejects.toMatchObject({ code: 'CONFIG' });
+  for (const [code, fetcher] of [
+    [
+      'CONNECTOR',
+      vi.fn<typeof fetch>(async () => new Response('secret-upstream-body', { status: 500 })),
+    ],
+    [
+      'CONNECTOR',
+      vi.fn<typeof fetch>(async () => {
+        throw new Error('secret-upstream-error');
+      }),
+    ],
+    ['CONFIG', vi.fn<typeof fetch>(async () => new Response('not json'))],
+  ] as const) {
+    await expect(discoverTrustedIssuer(issuer, fetcher)).rejects.toMatchObject({ code });
     await expect(discoverTrustedIssuer(issuer, fetcher)).rejects.not.toThrow('secret');
   }
 });
