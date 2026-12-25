@@ -1748,7 +1748,7 @@ export interface paths {
     put?: never;
     /**
      * create gateway server
-     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). Default policy resolves nothing. Credentials remain vaulted.
+     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.
      *
      *     Needs the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.
      */
@@ -1825,7 +1825,7 @@ export interface paths {
     get?: never;
     /**
      * set gateway policy
-     * @description Replace the complete gateway policy. Fields use the closed reference vocabulary; embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.
+     * @description Replace the complete gateway policy. Fields use the closed reference vocabulary; tools default to an empty allowlist, embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.
      *
      *     Needs the `admin` scope. The same capability is `set_gateway_policy` over MCP and `ocmgr gateway policy` at a terminal.
      */
@@ -4251,7 +4251,7 @@ export interface paths {
     };
     /**
      * Read database query statistics
-     * @description Unavailable on served hosted instances (OCMGR_HOSTED=1); use the operator CLI. Instance-scoped pg_stat_statements report for the current database, ranked by total time, mean time or calls. Admin scope required, like get_ops_status; stdio has no admin scope. Stored normalised SQL can contain inlined literals, so agent channels refuse this tool in masked and pseudonymous modes. No bound parameters are read. statsSince and dealloc are cluster-wide extension metadata.
+     * @description Available only through the instance-operator CLI; served REST and MCP refuse workspace principals, including admins. Instance-scoped pg_stat_statements report for the current database, ranked by total time, mean time or calls. The tool also requires admin scope, which stdio does not hold. Stored normalised SQL can contain inlined literals, so agent channels refuse this tool in masked and pseudonymous modes. No bound parameters are read. statsSince and dealloc are cluster-wide extension metadata.
      *
      *     Needs the `admin` scope. The same capability is `get_db_statements` over MCP and `ocmgr db statements` at a terminal.
      */
@@ -4275,7 +4275,7 @@ export interface paths {
     put?: never;
     /**
      * Reset database query statistics
-     * @description Unavailable on served hosted instances (OCMGR_HOSTED=1); use the operator CLI. Clear query statistics for the current database only; no community data is changed. Requires admin scope and confirm: true. Record the diagnostic report first. Audited in the initiating workspace. Separate from the read tool; stdio has no admin scope.
+     * @description Available only through the instance-operator CLI; served REST and MCP refuse workspace principals, including admins. Clear query statistics for the current database only; no community data is changed. Requires admin scope and confirm: true. Record the diagnostic report first. Audited in the initiating workspace. Separate from the read tool; stdio has no admin scope.
      *
      *     Needs the `admin` scope. The same capability is `reset_db_statements` over MCP and `ocmgr db statements reset` at a terminal.
      */
@@ -13590,7 +13590,8 @@ export interface operations {
                 fields: string[];
                 /** @default false */
                 embed: boolean;
-                tools?: string[];
+                /** @default [] */
+                tools: string[];
                 /** @default 50 */
                 max_members_per_call: number;
                 /** @default false */
@@ -13659,6 +13660,7 @@ export interface operations {
            * @default {
            *       "fields": [],
            *       "embed": false,
+           *       "tools": [],
            *       "max_members_per_call": 50,
            *       "act_only": false,
            *       "require_plan_over": 10
@@ -13679,6 +13681,7 @@ export interface operations {
             fields?: string[];
             /** @default false */
             embed?: boolean;
+            /** @default [] */
             tools?: string[];
             /** @default 50 */
             max_members_per_call?: number;
@@ -13738,7 +13741,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -13826,7 +13830,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -13943,6 +13948,7 @@ export interface operations {
             fields?: string[];
             /** @default false */
             embed?: boolean;
+            /** @default [] */
             tools?: string[];
             /** @default 50 */
             max_members_per_call?: number;
@@ -13998,7 +14004,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -14107,6 +14114,7 @@ export interface operations {
             fields?: string[];
             /** @default false */
             embed?: boolean;
+            /** @default [] */
             tools?: string[];
             /** @default 50 */
             max_members_per_call?: number;
@@ -14162,7 +14170,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */

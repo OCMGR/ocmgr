@@ -1105,6 +1105,12 @@ export interface Connector<
   readonly identityScopePinKeys?: readonly string[];
   /** Vault key needed to prepare a native webhook URL (the secret value is never metadata). */
   readonly webhookSecretKey?: string;
+  /**
+   * Vault key for an independently generated secret carried by the webhook URL.
+   * Providers may also sign the body with `webhookSecretKey`; requiring both
+   * binds a reusable provider signature to exactly one connection.
+   */
+  readonly webhookUrlSecretKey?: string;
   readonly setup: ConnectorSetup;
   readonly configSchema: z.ZodType<Config>;
   readonly cursorSchema: z.ZodType<Cursor>;
@@ -1238,14 +1244,17 @@ export const PIECE_GATEWAY_SECRET_MIN_LENGTH = URL_SECRET_MIN_LENGTH;
 /**
  * Whether a connection's deliveries are authenticated by the secret in their
  * URL, so that secret must be at least {@link URL_SECRET_MIN_LENGTH}
- * characters: a piece that receives webhooks, or a generic source with
- * `signature.algorithm: none`. The one rule every surface reads
- * — create/update, the gateway, verify, setup status and webhook preparation.
+ * characters: a connector with `webhookUrlSecretKey`, a piece that receives
+ * webhooks, or a generic source with `signature.algorithm: none`. The one rule
+ * every surface reads — create/update, the gateway, verify, setup status and
+ * webhook preparation.
  */
 export function authenticatesByUrlSecret(
-  connector: { name: string; handleWebhook?: unknown },
+  connector: { name: string; handleWebhook?: unknown; webhookUrlSecretKey?: string },
   config: Readonly<Record<string, unknown>>,
 ): boolean {
+  if (connector.webhookUrlSecretKey !== undefined)
+    return connector.handleWebhook !== undefined;
   if (connector.name === 'circle') return connector.handleWebhook !== undefined;
   if (connector.name.startsWith('piece:')) return connector.handleWebhook !== undefined;
   // A generic source that cannot sign is authenticated by its URL alone;
@@ -1263,16 +1272,21 @@ export function authenticatesByUrlSecret(
 
 /**
  * Whether the gateway accepts a delivery at the secret URL
- * (`/webhooks/<kind>/<id>/<secret>`) for this connection at all: a piece that
- * receives webhooks, and every generic source — a signed one (hmac, the
- * default) too, because a matching path secret is accepted in place of the
- * signature. The gateway refuses that route whenever the
+ * (`/webhooks/<kind>/<id>/<secret>`) for this connection at all: a connector
+ * with `webhookUrlSecretKey`, a piece that receives webhooks, and every generic
+ * source — a signed one (hmac, the default) too, because a matching path secret
+ * is accepted in place of the signature. The gateway refuses that route whenever the
  * stored secret is under {@link URL_SECRET_MIN_LENGTH}. Unlike
  * {@link authenticatesByUrlSecret}, a signed generic source's short secret is
  * not refused when stored: it may be a key the vendor issued, and its signed
  * deliveries keep working.
  */
-export function servesSecretUrl(connector: { name: string; handleWebhook?: unknown }): boolean {
+export function servesSecretUrl(connector: {
+  name: string;
+  handleWebhook?: unknown;
+  webhookUrlSecretKey?: string;
+}): boolean {
+  if (connector.webhookUrlSecretKey !== undefined) return connector.handleWebhook !== undefined;
   if (connector.name === 'circle') return connector.handleWebhook !== undefined;
   if (connector.name.startsWith('piece:')) return connector.handleWebhook !== undefined;
   return connector.name === 'generic';

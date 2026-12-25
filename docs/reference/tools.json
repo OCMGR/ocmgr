@@ -2693,7 +2693,7 @@
   {
     "name": "create_gateway_server",
     "title": "create gateway server",
-    "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). Default policy resolves nothing. Credentials remain vaulted.",
+    "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.",
     "group": "gateway",
     "write": true,
     "scope": "admin",
@@ -2786,6 +2786,7 @@
           "default": {
             "fields": [],
             "embed": false,
+            "tools": [],
             "max_members_per_call": 50,
             "act_only": false,
             "require_plan_over": 10
@@ -2855,6 +2856,7 @@
               "type": "boolean"
             },
             "tools": {
+              "default": [],
               "type": "array",
               "items": {
                 "type": "string",
@@ -3096,6 +3098,7 @@
               "type": "boolean"
             },
             "tools": {
+              "default": [],
               "type": "array",
               "items": {
                 "type": "string",
@@ -3272,7 +3275,7 @@
   {
     "name": "set_gateway_policy",
     "title": "set gateway policy",
-    "description": "Replace the complete gateway policy. Fields use the closed reference vocabulary; embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.",
+    "description": "Replace the complete gateway policy. Fields use the closed reference vocabulary; tools default to an empty allowlist, embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.",
     "group": "gateway",
     "write": true,
     "scope": "admin",
@@ -3285,7 +3288,7 @@
     "cliOptions": [
       {
         "flags": "--policy <json>",
-        "description": "Policy with fields, optional tools and member limits",
+        "description": "Policy with fields, approved tools and member limits",
         "required": true
       }
     ],
@@ -3364,6 +3367,7 @@
               "type": "boolean"
             },
             "tools": {
+              "default": [],
               "type": "array",
               "items": {
                 "type": "string",
@@ -16350,7 +16354,7 @@
   {
     "name": "get_db_statements",
     "title": "Read database query statistics",
-    "description": "Unavailable on served hosted instances (OCMGR_HOSTED=1); use the operator CLI. Instance-scoped pg_stat_statements report for the current database, ranked by total time, mean time or calls. Admin scope required, like get_ops_status; stdio has no admin scope. Stored normalised SQL can contain inlined literals, so agent channels refuse this tool in masked and pseudonymous modes. No bound parameters are read. statsSince and dealloc are cluster-wide extension metadata.",
+    "description": "Available only through the instance-operator CLI; served REST and MCP refuse workspace principals, including admins. Instance-scoped pg_stat_statements report for the current database, ranked by total time, mean time or calls. The tool also requires admin scope, which stdio does not hold. Stored normalised SQL can contain inlined literals, so agent channels refuse this tool in masked and pseudonymous modes. No bound parameters are read. statsSince and dealloc are cluster-wide extension metadata.",
     "group": "db-statements",
     "write": false,
     "scope": "admin",
@@ -16403,7 +16407,7 @@
   {
     "name": "reset_db_statements",
     "title": "Reset database query statistics",
-    "description": "Unavailable on served hosted instances (OCMGR_HOSTED=1); use the operator CLI. Clear query statistics for the current database only; no community data is changed. Requires admin scope and confirm: true. Record the diagnostic report first. Audited in the initiating workspace. Separate from the read tool; stdio has no admin scope.",
+    "description": "Available only through the instance-operator CLI; served REST and MCP refuse workspace principals, including admins. Clear query statistics for the current database only; no community data is changed. Requires admin scope and confirm: true. Record the diagnostic report first. Audited in the initiating workspace. Separate from the read tool; stdio has no admin scope.",
     "group": "db-statements",
     "write": true,
     "scope": "admin",

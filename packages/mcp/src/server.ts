@@ -34,7 +34,7 @@ import {
   presentReportChart,
   supportsChartApp,
 } from './chart-app.js';
-import { ToolAccessError, type ToolContext } from './context.js';
+import { ToolAccessError, ToolLimitError, type ToolContext } from './context.js';
 import { type HostedEventsOptions, registerEventsProtocol } from './events-protocol.js';
 import { guidanceText } from './guidance.js';
 import { SETUP_PROMPT_ARGS, setupPromptText } from './prompts.js';
@@ -93,7 +93,7 @@ function hintOf(err: unknown): string | undefined {
  * lives in this package rather than the engine, so it is read first.
  */
 export function renderError(err: unknown): { code: string; message: string; hint?: string } {
-  if (err instanceof ToolAccessError) {
+  if (err instanceof ToolAccessError || err instanceof ToolLimitError) {
     const hint = hintOf(err);
     return { code: err.code, message: err.message, ...(hint !== undefined ? { hint } : {}) };
   }
@@ -238,7 +238,9 @@ export interface McpServerOptions {
 /** An MCP server bound to one workspace through `ctx`. */
 export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}): McpServer {
   const hosted = options.hostedScopes !== undefined;
-  if (hosted) ctx = { ...ctx, hosted: true };
+  // A hosted client cannot consume a path on this server. Oversized results
+  // stop at the inline cap instead of leaving a spool file behind.
+  if (hosted) ctx = { ...ctx, hosted: true, retainExportFile: false };
   const mode = options.toolListMode ?? 'compact';
   const instructions = [
     SERVER_INSTRUCTIONS,

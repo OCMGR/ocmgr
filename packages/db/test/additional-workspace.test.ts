@@ -4,7 +4,12 @@ import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBillingWriter, planAccess, readPlan } from '../src/billing.js';
-import { createAdditionalWorkspace, createSystemDb, schema } from '../src/system.js';
+import {
+  createAdditionalWorkspace,
+  createSystemDb,
+  ENVIRONMENT_CREDENTIALS_LOCK,
+  schema,
+} from '../src/system.js';
 import {
   databaseUrl,
   freshDatabase,
@@ -198,6 +203,64 @@ describe.skipIf(databaseUrl() === null)('additional workspace creation', () => {
     const refused = outcomes.find((result) => result.status === 'rejected');
     expect(refused?.status === 'rejected' && refused.reason).toMatchObject({ code: 'CONFLICT' });
     expect(await count()).toBe(max);
+  });
+
+  it('refuses another workspace while instance-wide connector credentials are enabled', async () => {
+    const before = await count();
+    await expect(
+      create('Environment credential tenant', parent, { OCMGR_ENV_CREDENTIALS: '1' }),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('restricts this instance to one workspace'),
+      hint: expect.stringContaining('store connector credentials on each connection'),
+    });
+    expect(await count()).toBe(before);
+  });
+
+  it('refuses another workspace while a served process holds environment credentials', async () => {
+    const holder = await t.pool.connect();
+    try {
+      await holder.query(
+        'select pg_advisory_lock_shared($1, $2)',
+        [...ENVIRONMENT_CREDENTIALS_LOCK],
+      );
+      await expect(create('Cross-process tenant', parent, {})).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: expect.stringContaining('served process has OCMGR_ENV_CREDENTIALS=1'),
+      });
+    } finally {
+      await holder.query(
+        'select pg_advisory_unlock_shared($1, $2)',
+        [...ENVIRONMENT_CREDENTIALS_LOCK],
+      );
+      holder.release();
+    }
+  });
+
+  it('allows the first workspace while a served process holds environment credentials', async () => {
+    const empty = await freshDatabase();
+    const holder = await empty.pool.connect();
+    try {
+      await holder.query(
+        'select pg_advisory_lock_shared($1, $2)',
+        [...ENVIRONMENT_CREDENTIALS_LOCK],
+      );
+      await expect(
+        createAdditionalWorkspace(
+          empty.system,
+          { origin: 'terminal', name: 'First workspace', addOwnerMember: false },
+          undefined,
+          {},
+        ),
+      ).resolves.toMatchObject({ name: 'First workspace' });
+    } finally {
+      await holder.query(
+        'select pg_advisory_unlock_shared($1, $2)',
+        [...ENVIRONMENT_CREDENTIALS_LOCK],
+      );
+      holder.release();
+      await empty.close();
+    }
   });
 
   it('commits the Better Auth owner with the workspace and initializes under the app role', async () => {

@@ -331,10 +331,7 @@ export async function createGatewayServer(
     connectionId: parsed.connection_id,
     mapping: parsed.mapping,
     authMode: parsed.auth_mode,
-    policy:
-      process.env.OCMGR_WORKFLOWS !== 'off' && !parsed.policy.fields.length && !parsed.policy.tools
-        ? { ...parsed.policy, tools: [] }
-        : parsed.policy,
+    policy: parsed.policy,
     status: parsed.auth_mode === 'none' ? 'connected' : 'pending',
     createdByType: actor.type,
     createdById: actor.id ?? null,

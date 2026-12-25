@@ -363,10 +363,11 @@ instead.
 
 ## Webhooks
 
-Admin → API → Webhooks, payload URL `<ocmgr>/webhooks/discourse/<connectionId>`,
-content type `application/json`, with User, Topic, Post and Like events ticked.
-Copy the generated secret into `DISCOURSE_WEBHOOK_SECRET`; without it the
-deliveries are unsigned and are refused.
+Store the forum-generated secret in `DISCOURSE_WEBHOOK_SECRET`, then run Prepare
+webhook and copy its complete private URL into Admin → API → Webhooks as the
+payload URL. Use content type `application/json`, with User, Topic, Post and Like
+events ticked. The prepared URL contains a separate connection-specific secret;
+without either credential the delivery is refused.
 
 Verification is `X-Discourse-Event-Signature: sha256=<hex>`, an HMAC-SHA256 of
 the **whole raw body** with no timestamp and no version prefix — unlike Slack's
@@ -382,16 +383,19 @@ the **whole raw body** with no timestamp and no version prefix — unlike Slack'
 - `X-Discourse-Event-Id` is returned as `providerEventId` for the
   `inbound_events` dedupe ADR 0021 describes.
 
-**`X-Discourse-Instance` is checked after the signature**, and refusing on it is
-not belt-and-braces. A correct signature says the sender holds this connection's
-secret; it does not say the sender is this connection's forum, and a Discourse
-identity's external id is a numeric user id every forum mints from 1. A delivery
+**`X-Discourse-Instance` is checked after both credentials**, as defense in
+depth. A correct body signature says the sender holds the forum's webhook secret;
+the private receiver URL binds it to this connection. The header identifies the
+forum for an additional provenance check, and a Discourse identity's external id
+is a numeric user id every forum mints from 1. A delivery
 from the wrong forum writes *its* user 12 onto *this* forum's user 12 — two
 strangers merged into one identity, append-only, with nothing to take it back —
-and it does not fail while doing so. Two senders holding one key is an ordinary
-accident: one generated secret pasted into a staging forum as well as the live
-one. A delivery with **no** such header is allowed, because the header is not
-part of the signed material and a proxy that strips unknown headers would
+and it does not fail while doing so. Two senders holding one body key is an
+ordinary accident: one generated secret pasted into a staging forum as well as
+the live one. Their independently prepared receiver URLs prevent one connection
+from authenticating to the other. A delivery with **no** such header is allowed,
+because the header is not part of the signed material and a proxy that strips
+unknown headers would
 otherwise fail every delivery, four of which deactivate the webhook.
 
 Handled: `user_created`, `user_updated`, `topic_created`, `post_created`,

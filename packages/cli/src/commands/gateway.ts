@@ -178,7 +178,7 @@ export function registerGateway(program: Command) {
   gateway
     .command('policy <id>')
     .description('Replace the complete policy; audit before/after field lists')
-    .requiredOption('--policy <json>', 'Policy with fields, optional tools and member limits')
+    .requiredOption('--policy <json>', 'Policy with fields, approved tools and member limits')
     .action(
       withOutput(async (out, opts: Options, id: string) => {
         GatewayIdInput.parse({ id });

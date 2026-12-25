@@ -106,8 +106,10 @@ it('gives instance totals to the operator context only', async () => {
   const db = { sweeper } as unknown as TenantDb;
   const workspaceId = '00000000-0000-4000-8000-000000000001';
   const hosted = directContext({ db, workspaceId, adminEnabled: true });
+  expect(hosted.instanceOperator).toBeUndefined();
   expect(hosted.instanceJudgmentUsage).toBeUndefined();
   const operator = directContext({ db, workspaceId, adminEnabled: true, instanceOperator: true });
+  expect(operator.instanceOperator).toBe(true);
   expect(await operator.instanceJudgmentUsage?.()).toMatchObject({
     calls: 15,
     refunded: 6,

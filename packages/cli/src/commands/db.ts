@@ -58,6 +58,7 @@ export function registerDb(program: Command): void {
             workspaceId,
             adminEnabled: true,
             writeEnabled: true,
+            instanceOperator: true,
             actor: terminalActor(opts.actor),
             surface: 'cli',
             dbStatements: dbStatementsAccess(h.pool),

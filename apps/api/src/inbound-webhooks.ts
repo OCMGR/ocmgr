@@ -313,6 +313,7 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
                 ...(waitlist ? { adapter: 'waitlist' } : {}),
                 headers: waitlist ? {} : persistedHeaders,
                 verified: true,
+                rememberDelivery: !piece && !pathVerified,
                 ...(deps.now ? { now: deps.now() } : {}),
                 ...(challenge === undefined ? {} : { status: 'ignored' as const }),
               });

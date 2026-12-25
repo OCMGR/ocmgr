@@ -74,7 +74,7 @@ export const GatewayPolicy = z
     rules: z.array(GatewayRule).max(100).optional(),
     fields: z.array(PolicyField).default([]),
     embed: z.boolean().default(false),
-    tools: z.array(z.string().min(1).max(256)).optional(),
+    tools: z.array(z.string().min(1).max(256)).default([]),
     max_members_per_call: z.int().min(1).max(1000).default(50),
     act_only: z.boolean().default(false),
     act_max_calls: z.int().min(25).max(100).optional(),
@@ -90,8 +90,8 @@ export const GatewayPolicy = z
           p.generation !== undefined &&
           p.rules !== undefined &&
           new Set(p.rules.map((r) => r.tool)).size === p.rules.length &&
-          p.tools?.length === p.rules.length &&
-          p.rules.every((r) => p.tools?.includes(r.tool))
+          p.tools.length === p.rules.length &&
+          p.rules.every((r) => p.tools.includes(r.tool))
         : p.generation === undefined && !p.rules,
     'Invalid protected policy',
   );
@@ -163,7 +163,7 @@ export function checkPolicy(
   const rule = policy.rules?.find((r) => r.tool === tool);
   if (policy.version === 2 && !rule)
     throw new RequestRefusedError('FORBIDDEN', 'This action has not been approved.');
-  if (policy.tools && !policy.tools.includes(tool))
+  if (!policy.tools.includes(tool))
     throw new RequestRefusedError(
       'FORBIDDEN',
       `${refs[0]?.path ?? '$'}: ${refs[0]?.field ?? 'call'}: upstream tool is not in the policy tools allowlist.`,

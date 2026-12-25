@@ -229,11 +229,16 @@ export async function envCredentialsCheck(
     const workspaces = await db.sweeper((tx) =>
       tx.select({ id: schema.workspaces.id }).from(schema.workspaces).limit(2),
     );
+    if (workspaces.length > 1)
+      return failed(
+        name,
+        'OCMGR_ENV_CREDENTIALS=1 cannot be used because this instance has more than one workspace.',
+        'Unset it and store credentials on each connection with `ocmgr connection create --secret`.',
+        anchor,
+      );
     return ok(
       name,
-      workspaces.length > 1
-        ? 'Warning: OCMGR_ENV_CREDENTIALS=1 shares connector secrets with every workspace, but this instance has more than one workspace. Unset it and store credentials on each connection with `ocmgr connection create --secret`.'
-        : 'OCMGR_ENV_CREDENTIALS=1 enables environment credentials on this single-tenant instance',
+      'OCMGR_ENV_CREDENTIALS=1 enables environment credentials on this single-workspace instance',
       anchor,
     );
   } catch {
@@ -2725,15 +2730,6 @@ export async function vaultCheck(
 export const QUEUE_DESTINATIONS_WARNING =
   'queue destinations allowed by OCMGR_QUEUE_DESTINATIONS=allow; queue transports have no egress boundary';
 
-/**
- * The warning `egress_private` carries when the app's policy is the self-host
- * default only because nothing set it, while delivery is configured: Compose
- * passes `${OCMGR_EGRESS_PRIVATE:-deny}` to the events image, so the two run
- * under different policies from one empty value.
- */
-export const EGRESS_DEFAULTS_DIFFER_WARNING =
-  'OCMGR_EGRESS_PRIVATE is unset, so this process runs allow while the events image in deploy/docker-compose.yml defaults to deny; private webhook URLs are accepted here and refused at every send';
-
 /** Check workspace scope through the restricted maintenance handle. */
 export async function egressWorkspaceCheck(
   env: NodeJS.ProcessEnv,
@@ -2781,23 +2777,6 @@ export function egressCheck(env: NodeJS.ProcessEnv = process.env): CheckResult {
       return {
         ...ok('egress_private', `${detail}. Warning: ${QUEUE_DESTINATIONS_WARNING}`, 'environment'),
         hint: 'RabbitMQ, SQS, Kinesis, Service Bus, Pub/Sub, Kafka, S3, EventBridge and Cloudflare Queues destinations open their own connections, which the delivery egress proxy cannot see, so a destination may point at a private address. Unset OCMGR_QUEUE_DESTINATIONS (or set deny) to offer webhook and Hookdeck destinations only. See https://ocmgr.com/docs/self-hosting/profiles.',
-      };
-    // A warning, not a failure: the proxy still holds, but the
-    // app offers queue types and accepts private webhook URLs that the events
-    // image, which Compose starts under deny when the value is empty, then
-    // refuses at every send.
-    if (
-      policy === 'allow' &&
-      (env.OCMGR_EGRESS_PRIVATE ?? '') === '' &&
-      (env.OUTPOST_URL ?? '') !== ''
-    )
-      return {
-        ...ok(
-          'egress_private',
-          `${detail}. Warning: ${EGRESS_DEFAULTS_DIFFER_WARNING}`,
-          'environment',
-        ),
-        hint: 'Set OCMGR_EGRESS_PRIVATE explicitly in deploy/.env so the app and the events profile agree, then restart both. `deny` (the events image default) offers webhook and Hookdeck destinations only and refuses a private webhook URL when it is saved; `allow` lets delivery reach private destinations and lifts the guard from every connector too. See https://ocmgr.com/docs/self-hosting/profiles.',
       };
     return ok('egress_private', detail, 'environment');
   } catch (error) {

@@ -886,9 +886,11 @@ export async function prepareConnectionWebhook(
     const missing =
       connector &&
       supportsWebhookSetup(connector) &&
-      ['piece:calendly', 'piece:typeform', 'piece:hubspot', 'circle'].includes(connector.name)
-        ? (['circle', 'piece:hubspot'].includes(connector.name)
-            ? ['secret']
+      ['piece:calendly', 'piece:typeform', 'piece:hubspot', 'circle', 'discourse'].includes(
+        connector.name,
+      )
+        ? (['circle', 'piece:hubspot', 'discourse'].includes(connector.name)
+            ? [connector.webhookUrlSecretKey ?? 'secret']
             : ['secret', 'webhookSigningKey']
           ).filter((key) => effective[key] === undefined)
         : [];
@@ -993,10 +995,17 @@ export async function prepareConnectionWebhook(
     kind === 'generic'
       ? GenericConfig.parse(storedConnectorSettings(loaded.row.config))
       : undefined;
-  const secretPath = isPiece || kind === 'circle' || genericConfig?.signature.algorithm === 'none';
-  const secret = credentials[connector.webhookSecretKey ?? 'secret'];
+  const secretPath =
+    isPiece ||
+    kind === 'circle' ||
+    connector.webhookUrlSecretKey !== undefined ||
+    genericConfig?.signature.algorithm === 'none';
+  const webhookSecretKey = connector.webhookSecretKey ?? 'secret';
+  const webhookSecret = credentials[webhookSecretKey];
+  const urlSecretKey = connector.webhookUrlSecretKey ?? webhookSecretKey;
+  const urlSecret = credentials[urlSecretKey];
   const url = new URL(
-    `/webhooks/${isPiece ? 'piece' : kind}/${id}${secretPath ? `/${encodeURIComponent(secret ?? '')}` : ''}`,
+    `/webhooks/${isPiece ? 'piece' : kind}/${id}${secretPath ? `/${encodeURIComponent(urlSecret ?? '')}` : ''}`,
     options.publicUrl,
   );
   const direct = url.href;
@@ -1015,18 +1024,25 @@ export async function prepareConnectionWebhook(
     loaded.saved.url
       ? fallback(hint)
       : { url: direct, transport: 'direct', status: 'ready', hint, urlContainsSecret: secretPath };
-  if (!secret)
+  if (!webhookSecret)
     return rotationPending({
       url: null,
       transport: 'direct',
       status: 'unavailable',
-      hint: `Store ${connector.webhookSecretKey ?? 'secret'} with ocmgr connection update ${id} --secret-file <credentials.json> before preparing its URL.`,
+      hint: `Store ${webhookSecretKey} with ocmgr connection update ${id} --secret-file <credentials.json> before preparing its URL.`,
+    });
+  if (secretPath && !urlSecret)
+    return rotationPending({
+      url: null,
+      transport: 'direct',
+      status: 'unavailable',
+      hint: `Store ${urlSecretKey} with ocmgr connection update ${id} --secret-file <credentials.json> before preparing its URL.`,
     });
   // A URL carrying a secret the gateway refuses is a URL that 404s.
   if (
     secretPath &&
     authenticatesByUrlSecret(connector, loaded.row.config) &&
-    urlSecretTooShort(secret)
+    urlSecretTooShort(urlSecret)
   )
     return rotationPending({
       url: null,
@@ -1072,12 +1088,12 @@ export async function prepareConnectionWebhook(
   // would then acquire the credential when Hookdeck forwarded it.
   const forwardSecretPath = secretPath;
   const sourceType = gatewaySourceType(kind);
-  const sourceSecret = gatewaySourceSecret(kind, secret, credentials);
+  const sourceSecret = gatewaySourceSecret(kind, urlSecret ?? webhookSecret, credentials);
   if (['CALENDLY', 'TYPEFORM'].includes(sourceType) && sourceSecret.length < SIGNING_KEY_MIN_LENGTH)
     return fallback(
       'Store a webhook signing key of at least 32 characters before preparing the gateway URL.',
     );
-  const secretSuffix = `/${encodeURIComponent(secret)}`;
+  const secretSuffix = `/${encodeURIComponent(urlSecret ?? '')}`;
   const destinationUrl = forwardSecretPath
     ? new URL(`/webhooks/${isPiece ? 'piece' : kind}/${id}`, options.publicUrl).href
     : direct;
@@ -1118,7 +1134,7 @@ export async function prepareConnectionWebhook(
     saved.receiverKind === kind &&
     saved.sourceType === sourceType &&
     saved.sourceAuthDigest === hash(sourceSecret) &&
-    saved.urlSecretDigest === (forwardSecretPath ? hash(secret) : undefined) &&
+    saved.urlSecretDigest === (forwardSecretPath ? hash(urlSecret ?? '') : undefined) &&
     (cellMode ? saved.mode === 'cell' && !!saved.transformationId : saved.mode === undefined);
   if (explicitRotation && !routeUnchanged)
     return fallback(
@@ -1492,7 +1508,7 @@ export async function prepareConnectionWebhook(
             receiverConnectionId: id,
             receiverKind: kind,
             sourceAuthDigest: hash(sourceSecret),
-            ...(forwardSecretPath ? { urlSecretDigest: hash(secret) } : {}),
+            ...(forwardSecretPath ? { urlSecretDigest: hash(urlSecret ?? '') } : {}),
             ...(cellMode ? { mode: 'cell', transformationId } : {}),
           }),
         },

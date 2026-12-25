@@ -124,7 +124,7 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
       // The UUID also enters the replay hash, where SQL cannot normalize it.
       id = (routed?.id ?? c.req.param('connection') ?? '').toLowerCase();
     if (
-      (c.req.param('secret') !== undefined && kind !== 'circle') ||
+      (c.req.param('secret') !== undefined && kind !== 'circle' && kind !== 'discourse') ||
       kind === 'generic' ||
       kind.startsWith('piece:') ||
       !lookupConnector(kind)?.verifyWebhook ||
@@ -282,7 +282,7 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
           }
         }
         let response: WebhookResult['response'] = intake.response;
-        let providerEventId = nativeReplayKey(kind, id, raw, intake.providerEventId);
+        let providerEventId = nativeReplayKey(kind, loaded.row.id, raw, intake.providerEventId);
         if (kind === 'gainsight-cc') {
           const eventType = headers['x-ocmgr-provider-event'];
           if (!eventType || !/^[A-Za-z][A-Za-z0-9_.-]{0,100}$/.test(eventType))
@@ -351,6 +351,7 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
               providerEventId,
               raw,
               headers: persistedHeaders,
+              rememberDelivery: kind === 'github' || kind === 'discourse' || kind === 'vanilla',
               verified: true,
               now,
               ...(response ? { status: 'ignored' as const } : {}),
@@ -835,8 +836,7 @@ export function nativeInboundPrepare(db: TenantDb, env: NodeJS.ProcessEnv = {}):
 }
 
 /** Delivery headers are metadata, not authenticated source evidence.
- * TODO(owner): choose replay-tombstone retention after the 30-day
- * inbound receipt sweep; content dedupe currently lasts while the receipt exists.
+ * The signed-body key also identifies the durable replay claim after receipt expiry.
  */
 export function nativeReplayKey(
   kind: string,

@@ -30,10 +30,11 @@ describe('gateway grammar and policy', () => {
       display_name: 'New',
     });
   });
-  it('defaults to resolving nothing and validates the closed vocabulary and bounds', () => {
+  it('defaults to approving no fields or tools and validates the closed vocabulary and bounds', () => {
     expect(GatewayPolicy.parse({})).toEqual({
       fields: [],
       embed: false,
+      tools: [],
       max_members_per_call: 50,
       require_plan_over: 10,
       act_only: false,
@@ -103,7 +104,8 @@ describe('gateway grammar and policy', () => {
     });
     expect(() => checkPolicy(allowed, 'send', refs)).not.toThrow();
     expect(() => checkPolicy(allowed, 'other', refs)).toThrow('tools allowlist');
-    expect(() => checkPolicy(parseGatewayPolicy({}), 'send', refs)).toThrow('$/a: field email');
+    expect(() => checkPolicy(parseGatewayPolicy({}), 'send', [])).toThrow('tools allowlist');
+    expect(() => checkPolicy(parseGatewayPolicy({}), 'send', refs)).toThrow('tools allowlist');
     expect(() =>
       checkPolicy(allowed, 'send', [
         ...refs,
@@ -112,7 +114,7 @@ describe('gateway grammar and policy', () => {
     ).toThrow('max_members_per_call');
     expect(() =>
       checkPolicy(
-        parseGatewayPolicy({ fields: ['handle.*'] }),
+        parseGatewayPolicy({ fields: ['handle.*'], tools: ['send'] }),
         'send',
         findReferences(token('handle.github')),
       ),
@@ -129,11 +131,15 @@ it('supports several embedded references with positions and refuses any malforme
     position: { start: 3, end: 3 + token('first_name').length },
   });
   expect(() =>
-    checkPolicy(parseGatewayPolicy({ fields: ['first_name', 'last_name'] }), 'send', refs),
+    checkPolicy(
+      parseGatewayPolicy({ fields: ['first_name', 'last_name'], tools: ['send'] }),
+      'send',
+      refs,
+    ),
   ).toThrow('embed');
   expect(() =>
     checkPolicy(
-      parseGatewayPolicy({ fields: ['first_name', 'last_name'], embed: true }),
+      parseGatewayPolicy({ fields: ['first_name', 'last_name'], embed: true, tools: ['send'] }),
       'send',
       refs,
     ),
@@ -219,19 +225,20 @@ describe('bounded gateway resolution', () => {
       field: 'ephemeral',
     }));
     const { tx } = transaction();
-    const result = await resolveReferences(tx, refs, id, parseGatewayPolicy({ fields: ['email'] }));
+    const policy = parseGatewayPolicy({ fields: ['email'], tools: ['send'] });
+    const result = await resolveReferences(tx, refs, id, policy, 'send');
     expect(result.replacements.size).toBe(100);
     expect(ephemeralRow).toHaveBeenCalledTimes(1);
     expect(ephemeralValue).toHaveBeenCalledTimes(1);
     expect(result.ephemeral).toEqual([{ token: 'opaque', kind: 'email' }]);
     const revoked = transaction('Resolved', 0, 0);
     await expect(
-      resolveReferences(revoked.tx, refs, id, parseGatewayPolicy({ fields: ['email'] })),
+      resolveReferences(revoked.tx, refs, id, policy, 'send'),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     vi.mocked(lockWorkspace).mockClear();
     vi.mocked(ephemeralValue).mockResolvedValue('x'.repeat(11000));
     await expect(
-      resolveReferences(tx, refs, id, parseGatewayPolicy({ fields: ['email'] })),
+      resolveReferences(tx, refs, id, policy, 'send'),
     ).rejects.toMatchObject({ code: 'USAGE' });
     expect(lockWorkspace).not.toHaveBeenCalled();
   });
@@ -244,7 +251,12 @@ describe('bounded gateway resolution', () => {
     const { tx, execute } = transaction();
     await expect(resolveReferences(tx, refs)).rejects.toMatchObject({ code: 'USAGE' });
     await expect(
-      previewReferences(tx, parseGatewayPolicy({ fields: ['email'] }), 'send', refs),
+      previewReferences(
+        tx,
+        parseGatewayPolicy({ fields: ['email'], tools: ['send'] }),
+        'send',
+        refs,
+      ),
     ).rejects.toMatchObject({ code: 'USAGE' });
     expect(execute).not.toHaveBeenCalled();
     expect(lockWorkspace).not.toHaveBeenCalled();
@@ -281,7 +293,7 @@ describe('bounded gateway resolution', () => {
         id,
         kind: 'mcp',
         status: 'connected',
-        policy: parseGatewayPolicy({ fields: ['name'] }),
+        policy: parseGatewayPolicy({ fields: ['name'], tools: ['send'] }),
       } as unknown as Parameters<typeof gatewayCallTool>[2];
       vi.mocked(gatewayServerRow).mockResolvedValue(server);
       const args = { literal: 'x'.repeat(700000), name: token('name') };
@@ -302,9 +314,9 @@ describe('bounded gateway resolution', () => {
   it('refuses over-cap transport calls before database or upstream work', async () => {
     const tenant = vi.fn();
     const db = { tenant } as unknown as TenantDb;
-    const server = { policy: parseGatewayPolicy({ fields: ['email'] }) } as unknown as Parameters<
-      typeof gatewayCallTool
-    >[2];
+    const server = {
+      policy: parseGatewayPolicy({ fields: ['email'], tools: ['send'] }),
+    } as unknown as Parameters<typeof gatewayCallTool>[2];
     await expect(
       gatewayCallTool(
         db,

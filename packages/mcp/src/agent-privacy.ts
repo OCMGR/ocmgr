@@ -20,7 +20,7 @@ import {
 import { agentGraph, ORGANISATION_IDENTITY_KEYS } from '@ocmgr/events';
 import { z } from 'zod';
 import { cursorInput, cursorScope, privateCursor } from './agent-cursor.js';
-import { ToolAccessError, type ToolContext } from './context.js';
+import { ToolAccessError, ToolLimitError, type ToolContext } from './context.js';
 import {
   type AgentRefusal,
   MEMBER_IDENTITY_KEYS,
@@ -577,7 +577,10 @@ export async function invokeTool<I extends z.ZodType, O extends z.ZodType>(
       try {
         return await invokePrivateTool(tool, ctx, args);
       } catch (error) {
-        outcome = error instanceof ToolAccessError ? error.code : classifyError(error).code;
+        outcome =
+          error instanceof ToolAccessError || error instanceof ToolLimitError
+            ? error.code
+            : classifyError(error).code;
         // A refusal the caller caused (bad input, missing access, not found) keeps
         // its outcome attribute but does not force-keep the trace; server-side
         // failures (INTERNAL, DATABASE, CONNECTOR, …) do.

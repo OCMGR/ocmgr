@@ -20,7 +20,15 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { RequestRefusedError } from './errors.js';
 
-type UrlSecretConnector = { name: string; handleWebhook?: unknown };
+type UrlSecretConnector = {
+  name: string;
+  handleWebhook?: unknown;
+  webhookUrlSecretKey?: string;
+};
+
+function secretKey(connector: UrlSecretConnector): string {
+  return connector.webhookUrlSecretKey ?? 'secret';
+}
 
 /** Refuse storing a URL secret too short to be one. */
 export function assertUrlSecret(
@@ -32,8 +40,8 @@ export function assertUrlSecret(
   if (secret.length < URL_SECRET_MIN_LENGTH)
     throw new RequestRefusedError(
       'USAGE',
-      `secret: a webhook secret in a URL must be at least ${URL_SECRET_MIN_LENGTH} characters`,
-      'Generate one with `openssl rand -hex 32` and store it with `--secret secret=<value>`.',
+      `${secretKey(connector)}: a webhook secret in a URL must be at least ${URL_SECRET_MIN_LENGTH} characters`,
+      `Generate one with \`openssl rand -hex 32\` and store it with \`--secret ${secretKey(connector)}=<value>\`.`,
     );
 }
 
@@ -60,7 +68,11 @@ export function urlSecretWarnings(
   config: Readonly<Record<string, unknown>>,
   credentials: Readonly<Record<string, string>>,
 ): string[] {
-  const message = shortUrlSecretMessage(connector, config, credentials.secret);
+  const message = shortUrlSecretMessage(
+    connector,
+    config,
+    connector ? credentials[secretKey(connector)] : undefined,
+  );
   return message === null ? [] : [message];
 }
 

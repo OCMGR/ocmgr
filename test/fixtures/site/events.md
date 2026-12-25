@@ -594,15 +594,13 @@ events image then starts Outpost without the proxy, and the app offers every
 destination type. It also lifts the private-egress guard from every connector,
 enrichment and OAuth path in the app, so it is not a hosted setting.
 
-**Set it once, for both.** An empty `OCMGR_EGRESS_PRIVATE` means different
-things to the two images: the app resolves it to the self-host default,
-`allow`, while Compose starts the events image with `deny`. The app then offers
-queue types and accepts a private webhook URL at save time that the proxy
-refuses at every send. `doctor`'s `egress_private` check warns when
-`OUTPOST_URL` is set and the policy is not: its detail ends `Warning:
-OCMGR_EGRESS_PRIVATE is unset, so this process runs allow while the events
-image in deploy/docker-compose.yml defaults to deny`. Set `deny` or `allow` in
-`deploy/.env` and restart the app and the profile.
+**Set it once, for both.** An empty `OCMGR_EGRESS_PRIVATE` defaults to `deny`
+in both the app and the Compose events image. Set `allow` explicitly only for a
+trusted self-host installation that needs private integrations; it lifts the
+guard from every connector as well as delivery. `doctor`'s `egress_private`
+check reports the effective policy and warns when `allow` is used on an
+instance with more than one workspace. Restart the app and the profile after
+changing `deploy/.env`.
 
 On a hosted instance the profile is the operator's to run, and the Destinations
 screen says so instead of printing the commands below: `list_destinations`

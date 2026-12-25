@@ -48,6 +48,29 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     await t?.close();
   });
   const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
+  it('retains signed delivery claims across the transport sweep, scoped to a connection', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const tenant = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
+      t.db.tenant(workspace, fn);
+    const input = {
+      connectionId: await tenant((tx) => seedConnection(tx, 'generic')),
+      raw: Buffer.from('{"users":[]}'),
+      verified: true,
+      rememberDelivery: true,
+      now: new Date(Date.now() - (INBOUND_RETENTION_DAYS + 1) * 86400_000),
+    };
+    const first = await tenant((tx) => recordInbound(tx, input));
+    const retry = { ...input, now: new Date() };
+    expect(await tenant((tx) => recordInbound(tx, retry))).toEqual({ ...first, duplicate: true });
+    expect(await t.db.sweeper((tx) => sweepInbound(tx, workspace))).toBe(1);
+    await expect(tenant((tx) => recordInbound(tx, retry))).rejects.toThrow('already expired');
+    const second = await tenant((tx) => seedConnection(tx, 'generic'));
+    const fresh = { ...retry, raw: Buffer.from('{"activities":[]}') };
+    expect((await tenant((tx) => recordInbound(tx, fresh))).duplicate).toBe(false);
+    expect(
+      (await tenant((tx) => recordInbound(tx, { ...retry, connectionId: second }))).duplicate,
+    ).toBe(false);
+  });
   it('deduplicates a receipt when the first commit succeeded but its acknowledgement was lost', async () => {
     // Keep this new receipt out of the shared workspace's paging/retention fixtures.
     const retryWorkspace = await seedWorkspace(t.system);

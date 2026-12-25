@@ -44,20 +44,20 @@ import { queryInput, rejectUnknownQuery } from './query.js';
 export { actorFor } from '../principal.js';
 
 /**
- * Whether this caller asked for the CSV as a file rather than for the envelope
- * around it.
+ * Whether this caller asked for the export as a file rather than for the
+ * envelope around it.
  *
  * Two ways to ask, and both are deliberate acts: `download=1`, which is what
  * the web UI's export link sets, and `Accept: text/csv`, which is what a
  * client that wants a spreadsheet says. A browser following a plain link sends
- * `text/html,…`; a script that does not ask also gets the envelope. The
- * format has to be CSV: `format=json` (the default is csv) is a JSON document
- * either way, and the envelope is the honest place for it.
+ * `text/html,…`; a script that does not ask also gets the envelope. An explicit
+ * download supports JSON too, as an attachment rather than a second envelope.
  */
-function wantsCsvFile(c: Context<ApiEnv>, parsed: unknown): boolean {
+function wantsExportFile(c: Context<ApiEnv>, parsed: unknown): boolean {
   const format = (parsed as { format?: unknown }).format;
+  if (c.req.query('download') === '1')
+    return format === undefined || format === 'csv' || format === 'json';
   if (format !== undefined && format !== 'csv') return false;
-  if (c.req.query('download') === '1') return true;
   return (c.req.header('accept') ?? '').split(',').some((part) => {
     const [type, ...parameters] = part.split(';');
     if (type?.trim().toLowerCase() !== 'text/csv') return false;
@@ -200,6 +200,9 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       // same schema saying so.
       const parsed = route.definition.input.parse(raw);
       c.set('dryRun', isDryRunArgs(parsed));
+      const exportFileRequested = Boolean(
+        route.csvFile || (route.csvAttachment && wantsExportFile(c, parsed)),
+      );
       const createWorkspace = deps.createWorkspace;
       const workflowReportOnly =
         reporting && principal.kind === 'api_key' && principal.scopes.length === 0;
@@ -267,6 +270,9 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         ...(deps.inlineExportBytes !== undefined
           ? { inlineExportBytes: deps.inlineExportBytes }
           : {}),
+        ...(route.csvFile || route.csvAttachment
+          ? { retainExportFile: exportFileRequested }
+          : {}),
         ...(deps.enqueueInbound === undefined
           ? {}
           : { enqueueInbound: deps.enqueueInbound.bind(undefined, principal.workspaceId) }),
@@ -317,8 +323,8 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : rendered.data,
         );
       }
-      if (route.csvFile || (route.csvAttachment && wantsCsvFile(c, parsed))) {
-        const envelope = result as { content?: unknown; path?: unknown };
+      if (exportFileRequested) {
+        const envelope = result as { content?: unknown; format?: unknown; path?: unknown };
         /*
          * A caller that asked for the file gets the file, whatever its size.
          * Past the inline cap the tool has written it to this server's disk,
@@ -332,12 +338,18 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : undefined;
         if (file === null) return c.body(null);
         if (file !== undefined || typeof envelope.content === 'string') {
-          c.header('Content-Type', 'text/csv; charset=utf-8');
-          c.header('Cache-Control', 'private, no-store');
+          const format = envelope.format === 'json' ? 'json' : 'csv';
+          const configuredFilename = route.csvFile ?? route.csvAttachment ?? 'export.csv';
+          const filename =
+            format === 'json' && configuredFilename.endsWith('.csv')
+              ? `${configuredFilename.slice(0, -4)}.json`
+              : configuredFilename;
           c.header(
-            'Content-Disposition',
-            `attachment; filename="${route.csvFile ?? route.csvAttachment}"`,
+            'Content-Type',
+            format === 'json' ? 'application/octet-stream' : 'text/csv; charset=utf-8',
           );
+          c.header('Cache-Control', 'private, no-store');
+          c.header('Content-Disposition', `attachment; filename="${filename}"`);
           return c.body(file ?? (envelope.content as string));
         }
       }

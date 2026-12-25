@@ -35,7 +35,9 @@ import { type Actor, filterInstant, type LinkSettings, linkSettingsFrom } from '
 import {
   BULK_MEMBER_LIMIT,
   BulkLimitError,
+  collectExport,
   connectionForRouting,
+  ExportInlineLimitError,
   type listMembers,
   RequestRefusedError,
   type ReviewQueueItem,
@@ -45,7 +47,7 @@ import {
 
 import type { z } from 'zod';
 
-import { ToolAccessError, type ToolContext } from '../context.js';
+import { ToolAccessError, ToolLimitError, type ToolContext } from '../context.js';
 import { registerToolGuidance } from '../guidance.js';
 import { inputAliases } from '../input-aliases.js';
 import { inputKeyHints } from '../input-key-hints.js';
@@ -125,6 +127,55 @@ export const WRITE = (title: string, idempotent: boolean): ToolAnnotations => ({
 });
 
 export const DEFAULT_INLINE_EXPORT_BYTES = 64_000;
+
+// A served export walks committed tenant pages. Refuse instead of queueing when
+// one workspace already has a walk in progress, and leave most of the default
+// ten-connection pool available when several workspaces export at once.
+const MAX_SERVED_EXPORTS = 4;
+let servedExports = 0;
+const exportingWorkspaces = new Set<string>();
+
+/** Collect an export under the served-request admission and file-retention policy. */
+export async function collectToolExport(
+  ctx: ToolContext,
+  chunks: Parameters<typeof collectExport>[0],
+  options: Parameters<typeof collectExport>[1],
+) {
+  const served = ctx.retainExportFile !== undefined;
+  const workspace = ctx.workspaceId.toLowerCase();
+  if (served && exportingWorkspaces.has(workspace))
+    throw new ToolLimitError(
+      'RATE_LIMITED',
+      'An export is already using this workspace’s export capacity; retry after it finishes.',
+    );
+  if (served && servedExports >= MAX_SERVED_EXPORTS)
+    throw new ToolLimitError(
+      'RATE_LIMITED',
+      'This server’s export capacity is in use; retry after another export finishes.',
+    );
+  if (served) {
+    servedExports++;
+    exportingWorkspaces.add(workspace);
+  }
+  try {
+    return await collectExport(chunks, {
+      ...options,
+      ...(served ? { spill: ctx.retainExportFile === true } : {}),
+    });
+  } catch (error) {
+    if (error instanceof ExportInlineLimitError)
+      throw new ToolLimitError(
+        'PAYLOAD_TOO_LARGE',
+        'This export is too large for a remote tool response. Narrow the filters or request an authenticated REST attachment with download=1.',
+      );
+    throw error;
+  } finally {
+    if (served) {
+      servedExports--;
+      exportingWorkspaces.delete(workspace);
+    }
+  }
+}
 
 /**
  * A definition as the tools spell it into the shape the engine stores.

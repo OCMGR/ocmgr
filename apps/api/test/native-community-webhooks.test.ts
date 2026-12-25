@@ -16,6 +16,9 @@ import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 describe.skipIf(databaseUrl() === null)('native community webhook gateway', () => {
   let h: ApiHarness, id: string;
   const secret = 'test-vanilla-signing-key';
+  const discourseReceiverSecret = 'discourse-api-receiver-secret-for-this-connection';
+  const discourseWebhookPath = (connectionId: string) =>
+    `/webhooks/discourse/${connectionId}/${discourseReceiverSecret}`;
   beforeAll(async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `native:${randomBytes(32).toString('base64')}`);
     h = await apiHarness();
@@ -48,7 +51,12 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
             kind,
             config: discourse ? { baseUrl: 'https://forum.example' } : { org: 'example' },
             credentials: discourse
-              ? { apiKey: 'key', apiUsername: 'system', webhookSecret: secret }
+              ? {
+                  apiKey: 'key',
+                  apiUsername: 'system',
+                  webhookSecret: secret,
+                  webhookUrlSecret: discourseReceiverSecret,
+                }
               : { webhook_secret: secret },
           },
           (discourse ? discourseConnector : githubConnector) as unknown as Connector,
@@ -59,7 +67,7 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
         delivery: string,
         signatureBody = body,
       ) =>
-        h.request(`/webhooks/${kind}/${row.id}`, {
+        h.request(discourse ? discourseWebhookPath(row.id) : `/webhooks/${kind}/${row.id}`, {
           method: 'POST',
           token: null,
           body,
@@ -335,7 +343,12 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
         {
           kind: 'discourse',
           config: { baseUrl: 'https://forum.example' },
-          credentials: { apiKey: 'test-key', apiUsername: 'system', webhookSecret: secret },
+          credentials: {
+            apiKey: 'test-key',
+            apiUsername: 'system',
+            webhookSecret: secret,
+            webhookUrlSecret: discourseReceiverSecret,
+          },
         },
         discourseConnector as unknown as Connector,
       ),
@@ -347,7 +360,7 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
       'x-discourse-event-id': '42',
       'x-discourse-instance': 'https://forum.example',
     };
-    const path = `/webhooks/discourse/${row.id}`;
+    const path = discourseWebhookPath(row.id);
     const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider I/O'));
     try {
       for (const invalid of [
@@ -402,6 +415,71 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
     }
   });
 
+  it('binds a reused Discourse HMAC secret to each connection receiver URL', async () => {
+    const receiverA = 'discourse-connection-a-receiver-secret-value';
+    const receiverB = 'discourse-connection-b-receiver-secret-value';
+    const createDiscourse = (baseUrl: string, webhookUrlSecret: string) =>
+      h.t.db.tenant(h.workspaceId, (tx) =>
+        createConnection(
+          tx,
+          {
+            kind: 'discourse',
+            config: { baseUrl },
+            credentials: {
+              apiKey: 'test-key',
+              apiUsername: 'system',
+              webhookSecret: secret,
+              webhookUrlSecret,
+            },
+          },
+          discourseConnector as unknown as Connector,
+        ),
+      );
+    const connectionA = await createDiscourse('https://forum-a.example', receiverA);
+    const connectionB = await createDiscourse('https://forum-b.example', receiverB);
+    const body = JSON.stringify({ user: { id: 42, username: 'ada', active: true } });
+    const headers = {
+      'x-discourse-event-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
+      'x-discourse-event': 'user_created',
+      'x-discourse-event-id': 'shared-key-attempt',
+      // The unsigned provenance header is deliberately absent, as in the reported attack.
+    };
+    for (const path of [
+      `/webhooks/discourse/${connectionB.id}`,
+      `/webhooks/discourse/${connectionB.id}/${receiverA}`,
+    ]) {
+      expect(
+        (
+          await h.request(path, {
+            method: 'POST',
+            body,
+            headers,
+            token: null,
+          })
+        ).status,
+      ).toBe(401);
+    }
+    expect(
+      await h.t.db.tenant(h.workspaceId, (tx) =>
+        tx
+          .select()
+          .from(schema.inboundEvents)
+          .where(eq(schema.inboundEvents.connectionId, connectionB.id)),
+      ),
+    ).toEqual([]);
+    expect(
+      (
+        await h.request(`/webhooks/discourse/${connectionB.id}/${receiverB}`, {
+          method: 'POST',
+          body,
+          headers,
+          token: null,
+        })
+      ).status,
+    ).toBe(202);
+    expect(connectionA.id).not.toBe(connectionB.id);
+  });
+
   it.each([
     { config: {}, user: { staged: true }, kept: false },
     { config: { includeStaged: true }, user: { staged: true }, kept: true },
@@ -416,14 +494,19 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
           {
             kind: 'discourse',
             config: { baseUrl: 'https://forum.example', ...config },
-            credentials: { apiKey: 'test-key', apiUsername: 'system', webhookSecret: secret },
+            credentials: {
+              apiKey: 'test-key',
+              apiUsername: 'system',
+              webhookSecret: secret,
+              webhookUrlSecret: discourseReceiverSecret,
+            },
           },
           discourseConnector as unknown as Connector,
         ),
       );
       const profile = { user: { id: 42, username: 'ada', email: 'ada@example.test', ...user } };
       const body = JSON.stringify(profile);
-      const accepted = await h.request(`/webhooks/discourse/${row.id}`, {
+      const accepted = await h.request(discourseWebhookPath(row.id), {
         method: 'POST',
         body,
         token: null,
@@ -462,7 +545,12 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
         {
           kind: 'discourse',
           config: { baseUrl: 'https://forum.example' },
-          credentials: { apiKey: 'test-key', apiUsername: 'system', webhookSecret: secret },
+          credentials: {
+            apiKey: 'test-key',
+            apiUsername: 'system',
+            webhookSecret: secret,
+            webhookUrlSecret: discourseReceiverSecret,
+          },
         },
         discourseConnector as unknown as Connector,
       ),
@@ -489,7 +577,7 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
     };
     const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider I/O'));
     try {
-      const accepted = await h.request(`/webhooks/discourse/${row.id}`, {
+      const accepted = await h.request(discourseWebhookPath(row.id), {
         method: 'POST',
         body,
         headers,
@@ -536,7 +624,12 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
         {
           kind: 'discourse',
           config: { baseUrl: 'https://paused-forum.example' },
-          credentials: { apiKey: 'test-key', apiUsername: 'system', webhookSecret: secret },
+          credentials: {
+            apiKey: 'test-key',
+            apiUsername: 'system',
+            webhookSecret: secret,
+            webhookUrlSecret: discourseReceiverSecret,
+          },
         },
         discourseConnector as unknown as Connector,
       ),

@@ -587,16 +587,17 @@ export async function updateConnection(
   const validated = parseConnectorConfig(connector, merged);
   const refusal = connector.configUpdateRefusal?.(baseConfig, validated);
   if (refusal) throw new RequestRefusedError('USAGE', refusal);
-  assertUrlSecret(connector, validated, input.credentials?.secret);
+  const urlSecretKey = connector.webhookUrlSecretKey ?? 'secret';
+  assertUrlSecret(connector, validated, input.credentials?.[urlSecretKey]);
   // A config change that makes the stored secret the URL's only proof (a
   // generic source switched to `signature.algorithm: none`) is held to the
   // same floor as storing a short one.
   if (
-    input.credentials?.secret === undefined &&
+    input.credentials?.[urlSecretKey] === undefined &&
     authenticatesByUrlSecret(connector, validated) &&
     !authenticatesByUrlSecret(connector, storedConnectorSettings(before))
   )
-    assertUrlSecret(connector, validated, (await readCredentials(tx, row.id)).secret);
+    assertUrlSecret(connector, validated, (await readCredentials(tx, row.id))[urlSecretKey]);
   const parsed = preparedSettings(connector, validated, input.preparation?.config);
   const connectorName = typeof storedConnector === 'string' ? storedConnector : connector.name;
   const after = {
@@ -896,7 +897,11 @@ export async function createConnection(
   const initialCredentials = process.env.OCMGR_MASTER_KEYS
     ? initialSetupCredentials(connector.name, input.credentials)
     : (input.credentials ?? {});
-  assertUrlSecret(connector, validated, initialCredentials.secret);
+  assertUrlSecret(
+    connector,
+    validated,
+    initialCredentials[connector.webhookUrlSecretKey ?? 'secret'],
+  );
   await assertConnectionEgress(validated);
   const prepared = preparedSettings(connector, validated, input.preparation);
   const config = {

@@ -682,11 +682,11 @@ export const ExportMembersOutput = z.object({
     .string()
     .optional()
     .describe(
-      'Where the export was written instead, when it was too large to return inline. A file on the machine running this server.',
+      'For local MCP only, the private server file used when content was too large to return inline.',
     ),
   truncated: z
     .boolean()
-    .describe('True when the export was written to a file rather than returned inline.'),
+    .describe('True when a local export was written to a file rather than returned inline.'),
 });
 
 export const ExportActivityOutput = ExportMembersOutput.omit({ members: true }).extend({

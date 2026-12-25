@@ -87,7 +87,7 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
           ) : (
             <p>
               Shared field list · {gateway.policy.fields?.join(', ') || 'No fields'} ·{' '}
-              {gateway.policy.tools?.join(', ') ?? 'All tools'}
+              {gateway.policy.tools?.join(', ') || 'No tools'}
             </p>
           )}
         </>

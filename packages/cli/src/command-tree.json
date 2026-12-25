@@ -1195,7 +1195,7 @@
         "options": [
           {
             "flags": "--policy <json>",
-            "description": "Policy with fields, optional tools and member limits",
+            "description": "Policy with fields, approved tools and member limits",
             "mandatory": true
           }
         ],

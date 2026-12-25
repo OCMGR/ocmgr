@@ -17,6 +17,7 @@ import { BASE_URL, fakeDiscourse } from './fake-discourse.js';
 
 const NOW = '2026-09-08T12:00:00.000Z';
 const SECRET = 'shhh-a-webhook-secret';
+const RECEIVER_SECRET = 'discourse-receiver-secret-for-this-connection';
 
 function ctxFor(
   config: Partial<DiscourseConfig> = {},
@@ -24,6 +25,7 @@ function ctxFor(
     apiKey: 'k-test',
     apiUsername: 'system',
     webhookSecret: SECRET,
+    webhookUrlSecret: RECEIVER_SECRET,
   },
 ): ConnectorContext<DiscourseConfig> {
   return {
@@ -49,13 +51,14 @@ function delivery(
     eventId?: string;
     /** `null` omits the header, as a proxy that strips unknown ones would. */
     instance?: string | null;
+    receiverSecret?: string;
   } = {},
 ): WebhookRequest {
   const rawBody = JSON.stringify(body);
   const instance = options.instance === undefined ? BASE_URL : options.instance;
   return {
     method: 'POST',
-    url: 'https://ocmgr.example/webhooks/discourse/conn-discourse',
+    url: `https://ocmgr.example/webhooks/discourse/conn-discourse/${options.receiverSecret ?? RECEIVER_SECRET}`,
     headers: {
       'Content-Type': 'application/json',
       ...(instance === null ? {} : { 'X-Discourse-Instance': instance }),
@@ -99,6 +102,28 @@ describe('signature', () => {
     ).rejects.toThrow(DiscourseWebhookError);
   });
 
+  it('refuses a shared body signature at another connection receiver', async () => {
+    await expect(
+      connector().handleWebhook?.(
+        ctxFor(),
+        delivery(
+          'post_created',
+          { post: { id: 1 } },
+          { instance: null, receiverSecret: 'another-connection-receiver-secret-value' },
+        ),
+      ),
+    ).rejects.toThrow(/receiver secret does not match/);
+  });
+
+  it('refuses a short receiver secret even when the URL matches it', async () => {
+    await expect(
+      connector().handleWebhook?.(
+        ctxFor({}, { webhookSecret: SECRET, webhookUrlSecret: 'short' }),
+        delivery('post_created', { post: { id: 1 } }, { receiverSecret: 'short' }),
+      ),
+    ).rejects.toThrow(/receiver secret does not match/);
+  });
+
   it('refuses a body that was altered after signing', async () => {
     const req = delivery('post_created', { post: { id: 1 } });
     const tampered = { ...req, rawBody: `${req.rawBody} ` };
@@ -116,7 +141,10 @@ describe('signature', () => {
   it('refuses everything when the connection has no secret stored', async () => {
     await expect(
       connector().handleWebhook?.(
-        ctxFor({}, { apiKey: 'k', apiUsername: 'system' }),
+        ctxFor(
+          {},
+          { apiKey: 'k', apiUsername: 'system', webhookUrlSecret: RECEIVER_SECRET },
+        ),
         delivery('post_created', { post: { id: 1 } }),
       ),
     ).rejects.toThrow(/DISCOURSE_WEBHOOK_SECRET/);
@@ -583,7 +611,7 @@ describe('events', () => {
     await expect(
       connector().handleWebhook?.(ctxFor(), {
         method: 'POST',
-        url: 'https://ocmgr.example/webhooks/discourse/conn-discourse',
+        url: `https://ocmgr.example/webhooks/discourse/conn-discourse/${RECEIVER_SECRET}`,
         headers: {
           'X-Discourse-Event': 'post_created',
           'X-Discourse-Event-Signature': signBody(SECRET, rawBody),

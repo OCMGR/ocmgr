@@ -358,7 +358,7 @@ describe.skipIf(databaseUrl() === null)('gateway end-to-end with a real SDK upst
     await authorize(changed.gateway_url as string, 'read');
   });
 
-  it('requires fresh consent when a gateway slug is reused and keeps the old key URL working', async () => {
+  it('requires fresh consent for a reused slug and leaves an unapproved replacement closed', async () => {
     const retired = await authorize(url, 'read');
     const pendingExchange = await consentTo(url, 'read');
     const alias = url.split('~')[0] as string;
@@ -381,6 +381,12 @@ describe.skipIf(databaseUrl() === null)('gateway end-to-end with a real SDK upst
         h.url,
       ),
     );
+    await h.t.db.tenant(h.workspaceId, (tx) =>
+      tx
+        .update(schema.gatewayServers)
+        .set({ policy: {} })
+        .where(eq(schema.gatewayServers.id, current.id)),
+    );
     const replacementUrl = current.gateway_url as string;
     expect(replacementUrl).not.toBe(url);
     const denied = await pendingExchange();
@@ -395,9 +401,23 @@ describe.skipIf(databaseUrl() === null)('gateway end-to-end with a real SDK upst
     const anonymous = await callMcp(replacementUrl, null, list);
     expect(anonymous.status).toBe(401);
     expect(anonymous.headers.get('www-authenticate')).toContain('scope="read write"');
-    expect((await callMcp(alias, h.apiKey, list)).body).toHaveProperty('result.tools');
+    const lists = upstream.state.lists;
+    expect((await callMcp(alias, h.apiKey, list)).body).toMatchObject({ result: { tools: [] } });
+    expect(upstream.state.lists).toBe(lists);
+    const calls = upstream.state.calls.length;
+    expect(
+      (
+        await callMcp(replacementUrl, h.apiKey, {
+          method: 'tools/call',
+          params: { name: 'list_recipients', arguments: {} },
+        })
+      ).body,
+    ).toMatchObject({ result: { isError: true } });
+    expect(upstream.state.calls).toHaveLength(calls);
     const renewed = await authorize(replacementUrl, 'read');
-    expect((await callMcp(replacementUrl, renewed, list)).body).toHaveProperty('result.tools');
+    expect((await callMcp(replacementUrl, renewed, list)).body).toMatchObject({
+      result: { tools: [] },
+    });
     expect((await callMcp(alias, renewed, list)).status).toBe(401);
 
     // Legacy slug-only grants remain manageable even though they cannot be used.
@@ -417,6 +437,8 @@ describe.skipIf(databaseUrl() === null)('gateway end-to-end with a real SDK upst
       userId: oldGrant.userId,
     });
     expect((await listGrants()).some((item) => item.clientId === oldGrant.clientId)).toBe(false);
-    expect((await callMcp(replacementUrl, renewed, list)).body).toHaveProperty('result.tools');
+    expect((await callMcp(replacementUrl, renewed, list)).body).toMatchObject({
+      result: { tools: [] },
+    });
   });
 });

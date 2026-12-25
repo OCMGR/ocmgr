@@ -3,9 +3,14 @@
  * 3; allowlisted in biome.json and packages/db/test/system-import-guard.test.ts):
  * workspace creation happens before a tenant exists to scope to.
  */
+import { servedCredentialEnv, type CredentialEnv } from '@ocmgr/connectors';
 import { CreateWorkspaceInput, type ServedWorkspaceCreator } from '@ocmgr/core';
-import { createDb, schema } from '@ocmgr/db';
-import { createAdditionalWorkspace, createSystemDb } from '@ocmgr/db/system';
+import { createDb, schema, type TenantDb } from '@ocmgr/db';
+import {
+  createAdditionalWorkspace,
+  createSystemDb,
+  ENVIRONMENT_CREDENTIALS_LOCK,
+} from '@ocmgr/db/system';
 import { initializeWorkspace } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
@@ -16,13 +21,73 @@ import { AdminEmail } from './auth.js';
 export { workspaceSlug as slugify } from '@ocmgr/core';
 
 /** The served capability always supplies both identities and adds the human owner. */
-export function servedWorkspaceCreator(pool: pg.Pool): ServedWorkspaceCreator {
+export function servedWorkspaceCreator(
+  pool: pg.Pool,
+  env: NodeJS.ProcessEnv = process.env,
+): ServedWorkspaceCreator {
   return (input) =>
     createAdditionalWorkspace(
       createSystemDb(pool),
       { ...input, origin: 'served' },
       initializeWorkspace,
+      env,
     );
+}
+
+/**
+ * Process credentials have no tenant identity of their own, so a served
+ * runtime may receive them only after proving this database has at most one
+ * workspace. Database failures reject startup instead of guessing that the
+ * instance is single-tenant.
+ */
+export async function openCheckedServedCredentialEnv(
+  pool: pg.Pool,
+  db: TenantDb,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ credentialEnv: CredentialEnv; close(): Promise<void> }> {
+  const credentialEnv = servedCredentialEnv(env);
+  if (env.OCMGR_ENV_CREDENTIALS !== '1')
+    return { credentialEnv, close: async () => undefined };
+  const client = await pool.connect();
+  let locked = false;
+  try {
+    await client.query(
+      'select pg_advisory_lock_shared($1, $2)',
+      [...ENVIRONMENT_CREDENTIALS_LOCK],
+    );
+    locked = true;
+    const workspaces = await db.sweeper((tx) =>
+      tx.select({ id: schema.workspaces.id }).from(schema.workspaces).limit(2),
+    );
+    if (workspaces.length > 1)
+      throw new CliError(
+        'CONFIG',
+        'OCMGR_ENV_CREDENTIALS=1 requires a single-workspace instance. Unset it and store connector credentials on each connection.',
+      );
+    let closed = false;
+    return {
+      credentialEnv,
+      close: async () => {
+        if (closed) return;
+        closed = true;
+        try {
+          await client.query(
+            'select pg_advisory_unlock_shared($1, $2)',
+            [...ENVIRONMENT_CREDENTIALS_LOCK],
+          );
+        } finally {
+          client.release();
+        }
+      },
+    };
+  } catch (error) {
+    if (locked)
+      await client
+        .query('select pg_advisory_unlock_shared($1, $2)', [...ENVIRONMENT_CREDENTIALS_LOCK])
+        .catch(() => undefined);
+    client.release();
+    throw error;
+  }
 }
 
 export async function createWorkspace(

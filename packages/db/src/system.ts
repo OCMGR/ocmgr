@@ -63,6 +63,9 @@ async function initializeInTransaction(
 
 export type SystemDb = NodePgDatabase<typeof schema>;
 
+/** Shared by opted-in served processes; workspace creation probes it exclusively. */
+export const ENVIRONMENT_CREDENTIALS_LOCK = [1868787058, 2] as const;
+
 export function createSystemDb(pool: Pool): SystemDb {
   // The billing and usage writers hold theirs for a job's length (`createDb`).
   const db = drizzle(tolerateLostConnections(pool), { schema });
@@ -187,6 +190,7 @@ export async function createAdditionalWorkspace(
   const limit = MaxWorkspaces.safeParse(env.OCMGR_MAX_WORKSPACES);
   if (!limit.success)
     throw new RequestRefusedError('CONFIG', 'OCMGR_MAX_WORKSPACES must be a positive integer.');
+  const environmentCredentials = env.OCMGR_ENV_CREDENTIALS === '1';
   const slug = input.slug ?? workspaceSlug(input.name);
   const id = randomUUID();
   const preview = new Error('Workspace creation preview');
@@ -221,20 +225,36 @@ export async function createAdditionalWorkspace(
       // and its initializer room to finish; LOCAL resets on commit/rollback.
       await tx.execute(sql`set local statement_timeout = '60s'`);
       await tx.execute(sql`select pg_advisory_xact_lock(1868787058, 1)`);
-      if (limit.data !== undefined) {
-        await setRole(tx, SWEEPER_ROLE);
-        const [count] = await tx
-          .select({ count: sql<number>`count(*)::int` })
-          .from(schema.workspaces);
-        if ((count?.count ?? 0) >= limit.data) {
-          throw new RequestRefusedError(
-            'CONFLICT',
-            'This instance has reached its workspace limit.',
-            `OCMGR_MAX_WORKSPACES is ${limit.data}. Raise OCMGR_MAX_WORKSPACES to add more workspaces.`,
-          );
-        }
-        await setRole(tx, 'none');
+      const environmentLock = await tx.execute<{ available: boolean }>(
+        sql`select pg_try_advisory_xact_lock(${ENVIRONMENT_CREDENTIALS_LOCK[0]}, ${ENVIRONMENT_CREDENTIALS_LOCK[1]}) as available`,
+      );
+      await setRole(tx, SWEEPER_ROLE);
+      const [count] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.workspaces);
+      const workspaceCount = count?.count ?? 0;
+      if (environmentLock.rows[0]?.available !== true && workspaceCount >= 1) {
+        throw new RequestRefusedError(
+          'CONFLICT',
+          'A served process has OCMGR_ENV_CREDENTIALS=1, which restricts this instance to one workspace.',
+          'Stop that process, unset OCMGR_ENV_CREDENTIALS, and store connector credentials on each connection before creating another workspace.',
+        );
       }
+      if (environmentCredentials && workspaceCount >= 1) {
+        throw new RequestRefusedError(
+          'CONFLICT',
+          'OCMGR_ENV_CREDENTIALS=1 restricts this instance to one workspace.',
+          'Unset OCMGR_ENV_CREDENTIALS and store connector credentials on each connection before creating another workspace.',
+        );
+      }
+      if (limit.data !== undefined && workspaceCount >= limit.data) {
+        throw new RequestRefusedError(
+          'CONFLICT',
+          'This instance has reached its workspace limit.',
+          `OCMGR_MAX_WORKSPACES is ${limit.data}. Raise OCMGR_MAX_WORKSPACES to add more workspaces.`,
+        );
+      }
+      await setRole(tx, 'none');
       let billingWorkspaceId: string | null = null;
       if (input.fromWorkspaceId) {
         await tx.execute(

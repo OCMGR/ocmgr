@@ -68,6 +68,7 @@ export function actServices(ctx: ToolContext, runId?: string): ActServices {
     preview: (server, tool, args) =>
       ctx.run((tx) => previewResolution(tx, { server: server.id, tool, arguments: args })),
     list: async (server, check, deadline) => {
+      if (!server.policy.tools.length) return [];
       const row = await serverById(server.id);
       const tools = [];
       let cursor: string | undefined;
@@ -79,7 +80,7 @@ export function actServices(ctx: ToolContext, runId?: string): ActServices {
           throw new CatalogueLimitError('Upstream tool discovery exceeds its bounded size.');
         cursor = result.nextCursor;
         if (!cursor)
-          return tools.filter((t) => !server.policy.tools || server.policy.tools.includes(t.name));
+          return tools.filter((t) => server.policy.tools.includes(t.name));
       }
       throw new CatalogueLimitError('Upstream tool discovery exceeds ten pages.');
     },

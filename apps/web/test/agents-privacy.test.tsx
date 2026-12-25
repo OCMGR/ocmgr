@@ -20,6 +20,7 @@ beforeEach(reset);
 const POLICY = {
   fields: ['email', 'custom.plan'],
   embed: false,
+  tools: [],
   max_members_per_call: 50,
   act_only: false,
   require_plan_over: 10,
@@ -188,9 +189,9 @@ describe('gateways', () => {
     await user.click(await screen.findByRole('button', { name: 'Open Swag store' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/1 of 9/)).toBeVisible();
+    expect(within(dialog).getByText('No tools approved. Add a tool to allow it.')).toBeVisible();
 
     await user.click(within(dialog).getByRole('checkbox', { name: /^Company/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Only these' }));
     await user.type(within(dialog).getByLabelText('Add tool'), 'create_order{Enter}');
     const perCall = within(dialog).getByLabelText('Members per call');
     await user.clear(perCall);

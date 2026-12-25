@@ -190,10 +190,12 @@ const RETRY_HEADERS = {
 };
 
 /** Document the shared classifier conservatively: reads can also conflict or reference missing resources. */
-function errorResponses(write: boolean, body: boolean) {
+function errorResponses(write: boolean, body: boolean, boundedExport: boolean) {
   return Object.fromEntries(
     [...new Set(Object.values(STATUS))]
-      .filter((status) => (status !== 402 || write) && (status !== 413 || body))
+      .filter(
+        (status) => (status !== 402 || write) && (status !== 413 || body || boundedExport),
+      )
       .map((status) => [status, { $ref: `#/components/responses/Error${status}` }]),
   );
 }
@@ -322,7 +324,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
         }),
       },
       responses: {
-        ...errorResponses(false, false),
+        ...errorResponses(false, false, false),
         200: {
           headers: RATE_HEADERS,
           description: 'Thumbnail; private max-age=86400 and content ETag.',
@@ -385,7 +387,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
         schema: z
           .literal('1')
           .describe(
-            'Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv.',
+            'Return the selected CSV or JSON format as an attachment. For CSV, equivalent to Accept: text/csv.',
           ),
         required: false,
       });
@@ -416,7 +418,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
           ? `${route.tool}_${route.method === 'DELETE' ? 'delete' : 'by_member'}`
           : route.tool),
       summary: route.definition.title,
-      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
+      description: `${route.tool === 'create_api_key' ? 'Create an API key from a signed-in owner session. API keys and OAuth tokens cannot create keys. In the app, use Settings → Access → Create API key.' : route.definition.description}${route.csvAttachment ? '\n\nReturns a JSON envelope by default while the export fits the inline limit. Oversized envelopes are refused without retaining a server file. Send download=1 for the selected CSV or JSON attachment, or Accept: text/csv for CSV. Attachments hold the whole export and their spool file is unlinked as soon as the response opens it.' : ''}${route.csvFile ? '\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.' : ''}\n\n${access}`,
       security:
         runLinkAddress ||
         route.tool === 'create_api_key' ||
@@ -458,7 +460,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
           : {}),
       },
       responses: {
-        ...errorResponses(scope !== 'read', bodyRoute),
+        ...errorResponses(scope !== 'read', bodyRoute, route.csvAttachment !== undefined),
         ...(route.tool === 'enrich_member'
           ? {
               200: {
@@ -483,7 +485,7 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
             ...(route.csvAttachment || route.csvFile
               ? {
                   'Content-Disposition': {
-                    description: 'Attachment filename when returning CSV.',
+                    description: 'Attachment filename when returning an export file.',
                     schema: { type: 'string' as const },
                   },
                 }
@@ -499,7 +501,14 @@ export function openApiDocument(options: OpenApiOptions = {}): Record<string, un
               ? { 'text/csv': { schema: z.string().meta({ format: 'binary' }) } }
               : {
                   'application/json': { schema: route.definition.output },
-                  ...(route.csvAttachment ? { 'text/csv': { schema: z.string() } } : {}),
+                  ...(route.csvAttachment
+                    ? {
+                        'text/csv': { schema: z.string() },
+                        'application/octet-stream': {
+                          schema: z.string().meta({ format: 'binary' }),
+                        },
+                      }
+                    : {}),
                 },
         },
       },

@@ -179,6 +179,7 @@ describe('database statements', () => {
       const ctx = {
         workspaceId: 'test',
         adminEnabled: true,
+        instanceOperator: true,
         writeEnabled: true,
         agentChannel: true,
         actor: { type: 'operator', id: 'test' },
@@ -199,6 +200,7 @@ describe('database statements', () => {
     const calls: string[] = [];
     const ctx = {
       adminEnabled: true,
+      instanceOperator: true,
       actor: { type: 'operator', id: 'test' },
       workspaceId: 'test',
       dbStatements: {
@@ -230,6 +232,32 @@ describe('database statements', () => {
       idempotentHint: false,
     });
   });
+  it.each([
+    ['get_db_statements', {}],
+    ['reset_db_statements', { confirm: true }],
+  ] as const)(
+    'refuses served workspace admins before %s reaches the shared pool',
+    async (name, input) => {
+      const tool = TOOLS_BY_NAME.get(name);
+      if (!tool) throw new Error(`missing ${name}`);
+      const get = vi.fn();
+      const reset = vi.fn();
+      const run = vi.fn();
+      await expect(
+        tool.handler(
+          {
+            adminEnabled: true,
+            dbStatements: { get, reset },
+            run,
+          } as unknown as ToolContext,
+          input,
+        ),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(get).not.toHaveBeenCalled();
+      expect(reset).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
   it.each(['get_db_statements', 'reset_db_statements'])(
     '%s follows ops scope and stays out of compact/act lists',
     async (name) => {
@@ -246,12 +274,15 @@ describe('database statements', () => {
 });
 
 it.each(['get_db_statements', 'reset_db_statements'])(
-  'refuses %s when the served capability is absent',
+  'refuses %s when the operator capability is absent',
   async (name) => {
     const tool = TOOLS_BY_NAME.get(name);
     if (!tool) throw new Error(name);
     await expect(
-      tool.handler({ adminEnabled: true } as ToolContext, { confirm: true }),
+      tool.handler(
+        { adminEnabled: true, instanceOperator: true } as ToolContext,
+        { confirm: true },
+      ),
     ).rejects.toMatchObject({ code: 'CONFIG' });
   },
 );

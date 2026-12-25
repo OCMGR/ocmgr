@@ -17,7 +17,7 @@ function fixture(policy: Record<string, unknown> = {}) {
   const servers = ['one', 'two'].map((slug, i) => ({
     id: member(1000 + i),
     slug,
-    policy: parseGatewayPolicy({ fields: ['email', 'name'], ...policy }),
+    policy: parseGatewayPolicy({ fields: ['email', 'name'], tools: ['send'], ...policy }),
   }));
   const forwarded = vi.fn(async (_args: unknown) => ({ next: true }));
   const services: ActServices = {

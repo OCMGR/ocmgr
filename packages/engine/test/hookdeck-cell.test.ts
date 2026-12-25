@@ -181,6 +181,9 @@ describe.skipIf(databaseUrl() === null)('cell-paced webhook gateway (ADR 0058)',
           handleWebhook: async () => ({ fragments: [], activities: [] }),
           verifyWebhook: () => {},
           webhookSecretKey: secretKeys[String(row.config.connector)],
+          ...(row.config.connector === 'discourse'
+            ? { webhookUrlSecretKey: 'webhookUrlSecret' }
+            : {}),
         }) as unknown as Connector,
       credentialsFor: (_connector, stored) => stored,
       ...extra,

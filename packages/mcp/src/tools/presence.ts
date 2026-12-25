@@ -2,7 +2,6 @@ import {
   ConfigurePresenceInput,
   configurePresence,
   ExportPresenceOutput,
-  exportPresence,
   getPresenceSummary,
   ImportSlackAnalyticsInput,
   ImportSlackAnalyticsOutput,
@@ -10,6 +9,7 @@ import {
   ListPresenceInput,
   ListPresenceOutput,
   listPresence,
+  presenceExportChunks,
   PresenceSourceOutput,
   PresenceSummaryOutput,
   PresenceWindowInput,
@@ -22,7 +22,7 @@ import {
 } from '@ocmgr/engine';
 import { ToolAccessError } from '../context.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { defineTool, READ, requireConnectionAdmin, WRITE } from './shared.js';
+import { collectToolExport, defineTool, READ, requireConnectionAdmin, WRITE } from './shared.js';
 
 export const configure_presence = defineTool({
   name: 'configure_presence',
@@ -133,7 +133,7 @@ export const export_presence = defineTool({
   privacy: TOOL_PRIVACY.export_presence,
   title: 'Export community presence',
   description:
-    'Export all observed member/community rows as CSV. REST returns a text/csv attachment; MCP and CLI return a private server file. Requires admin because it exports names. No emails or message text; only observed days.',
+    'Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.',
   input: PresenceWindowInput,
   output: ExportPresenceOutput,
   annotations: READ('Export presence'),
@@ -141,12 +141,22 @@ export const export_presence = defineTool({
   adminOnly: true,
   cli: 'ocmgr presence export',
   route: 'GET /v1/presence/export',
-  handler: (ctx, input) => {
+  handler: async (ctx, input) => {
     if (!ctx.adminEnabled)
       throw new ToolAccessError(
         'FORBIDDEN',
         'export_presence needs the admin scope because it exports names.',
       );
-    return exportPresence(ctx.run, input, ctx.workspaceId, ctx.exportDir);
+    const result = await collectToolExport(
+      ctx,
+      presenceExportChunks(ctx.run, input, ctx.workspaceId),
+      {
+        subject: 'presence',
+        format: 'csv',
+        inlineBytes: 0,
+        ...(ctx.exportDir === undefined ? {} : { dir: ctx.exportDir }),
+      },
+    );
+    return ExportPresenceOutput.parse({ path: result.path, rows: result.rows });
   },
 });

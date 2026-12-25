@@ -907,7 +907,9 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     expect(await call(ws, 'list_workspace_users', {})).toMatchObject({
       users: [{ twoFactorEnabled: true, passkeys: 2, lastSignInMethod: 'passkey' }],
     });
-    expect(JSON.stringify(await call(ws, 'get_db_statements', {}, false))).toContain(EMAIL);
+    await expect(call(ws, 'get_db_statements', {}, false)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
     await expect(call(ws, 'get_db_statements', {})).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(await call(ws, 'get_usage', {})).toMatchObject({
       family: {
