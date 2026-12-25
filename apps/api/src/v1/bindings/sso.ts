@@ -16,6 +16,7 @@ export const ssoBindings = [
   bindTool(TOOL_DEFINITIONS.rotate_scim_token, {
     method: 'POST',
     path: '/sso/scim/rotate',
+    optionalBody: true,
     scope: 'admin',
     input: () => ({}),
   }),
@@ -46,6 +47,7 @@ export const ssoBindings = [
   bindTool(TOOL_DEFINITIONS.verify_sso_domain, {
     method: 'POST',
     path: '/sso/domains/:domain/verify',
+    optionalBody: true,
     provides: ['domain'],
     scope: 'admin',
     input: (c) => ({ domain: c.req.param('domain') }),
@@ -78,6 +80,7 @@ export const ssoBindings = [
   bindTool(TOOL_DEFINITIONS.test_sso_provider, {
     method: 'POST',
     path: '/sso/provider/test',
+    optionalBody: true,
     scope: 'admin',
     input: () => ({}),
   }),

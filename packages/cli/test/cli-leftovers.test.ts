@@ -13,7 +13,7 @@ import { RequestRefusedError } from '@ocmgr/engine';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { commandRoot } from '../src/command-root.js';
 import { registerJudgment } from '../src/commands/judgment.js';
-import { registerLabels } from '../src/commands/labels.js';
+import * as labels from '../src/commands/labels.js';
 import { registerMembers } from '../src/commands/members.js';
 import { registerWorkspaceSettings } from '../src/commands/organisations.js';
 import { registerRouting } from '../src/commands/routing.js';
@@ -63,7 +63,7 @@ afterEach(() => {
 async function run(...args: string[]) {
   const program = commandRoot();
   registerJudgment(program);
-  registerLabels(program);
+  labels.registerLabels(program);
   registerMembers(program);
   registerRouting(program);
   registerWorkspaceSettings(program);
@@ -268,6 +268,15 @@ it('workspace settings set --team-domains with no domains is refused; --clear-te
   expect(mocks.setWorkspaceSettings).not.toHaveBeenCalled();
   await run('workspace', 'settings', 'set', '--reply-sla-hours', '8760');
   expect(mocks.setWorkspaceSettings.mock.calls[0]?.[1]).toMatchObject({ replySlaHours: 8760 });
+});
+
+it('queues deferred segments after a reply-window-only save, except on a dry run', async () => {
+  const queue = vi.spyOn(labels, 'queueDeferredSegments').mockResolvedValue(undefined);
+  const args = ['workspace', 'settings', 'set', '--reply-sla-hours', '8'];
+  await run(...args, '--dry-run');
+  expect(queue).not.toHaveBeenCalled();
+  await run(...args);
+  expect(queue).toHaveBeenCalledExactlyOnceWith(expect.anything(), WS);
 });
 
 it('judgment list --limit that is not a positive integer is USAGE, before the database', async () => {

@@ -141,6 +141,25 @@ describe('with billing on', () => {
     ).toMatchObject({ usage_cap_events: 500, usage_alert_fraction: 0.8 });
   });
 
+  it('accepts fractional percentage alerts and clears the saved message on a new edit', async () => {
+    setBilling({ mode: 'polar', status: 'active', state: 'open', writes: true });
+    const { user } = mountAt('/settings?section=billing');
+    const fraction = await screen.findByLabelText('Alert fraction');
+    await user.clear(fraction);
+    await user.type(fraction, '0.875');
+    expect(fraction).toBeValid();
+    await user.click(screen.getByRole('button', { name: 'Save usage limit' }));
+    await screen.findByText('Usage limit saved.');
+    expect(
+      recorded.find((r) => r.path === '/v1/settings' && r.method === 'PATCH')?.body,
+    ).toMatchObject({ usage_alert_fraction: 0.875 });
+    await user.type(screen.getByLabelText('Monthly overage event cap'), '5');
+    expect(screen.queryByText('Usage limit saved.')).toBeNull();
+    await user.clear(fraction);
+    await user.type(fraction, '0');
+    expect(fraction).toBeInvalid();
+  });
+
   it('sends an owner to the checkout Polar returned, and nowhere else', async () => {
     const navigation = captureNavigation();
     setBilling({ mode: 'polar', status: 'none', state: 'locked', writes: false });

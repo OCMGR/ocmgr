@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { setQueryValue } from '../src/links.js';
 
-const set = (href: string, key: string, value: string) => {
+const set = (href: string, key: string, value: string | null) => {
   const url = new URL(href);
   setQueryValue(url, key, value);
   return url.href;
 };
 
 describe('setQueryValue', () => {
+  it('removes every stale click token without rewriting the destination', () => {
+    expect(
+      set('https://a.example/?/topic/&oc_click=one&q=a%20b&%6Fc_click=two#x', 'oc_click', null),
+    ).toBe('https://a.example/?/topic/&q=a%20b#x');
+    expect(set('https://a.example/?oc_click=old', 'oc_click', null)).toBe('https://a.example/');
+  });
   it.each([
     ['https://a.example', 'https://a.example/?k=A+%26+B'],
     ['https://a.example/x?', 'https://a.example/x?k=A+%26+B'],

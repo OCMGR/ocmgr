@@ -32,20 +32,28 @@ function streamOf(mapping: Mapping, name: string): StreamMapping {
 }
 
 describe('catalogue', () => {
-  it('preserves the previous CSV activity ID when a timestamp contains microseconds', () => {
-    const mapping = mappingById('commonroom-upload');
-    const [activity] = applyRecord(
-      mapping,
-      'contacts',
-      ['ada@corp.test', '2026-06-01T10:00:00.123456+01:00'],
-      { connectionId: 'csv', ingestRunId: 'import', observedAt: '2026-11-01T00:00:00.000Z' },
-      { plan: planFor(streamOf(mapping, 'contacts'), ['Email', 'Activity Date']) },
-    ).activities;
-    expect(activity).toMatchObject({
-      externalId: '89ae6d8401508adaabfa9c9fadf94e4a',
-      occurredAt: '2026-06-01T09:00:00.123456Z',
-    });
-  });
+  it.each([
+    ['123456', '89ae6d8401508adaabfa9c9fadf94e4a', '123456'],
+    // V8 parsed the milliseconds as .640 when constructing the original key.
+    ['06405700000', '8f11127c4ca837d90e439f7f446dfa15', '064057'],
+    ['0001234567', 'eb494f88bf21d16669ae123d209bfcba', '0001234567'],
+  ])(
+    'preserves the previous CSV activity ID for fractional seconds .%s',
+    (fraction, id, precise) => {
+      const mapping = mappingById('commonroom-upload');
+      const [activity] = applyRecord(
+        mapping,
+        'contacts',
+        ['ada@corp.test', `2026-06-01T10:00:00.${fraction}+01:00`],
+        { connectionId: 'csv', ingestRunId: 'import', observedAt: '2026-11-01T00:00:00.000Z' },
+        { plan: planFor(streamOf(mapping, 'contacts'), ['Email', 'Activity Date']) },
+      ).activities;
+      expect(activity).toMatchObject({
+        externalId: id,
+        occurredAt: `2026-06-01T09:00:00.${precise}Z`,
+      });
+    },
+  );
   it('loads the shipped mappings', () => {
     expect([...catalogue.byId.keys()]).toContain('commonroom-export');
   });

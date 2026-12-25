@@ -1,6 +1,6 @@
 import { use, useId, useMemo } from 'react';
 import type { Stats } from '../api/client.js';
-import { activityBounds, applyLocationFloor, nearLongitude } from '../lib/pulse.js';
+import { activityBounds, applyLocationFloor, LOCATION_FLOOR, nearLongitude } from '../lib/pulse.js';
 // Natural Earth public-domain boundaries. No external tile requests or device coordinates.
 import worldUrl from '../lib/world.json?url';
 import { Disclosure } from './Disclosure.js';
@@ -95,6 +95,11 @@ export function ActivityMap({ locations }: { locations: readonly Location[] }) {
        * `applyLocationFloor` merges areas below `LOCATION_FLOOR` active members
        * into their country's dot or leaves them off (see `https://ocmgr.com/docs/activity/presence-imports`).
        */}
+      {mapped.length === 0 && floored.withheld > 0 && (
+        <p className="pt-2 text-base text-muted">
+          Cities appear on the map when at least {LOCATION_FLOOR} members are active there.
+        </p>
+      )}
       {mapped.length > 0 && (
         <Disclosure title="View locations and member counts" inset={false} className="pt-1">
           <ul

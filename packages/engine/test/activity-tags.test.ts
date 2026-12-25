@@ -621,6 +621,10 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
     expect((await f.evaluate(older)).created).toHaveLength(0);
     // The root is where a tag write re-evaluates; the tag predates its ingest.
     expect((await f.evaluate(root, { activityTagged: true })).created).toHaveLength(0);
+    // A different tag added after import cannot make the old escalation new.
+    await t.db.tenant(f.ws, (tx) => tagActivity(tx, { eventId: root, tag: 'documentation' }));
+    expect((await f.evaluate(root, { activityTagged: true })).matched).toEqual([]);
+    expect((await f.evaluate(older)).matched).toEqual([]);
     expect(await f.delivered()).toEqual([]);
   });
 

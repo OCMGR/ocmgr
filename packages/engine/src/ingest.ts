@@ -327,8 +327,8 @@ async function writeCommunityEvents(
           ? prior.row
           : {
               ...event,
-              startsAt: new Date(event.startsAt),
-              endsAt: event.endsAt ? new Date(event.endsAt) : null,
+              startsAt: parseDate(event.startsAt, 'startsAt'),
+              endsAt: event.endsAt ? parseDate(event.endsAt, 'endsAt') : null,
             }),
         connectionId,
         status: unknown && prior ? prior.row.status : event.status,

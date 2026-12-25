@@ -2,7 +2,9 @@ import { GenericConfig, genericMapping } from '@ocmgr/connector-generic';
 import {
   type Actor,
   CalendarDay,
+  compareInstants,
   ImportedPresenceSignal,
+  instantMillis,
   maskEmailsIn,
   PresenceSignal,
 } from '@ocmgr/core';
@@ -283,13 +285,14 @@ export async function recordPresence(
       .array(options.dateOnlySnapshots ? ImportedPresenceSignal : PresenceSignal)
       .max(10000)
       .parse(records),
-    now = new Date();
+    now = new Date(),
+    cutoff = now.toISOString();
   if (
     parsed.some(
       (r) =>
-        r.day > now.toISOString().slice(0, 10) ||
-        (r.lastAt && Date.parse(r.lastAt) > now.getTime()) ||
-        (r.firstAt && Date.parse(r.firstAt) > now.getTime()),
+        r.day > cutoff.slice(0, 10) ||
+        (r.lastAt && compareInstants(r.lastAt, cutoff) > 0) ||
+        (r.firstAt && compareInstants(r.firstAt, cutoff) > 0),
     )
   )
     throw new PresenceError('USAGE', 'Presence must not be in the future.');
@@ -379,8 +382,8 @@ export async function recordPresence(
       affected.add(identity.memberId);
       const key = `${identity.id}:${r.day}:${r.basis}`,
         old = folded.get(key);
-      const first = r.firstAt ? new Date(r.firstAt) : null,
-        last = r.lastAt ? new Date(r.lastAt) : null;
+      const first = r.firstAt ? new Date(instantMillis(r.firstAt)) : null,
+        last = r.lastAt ? new Date(instantMillis(r.lastAt)) : null;
       folded.set(key, {
         identityId: identity.id,
         day: r.day,

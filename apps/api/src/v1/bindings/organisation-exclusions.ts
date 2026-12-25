@@ -10,12 +10,14 @@ export const organisationExclusionBindings = [
   bindTool(TOOL_DEFINITIONS.exclude_organisation, {
     method: 'POST',
     path: '/organisations/:id/exclude',
+    optionalBody: true,
     provides: ['id'],
     input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
   }),
   bindTool(TOOL_DEFINITIONS.restore_organisation, {
     method: 'POST',
     path: '/organisations/:id/exclude/remove',
+    optionalBody: true,
     provides: ['id'],
     input: (c, body) => ({ ...object(body ?? {}, 'the request body'), id: c.req.param('id') }),
   }),

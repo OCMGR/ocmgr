@@ -493,8 +493,10 @@ describe('doctor --init', () => {
 
   it('names the configured public URL in the health check step', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'cf-doctor-')), '.env');
-    writeFileSync(path, 'OCMGR_PUBLIC_URL=http://localhost:3100\n');
+    const assignment = 'OCMGR_PUBLIC_URL="http://localhost:3100" # custom port\n';
+    writeFileSync(path, assignment);
     const { nextSteps } = await initEnvFile(path);
+    expect(readFileSync(path, 'utf8')).toContain(assignment);
     const steps = nextSteps.map((s) => s.what_to_say).join('\n');
     expect(steps).toContain('curl -s http://localhost:3100/healthz');
     expect(steps).not.toContain('localhost:3000');

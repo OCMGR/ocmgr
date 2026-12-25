@@ -523,7 +523,7 @@ async function decideReviewItem(
       throw new ReviewDecisionConflictError(
         item.id,
         `both identities are already in member ${aMember}`,
-        'Split one of them out first (`ocmgr member split <identityId>`), then decide.',
+        'Split one of them out first (`ocmgr merge split <identityId>`), then decide.',
       );
     }
     const groupId = input.groupId ?? randomUUID();

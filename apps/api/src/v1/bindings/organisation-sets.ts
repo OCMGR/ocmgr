@@ -51,6 +51,7 @@ export const organisationSetBindings = [
   bindTool(TOOL_DEFINITIONS.refresh_organisation_set, {
     method: 'POST',
     path: '/organisation-sets/:id/refresh',
+    optionalBody: true,
     provides: ['id'],
     input: (c) => ({ id: c.req.param('id') }),
   }),

@@ -187,6 +187,7 @@ export function Usage() {
       />
       {data?.billing === 'polar' && owner && holdsPlan && (
         <form
+          onChange={() => save.reset()}
           onSubmit={(event) => {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
@@ -206,6 +207,7 @@ export function Usage() {
                 <TextInput
                   name="cap"
                   type="number"
+                  disabled={save.isPending}
                   min="0"
                   max="2147483647"
                   step="1"
@@ -218,9 +220,10 @@ export function Usage() {
                 <TextInput
                   name="fraction"
                   type="number"
-                  min="0.01"
+                  disabled={save.isPending}
+                  min={Number.MIN_VALUE}
                   max="1"
-                  step="0.01"
+                  step="any"
                   required
                   value={fractionDraft ?? data.alert_fraction ?? 0.8}
                   onChange={(e) => setFractionDraft(e.target.value)}
