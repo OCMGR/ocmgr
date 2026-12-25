@@ -1,7 +1,12 @@
 import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
-import { ConnectionNotFoundError, MigrationSourceError, MigrationStateError } from '../errors.js';
+import {
+  ConnectionNotFoundError,
+  MigrationSourceError,
+  MigrationStateError,
+  OtherSourceWorkspaceError,
+} from '../errors.js';
 import { MigrationLiveEvidence } from './cutover-evidence.js';
 import { inspectMigration } from './inspect.js';
 import { commonRoomSourceForConnection } from './oauth.js';
@@ -10,6 +15,7 @@ import {
   MigrationStartInput,
   migrationRun,
   migrationStatus,
+  otherMigrationWorkspace,
   startMigration,
 } from './state.js';
 import {
@@ -17,6 +23,7 @@ import {
   MigrationDataset,
   type MigrationInspection,
   MigrationRecord,
+  type MigrationSource,
   MigrationTransport,
 } from './types.js';
 import { previewMigrationStep, runMigrationStep } from './worker.js';
@@ -139,13 +146,20 @@ export function migrationRuntime(db: TenantDb, workspaceId: string, publicUrl: s
         .where(eq(schema.connections.id, input.connectionId));
       if (!r) throw new ConnectionNotFoundError(input.connectionId);
       if (r.config.connector !== 'commonroom' || typeof r.config.sourceWorkspace !== 'string')
-        throw new MigrationSourceError('workspace');
+        throw new MigrationStateError(
+          'USAGE',
+          'This connection is not a Common Room source. Create one of kind commonroom with its sourceWorkspace set.',
+        );
       return r;
     });
     if (input.transport === 'bundle') {
+      if (input.manifest === undefined)
+        throw new MigrationStateError(
+          'USAGE',
+          'Transport bundle needs the bundle’s manifest: send its manifest.json as `manifest`.',
+        );
       const manifest = MigrationBundleManifest.parse(input.manifest);
-      if (manifest.sourceWorkspace !== row.config.sourceWorkspace)
-        throw new MigrationSourceError('workspace');
+      if (manifest.sourceWorkspace !== row.config.sourceWorkspace) throw otherMigrationWorkspace();
       return {
         sourceWorkspace: manifest.sourceWorkspace,
         checkedAt: new Date().toISOString(),
@@ -167,17 +181,21 @@ export function migrationRuntime(db: TenantDb, workspaceId: string, publicUrl: s
           .map((c) => `Bundle coverage: ${c.dataset}: ${c.note}`),
       };
     }
-    const source = await commonRoomSourceForConnection(
-      db,
-      workspaceId,
-      row.id,
-      input.transport,
-      publicUrl,
-    );
+    let source: MigrationSource | undefined;
     try {
+      source = await commonRoomSourceForConnection(
+        db,
+        workspaceId,
+        row.id,
+        input.transport,
+        publicUrl,
+      );
       return await inspectMigration(source, String(row.config.sourceWorkspace));
+    } catch (error) {
+      if (error instanceof OtherSourceWorkspaceError) throw otherMigrationWorkspace();
+      throw error;
     } finally {
-      await source.close?.();
+      await source?.close?.();
     }
   }
   return {
@@ -206,8 +224,7 @@ export function migrationRuntime(db: TenantDb, workspaceId: string, publicUrl: s
           transport,
           ...(input.manifest ? { manifest: input.manifest } : {}),
         });
-        if (found.sourceWorkspace !== input.sourceWorkspace)
-          throw new MigrationSourceError('workspace');
+        if (found.sourceWorkspace !== input.sourceWorkspace) throw otherMigrationWorkspace();
         for (const chosen of input.datasets.filter((d) => d.transport === transport)) {
           const cap = found.datasets.find((d) => d.dataset === chosen.dataset);
           if (transport !== 'bundle' && cap?.status !== 'available')
@@ -219,7 +236,10 @@ export function migrationRuntime(db: TenantDb, workspaceId: string, publicUrl: s
             transport === 'bundle' &&
             !input.manifest?.files.some((f) => f.dataset === chosen.dataset && f.complete)
           )
-            throw new MigrationSourceError('contract');
+            throw new MigrationStateError(
+              'USAGE',
+              `The manifest has no complete ${chosen.dataset} file. Add one, or leave that dataset out.`,
+            );
         }
         inspections.push(found);
       }

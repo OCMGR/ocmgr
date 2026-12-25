@@ -1,18 +1,83 @@
 /** Validate shared CLI flags against the tool's Zod fields before opening a database. */
 
-import { SourceKind } from '@ocmgr/core';
-import { IdempotencyEventId, IdempotencyKey } from '@ocmgr/engine';
+import { SegmentFilterError, SourceKind } from '@ocmgr/core';
+import { classifyError, IdempotencyEventId, IdempotencyKey } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { z } from 'zod';
 import { acceptsActivityOption } from './activity-options.js';
 import { parseJsonFlag } from './context.js';
+import { isoDate } from './date-flag.js';
 import { CliError } from './errors.js';
+
+// Some options use the exact empty string to clear a value or override a default.
+const emptyOptions: Record<string, string[]> = {
+  backup: ['recipient'],
+  serve: ['trustProxy'],
+  'sso provider set': ['displayName'],
+  'routing rule create': ['template', 'channelName', 'userName'],
+  'routing rule update': ['eventTypes', 'template', 'channelName', 'userName'],
+  'sink update': ['fields'],
+};
+
+/**
+ * Refuse an option that takes a value and was given an empty one.
+ *
+ * `--segment "$SEGMENT"` with the variable unset arrives as an empty string.
+ * Read as "no segment", it would widen a bulk tag or an export from one segment
+ * to the whole community.
+ */
+function refuseBlankValues(command: Command, path: string): void {
+  for (let current: Command | null = command; current; current = current.parent) {
+    for (const option of current.options) {
+      const key = option.attributeName();
+      if (!option.required && (!option.optional || option.variadic)) continue;
+      if (current.getOptionValueSource(key) !== 'cli') continue;
+      const value: unknown = current.getOptionValue(key);
+      if (
+        value === '' &&
+        (key === 'description' || key === 'note' || emptyOptions[path]?.includes(key))
+      )
+        continue;
+      // Cursors start at the first page. The remaining flags have their own validation.
+      if (['cursor', 'workspace', 'actor', 'reason'].includes(key)) continue;
+      if (path === 'digest' && key === 'sections') continue;
+      if ((path === 'sink create' || path === 'sink update') && key === 'topics') continue;
+      const blank = (text: unknown) => {
+        if (typeof text !== 'string') return false;
+        // A list with no entries would select every event or every field.
+        if (key === 'eventTypes' || (key === 'fields' && path.startsWith('sink ')))
+          return !text.split(',').some((entry) => entry.trim());
+        return (key === 'delimiter' ? text : text.trim()) === '';
+      };
+      if (Array.isArray(value) ? value.some(blank) : blank(value))
+        throw new CliError(
+          'USAGE',
+          `${option.long} needs a value, and the one given is empty.`,
+          `Give ${option.long} a value, or leave it out. An unset shell variable arrives as an empty value.`,
+        );
+    }
+  }
+}
+
+/** Parse one flag's value, naming the flag in what a refusal says. */
+function parseFlag(schema: z.ZodType, value: unknown, flag: string): void {
+  try {
+    schema.parse(value);
+  } catch (error) {
+    // A filter's own problems already name their path inside the JSON.
+    if (error instanceof SegmentFilterError || flag === '--filter') throw error;
+    const { message, details } = classifyError(error);
+    throw new CliError(
+      'USAGE',
+      message.replace(/^invalid input: /, '').replace(/\(root\): /g, `${flag}: `),
+      'Check the value against the command’s `--help`.',
+      details,
+    );
+  }
+}
 
 export async function validateToolFlags(command: Command, options: object): Promise<void> {
   const flags = options as Record<string, unknown>;
-  // An unset shell variable must never turn a file export into stdout.
-  if (typeof flags.out === 'string' && !flags.out.trim())
-    throw new CliError('USAGE', '--out requires a non-empty path.');
   // Commander accepts the activity feed's options on either side of a
   // subcommand. Refuse explicit controls its read cannot apply.
   const activity = command.parent;
@@ -24,16 +89,25 @@ export async function validateToolFlags(command: Command, options: object): Prom
         throw new CliError('USAGE', `${option.long} is unavailable for activity ${action}.`);
     }
   }
-  IdempotencyKey.parse(flags.idempotencyKey);
-  IdempotencyEventId.parse(flags.eventId);
+  const names: string[] = [];
+  for (let current: Command | null = command; current?.parent; current = current.parent)
+    names.unshift(current.name());
+  const path = names.join(' ');
+  refuseBlankValues(command, path);
+  if (path === 'members search' && command.args[0]?.trim() === '')
+    throw new CliError('USAGE', 'The search query cannot be empty. Omit it to list all members.');
+  if (path === 'pieces install' && command.args[0]?.trim() === '')
+    throw new CliError('USAGE', 'The piece name cannot be empty. Omit it to install all pieces.');
+  parseFlag(IdempotencyKey, flags.idempotencyKey, '--idempotency-key');
+  parseFlag(IdempotencyEventId, flags.eventId, '--event-id');
+  for (const key of ['since', 'until'] as const)
+    if (typeof flags[key] === 'string') isoDate(flags[key], `--${key}`);
   if (flags.enabled === true && flags.disabled === true)
     throw new CliError('USAGE', 'Choose --enabled or --disabled, not both.');
   if (typeof flags.reason === 'string' && flags.reason.trim() === '')
     throw new CliError('USAGE', '--reason must contain text.');
   const fields = [
     'limit',
-    'since',
-    'until',
     'reason',
     'filter',
     'source',
@@ -42,17 +116,10 @@ export async function validateToolFlags(command: Command, options: object): Prom
     'createdBy',
   ] as const;
   if (!fields.some((field) => flags[field] !== undefined)) return;
-  const names: string[] = [];
-  for (let current: Command | null = command; current?.parent; current = current.parent)
-    names.unshift(current.name());
   const { TOOLS } = await import('@ocmgr/mcp');
-  const tool = TOOLS.find((tool) => tool.cli === `ocmgr ${names.join(' ')}`);
+  const tool = TOOLS.find((tool) => tool.cli === `ocmgr ${path}`);
   if (!(tool?.input instanceof z.ZodObject)) return;
   for (const field of fields) {
-    // Other commands normalize human dates before passing them to their tool.
-    // Merge/audit forward the literal instant, so validate those as written.
-    if ((field === 'since' || field === 'until') && !['merge', 'audit'].includes(names[0] ?? ''))
-      continue;
     const value = flags[field];
     const name =
       field === 'actorType' ? 'actor_type' : field === 'createdBy' ? 'created_by' : field;
@@ -83,7 +150,8 @@ export async function validateToolFlags(command: Command, options: object): Prom
           : value;
     // Export, sink and bulk tools wrap the tree alongside other audience selectors.
     // Their CLI --filter flag names only that tree, just as list/search do.
-    schema.parse(
+    parseFlag(
+      schema,
       field === 'filter' &&
         [
           'export_members',
@@ -95,6 +163,7 @@ export async function validateToolFlags(command: Command, options: object): Prom
         ].includes(tool.name)
         ? { filter: input }
         : input,
+      `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
     );
   }
 }

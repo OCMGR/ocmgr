@@ -7,18 +7,10 @@
  * | `route.deliver` (ws, delivery) | `deliveries` unique `(rule, activity)` | 6, 1 m → 1 h | standard, 4; 1 msg/s/channel |
  * | `route.relabel` (ws, member) | member | 2 | short, 2 |
  *
- * `route.evaluate` is `policy: 'short'` **and** carries a `singletonKey` of the
- * activity id. That pair is what makes coalescing work: on a `standard` queue a
- * `singletonKey` with no `singletonSeconds` is silently a no-op, so a webhook
- * delivered three times would enqueue three evaluations. All three would be
- * harmless — the unique constraint on `deliveries` sees to that — but the queue
- * would carry three times the work, and "harmless" is not "correct".
- *
- * The two are split rather than one job because they fail differently. Deciding
- * which rules match is a database read that either works or is a bug; posting
- * to Slack is a network call against somebody else's rate limit. One job would
- * mean a rate-limited channel re-running the evaluation, and six retries of a
- * Slack timeout re-deciding the match each time.
+ * Evaluation inserts deliveries and can enrol question outcomes. A busy graph
+ * fence defers the match. The short policy coalesces only pending jobs, so an
+ * active job can enqueue its successor. Tag and tone changes each have their
+ * own key. Posting retries separately.
  *
  * `route.deliver` and `route.relabel` are **system** jobs even though their
  * payloads name a workspace, and that is deliberate rather than an oversight.
@@ -39,9 +31,14 @@ import {
   defineJob,
   defineSystemJob,
   type JobContext,
+  JobDeferredError,
 } from '@ocmgr/jobs';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import {
+  BACKGROUND_FENCE_MAX_DEFERRAL_MS,
+  backgroundFenceDelaySeconds,
+} from './background-fence.js';
 import { ConnectionConfigChangedError, DeliveryNotFoundError } from './errors.js';
 import { routingScopeGeneration } from './routing/readiness.js';
 import {
@@ -73,6 +70,7 @@ export const RouteEvaluatePayload = z.object({
   activityId: z.uuid(),
   activityTagged: z.boolean().optional(),
   toneWritten: z.boolean().optional(),
+  deferredSince: z.iso.datetime().optional(),
 });
 export type RouteEvaluatePayload = z.infer<typeof RouteEvaluatePayload>;
 
@@ -277,17 +275,9 @@ export function routingJobs(runtime: RoutingRuntime) {
     name: 'route.evaluate',
     schema: RouteEvaluatePayload,
     queue: { policy: 'short', retryLimit: 3, retryDelay: 5, retryBackoff: true },
-    /*
-     * Eight concurrent jobs are safe even with a smaller database pool: this
-     * handler is a single short transaction with nothing nested inside it.
-     * `defineJob` has already opened the tenant transaction, so each job holds
-     * exactly one connection and asks for nothing else. Jobs without one wait
-     * briefly, then run. Opening a second `db.tenant` here could deadlock the
-     * pool: connections held while waiting for connections.
-     */
+    // Leave the tenant transaction before deferring. Eight waiting jobs
+    // could otherwise tie up most of the pool.
     work: { localConcurrency: 8 },
-    // The coalescing key. See the file header for why the policy has to be
-    // `short` for this to do anything at all.
     sendOptions: (payload) => ({
       singletonKey: payload.toneWritten
         ? `tone:${payload.activityId}`
@@ -296,10 +286,22 @@ export function routingJobs(runtime: RoutingRuntime) {
           : payload.activityId,
     }),
     run: async (tx, payload, ctx: JobContext) => {
+      const now = ctx.now();
       const result = await evaluateActivity(tx, payload.activityId, {
+        tryFence:
+          !payload.deferredSince ||
+          now.getTime() - Date.parse(payload.deferredSince) < BACKGROUND_FENCE_MAX_DEFERRAL_MS,
         activityTagged: payload.activityTagged === true,
         toneWritten: payload.toneWritten === true,
       });
+      if (result.busy)
+        throw new JobDeferredError(async () => {
+          await ctx.enqueue<RouteEvaluatePayload>(
+            evaluate,
+            { ...payload, deferredSince: payload.deferredSince ?? now.toISOString() },
+            { startAfter: backgroundFenceDelaySeconds() },
+          );
+        });
       if (result.matched.length === 0) return;
       ctx.log('routing: matched', {
         activity_id: payload.activityId,

@@ -5,7 +5,12 @@ import { isPublicRoutableHost } from '@better-auth/core/utils/host';
 import { type OIDCDiscoveryDocument, selectTokenEndpointAuthMethod } from '@better-auth/sso';
 import { isFreemailDomain, ssoPresetName } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
-import { egressFetch, readBytesBounded } from '@ocmgr/egress';
+import {
+  EgressDestinationError,
+  egressFetch,
+  ResponseBodyLimitError,
+  readBytesBounded,
+} from '@ocmgr/egress';
 import { and, eq, lt, ne, type SQL, sql } from 'drizzle-orm';
 import type { OcmgrAuth } from './config.js';
 import { revokeUserGrants } from './connectors.js';
@@ -20,7 +25,7 @@ import { MAX_SSO_ROUTING_DOMAINS } from './sso-routing.js';
 
 export class SsoError extends Error {
   constructor(
-    public readonly code: 'FORBIDDEN' | 'CONFIG' | 'CONFLICT' | 'NOT_FOUND' | 'USAGE',
+    public readonly code: 'FORBIDDEN' | 'CONFIG' | 'CONFLICT' | 'NOT_FOUND' | 'USAGE' | 'CONNECTOR',
     message: string,
     public readonly hint?: string,
   ) {
@@ -88,6 +93,25 @@ export function oidcTransport(testOrigin?: string): typeof fetch {
       : null;
     return new Response(body, { headers: response.headers, status: response.status });
   };
+}
+
+// Keep provider diagnostics and URLs out of setup errors.
+export async function fetchDiscovery(fetcher: typeof fetch, url: string) {
+  try {
+    const response = await fetcher(url);
+    if (response.status < 500) return response;
+  } catch (error) {
+    if (error instanceof ResponseBodyLimitError)
+      throw new SsoError('CONFIG', 'The discovery document or key set exceeds 1 MiB.');
+    if (error instanceof EgressDestinationError && !error.lookupFailed)
+      throw new SsoError('CONFIG', 'The provider’s host has no public address. Check its URL.');
+    if ((error as { cause?: Error } | null)?.cause?.message === 'unexpected redirect')
+      throw new SsoError('CONFIG', 'The provider’s URL redirects. Give the final address.');
+  }
+  throw new SsoError(
+    'CONNECTOR',
+    'OIDC discovery did not succeed. The provider or its signing keys are unavailable.',
+  );
 }
 
 /** Null accepts the identity; otherwise return the sign-in rejection code. */
@@ -436,8 +460,11 @@ export function ssoAccess(
         records = await (
           input.resolveTxt ?? ((name) => new Resolver({ timeout: 2500, tries: 2 }).resolveTxt(name))
         )(txt.name);
-      } catch {
-        throw new SsoError('CONFIG', 'DNS TXT lookup failed. Check the record and try again.');
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (code !== 'ENOTFOUND' && code !== 'ENODATA')
+          throw new SsoError('CONNECTOR', 'DNS TXT lookup failed.');
+        records = [];
       }
       if (!records.some((parts) => parts.join('').trim() === txt.value))
         throw new SsoError('CONFIG', 'The expected DNS TXT record was not found.');
@@ -750,9 +777,11 @@ export function ssoAccess(
               preparedDomain = await verifiedDomain(auth.db, snapshot);
               if (!snapshot && config.clientSecret === undefined)
                 throw new SsoError('USAGE', 'Client secret is required when creating a provider.');
+              if (!oidcEndpointAllowed(discoveryEndpoint, auth.ssoTestTrustedOrigin))
+                throw new SsoError('CONFIG', 'The OIDC issuer must use a public HTTPS endpoint.');
+              const response = await fetchDiscovery(auth.fetchOidc, discoveryEndpoint);
               let doc: OIDCDiscoveryDocument;
               try {
-                const response = await auth.fetchOidc(discoveryEndpoint);
                 if (!response.ok) throw new Error();
                 doc = (await response.json()) as OIDCDiscoveryDocument;
                 if (
@@ -895,11 +924,12 @@ export function ssoAccess(
           signInUrl: `${auth.publicUrl.replace(/\/$/, '')}/auth/sso/start?providerId=${encodeURIComponent(row.providerId)}`,
         };
       }
+      const response = await fetchDiscovery(
+        auth.fetchOidc,
+        `${row.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
+      );
       let doc: Record<string, unknown>;
       try {
-        const response = await auth.fetchOidc(
-          `${row.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
-        );
         if (!response.ok) throw new Error();
         doc = (await response.json()) as Record<string, unknown>;
         if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error();

@@ -31,7 +31,9 @@ describe.skipIf(databaseUrl() === null)('feedback CLI', () => {
       const preview = send('Check setup steps', '--dry-run');
       expect(preview.status, preview.stderr).toBe(0);
       expect(await stored()).toHaveLength(0);
-      expect(JSON.parse(preview.stdout)).toEqual({ dryRun: true, action: 'submit_feedback' });
+      expect(JSON.parse(preview.stdout)).toMatchObject({
+        wouldSend: { message: 'Check setup steps' },
+      });
       const sent = send('Check setup steps');
       expect(sent.status, sent.stderr).toBe(0);
       expect(await stored()).toMatchObject([{ message: 'Check setup steps' }]);

@@ -928,7 +928,7 @@ export interface paths {
      * Export observed event attendance
      * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.
      */
@@ -2031,7 +2031,7 @@ export interface paths {
     /**
      * Explore community data with JavaScript
      * @description Run an async JavaScript function BODY over read-only community data; return a small JSON answer. await ocmgr.search(query) ranks the top 12 reads, including direct-only reads, with short descriptions (empty query lists all). await ocmgr.help(name) describes any tool, including writes, with compact input/output schemas and callableInExplore. Discover signatures before calling.
-     *     await ocmgr.call(name,args,{pick:["members.name","members.sources.kind","nextCursor"]}) calls the ordinary tool with existing workspace, live access and privacy/field gates. Optional pick selects dotted paths, per array element; unknown paths are ignored. Host projection removes fields before the guest and byte accounting; it cannot add fields. Failures are {error:{code,message}}; check before using results. Writes, admin reads, exports, raw inbound payloads, provider calls and explore itself are excluded. Direct tools remain available.
+     *     await ocmgr.call("search_members",{limit:5},{pick:["members.name","members.sources","nextCursor"]}) calls the ordinary tool with existing workspace, live access and privacy/field gates. Optional pick selects dotted paths, per array element; unknown paths are ignored. Host projection removes fields before the guest and byte accounting; it cannot add fields. Failures are {error:{code,message}}; check before using results. Writes, admin reads, exports, raw inbound payloads, provider calls and explore itself are excluded. Direct tools remain available.
      *     Checkpoint completed pages with ocmgr.checkpoint(value); return {partial:true,cursor,...} before a limit. Resume with the same code and the response continuation token (one-hour expiry, bound to workspace and principal). ocmgr.resume() returns the saved checkpoint or null; ocmgr.cutoff() returns the first run’s fixed ISO instant. budget() reports callsLeft, msLeft, resultBytesLeft (1MiB cumulative projected responses) and checkpointBytesLeft (64KiB minus the latest checkpoint).
      *     Workspace admission is capped at ceil(processes/4), minimum one; BUSY means retry later. 10s wall/CPU deadline; 80MiB hard Wasm cap, 64MiB runtime target, 512KiB stack. 64KiB code/arguments, 50 calls, two concurrent operations by default, 100 call/search/help/checkpoint messages. Await calls; excess concurrency returns LIMIT, call/message caps stop execution. Per response 256KiB; cumulative responses 1MiB after pick. Return and checkpoint each have separate 64KiB/64-depth bounds; logs 8KiB/100 lines. budget/checkpoint/resume/cutoff are synchronous. Default admission: two runs per process, one per workspace; BUSY means retry. SQL statements default to 2s and nested operations spend normal rate limits.
      *     Response: value, logs, truncated, logsTruncated, stats {calls,ms,bytesIn,bytesOut,peakCheckpointBytes}, optional error/partial/reason/continuation. bytesIn counts projected responses admitted to the guest; bytesOut counts serialized {value,logs}, excluding the token/envelope. Limits return the latest checkpoint as value with partial:true and reason. Oversized final values fall back to a checkpoint or a truncated JSON preview. Save progress only after processing a page; a stopped in-flight read may be retried. Tokens do not grant access; live authorization still applies. Stable keyset ordering is not a snapshot: edits/merges can move or remove rows between pages. Use cutoff in date filters and deduplicate IDs when completeness matters.
@@ -3833,7 +3833,7 @@ export interface paths {
      * Export activity
      * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.
      */
@@ -3857,7 +3857,7 @@ export interface paths {
      * Export members
      * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.
      */
@@ -4069,7 +4069,7 @@ export interface paths {
      * Export organisations
      * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
      *
      *     Needs the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.
      */
@@ -9679,8 +9679,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
       };
       header?: never;
       path?: never;
@@ -9695,21 +9695,44 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @enum {string} */
-            format: 'csv' | 'json';
-            records: number;
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True means the complete export is in a private server file instead of inline. */
-            truncated: boolean;
-          };
+          'application/json':
+            | {
+                /** @enum {string} */
+                format: 'csv' | 'json';
+                records: number;
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True means the complete export is in a private server file instead of inline. */
+                truncated: boolean;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                records: {
+                  eventId: string;
+                  spaceId: string;
+                  /** Format: date-time */
+                  observedAt: string;
+                  occurredAt: null;
+                  /** @enum {string} */
+                  basis: 'circle_attended_live_event_workflow';
+                  /** Format: uuid */
+                  id: string;
+                  /** Format: uuid */
+                  memberId: string;
+                  /** Format: uuid */
+                  identityId: string;
+                  /** Format: uuid */
+                  connectionId: string;
+                  name: string | null;
+                }[];
+              };
           'text/csv': string;
         };
       };
@@ -16787,6 +16810,8 @@ export interface operations {
             note_id: string;
             /** @enum {boolean} */
             deleted: true;
+            /** @description True for a preview: the note has not been deleted. */
+            dryRun: boolean;
           };
         };
       };
@@ -16866,6 +16891,8 @@ export interface operations {
               type: string;
               id: string | null;
             };
+            /** @description True for a preview: the note has not been changed. */
+            dryRun: boolean;
             memberRef?: string;
             memberLabel?: string;
             memberResolvable?: string[];
@@ -24358,8 +24385,8 @@ export interface operations {
               /** @enum {string} */
               error?:
                 | 'The import failed. Verify the connection and retry the import.'
-                | 'The server import file or folder is missing. Run ocmgr csv import for an upload source, or correct its path with ocmgr connection update and run ocmgr connection verify.'
-                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), point the connection at it with ocmgr connection update, and run ocmgr connection verify.";
+                | "The server import file or folder is missing. Import the file again for an upload source, or correct the path in the connection's settings and verify the connection."
+                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), set its new path in the connection's settings, and verify the connection.";
               pages: number;
               counts: {
                 identitiesRead?: number;
@@ -24722,8 +24749,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
       };
       header?: never;
       path?: never;
@@ -24738,22 +24765,128 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @description The format produced. */
-            format: string;
-            /** @description Size of the export. */
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True when the export was written to a file rather than returned inline. */
-            truncated: boolean;
-            events: number;
-          };
+          'application/json':
+            | {
+                /** @description The format produced. */
+                format: string;
+                /** @description Size of the export. */
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True when the export was written to a file rather than returned inline. */
+                truncated: boolean;
+                events: number;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                /** @description Events in the requested sort order (newest by default). Message text is never included — Datum does not store it (ADR 0007). */
+                events: {
+                  /** @description The source connection that ingested this event. */
+                  connectionId?: string;
+                  /** @description The source event id, with embedded email addresses masked. */
+                  sourceEventId?: string;
+                  /**
+                   * Format: date-time
+                   * @description When this activity was first stored, independent of its source timestamp.
+                   */
+                  ingestedAt?: string;
+                  connectionName?: string;
+                  tone: {
+                    /** @enum {string} */
+                    label: 'positive' | 'neutral' | 'negative' | 'mixed';
+                    confidence: number;
+                  } | null;
+                  toneCalibrated: boolean;
+                  /** @description Labels on this activity thread. */
+                  tags: string[];
+                  /** @description The activity event id. */
+                  id: string;
+                  /** @description The member the event belongs to. */
+                  memberId: string;
+                  /** @description The account that performed it. */
+                  identityId: string;
+                  /** @description `source:externalId` of that account, with any email address in the id masked. */
+                  actor: string;
+                  /**
+                   * @description Where it happened.
+                   * @enum {string}
+                   */
+                  source:
+                    | 'self'
+                    | 'github'
+                    | 'slack'
+                    | 'discourse'
+                    | 'vanilla'
+                    | 'bevy'
+                    | 'gainsight-cc'
+                    | 'gradual'
+                    | 'bettermode'
+                    | 'circle'
+                    | 'flarum'
+                    | 'verint'
+                    | 'dev'
+                    | 'stackoverflow'
+                    | 'meetup'
+                    | 'luma'
+                    | 'discord'
+                    | 'generic'
+                    | 'csv'
+                    | 'enrichment';
+                  /** @description What kind of event it was, as the connector names it. */
+                  type: string;
+                  /**
+                   * Format: date-time
+                   * @description When it happened (ISO 8601).
+                   */
+                  occurredAt: string;
+                  /** @description Where to find it: a URL, channel, repo or category — whatever locates it. */
+                  ref?: string;
+                  /** @description `ref` when it is a link somebody can follow. */
+                  url?: string;
+                  /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007). */
+                  title?: string;
+                  /** @description The conversation this belongs to, when the connector recorded one. */
+                  threadRef?: string;
+                  /** @description Only with include:["actor"]. */
+                  actorName?: string;
+                  /** @description Only with include:["actor"]. Personal data. */
+                  actorTitle?: string;
+                  /** @description Only with include:["actor"]. */
+                  actorOrganisation?: string;
+                  /** @description Only with include:["actor"]. */
+                  actorTags?: string[];
+                  /** @description Only with include:["actor"]. One of the workspace’s own. */
+                  team?: boolean;
+                  /** @description Only with include:["status"], always true or false. Earliest observed initiated event across current identities, excluding team. History before backfill is unknown. */
+                  firstContribution?: boolean;
+                  /** @description Only with include:["status"]. Open review items for the actor’s member. */
+                  pendingReview?: number;
+                  /** @description Only with include:["status"]. A question from outside the team that nothing has landed after, past the workspace’s reply window. False — never absent — when the connector recorded no thread: "we cannot tell" must not read as "nobody answered". */
+                  needsReply?: boolean;
+                  /** @description On a conversion a tracked link is credited with: the link and the basis (exact false means inferred from the member’s own click). Only while OCMGR_LINKS=on. */
+                  attribution?: {
+                    /** Format: uuid */
+                    linkId: string;
+                    /** @description The short link, at its current slug. */
+                    url: string;
+                    channel: string;
+                    source: string;
+                    campaign: string | null;
+                    /** @description The item: which issue, post or poster. */
+                    content: string | null;
+                    /** @enum {string} */
+                    basis: 'click_token' | 'utm_link' | 'member_time';
+                    /** @description True for click_token and utm_link; false for member_time, which is inferred. */
+                    exact: boolean;
+                  };
+                }[];
+              };
           'text/csv': string;
         };
       };
@@ -24829,8 +24962,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
         /** @description Alias for tags. */
         tag?: string;
       };
@@ -24847,23 +24980,43 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @description The format produced. */
-            format: string;
-            /** @description How many members are in the export. */
-            members: number;
-            /** @description Size of the export. */
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True when the export was written to a file rather than returned inline. */
-            truncated: boolean;
-          };
+          'application/json':
+            | {
+                /** @description The format produced. */
+                format: string;
+                /** @description How many members are in the export. */
+                members: number;
+                /** @description Size of the export. */
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True when the export was written to a file rather than returned inline. */
+                truncated: boolean;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                members: {
+                  /** Format: uuid */
+                  memberId: string;
+                  attrs: {
+                    [key: string]: string | string[];
+                  };
+                  identities: {
+                    /** Format: uuid */
+                    id: string;
+                    source: string;
+                    /** Format: uuid */
+                    connectionId: string;
+                    externalId: string;
+                  }[];
+                }[];
+              };
           'text/csv': string;
         };
       };
@@ -25722,8 +25875,8 @@ export interface operations {
         expected_workspace?: string;
         /** @description Cookie-session precondition: the user ID displayed when this request was prepared. A mismatch returns 409; this never selects a user and is ignored for API keys. */
         expected_user?: string;
-        /** @description Return the CSV attachment when format=csv (the default). Equivalent to Accept: text/csv. */
-        download?: '1';
+        /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
+        download?: '0' | '1' | 'true' | 'false';
       };
       header?: never;
       path?: never;
@@ -25738,23 +25891,85 @@ export interface operations {
           'X-RateLimit-Limit'?: number;
           /** @description Requests remaining in the current window. */
           'X-RateLimit-Remaining'?: number;
-          /** @description Attachment filename when returning CSV. */
+          /** @description Attachment filename when returning CSV or a JSON document. Absent for the JSON envelope. */
           'Content-Disposition'?: string;
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            /** @description The format produced. */
-            format: string;
-            /** @description How many organisations are in the export. */
-            organisations: number;
-            /** @description Size of the export. */
-            bytes: number;
-            content?: string;
-            path?: string;
-            /** @description True when it went to a file rather than coming back inline. */
-            truncated: boolean;
-          };
+          'application/json':
+            | {
+                /** @description The format produced. */
+                format: string;
+                /** @description How many organisations are in the export. */
+                organisations: number;
+                /** @description Size of the export. */
+                bytes: number;
+                content?: string;
+                path?: string;
+                /** @description True when it went to a file rather than coming back inline. */
+                truncated: boolean;
+              }
+            | {
+                /** Format: uuid */
+                workspaceId: string;
+                /** @description Organisations derived from non-enrichment corporate email domains and GitHub org memberships. No source states an organisation; these are worked out, and freemail is excluded because gmail.com is not an employer. */
+                organisations: {
+                  /** @description A private stored thumbnail is available. */
+                  hasLogo?: boolean;
+                  /** @description The organisation id. */
+                  id: string;
+                  /** @description `domain:<domain>` or `github:<login>` — stable across rebuilds. */
+                  key: string;
+                  /**
+                   * @description Which derivation found it: a corporate email domain, or a GitHub org login.
+                   * @enum {string}
+                   */
+                  kind: 'email_domain' | 'github_org';
+                  /** @description What a person reads: "Acme" from acme.io, or the org login. */
+                  name: string;
+                  /** @description The email domain, for an email_domain organisation. */
+                  domain?: string;
+                  /** @description The org login, for a github_org organisation. */
+                  githubLogin?: string;
+                  /** @description Headcount, and **only** ever from a BYO enrichment provider. Absent means nobody has told us — it is never estimated from member count, because a guess reads exactly like a fact. */
+                  employees?: number;
+                  /** @description Community members. Organisation detail headline counts always exclude staff, independently of the people list. */
+                  members: number;
+                  /** @description Members whose first-seen falls in the last twelve weeks. */
+                  growth12w: number;
+                  /** @description That figure against the twelve weeks before it, as a percentage. Absent when nobody joined in the prior window — there is no denominator, and inventing one would be a lie about the shape of the growth. */
+                  growthPercent?: number;
+                  /** @description How many of its members are on each source: {"github": 12, "slack": 9}. */
+                  sources: {
+                    [key: string]: number;
+                  };
+                  /** @description Events from its members in the last ninety days. */
+                  activity90d: number;
+                  /** @description Distinct members in scope with a contribution in [now−90 days, now); erased members excluded. */
+                  activeMembers90d: number;
+                  /** @description Distinct members in scope with a contribution in [now−180 days, now−90 days). */
+                  activeMembersPrev90d: number;
+                  /** @description Distinct active community members per ISO week, Monday UTC, oldest first and current week last. Contribution rollup refreshes hourly; team is always excluded. */
+                  activeTrend12w: number[];
+                  /**
+                   * @description Quiet below max(2, ceil(10% of members)); otherwise warming with at least 2 more active members and 25% growth, cooling with at least 2 fewer and 20% decline, active otherwise. Compares consecutive 90-day contribution windows.
+                   * @enum {string}
+                   */
+                  engagement: 'warming' | 'active' | 'cooling' | 'quiet';
+                  /**
+                   * Format: date-time
+                   * @description When the first of them appeared.
+                   */
+                  firstSeen?: string;
+                  /**
+                   * Format: date-time
+                   * @description When the most recent of them was last seen.
+                   */
+                  lastSeen?: string;
+                  /** @description Tags on the organisation — the same tag vocabulary as people. */
+                  tags: string[];
+                }[];
+              };
           'text/csv': string;
         };
       };

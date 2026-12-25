@@ -7,8 +7,18 @@ import {
 import type { Command } from 'commander';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
-import { positiveInt } from './members.js';
+import { positiveInt } from '../number-flag.js';
 import { type GlobalOptions, withOutput } from './shared.js';
+
+/** The flag each input field is typed as, for a refusal to name. */
+const EVAL_FLAGS: Record<string, string> = {
+  humans: '--fixture',
+  seed: '--seed',
+  noise: '--noise',
+  limit: '--limit',
+  maxCalls: '--max-calls',
+  provider: '--provider',
+};
 
 /**
  * `ocmgr judgment …` — the instance judgment provider (ADR 0035).
@@ -54,22 +64,27 @@ export function registerJudgment(program: Command) {
         ) => {
           const humans =
             typeof opts.fixture === 'string' && opts.fixture !== '' ? Number(opts.fixture) : 20000;
-          let input: ReturnType<typeof EvaluateJudgmentInput.parse>;
-          try {
-            input = EvaluateJudgmentInput.parse({
-              source: opts.fixture === undefined ? 'decisions' : 'fixture',
-              ...(opts.fixture === undefined ? {} : { humans, seed: opts.seed, noise: opts.noise }),
-              limit: Number(opts.limit),
-              maxCalls: Number(opts.maxCalls),
-              ...(opts.provider === undefined ? {} : { provider: opts.provider }),
-              ...(opts.refresh === undefined ? {} : { refresh: opts.refresh }),
-            });
-          } catch (error) {
+          const parsed = EvaluateJudgmentInput.safeParse({
+            source: opts.fixture === undefined ? 'decisions' : 'fixture',
+            ...(opts.fixture === undefined ? {} : { humans, seed: opts.seed, noise: opts.noise }),
+            limit: Number(opts.limit),
+            maxCalls: Number(opts.maxCalls),
+            ...(opts.provider === undefined ? {} : { provider: opts.provider }),
+            ...(opts.refresh === undefined ? {} : { refresh: opts.refresh }),
+          });
+          if (!parsed.success)
             throw new CliError(
               'USAGE',
-              error instanceof Error ? error.message : 'bad judgment-eval options',
+              parsed.error.issues
+                .map((issue) => {
+                  const field = String(issue.path[0]);
+                  return `${EVAL_FLAGS[field] ?? field}: ${issue.message}`;
+                })
+                .join('; '),
+              undefined,
+              parsed.error.issues,
             );
-          }
+          const input = parsed.data;
           const ws = requireWorkspace(opts.workspace);
           /*
            * The write is on the far side of somebody else's network.

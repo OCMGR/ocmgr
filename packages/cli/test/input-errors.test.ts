@@ -77,7 +77,7 @@ it.each([
   ['activity summary end', ['activity', 'summary', '--member', workspace, '--until', 'bad-date']],
   ['member limit', ['members', 'search', '--limit', '201']],
   ['review limit', ['review', 'list', '--limit', '201']],
-  ['date-only merge since', ['merge', 'list', '--since', '2026-01-01']],
+  ['merge since without a year', ['merge', 'list', '--since', 'Jan 1']],
   ['empty reason', ['review', 'decide', workspace, '--skip', '--reason', '']],
   ['contradictory rule flags', ['routing', 'rule', 'list', '--enabled', '--disabled']],
   ['null organisation filter', ['organisations', 'list', '--filter', 'null']],

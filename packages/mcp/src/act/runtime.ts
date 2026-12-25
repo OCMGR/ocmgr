@@ -11,6 +11,9 @@ import { type ExploreRequest, failure, SandboxStop } from '../explore/protocol.j
 import { runSandbox, type SandboxOptions } from '../explore/runner.js';
 import type { ActInput, ActOutput, ActPlanEntry } from './protocol.js';
 
+const SEARCH_SERVER_LIMIT = 20;
+const SEARCH_MATCH_LIMIT = 50;
+
 export class CatalogueLimitError extends ToolAccessError {
   constructor(message: string) {
     super('FORBIDDEN', message);
@@ -28,7 +31,7 @@ export interface ActServices {
   authorize(): Promise<void>;
   read(request: ExploreRequest): Promise<unknown>;
   server(name: string): Promise<ActServer>;
-  servers(): Promise<ActServer[]>;
+  servers(limit: number): Promise<ActServer[]>;
   preview(
     server: ActServer,
     tool: string,
@@ -177,9 +180,11 @@ export class ActExecution {
       this.checkTime();
       await this.services.authorize();
       if (request.op === 'gatewaySearch') {
+        // Read one extra registration to detect a partial search without contacting it.
         const servers = request.server
           ? [await this.services.server(request.server)]
-          : await this.services.servers();
+          : await this.services.servers(SEARCH_SERVER_LIMIT + 1);
+        const query = request.name.toLowerCase();
         const found: { server: string; name: string; description: string }[] = [];
         // One vendor that is down or disconnected must not hide the others' tools.
         const unavailable: { server: string; code: string; message: string }[] = [];
@@ -188,7 +193,9 @@ export class ActExecution {
           truncated,
           ...(unavailable.length ? { unavailable } : {}),
         });
-        for (const server of servers) {
+        for (const server of servers.slice(0, SEARCH_SERVER_LIMIT)) {
+          // Leave further servers unqueried once the result is full.
+          if (found.length === SEARCH_MATCH_LIMIT) return answer(true);
           this.checkTime();
           const previous = !request.server && this.unavailableServers.get(server.id);
           if (previous) {
@@ -217,20 +224,16 @@ export class ActExecution {
             continue;
           }
           for (const tool of tools) {
-            if (
-              `${tool.name} ${tool.description ?? ''}`
-                .toLowerCase()
-                .includes(request.name.toLowerCase())
-            )
-              found.push({
-                server: server.slug,
-                name: tool.name,
-                description: (tool.description ?? '').split('\n')[0]?.slice(0, 240) ?? '',
-              });
-            if (found.length >= 50) return answer(true);
+            if (!`${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(query)) continue;
+            if (found.length === SEARCH_MATCH_LIMIT) return answer(true);
+            found.push({
+              server: server.slug,
+              name: tool.name,
+              description: (tool.description ?? '').split('\n')[0]?.slice(0, 240) ?? '',
+            });
           }
         }
-        return answer(false);
+        return answer(servers.length > SEARCH_SERVER_LIMIT);
       }
       if (!request.server)
         return {

@@ -97,7 +97,7 @@ export async function sendableOrganisation(
       // organisation can be one person's vanity domain, and this message
       // reaches agents whatever their privacy mode (ADR 0047).
       `Organisation ${organisation} is excluded from this community's organisations, so it is not sent anywhere.`,
-      'Restore it with restore_organisation (ocmgr organisations restore) first, if that was a mistake.',
+      'Restore it with restore_organisation (CLI: `ocmgr organisations restore`) first, if that was a mistake.',
     );
   const settings = settingsIn ?? (await getWorkspaceSettings(tx));
   /*
@@ -118,7 +118,7 @@ export async function sendableOrganisation(
   if (probe?.staff_only)
     throw new RequestRefusedError(
       'CONFLICT',
-      `Only your own team is in organisation ${organisation}, so it is not part of the community and is not sent (ADR 0036).`,
+      `Only your own team is in organisation ${organisation}, so it is not part of the community and is not sent.`,
       'Team is decided by workspace_settings.team_domains and the reserved team tag.',
     );
   return {

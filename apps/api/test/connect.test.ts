@@ -619,7 +619,7 @@ describe.skipIf(databaseUrl() === null)('workspace source OAuth security', () =>
       credentialsForConnector((fn) => h.t.db.tenant(h.workspaceId, fn), id, connector, undefined, {
         dryRun: true,
       }),
-    ).rejects.toThrow('without --dry-run');
+    ).rejects.toThrow('without a dry run');
     expect(provider).not.toHaveBeenCalled();
     expect(await h.t.db.tenant(h.workspaceId, (tx) => readCredentials(tx, id))).toEqual(before);
   });
@@ -772,7 +772,7 @@ describe.skipIf(databaseUrl() === null)('workspace source OAuth security', () =>
         () => CONNECTORS.slack,
         { dryRun: true },
       ),
-    ).rejects.toThrow('without --dry-run');
+    ).rejects.toThrow('without a dry run');
     expect(provider).toHaveBeenCalledTimes(1);
   });
   it('serializes refresh across transactions and commits invalid_grant status', async () => {

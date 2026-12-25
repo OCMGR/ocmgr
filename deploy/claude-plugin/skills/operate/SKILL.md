@@ -76,7 +76,7 @@ between upstream success and journaling can still repeat a call. See
 
 CLI validation uses each tool's declared page-size bound. A refused `--limit`
 is a usage error; reduce it and walk `--cursor` rather than relying on clamping.
-For merge/audit time bounds, pass an ISO instant with a timezone, not a date alone.
+For merge/audit time bounds, pass an ISO instant with a timezone. A date alone means midnight UTC.
 Give a nonblank `--reason`, choose only one of `--enabled` / `--disabled`,
 and pass a filter object rather than JSON `null`. Notes `--url` must be a valid
 instance URL. Check the JSON error and correct the input before retrying.

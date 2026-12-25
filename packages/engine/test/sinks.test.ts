@@ -39,6 +39,7 @@ import { createConnection, setCredentials, updateConnection } from '../src/conne
 import { type ClassifiedError, classifyError } from '../src/errors.js';
 import { createTag, tagMember, updateTag } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
+import * as oauth from '../src/oauth.js';
 import { redactMember } from '../src/redact.js';
 import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
 import { assertConnectionCarriesPiece } from '../src/sinks/configuration.js';
@@ -73,7 +74,7 @@ import {
 } from '../src/sinks.js';
 import { SINK_RECEIPT_SWEEP_MINUTE, sinkJobs } from '../src/sinks-jobs.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
-import { listAudit } from '../src/unmerge.js';
+import { listAudit, splitMemberIdentity } from '../src/unmerge.js';
 import { withProperties } from './hubspot-properties.js';
 
 /**
@@ -958,7 +959,7 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
             database: 'COMMUNITY',
             warehouse: 'WH',
           },
-          credentials: { username: 'u', password: 'p' },
+          credentials: { programmaticAccessToken: 'pat' },
         },
         createPieceConnector(snowflake, {}) as unknown as Connector,
       ),
@@ -1898,9 +1899,9 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
 
   async function mergedContacts(failure?: string) {
     const { ws, sink } = await fixture({ personalData: true });
-    const { retired, survivor } = await t.db.tenant(ws, async (tx) => {
+    const { retired, survivor, identityId } = await t.db.tenant(ws, async (tx) => {
       const source = await seedConnection(tx);
-      const retired = (await seedIdentity(tx, source, { activity: 1 })).memberId;
+      const { memberId: retired, id: identityId } = await seedIdentity(tx, source, { activity: 1 });
       const survivor = (await seedIdentity(tx, source, { activity: 5 })).memberId;
       for (const [memberId, farId] of [
         [retired, '4207'],
@@ -1915,7 +1916,7 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
           action: 'upsert',
         });
       }
-      return { retired, survivor };
+      return { retired, survivor, identityId };
     });
     const merge = await t.db.tenant(ws, (tx) =>
       mergeMembers(tx, {
@@ -1967,8 +1968,79 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
       Object.assign(larch.properties, input.properties);
       return ok(larch.id);
     });
-    return { ws, sink, survivor, maple, larch, piece };
+    return { ws, sink, survivor, maple, larch, piece, identityId };
   }
+
+  async function queuedMerge() {
+    const { ws, survivor, maple, identityId } = await mergedContacts();
+    const [merge] = await t.db.tenant(ws, (tx) =>
+      enqueueSinkDeliveries(tx, {
+        eventId: crypto.randomUUID(),
+        topic: 'member.merged',
+        payload: {
+          member_id: survivor,
+          merged_member_ids: [maple.properties.ocmgr_member_id],
+          method: 'review',
+        },
+      }),
+    );
+    return { ws, survivor, identityId, deliveryId: merge?.deliveryId as string };
+  }
+
+  it('skips a queued HubSpot merge after its survivor is erased', async () => {
+    const { ws, survivor, deliveryId } = await queuedMerge();
+    const piece = fakePiece(() => ok());
+    await redactMember(t.db, ws, { memberId: survivor, reason: 'erased after merge' });
+    expect(await deliverSink(t.db, ws, deliveryId, runtime(piece.invoke))).toMatchObject({
+      status: 'skipped',
+    });
+    expect(piece.calls).toEqual([]);
+  });
+
+  it.each(['split', 'erasure'])(
+    'rechecks a merge after %s during credential loading',
+    async (change) => {
+      const { ws, survivor, identityId, deliveryId } = await queuedMerge();
+      const piece = fakePiece(() => ok());
+      let target: string | undefined;
+      const resolve = oauth.resolveConnectionCredentials;
+      const spy = vi
+        .spyOn(oauth, 'resolveConnectionCredentials')
+        .mockImplementationOnce(async (...args) => {
+          if (change === 'split') {
+            const split = await t.db.tenant(ws, (tx) =>
+              splitMemberIdentity(tx, identityId, {
+                by: { type: 'user' },
+                allowPinned: true,
+                reason: 'Different people',
+              }),
+            );
+            target = split.toMemberId;
+          } else await redactMember(t.db, ws, { memberId: survivor, reason: 'erased after claim' });
+          return resolve(...args);
+        });
+      try {
+        const result = await deliverSink(t.db, ws, deliveryId, runtime(piece.invoke));
+        expect(spy).toHaveBeenCalledOnce();
+        if (change === 'split') {
+          expect(result.status).toBe('sent');
+          expect(target).not.toBe(survivor);
+          expect(lastInput(piece.calls)).toMatchObject({
+            properties: { ocmgr_merged_into: target },
+          });
+        } else {
+          expect(result.status).toBe('skipped');
+          expect(piece.calls).toEqual([]);
+          const { rows } = await t.db.tenant(ws, (tx) =>
+            tx.execute(sql`select status,leased_until from sink_deliveries where id=${deliveryId}`),
+          );
+          expect(rows).toEqual([{ status: 'skipped', leased_until: null }]);
+        }
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   it.each([true, false])(
     'updates a merged HubSpot survivor without moving the retired email (marker sent %s)',

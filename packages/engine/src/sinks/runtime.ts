@@ -263,7 +263,7 @@ export async function sinkProperties(
    */
   if (loaded.mapping.subject === 'activity' && loaded.mapping.sink.kind === 'warehouse')
     throw new SinkConnectionError(
-      'Activity warehouse sinks use activity deliveries. Run sink backfill --preview, then sink backfill and inspect sink deliveries.',
+      'Activity warehouse sinks use activity deliveries. Preview a sink backfill, then run it and inspect the sink deliveries.',
     );
   if (loaded.mapping.subject === 'organisation') {
     if (action === 'dissolve') {

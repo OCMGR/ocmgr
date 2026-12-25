@@ -109,6 +109,23 @@ describe('piece installation boundary', () => {
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   });
+  it('says why npm failed by its error code, and repeats nothing else it printed', async () => {
+    const npm = join(root, 'failing-npm');
+    await writeFile(
+      npm,
+      '#!/bin/sh\necho "npm error code E403" >&2\necho "npm error /home/secret/path" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    const target = join(root, 'npm-failure');
+    await expect(installPiece(target, mapping, { npm, tarball: tar })).rejects.toMatchObject({
+      name: 'PieceInstallError',
+      message: `npm could not install ${mapping.id} (E403)`,
+    });
+    await expect(
+      installPiece(target, mapping, { npm: join(root, 'no-such-npm'), tarball: tar }),
+    ).rejects.toThrow('(ENOENT)');
+  });
+
   it('refuses missing or unreadable module trees instead of an empty receipt', async () => {
     await expect(treeLicences(join(root, 'missing'), mapping)).rejects.toThrow(
       'tree is unreadable',

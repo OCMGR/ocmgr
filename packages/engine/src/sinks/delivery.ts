@@ -78,6 +78,7 @@ import { scrubS3History } from './s3-erasure.js';
 import {
   type DeliveryRow,
   erasureRefusal,
+  heldDeliverySql,
   iso,
   isTimedErasureHold,
   localErasureHold,
@@ -884,6 +885,12 @@ export async function deliverSink(
         await skipSinkDelivery(tx, deliveryId, reason, now());
         return { skipped: reason };
       }
+    } else if (row.action === 'merge') {
+      const link = await survivorOf(tx, row);
+      if ('skipped' in link) {
+        await skipSinkDelivery(tx, deliveryId, link.skipped, now());
+        return link;
+      }
     }
     const action = actionFor(loaded.mapping, row.action as SinkActionName);
     if (action === undefined) {
@@ -1245,6 +1252,17 @@ export async function deliverSink(
     };
     // Before dispatch: tests hold the vendor call at this point.
     options.onProperties?.(properties);
+    // A split can change the survivor while credentials load.
+    const link =
+      row.action === 'merge' && !supportsWarehouseMergeMarker(loaded.mapping)
+        ? await db.tenant(workspaceId, (tx) => survivorOf(tx, row))
+        : {};
+    if ('skipped' in link) {
+      const changed = await db.tenant(workspaceId, (tx) =>
+        skipSinkDelivery(tx, deliveryId, link.skipped, now(), row),
+      );
+      return changed ? { status: 'skipped', reason: link.skipped } : superseded();
+    }
     const invocation: SinkInvocation = {
       sink: loaded.mapping,
       piece: loaded.piece,
@@ -1260,10 +1278,7 @@ export async function deliverSink(
       tokens: {
         key: subject.id,
         fields: properties,
-        // Warehouse retirements carry no link that could misdirect after a split.
-        ...(row.action === 'merge' && !supportsWarehouseMergeMarker(loaded.mapping)
-          ? { survivor: await survivorOf(db, workspaceId, row) }
-          : {}),
+        ...link,
       },
       runtime: {
         ...runtime,
@@ -1938,7 +1953,11 @@ async function releasePacedSinkDelivery(
       .set({
         status: 'pending',
         attempts: row.attempts,
-        lastError: outcome.reason,
+        // Missing the local deadline tells us nothing about an existing hold.
+        lastError:
+          outcome.waitReason === 'admission_deadline' && !outcome.mayHaveWritten
+            ? sql`case when ${heldDeliverySql} then ${sinkDeliveries.lastError} else ${outcome.reason} end`
+            : outcome.reason,
         ...(outcome.mayHaveWritten ? {} : { organisationHeadcount: row.organisationHeadcount }),
         ...(outcome.deletionReceipt
           ? {
@@ -2053,19 +2072,20 @@ export async function lastSentProperties(
 }
 
 /** The member a loser was merged into, resolved through the tombstone chain. */
-export async function survivorOf(
-  db: TenantDb,
-  workspaceId: string,
+async function survivorOf(
+  tx: TenantTx,
   row: DeliveryRow,
-): Promise<string | undefined> {
-  if (row.memberId === null) return undefined;
-  return db.tenant(workspaceId, async (tx) => {
-    try {
-      return await resolveMemberId(tx, row.memberId as string);
-    } catch {
-      return undefined;
-    }
-  });
+): Promise<{ survivor?: string } | { skipped: string }> {
+  if (row.memberId === null) return {};
+  let survivor: string;
+  try {
+    survivor = await resolveMemberId(tx, row.memberId);
+  } catch {
+    return {};
+  }
+  return (await memberWasErased(tx, survivor))
+    ? { skipped: 'the merge survivor was erased before delivery' }
+    : { survivor };
 }
 
 /** Resolve `key` once per cache; a failure is not cached, so a later row retries. */

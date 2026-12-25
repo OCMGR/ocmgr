@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { lockWorkspace as lockGraph, readUsageLimit, schema, type TenantDb } from '@ocmgr/db';
+import {
+  lockWorkspace as lockGraph,
+  readUsageLimit,
+  schema,
+  type TenantDb,
+  type TenantTx,
+} from '@ocmgr/db';
 import {
   AMPLITUDE_CREDENTIAL_ERROR,
   analyticsNotice,
@@ -676,6 +682,64 @@ export interface SendSinkTestResult {
   properties: Record<string, unknown>;
 }
 
+/** A test without `verify` may create a duplicate record rather than update one. */
+function requireVerified(sink: { verifiedAt: Date | null }): void {
+  if (sink.verifiedAt !== null) return;
+  throw new SinkNotVerifiedError(
+    'this sink has not been verified. Run `ocmgr sink verify` first, or a test may create a ' +
+      'duplicate record rather than updating one.',
+  );
+}
+
+const testCapRefusal = () =>
+  new RequestRefusedError(
+    'CONFLICT',
+    'The workspace usage cap is holding this sink test.',
+    'Retry the same request after the cap lifts.',
+  );
+
+async function testCapped(tx: TenantTx, runtime: Pick<SinkRuntime, 'billingMode' | 'now'>) {
+  const limit = await readUsageLimit(tx, runtime.billingMode ?? 'off', runtime.now?.());
+  return limit?.state === 'capped';
+}
+
+/** The latest previous test that no longer holds back a new one. */
+function cooldownCutoff(now: Date): Date {
+  return new Date(now.getTime() - SINK_TEST_COOLDOWN_SECONDS * 1000);
+}
+
+/** Who a test sends: the sink's own subject decides how the reference is read. */
+async function sinkTestSubject(
+  tx: TenantTx,
+  sink: { subject: string },
+  subjectRef: string,
+): Promise<{ subjectKind: SinkSubjectKind; subjectId: string }> {
+  // An activity sink's test names the member whose activity it sends.
+  return sink.subject === 'organisation'
+    ? { subjectKind: 'organisation', subjectId: await resolveOrganisationRef(tx, subjectRef) }
+    : { subjectKind: 'member', subjectId: await resolveMemberId(tx, subjectRef) };
+}
+
+/** Who a test would send, without claiming the cooldown or contacting the vendor. */
+export async function previewSinkTest(
+  tx: TenantTx,
+  sinkRef: string,
+  subjectRef: string,
+  runtime: Pick<SinkRuntime, 'billingMode' | 'now'> = {},
+) {
+  const sink = await sinkRow(tx, sinkRef);
+  if (await testCapped(tx, runtime)) throw testCapRefusal();
+  requireVerified(sink);
+  if (sink.lastTestAt !== null && sink.lastTestAt > cooldownCutoff(runtime.now?.() ?? new Date()))
+    throw new SinkTestCooldownError(SINK_TEST_COOLDOWN_SECONDS);
+  const { subjectKind, subjectId } = await sinkTestSubject(tx, sink, subjectRef);
+  return {
+    sinkId: sink.id,
+    subjectKind,
+    ...(subjectKind === 'organisation' ? { organisationId: subjectId } : { memberId: subjectId }),
+  };
+}
+
 /**
  * Upsert one named subject, now.
  *
@@ -732,17 +796,10 @@ async function sendSinkTestOnce(
   previous?: SendSinkTestResult,
 ): Promise<SendSinkTestResult> {
   const now = runtime.now ?? (() => new Date());
-  const capRefusal = () =>
-    new RequestRefusedError(
-      'CONFLICT',
-      'The workspace usage cap is holding this sink test.',
-      'Retry the same request after the cap lifts.',
-    );
   sinkId = await db.tenant(workspaceId, (tx) => resolveSinkRef(tx, sinkId));
   const prepared = await db.tenant(workspaceId, async (tx) => {
     const sink = await sinkRow(tx, sinkId);
-    const capped =
-      (await readUsageLimit(tx, runtime.billingMode ?? 'off', now()))?.state === 'capped';
+    const capped = await testCapped(tx, runtime);
     if (previous) {
       const subjectId = previous.organisationId ?? previous.memberId;
       if (!subjectId) throw new Error('The pending sink test has no subject');
@@ -754,30 +811,20 @@ async function sendSinkTestOnce(
         capped,
       };
     }
-    if (capped) throw capRefusal();
-    if (sink.verifiedAt === null) {
-      throw new SinkNotVerifiedError(
-        'this sink has not been verified. Run `ocmgr sink verify` first, or a test may create a ' +
-          'duplicate record rather than updating one.',
-      );
-    }
+    if (capped) throw testCapRefusal();
+    requireVerified(sink);
     const claimed = await tx
       .update(sinks)
       .set({ lastTestAt: now(), updatedAt: now() })
       .where(
         and(
           eq(sinks.id, sinkId),
-          sql`(${sinks.lastTestAt} is null or ${sinks.lastTestAt} <= ${new Date(now().getTime() - SINK_TEST_COOLDOWN_SECONDS * 1000).toISOString()}::timestamptz)`,
+          sql`(${sinks.lastTestAt} is null or ${sinks.lastTestAt} <= ${cooldownCutoff(now()).toISOString()}::timestamptz)`,
         ),
       )
       .returning({ id: sinks.id });
     if (claimed.length === 0) throw new SinkTestCooldownError(SINK_TEST_COOLDOWN_SECONDS);
-    const subjectKind: SinkSubjectKind =
-      sink.subject === 'organisation' ? 'organisation' : 'member';
-    const subjectId =
-      subjectKind === 'organisation'
-        ? await resolveOrganisationRef(tx, subjectRef)
-        : await resolveMemberId(tx, subjectRef);
+    const { subjectKind, subjectId } = await sinkTestSubject(tx, sink, subjectRef);
     const loaded = await loadSink(tx, sinkId, runtime);
     // Before the row exists: a test is somebody at a terminal, and the honest
     // answer to a misconfigured connection is CONFIG and the repair, not a
@@ -834,7 +881,7 @@ async function sendSinkTestOnce(
   } else if (delivery?.status === 'skipped' || delivery?.status === 'failed') {
     outcome = { status: delivery.status, reason: delivery.reason ?? 'delivery is final' };
   }
-  if (!outcome) throw capRefusal();
+  if (!outcome) throw testCapRefusal();
   await recordSinkAudit(
     db,
     workspaceId,
