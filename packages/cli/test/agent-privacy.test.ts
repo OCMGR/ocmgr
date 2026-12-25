@@ -88,6 +88,16 @@ describe.skipIf(databaseUrl() === null)('agent privacy CLI', () => {
       'agentVisible',
       false,
     );
-    await expect(json(['custom-fields', 'update', 'plan'])).rejects.toThrow();
+    // A flag-shaped description is data. Only parsed options can change visibility.
+    const update = ['custom-fields', 'update', 'plan'];
+    expect(await json([...update, '--description', '--agent-visible'])).toMatchObject({
+      agentVisible: false,
+      description: '--agent-visible',
+    });
+    expect(await json([...update, '--agent-visible', '--no-agent-visible'])).toHaveProperty(
+      'agentVisible',
+      false,
+    );
+    await expect(json(update)).rejects.toThrow();
   });
 });
