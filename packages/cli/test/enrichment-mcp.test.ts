@@ -37,6 +37,8 @@ describe.skipIf(databaseUrl() === null)('MCP provider CLI', () => {
         env: {
           ...process.env,
           DATABASE_URL: t.url,
+          // The provider in this test is a loopback server.
+          OCMGR_EGRESS_PRIVATE: 'allow',
           OCMGR_WORKSPACE: ws,
           OCMGR_MASTER_KEYS: masterKey,
         },

@@ -193,6 +193,8 @@ it.skipIf(databaseUrl() === null)(
         OCMGR_WORKSPACE: ws,
         OUTPOST_URL: fake.url,
         OUTPOST_API_KEY: 'test-key',
+        // Denying private destinations, the default, would make this test depend on DNS.
+        OCMGR_EGRESS_PRIVATE: 'allow',
         OCMGR_HOSTED: '0',
         OCMGR_BILLING: 'off',
       };
