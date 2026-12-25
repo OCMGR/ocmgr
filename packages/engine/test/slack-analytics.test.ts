@@ -505,6 +505,15 @@ describe('the export header mapping', () => {
     expect(slackAnalyticsDay('2026-02-30')).toBeNull();
     expect(slackAnalyticsDay('')).toBeNull();
   });
+  it.each([
+    '2026-09-26 23:59',
+    '2026-09-26 23:59:00 UTC',
+    '2026-09-26 23:59:00+0000',
+    '2026-09-26 11:59:00 PM',
+    '2026-09-26T23:59:00-05:00',
+  ])('keeps the day printed in %s', (value) => {
+    expect(slackAnalyticsDay(value)).toBe('2026-09-26');
+  });
   it.each(['Septemberish 26, 2026', '2026-09-26 TBD', '2026-09-26T25:65:00Z'])(
     'does not invent a visit for an unreadable last-active cell %s',
     (value) => {

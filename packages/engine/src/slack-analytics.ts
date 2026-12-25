@@ -21,7 +21,7 @@
  * matcher evidence is created: unknown user ids are counted, never made.
  */
 import { createReadStream } from 'node:fs';
-import { CalendarDay, type ImportedPresenceSignal } from '@ocmgr/core';
+import { CalendarDay, filterInstant, type ImportedPresenceSignal } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { parse } from 'csv-parse';
 import { eq } from 'drizzle-orm';
@@ -194,7 +194,6 @@ const MONTHS = [
   'november',
   'december',
 ];
-const lastActiveTime = z.iso.datetime({ local: true, offset: true });
 
 /**
  * The UTC day a last-active cell names: an ISO date (with or without a time,
@@ -214,9 +213,9 @@ export function slackAnalyticsDay(cell: string): string | null {
     const date = `${named[3]}-${String(month).padStart(2, '0')}-${named[2]?.padStart(2, '0')}`;
     return CalendarDay.safeParse(date).data ?? null;
   }
-  // Validate the whole timestamp, retaining the day printed in the report.
-  if (value.length > 10 && !lastActiveTime.safeParse(value.toUpperCase().replace(' ', 'T')).success)
-    return null;
+  // The whole cell must name an instant, in any spelling a spreadsheet re-saves
+  // (`10:00 PM`, `10:00:00 UTC`). The day kept is the one printed in the report.
+  if (!/^\d{4}-\d{2}-\d{2}(?:$|[T ])/i.test(value) || !filterInstant(value)) return null;
   return CalendarDay.safeParse(value.slice(0, 10)).data ?? null;
 }
 
