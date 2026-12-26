@@ -33,6 +33,33 @@ import { z } from 'zod';
 
 export const SOURCE_KINDS = SourceKind.options;
 
+const isBlank = (value: unknown): boolean =>
+  Array.isArray(value) ? value.every(isBlank) : typeof value === 'string' && value.trim() === '';
+
+/**
+ * Refuse a blank filter on an export. The readers treat one as no filter, so an
+ * unset variable in a caller's script would export every row. A segment tree is
+ * left to its compiler, which checks each condition's own value.
+ */
+export function refuseBlankFilters(
+  input: object,
+  ctx: z.RefinementCtx,
+  path: readonly string[] = [],
+): void {
+  for (const [key, value] of Object.entries(input)) {
+    if (isBlank(value))
+      ctx.addIssue({
+        code: 'custom',
+        path: [...path, key],
+        message: 'Provide a value, or leave the filter out.',
+      });
+    else if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const tree = ['field', 'all', 'any', 'not'].some((name) => name in value);
+      if (!tree) refuseBlankFilters(value, ctx, [...path, key]);
+    }
+  }
+}
+
 export const OBSERVATION_FIELDS = [
   'name',
   'handle',

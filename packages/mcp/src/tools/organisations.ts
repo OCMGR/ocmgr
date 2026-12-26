@@ -17,6 +17,7 @@ import {
   GetOrganisationOutput,
   ListOrganisationsInput,
   ListOrganisationsOutput,
+  refuseBlankFilters,
   TagOrganisationInput,
   TagOrganisationOutput,
   UntagOrganisationInput,
@@ -116,7 +117,7 @@ export const export_organisations = defineTool({
   title: 'Export organisations',
   description:
     'The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download.',
-  input: ExportOrganisationsInput,
+  input: ExportOrganisationsInput.superRefine(refuseBlankFilters),
   output: ExportOrganisationsOutput,
   annotations: READ('Export organisations'),
   write: false,

@@ -697,10 +697,10 @@ function dayRange({ since, until }: Record<string, unknown>): { since?: string; 
  * A free-text or id parameter, kept as typed text. `parseSearch` preserves
  * numeric strings; booleans such as `?q=true` still need converting back to
  * text before a screen calls `.trim()`. Arrays and objects are not text-box
- * values, and an empty value says nothing.
+ * values, and an empty or blank value says nothing.
  */
 function text(value: unknown): string | undefined {
-  if (typeof value === 'string') return value === '' ? undefined : value;
+  if (typeof value === 'string') return value.trim() === '' ? undefined : value;
   if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
     return String(value);
   }
