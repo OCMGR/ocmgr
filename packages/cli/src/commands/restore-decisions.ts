@@ -64,6 +64,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { createDb, REDACTOR_ROLE, rebuildMemberCache, schema } from '@ocmgr/db';
 import {
+  followJourneyAccounts,
   HELD_UNTIL_ACTIVE,
   ROUTING_RECONNECT_ERROR,
   ROUTING_RELEASED,
@@ -1192,9 +1193,15 @@ export async function overlayDecisions(
       try {
         const db = createDb(pool);
         for (const workspaceId of [...touched].sort()) {
-          const rebuilt = await db.tenant(workspaceId, (tx) =>
-            (options.rebuildMemberCache ?? rebuildMemberCache)(tx, workspaceId, { apply: true }),
-          );
+          const rebuilt = await db.tenant(workspaceId, async (tx) => {
+            const result = await (options.rebuildMemberCache ?? rebuildMemberCache)(
+              tx,
+              workspaceId,
+              { apply: true },
+            );
+            await followJourneyAccounts(tx, result.repointed);
+            return result;
+          });
           membership.push({
             workspaceId,
             repointed: rebuilt.repointed.length,

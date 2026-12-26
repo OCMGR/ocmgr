@@ -700,11 +700,13 @@ export async function runBackfill(
       for (const [index, rows] of batches.entries()) {
         const final = index === batches.length - 1;
         const batch = final ? { ...page, ...rows } : rows;
-        // A profile without a name still has progress, so it still needs an account.
-        const accounts =
-          final && page.journeyProgress
-            ? { identityExternalIds: page.journeyProgress.map((p) => p.externalId) }
-            : {};
+        // A profile without a name can still finish things, so it still needs an account.
+        const achievers = final
+          ? [...(page.journeyProgress ?? []), ...(page.outcomes ?? [])].flatMap((row) =>
+              'externalId' in row ? [row.externalId] : [],
+            )
+          : [];
+        const accounts = achievers.length ? { identityExternalIds: achievers } : {};
         const committed = await runPage(db, workspaceId, dryRun, async (tx, mode, attempt) => {
           let toneEvents: ToneEvent[] = [];
           if (

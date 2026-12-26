@@ -168,6 +168,12 @@ function refuseJourneys(status: number) {
       : new Response('{}', { status, headers: { 'Retry-After': '60' } });
   });
 }
+async function refuseWith(body: string) {
+  request.mockImplementation(async (input) =>
+    String(input).endsWith('/api_key') ? Response.json(community) : new Response(body),
+  );
+  return walk;
+}
 it('keeps reading the activity log when the key cannot read journeys', async () => {
   refuseJourneys(403);
   const page = await tk.backfill({ ...tkctx, pieceStore: { communityThrough: 5 } }, walk);
@@ -175,12 +181,16 @@ it('keeps reading the activity log when the key cannot read journeys', async () 
     nextCursor: null,
     optionalScopeFailure: expect.stringContaining('access to journeys'),
   });
+  // A whole answer in the wrong shape is no outage either.
+  for (const body of ['[]', '<html>'])
+    expect(await tk.backfill(tkctx, await refuseWith(body))).toMatchObject({ nextCursor: null });
+  refuseJourneys(403);
   // Neither watermark moves, so a key that can read them later misses nothing.
   expect(page.pieceStore).toBeUndefined();
   expect(page.journeysThrough).toBeUndefined();
   expect(await tk.verify(tkctx)).toEqual({
     ok: false,
-    details: {},
+    details: { optionalScope: true },
     message: expect.stringContaining('access to journeys'),
   });
 });

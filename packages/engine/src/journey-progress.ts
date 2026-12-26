@@ -65,7 +65,9 @@ export async function writeJourneyProgress(
       where e.workspace_id=a.workspace_id and e.action_id=a.id)
     where ${journeyRun(tx, connection)} and a.progressed_at is null`);
   await tx.execute(
-    sql`update provider_workflows set checked_at=${through}::timestamptz where connection_id=${connection}::uuid`,
+    // A journey Tightknit no longer returns stops being followed, so its days stop too.
+    sql`update provider_workflows set checked_at=${through}::timestamptz where connection_id=${connection}::uuid
+      and external_id=any(${sql.param(journeys.map((j) => j.id))}::text[])`,
   );
 }
 
@@ -167,6 +169,41 @@ async function pointSubjects(
     where s.action_id=a.id and s.member_id is not null and s.member_id<>f.member`);
 }
 
+/** The runs of these accounts, each with the member who holds the account now. */
+async function accountRuns(tx: TenantTx, identityIds: readonly string[]) {
+  const { rows } = await tx.execute<{
+    connection: string;
+    journey: string;
+    account: string;
+    member: string;
+  }>(sql`select w.connection_id as connection,w.external_id as journey,i.external_id as account,i.member_id as member
+    from identities i join provider_workflows w on w.workspace_id=i.workspace_id and w.connection_id=i.connection_id
+    where i.id=any(${sql.param([...identityIds])}::uuid[])`);
+  return rows.map((r) => ({
+    connection: r.connection,
+    operation: operationKey(tx.workspaceId, r.connection, r.journey, r.account),
+    member: r.member,
+  }));
+}
+
+/**
+ * The runs an erasure owes. Two accounts can share a member for a while, and
+ * then the date of a subject row cannot say whose run it is. The account can.
+ */
+export async function accountRunIds(tx: TenantTx, identityIds: readonly string[]) {
+  const ids: string[] = [];
+  for (const some of chunk([...identityIds])) {
+    const runs = await accountRuns(tx, some);
+    if (!runs.length) continue;
+    const { rows } = await tx.execute<{ id: string }>(sql`select a.id
+      from jsonb_to_recordset(${JSON.stringify(runs)}::jsonb) as f(connection text,operation text)
+      join community_actions a on a.workspace_id=${tx.workspaceId}::uuid and a.principal='workspace'
+        and a.client_id=f.connection and a.operation_key=f.operation and a.kind=${JOURNEY_KIND}`);
+    ids.push(...rows.map((r) => r.id));
+  }
+  return ids;
+}
+
 /**
  * A run belongs to an account, and its subject row names a member. A merge
  * leaves a redirect that says where the member went. A split does not say
@@ -175,23 +212,8 @@ async function pointSubjects(
  */
 export async function followJourneyAccounts(tx: TenantTx, identityIds: readonly string[]) {
   for (const ids of chunk([...identityIds])) {
-    const { rows } = await tx.execute<{
-      connection: string;
-      journey: string;
-      account: string;
-      member: string;
-    }>(sql`select w.connection_id as connection,w.external_id as journey,i.external_id as account,i.member_id as member
-      from identities i join provider_workflows w on w.connection_id=i.connection_id
-      where i.id=any(${sql.param(ids)}::uuid[])`);
-    if (rows.length)
-      await pointSubjects(
-        tx,
-        rows.map((r) => ({
-          connection: r.connection,
-          operation: operationKey(tx.workspaceId, r.connection, r.journey, r.account),
-          member: r.member,
-        })),
-      );
+    const runs = await accountRuns(tx, ids);
+    if (runs.length) await pointSubjects(tx, runs);
   }
 }
 

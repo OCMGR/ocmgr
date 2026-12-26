@@ -8,7 +8,7 @@ import {
   JourneyProgress,
   ProviderOutcome,
 } from '@ocmgr/core';
-import { fetchForKind, readJsonBounded } from '@ocmgr/egress';
+import { fetchForKind, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 
 const tkConfig = z.strictObject({
@@ -120,15 +120,21 @@ async function request(
       }
       throw new UnreadableError(response.status >= 500);
     }
-    return record.parse(
-      await readJsonBounded(response, {
-        maxBytes: 4 * 1024 * 1024,
-        timeoutMs: 20000,
-        signal: deadline,
-      }),
-    );
+    if (!response.body) throw bad();
+    const text = await readTextBounded(response, {
+      maxBytes: 4 * 1024 * 1024,
+      timeoutMs: 20000,
+      signal: deadline,
+    });
+    // A whole answer that isn't one of ours stays wrong however often it is read.
+    try {
+      return record.parse(JSON.parse(text));
+    } catch {
+      throw bad();
+    }
   } catch (e) {
     if (e instanceof ConnectorRateLimitError || e instanceof UnreadableError) throw e;
+    if (e instanceof ResponseBodyLimitError) throw bad();
     // No answer, or one cut short.
     throw new UnreadableError(true);
   }
@@ -452,7 +458,8 @@ export const tightknitConnector: Connector<TK, TKCursor> = {
         };
       return {
         ok: false,
-        details: {},
+        // The log can still be read, so an import may still run.
+        details: logRead ? { optionalScope: true } : {},
         message: logRead
           ? JOURNEYS_REFUSED
           : 'Check the Tightknit community name and the key’s access to the activity log.',

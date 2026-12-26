@@ -1,3 +1,5 @@
+import type { Connector } from '@ocmgr/core';
+import { rebuildMemberCache } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tightknitConnector } from '../../connectors/registry/src/community-outcomes.js';
@@ -18,8 +20,9 @@ import {
   operationsAccess,
   redactMember,
   runBackfill,
+  validateBackfill,
 } from '../src/index.js';
-import { writeJourneyProgress } from '../src/journey-progress.js';
+import { followJourneyAccounts, writeJourneyProgress } from '../src/journey-progress.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
@@ -37,6 +40,7 @@ const journeyId = 'jour_SAMPLE000001';
 const mile = (n: number) => `mile_SAMPLE00000${n}`;
 const ada = 'prof_SAMPLE000001';
 const grace = 'prof_SAMPLE000002';
+const heidi = 'prof_SAMPLE000003';
 const definition = (name = 'Onboarding', count = 3) => ({
   id: journeyId,
   name,
@@ -220,7 +224,10 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     const c = await community();
     await c.write([done(ada, 1, day(30))], undefined, day(25));
     expect(await c.runs()).toMatchObject([{ state: 'running' }]);
+    // A journey deleted in Tightknit is no longer followed.
     await c.write([], []);
+    expect(await c.runs()).toMatchObject([{ state: 'running' }]);
+    await c.write([]);
     expect(await c.runs()).toMatchObject([{ state: 'stalled' }]);
   });
 
@@ -315,6 +322,58 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
         ]);
       }
     });
+    // Both runs were recorded while the two were one person. Erase the one who left.
+    const left = await t.db.tenant(c.ws, async (tx) => {
+      const { rows } = await tx.execute<{ external_id: string; member_id: string }>(
+        sql`select external_id,member_id from identities`,
+      );
+      return rows.find((r) => ![c.ada.memberId, c.grace.memberId].includes(r.member_id)) ?? rows[0];
+    });
+    await redactMember(t.db, c.ws, {
+      memberId: left?.member_id ?? '',
+      reason: 'Asked to be erased',
+    });
+    expect((await c.runs()).map((r) => r.state)).toEqual([
+      left?.external_id === grace ? 'running' : 'completed',
+    ]);
+  });
+
+  it('follows accounts that a rebuild of the member cache separates', async () => {
+    const c = await community();
+    const { linkId } = await t.db.tenant(c.ws, (tx) =>
+      mergeMembers(tx, { memberId: c.ada.memberId, otherMemberId: c.grace.memberId }),
+    );
+    await c.write([done(ada, 1, day(5)), done(grace, 1, day(4))]);
+    await t.db.tenant(c.ws, async (tx) => {
+      // As a restore leaves it: the link is gone and the cache is behind.
+      await tx.execute(
+        sql`update links set removed_at=now(),removed_by_type='user' where id=${linkId}`,
+      );
+      const { repointed } = await rebuildMemberCache(tx, c.ws, { apply: true });
+      expect(repointed).toHaveLength(1);
+      await followJourneyAccounts(tx, repointed);
+      const { rows } = await tx.execute<{ member_id: string }>(
+        sql`select member_id from identities`,
+      );
+      for (const { member_id } of rows)
+        expect((await listActions(tx, owner, { member_id, limit: 10 })).actions).toHaveLength(1);
+    });
+  });
+
+  it('lets an import run when only journeys were refused', async () => {
+    const c = await community({ communityName: 'Ours' });
+    const validate = (details: object) =>
+      t.db.tenant(c.ws, async (tx) => {
+        await tx.execute(sql`update connections set last_verify_ok=false,
+          last_verify_detail=${JSON.stringify({ ok: false, message: 'Refused.', details })}::jsonb where id=${c.connection}`);
+        await validateBackfill(
+          (fn) => fn(tx),
+          { id: c.connection } as Parameters<typeof validateBackfill>[1],
+          () => tightknitConnector as unknown as Connector,
+        );
+      });
+    await expect(validate({})).rejects.toThrow('Refused.');
+    await expect(validate({ optionalScope: true })).resolves.toBeUndefined();
   });
 
   it('starts nothing for an account erased through another connection to the community', async () => {
@@ -387,7 +446,16 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     const member = { id: ada, display_name: 'Ada' };
     const row = (at: string, rest: object) => ({ created_at: at, member_id: ada, member, ...rest });
     const lists: Record<string, object[]> = {
-      activity_logs: [],
+      activity_logs: [
+        {
+          id: 'alog_SAMPLE000001',
+          type: 'milestone.completed',
+          created_at: day(1),
+          occurred_at: day(1),
+          initiator_id: heidi,
+          initiator: { id: heidi },
+        },
+      ],
       journeys: [
         {
           id: journeyId,
@@ -427,6 +495,13 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     const runs = () =>
       t.db.tenant(ws, async (tx) => (await listAutomations(tx, owner, { limit: 10 })).runs);
     expect(await sync()).toMatchObject({ pages: 4, nextCursor: null });
+    // Somebody without a name finished something too.
+    expect(
+      await t.db.tenant(ws, async (tx) => {
+        const kind = 'milestone_completed';
+        return (await listActions(tx, owner, { kind, limit: 10 })).actions.length;
+      }),
+    ).toBe(1);
     expect(await runs()).toMatchObject([
       { state: 'stalled', progress: { done: 1, total: 2 } },
       { state: 'stalled', progress: { done: 1, total: 2 } },
