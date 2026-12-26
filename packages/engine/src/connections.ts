@@ -1,6 +1,7 @@
 import { usesDiscordInstanceApp } from '@ocmgr/connector-discord';
 import { parseConnectorConfig, storedConnectorSettings } from './connector-config.js';
 import { assertConnectionEgress } from './egress.js';
+import { editEnrichmentCredentials, enrichmentSignInAfterEdit } from './enrichment-credentials.js';
 import { ConnectionUpdateValidation } from './query-enums.js';
 import { initialSetupCredentials } from './setup-credentials.js';
 import { assertUrlSecret } from './url-secret.js';
@@ -43,7 +44,6 @@ import {
   sameInstanceValue,
 } from '@ocmgr/core';
 import { lockWorkspace as lockGraph, schema, type TenantTx } from '@ocmgr/db';
-import { McpUrl } from '@ocmgr/enrichment-mcp';
 import { SEGMENT_NO_DELETION_TOKEN, s3Partition } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
@@ -541,7 +541,11 @@ export async function updateConnection(
   // graph or row locks, then refuse a stale snapshot after taking the fences.
   // Runtime fetches still resolve and pin DNS through the egress policy.
   const [snapshot] = await tx
-    .select({ id: connections.id, kind: connections.kind, config: connections.config })
+    .select({
+      id: connections.id,
+      kind: connections.kind,
+      config: connections.config,
+    })
     .from(connections)
     .where(eq(connections.id, input.connectionId))
     .limit(1);
@@ -776,20 +780,26 @@ export async function updateConnection(
   let changedCredentials: string[] = [];
   let replacedOAuthApp = false;
   const sheetsModeChanged = connectorName === 'piece:google-sheets' && before.app !== parsed.app;
+  const enrichment = connectorName === 'enrichment';
+  let signIn: 'lost' | undefined;
   const credentialUpdate = input.credentials !== undefined || sheetsModeChanged;
-  const previousMcpUrl =
-    connectorName === 'enrichment' && before.provider === 'mcp'
-      ? McpUrl.parse(before.url)
-      : undefined;
-  const mcpMoved = previousMcpUrl !== undefined && previousMcpUrl !== parsed.url;
-  if (credentialUpdate || mcpMoved) {
+  if (credentialUpdate || (enrichment && changedKeys(before, after).length)) {
     const patch = CredentialPatch.parse(input.credentials ?? {});
     const current = await readCredentials(tx, row.id);
     assertKnownCredentials(connector, patch, current);
-    const next = { ...current };
+    let next = { ...current };
     for (const [key, value] of Object.entries(patch)) {
       if (value === null) delete next[key];
       else next[key] = value;
+    }
+    let grantServer: string | undefined;
+    if (enrichment) {
+      ({ next, grantServer } = editEnrichmentCredentials(baseConfig, parsed, current, patch));
+      signIn = enrichmentSignInAfterEdit(
+        parsed,
+        current,
+        grantServer ? { ...next, mcp_server_url: grantServer } : next,
+      );
     }
     // A grant belongs to its OAuth app. Never pair the previous app's tokens
     // with a replacement client ID, regardless of whether the caller is the
@@ -841,14 +851,16 @@ export async function updateConnection(
     // Removing the ID takes its secret, or a later call could pair it with a new ID.
     if ((zoomAppChanged || sheetsAppChanged) && !next.clientId && !patch.clientSecret)
       delete next.clientSecret;
-    if (credentialUpdate) credentials = Object.keys(next).sort();
     changedCredentials = changedKeys(current, next);
+    // An edit to an enrichment source's settings alone can remove what no longer fits them.
+    if (credentialUpdate || changedCredentials.length) credentials = Object.keys(next).sort();
     // Bind a legacy grant before losing its server, after counting the caller's edits.
-    const stamp = mcpMoved && next.mcp_tokens && current.mcp_server_url === undefined;
-    if (stamp) next.mcp_server_url = previousMcpUrl;
+    if (grantServer) next.mcp_server_url = grantServer;
+    // Stop before setCredentials can wake automatic requests for a changed grant.
+    if (signIn === 'lost' && row.status !== 'disconnected') await connectionNeedsReauth(tx, row.id);
     if (credentials && changedCredentials.length)
       await setCredentials(tx, row.id, credentials.length ? next : null);
-    else if (stamp)
+    else if (grantServer)
       await setCredentials(tx, row.id, next, {
         preserveConnectionVerification: true,
         preserveSinkVerification: true,
@@ -879,7 +891,13 @@ export async function updateConnection(
   // the helper excludes healthy, disabled and non-Discourse sources.
   if (changedKeys(before, after).length || changedCredentials.length)
     await wakeFailingPresence(tx, row.id, now?.() ?? new Date());
-  if (connectorName === 'enrichment' && changedKeys(before, after).length)
+  if (
+    enrichment &&
+    !signIn &&
+    row.status !== 'needs_reauth' &&
+    row.status !== 'disconnected' &&
+    changedKeys(before, after).length
+  )
     await releaseEnrichmentHolds(tx);
   // Off means off for good: a later turn-on starts again from reads. Turning it
   // on has nothing to rebuild, because this is the only way rows outlive a read.
@@ -893,16 +911,19 @@ export async function updateConnection(
       connectionId: row.id,
       changed: changedKeys(before, after),
       ...(input.status === undefined ? {} : { status: input.status }),
-      ...(input.credentials === undefined ? {} : { credentials: credentials ?? [] }),
+      ...(input.credentials === undefined && !(enrichment && credentials)
+        ? {}
+        : { credentials: credentials ?? [] }),
     },
     input.actor !== undefined ? { actor: input.actor } : {},
   );
-  const [persisted] = replacedOAuthApp
-    ? await tx
-        .select({ status: connections.status, config: connections.config })
-        .from(connections)
-        .where(eq(connections.id, row.id))
-    : [];
+  const [persisted] =
+    replacedOAuthApp || signIn
+      ? await tx
+          .select({ status: connections.status, config: connections.config })
+          .from(connections)
+          .where(eq(connections.id, row.id))
+      : [];
   return {
     id: row.id,
     status: persisted?.status ?? input.status ?? row.status,

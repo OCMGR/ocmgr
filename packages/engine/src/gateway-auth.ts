@@ -95,6 +95,9 @@ async function provider(
       await db.tenant(ws, async (tx) => {
         // Vault fence exclusive: also serialises OAuth binding checks and token/verifier updates (ADR 0053).
         await lockWorkspace(tx, 'exclusive', 'gateway.auth.save');
+        // An address-only edit takes no vault fence, so its row lock is what keeps
+        // the old server's tokens from landing on the new address.
+        await gatewayServerRow(tx, id, 'update');
         const current = await loadTx(tx, id);
         if (binding(current.config, current.credentials) !== expected)
           throw new ConnectionConfigChangedError();
@@ -349,6 +352,7 @@ async function markNeedsAuth(
   await db.tenant(ws, async (tx) => {
     // Vault fence exclusive: also serialises OAuth binding checks and token/verifier updates (ADR 0053).
     await lockWorkspace(tx, 'exclusive', 'gateway.auth.required');
+    await gatewayServerRow(tx, id, 'update');
     const current = await loadTx(tx, id);
     if (
       binding(current.config, current.credentials) !== expected ||

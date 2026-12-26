@@ -189,3 +189,15 @@ it.each([
     sourceHealth({ ...base, ...input, presenceFailingSince: new Date('2026-10-18T09:00:00Z') }),
   ).toMatchObject({ state: 'attention', reason });
 });
+
+it('offers verification instead of a replacement key for local MCP without authentication', () => {
+  expect(
+    sourceHealth({
+      ...base,
+      kind: 'enrichment',
+      status: 'needs_reauth',
+      oauthConfigured: false,
+      credentialFree: true,
+    }).fix?.action,
+  ).toBe('verify');
+});

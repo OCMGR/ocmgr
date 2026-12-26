@@ -357,6 +357,7 @@ describe.skipIf(databaseUrl() === null)('durable enrichment holds', () => {
         const input = await prepareConnectionUpdate(s.run, {
           connectionId: s.connection.id,
           config: { provider: 'apollo' },
+          credentials: { apiKey: 'fake-apollo-key' },
           connectorFor: () => enrichmentConnector,
         });
         await s.run((tx) => updateConnection(tx, input));

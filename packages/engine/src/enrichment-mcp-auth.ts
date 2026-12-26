@@ -82,7 +82,7 @@ async function provider(
     completeAuthorization?: boolean;
     /** Who completed it, for the `connection.connected` row. */
     connectedBy?: ConnectedBy;
-    refresh?: boolean;
+    refresh?: 'verify' | 'lookup';
     redirect?(url: URL): void;
   } = {},
 ) {
@@ -145,7 +145,8 @@ async function provider(
               ...(options.connectedBy?.clientIp ? { clientIp: options.connectedBy.clientIp } : {}),
             },
           });
-        } else if (options.refresh) {
+        } else if (options.refresh === 'lookup') {
+          // Verification must finish its provider check before releasing held work.
           // Refresh only heals authentication; it must preserve a paused source.
           const healed = await tx
             .update(schema.connections)
@@ -287,11 +288,12 @@ async function markNeedsReauth(
   await db
     .tenant(ws, async (tx) => {
       // Compared and marked under the row, so a replacement waits or goes first.
-      await tx
-        .select({ id: schema.connections.id })
+      const [row] = await tx
+        .select({ status: schema.connections.status })
         .from(schema.connections)
         .where(eq(schema.connections.id, id))
         .for('no key update');
+      if (row?.status === 'disconnected') return;
       const current = await loadTx(tx, id);
       // A stale refresh must not change the replacement connection's status.
       if (
@@ -312,6 +314,7 @@ export async function enrichmentMcpToken(
   dryRun = false,
   expectedNamespace?: string,
   onSnapshot?: (stored: Record<string, string>) => void,
+  deferActivation = false,
 ): Promise<string> {
   const initial = await load(db, ws, id);
   if (expectedNamespace !== undefined && mcpCacheNamespace(initial.config) !== expectedNamespace)
@@ -338,7 +341,7 @@ export async function enrichmentMcpToken(
     if (dryRun) throw new OAuthClientError('refresh_required');
     const client = await provider(db, ws, id, publicUrl, {
       expectedBinding: expected,
-      refresh: true,
+      refresh: deferActivation ? 'verify' : 'lookup',
     });
     const fetchOAuth = mcpOAuthFetch(request);
     let transientFailure = false;

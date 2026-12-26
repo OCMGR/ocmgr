@@ -283,8 +283,18 @@ export function accountLookupFailure(
   );
 }
 
+/** A stored credential is not sent to a new enrichment provider or MCP server. */
+export const ENRICHMENT_MOVED_MESSAGES = {
+  apiKey:
+    'The stored API key or token was given for the previous provider or server address. Enter the one for the new address.',
+  clientSecret:
+    'The stored OAuth client secret was given for the previous server address. Enter the client ID and client secret for the new address, or only the client ID if it has no secret.',
+} as const;
+
 export function sourceSaveGuidance(kind: string, value: unknown): string | undefined {
   if (kind === 'flarum') return flarumSetupMessage(value);
+  if (kind === 'enrichment')
+    return Object.values(ENRICHMENT_MOVED_MESSAGES).find((message) => message === value);
   if (kind !== 'circle' && kind !== 'piece:calendly') return undefined;
   const cases = [
     'missing',
