@@ -368,6 +368,10 @@ describe.skipIf(databaseUrl() === null)('the four screens', () => {
     expect(organisationNameFromDomain('acme.io')).toBe('Acme');
     expect(organisationNameFromDomain('acme-labs.co.uk')).toBe('Acme Labs');
     expect(organisationNameFromDomain('mail.acme.com')).toBe('Acme');
+    // The live demo's companies are subdomains of ours. Nobody else's are.
+    expect(organisationNameFromDomain('acme-labs-demo.ocmgr.com')).toBe('Acme Labs');
+    expect(organisationNameFromDomain('acme-demo.example.com')).toBe('Example');
+    expect(organisationNameFromDomain('acme.ocmgr.com')).toBe('Ocmgr');
   });
 
   it('an organisation carries tags from the same vocabulary as people', async () => {

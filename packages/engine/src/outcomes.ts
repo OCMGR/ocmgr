@@ -180,11 +180,18 @@ export const outcomeOptions = z.object({
 async function startNames(tx: TenantTx, tests: unknown[]) {
   return new Map(tests.length ? (await outcomeStarts(tx, false)).map((s) => [s.id, s.name]) : []);
 }
-export async function listOutcomePlans(tx: TenantTx, admin: boolean, days = 60, summary = true) {
+/** `demo` reads what an admin reads, except the names of workflows other visitors set up. */
+export async function listOutcomePlans(
+  tx: TenantTx,
+  admin: boolean,
+  days = 60,
+  summary = true,
+  demo = false,
+) {
   const all = await tx.select().from(plans).orderBy(desc(plans.createdAt)).limit(500);
   const options = async (stmt: SQL) => (await tx.execute<{ id: string; name: string }>(stmt)).rows;
-  const visible = all.filter((p) => admin || !namesWorkflow(p.definition)).map(view);
-  const starts = admin ? await outcomeStarts(tx) : [];
+  const visible = all.filter((p) => admin || demo || !namesWorkflow(p.definition)).map(view);
+  const starts = admin || demo ? await outcomeStarts(tx) : [];
   const running = summary ? visible.filter((p) => isTest(p.definition)) : [];
   const tests = await outcomeTests(tx, running, await startNames(tx, running));
   return {
@@ -211,11 +218,12 @@ export async function listOutcomePlans(tx: TenantTx, admin: boolean, days = 60, 
     rules: await options(
       sql`select id,name from routing_rules where enabled and deleted_at is null and filter ? 'needs_reply' order by name`,
     ),
-    workflows: admin
-      ? await options(
-          sql`select id,name from (select distinct on(subscription_id) subscription_id id,plan->>'name' as name,enabled from workflow_definitions order by subscription_id,revision desc) w where enabled`,
-        )
-      : [],
+    workflows:
+      admin || demo
+        ? await options(
+            sql`select id,name from (select distinct on(subscription_id) subscription_id id,plan->>'name' as name,enabled,principal from workflow_definitions order by subscription_id,revision desc) w where enabled and (${admin} or principal like 'api:%')`,
+          )
+        : [],
     activities: await options(
       sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} order by occurred_at desc limit 5000) a order by name`,
     ),

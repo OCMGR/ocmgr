@@ -8,8 +8,15 @@ export type OperationsAccess = {
   owner: boolean;
   human: boolean;
   operator: boolean;
+  /** Signed in to the live demo's workspace: reads the runs set up with an API key. */
+  demo?: boolean;
 };
-export function operationsAccess(actor: Actor, admin: boolean, web: boolean): OperationsAccess {
+export function operationsAccess(
+  actor: Actor,
+  admin: boolean,
+  web: boolean,
+  demo = false,
+): OperationsAccess {
   if (!actor.id) return forbidden('This action needs an identified reporter or teammate.');
   const principal = `${actor.type}:${actor.id}`;
   const human = web && actor.type === 'user';
@@ -20,6 +27,7 @@ export function operationsAccess(actor: Actor, admin: boolean, web: boolean): Op
     owner: admin && human,
     human,
     operator,
+    ...(demo && human ? { demo } : {}),
   };
 }
 export const operationKey = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
