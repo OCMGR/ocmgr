@@ -305,6 +305,9 @@ async function liveSegments(
       predicate = await segmentPredicate(
         tx,
         row.definition as unknown as Parameters<typeof segmentPredicate>[1],
+        undefined,
+        // Membership is only ever compared for a page of named members.
+        { fewMembers: true },
       );
       automatic = await compileAutomaticStatuses(tx, row.statuses);
     } catch (error) {

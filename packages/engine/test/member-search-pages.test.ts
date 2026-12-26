@@ -102,11 +102,20 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
         expect(found.total, query).toBe(wanted.length);
         expect((await searchMemberIds(tx, { query })).sort(), query).toEqual(wanted);
         // Saving the search as a segment has to keep the same people.
-        for (const not of [false, true]) {
+        // Membership tests a few named members, which is compiled differently.
+        for (const [not, fewMembers] of [
+          [false, false],
+          [true, false],
+          [false, true],
+          [true, true],
+        ]) {
           const condition = { field: 'contact.search', op: 'contains', value: query } as const;
-          const predicate = await segmentPredicate(tx, {
-            filter: not ? { not: condition } : condition,
-          });
+          const predicate = await segmentPredicate(
+            tx,
+            { filter: not ? { not: condition } : condition },
+            undefined,
+            { fewMembers: fewMembers === true },
+          );
           if (!predicate) throw new Error('missing search predicate');
           const ids = (
             await tx.execute<{ id: string }>(sql`select m.id from members m

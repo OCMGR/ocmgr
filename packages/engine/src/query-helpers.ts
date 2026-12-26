@@ -340,7 +340,10 @@ function organisationSearchSql(query: string): SQL {
  */
 export function memberSearchSql(
   query: string,
-  { consideredHandles = false }: { consideredHandles?: boolean } = {},
+  {
+    consideredHandles = false,
+    fewMembers = false,
+  }: { consideredHandles?: boolean; fewMembers?: boolean } = {},
 ): SQL {
   const like = `%${likeEscape(query)}%`;
   const email = wholeEmailPattern(query);
@@ -349,20 +352,23 @@ export function memberSearchSql(
         or exists (select 1 from jsonb_array_elements(coalesce(p.why->'handle'->'considered', '[]'::jsonb)) candidate
           where candidate->>'lost_on' <> 'source_cleared' and candidate->>'value' ilike ${like}))`
     : profileSearchSql(query);
-  const companies = organisationSearchSql(query);
-  // One set of ids, so the planner still starts from the matches rather than
-  // from every member, which an OR beside the candidate test would force.
-  const candidates = sql`m.id in (select public.member_search_candidates(
-    ${query}::text, ${like}::text, ${email === null ? null : `%"${email}"%`}::text, ${email}::text,
-    ${consideredHandles ? like : null}::text
-  ) union all ${companies})`;
-  // A candidate is a superset of every recheck hit, so this is true exactly when
-  // the original predicate or the company match is. Segments wrap each leaf in
-  // coalesce(…, false), so an unknown original and a false candidate test both
-  // mean "not a match".
-  // Keep the recheck on organisation_members_member_idx. OFFSET 0 prevents
-  // Postgres from hashing another workspace-wide set of company matches.
-  return sql`(${candidates} and (${recheck} or exists (
-    ${companies} and om.workspace_id = m.workspace_id and om.member_id = m.id offset 0
-  )))`;
+  const names = sql`${query}::text, ${like}::text, ${email === null ? null : `%"${email}"%`}::text,
+    ${email}::text, ${consideredHandles ? like : null}::text`;
+  // For a few named members, read their own companies. Reading every company's
+  // name costs the same however few members are asked about, and segments ask on
+  // every profile change.
+  if (fewMembers)
+    return sql`((m.id in (select public.member_search_candidates(${names})) and ${recheck})
+      or exists (${organisationSearchSql(query)} and om.workspace_id = m.workspace_id
+        and om.member_id = m.id))`;
+  // One set of ids, so the planner starts from the matches rather than from every
+  // member, and each company name is read once. The recheck reads the
+  // candidate's own profile, the row the outer query joins. The function
+  // returns a member once for each way they match, so recheck them once.
+  return sql`m.id in (
+    select p.member_id
+      from (select distinct public.member_search_candidates(${names}) as member_id) candidate
+      join ${schema.memberProfiles} p on p.member_id = candidate.member_id
+      where ${recheck}
+    union all ${organisationSearchSql(query)})`;
 }
