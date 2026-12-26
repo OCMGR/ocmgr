@@ -1611,9 +1611,9 @@ crash after the claim can lose an email, but a retry cannot duplicate it.
 inverse). The shared segment vocabulary also has `contact.has_notes`, exposed
 by the Members filter builder. Redacted notes do not satisfy it.
 
-An export refuses a blank filter, such as `segment=` or `tags: []`, with `USAGE`.
-Leave a filter out to export without it. The list and search routes still treat
-a blank filter as no filter.
+An export refuses a blank filter: REST answers `segment=` with `400 USAGE`, and
+MCP rejects `tags: []` as invalid arguments. Leave a filter out to export
+without it. The list and search routes still treat a blank filter as no filter.
 
 `add_to_segment` also accepts `connection_id` instead of `member_ids` to add
 an existing CSV connection's imported members explicitly. The route remains

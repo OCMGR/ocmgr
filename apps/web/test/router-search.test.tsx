@@ -184,3 +184,14 @@ describe('an address no screen answers', () => {
     expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
   });
 });
+
+it.each([
+  ['/members?segment=++', 'segment'],
+  ['/members?tag=++', 'tag'],
+  ['/organisations?q=++', 'query'],
+  ['/activity?title=++', 'title'],
+])('keeps a blank filter out of the export link for %s', async (path, key) => {
+  mountAt(path);
+  const link = await screen.findByRole('link', { name: /^Export( CSV)?$/ });
+  expect(new URL(link.getAttribute('href') ?? '', location.href).searchParams.has(key)).toBe(false);
+});
