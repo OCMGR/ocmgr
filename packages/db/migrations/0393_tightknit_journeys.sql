@@ -5,15 +5,17 @@ CREATE TABLE "provider_workflows" (
 	"connection_id" uuid NOT NULL,
 	"external_id" text NOT NULL,
 	"name" text NOT NULL,
-	"steps" jsonb NOT NULL
+	"steps" jsonb NOT NULL,
+	"checked_at" timestamp with time zone
 );
 --> statement-breakpoint
 ALTER TABLE "provider_workflows" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "community_actions" ADD COLUMN "provider_workflow_id" uuid;--> statement-breakpoint
+ALTER TABLE "community_actions" ADD COLUMN "progressed_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "provider_workflows" ADD CONSTRAINT "provider_workflows_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "provider_workflows" ADD CONSTRAINT "provider_workflows_connection_ref" FOREIGN KEY ("workspace_id","connection_id") REFERENCES "public"."connections"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "provider_workflow" ON "provider_workflows" USING btree ("workspace_id","connection_id","external_id");--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "provider_workflows" AS PERMISSIVE FOR ALL TO public USING (workspace_id = nullif(current_setting('app.workspace_id', true), '')::uuid) WITH CHECK (workspace_id = nullif(current_setting('app.workspace_id', true), '')::uuid);--> statement-breakpoint
 ALTER TABLE provider_workflows FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 GRANT SELECT, INSERT ON provider_workflows TO ocmgr_app;--> statement-breakpoint
-GRANT UPDATE (name, steps) ON provider_workflows TO ocmgr_app;
+GRANT UPDATE (name, steps, checked_at) ON provider_workflows TO ocmgr_app;

@@ -380,9 +380,7 @@ function JourneyMilestones({ journey }: { journey: Journey }) {
     <>
       <SectionHeading
         level="card"
-        title={
-          state === 'completed' ? 'Milestones' : `Milestones · ${done} of ${milestones.length}`
-        }
+        title={`Milestones · ${done} of ${milestones.length}`}
         className="border-t border-rule pt-4"
       />
       {state === 'stalled' && (
@@ -398,6 +396,8 @@ function JourneyMilestones({ journey }: { journey: Journey }) {
             <span className="shrink-0 text-fine text-muted">
               {m.completed_at ? (
                 <time dateTime={m.completed_at}>{at(m.completed_at)}</time>
+              ) : state === 'completed' ? (
+                'Not reached'
               ) : (
                 'Not reached yet'
               )}

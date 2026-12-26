@@ -94,6 +94,8 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
     '90': '90 days',
   },
 };
+export const optionLabel = (kind: string, name: string, option: string) =>
+  OPTION_LABELS[`${kind}.${name}`]?.[option] ?? option;
 
 // Stable starting order for the grid. Additional registry entries follow in
 // their original order, including connectors in newly introduced categories.
@@ -962,7 +964,7 @@ function SetupForm({
           <option value="">Choose…</option>
           {input.options.map((option) => (
             <option key={option} value={option}>
-              {OPTION_LABELS[`${setup.kind}.${input.name}`]?.[option] ?? option}
+              {optionLabel(setup.kind, input.name, option)}
             </option>
           ))}
         </Select>

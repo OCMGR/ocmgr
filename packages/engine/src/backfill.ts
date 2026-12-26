@@ -700,6 +700,11 @@ export async function runBackfill(
       for (const [index, rows] of batches.entries()) {
         const final = index === batches.length - 1;
         const batch = final ? { ...page, ...rows } : rows;
+        // A profile without a name still has progress, so it still needs an account.
+        const accounts =
+          final && page.journeyProgress
+            ? { identityExternalIds: page.journeyProgress.map((p) => p.externalId) }
+            : {};
         const committed = await runPage(db, workspaceId, dryRun, async (tx, mode, attempt) => {
           let toneEvents: ToneEvent[] = [];
           if (
@@ -719,10 +724,15 @@ export async function runBackfill(
           );
           const lockedMembers = new Set(
             (
-              await lockIngestMembers(tx, connectionId, batch, {
-                noWait: mode === 'shared' && !attempt.lastBusyAttempt,
-                ...(mode === 'shared' && attempt.lastBusyAttempt ? { timeoutMs: 2000 } : {}),
-              })
+              await lockIngestMembers(
+                tx,
+                connectionId,
+                { ...batch, ...accounts },
+                {
+                  noWait: mode === 'shared' && !attempt.lastBusyAttempt,
+                  ...(mode === 'shared' && attempt.lastBusyAttempt ? { timeoutMs: 2000 } : {}),
+                },
+              )
             ).values(),
           );
           {
@@ -771,6 +781,7 @@ export async function runBackfill(
               deferDerived,
               fragments: batch.fragments,
               activities: batch.activities,
+              ...accounts,
               ...(final && earlier.length && page.labels?.length
                 ? { previousPageIdentityIds: earlier.flatMap((batch) => batch.touchedIdentityIds) }
                 : {}),
@@ -798,7 +809,7 @@ export async function runBackfill(
           );
           if (final && page.outcomes?.length)
             await writeProviderOutcomes(tx, connectionId, connector.name, page.outcomes);
-          if (final && (page.journeys?.length || page.journeyProgress?.length))
+          if (final && (page.journeys?.length || page.journeyProgress || page.journeysThrough))
             await writeJourneyProgress(tx, connectionId, connector.name, page);
           if (final && pieceState && page.pieceStore) {
             await writePieceStore(tx, connectionId, pieceState.revision, page.pieceStore);

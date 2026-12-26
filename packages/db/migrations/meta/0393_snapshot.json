@@ -1,5 +1,5 @@
 {
-  "id": "3f7c20df-66b1-4840-b5cf-63fd24d2a427",
+  "id": "15c070f2-2ccb-4078-bf91-069120771013",
   "prevId": "03705419-57d7-480c-b65c-59647255f8d8",
   "version": "7",
   "dialect": "postgresql",
@@ -12598,6 +12598,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "progressed_at": {
+          "name": "progressed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "occurred_at": {
           "name": "occurred_at",
           "type": "timestamp with time zone",
@@ -13188,6 +13194,12 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

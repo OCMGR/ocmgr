@@ -641,6 +641,8 @@ export const BackfillPage = z.object({
   outcomes: z.array(ProviderOutcome).max(100).optional(),
   journeys: z.array(JourneyDefinition).max(500).optional(),
   journeyProgress: z.array(JourneyProgress).max(100).optional(),
+  /** On the page that completes a journey walk only: everything up to here has been read. */
+  journeysThrough: z.iso.datetime().optional(),
   /** Durable connector state snapshot committed atomically with this page. */
   pieceStore: z.record(z.string(), z.unknown()).optional(),
   fragments: z.array(IdentityFragment),

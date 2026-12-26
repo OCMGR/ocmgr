@@ -20,6 +20,7 @@ import {
   runBackfill,
 } from '../src/index.js';
 import { writeJourneyProgress } from '../src/journey-progress.js';
+import { writeProviderOutcomes } from '../src/provider-outcomes.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
 const { fetched } = vi.hoisted(() => ({ fetched: vi.fn<typeof fetch>() }));
@@ -72,9 +73,18 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
         grace: await seedIdentity(tx, connection, { externalId: grace }),
       };
     });
-    const write = (journeyProgress: unknown[], journeys: unknown[] = [definition()]) =>
+    /** One page. It ends its walk unless `through` is null. */
+    const write = (
+      journeyProgress: unknown[],
+      journeys: unknown[] = [definition()],
+      through: string | null = day(0),
+    ) =>
       t.db.tenant(ws, (tx) =>
-        writeJourneyProgress(tx, seeded.connection, 'tightknit', { journeys, journeyProgress }),
+        writeJourneyProgress(tx, seeded.connection, 'tightknit', {
+          journeys,
+          journeyProgress,
+          ...(through ? { journeysThrough: through } : {}),
+        }),
       );
     const runs = (query: Partial<Parameters<typeof listAutomations>[2]> = {}, by = owner) =>
       t.db.tenant(ws, async (tx) => (await listAutomations(tx, by, { limit: 20, ...query })).runs);
@@ -84,7 +94,7 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
   it('shows one run per member, from the first milestone to the finished journey', async () => {
     const c = await community();
     // Newest first, as Tightknit pages them: the start arrives last.
-    await c.write([done(ada, 2, day(1)), done(grace, 1, day(2))]);
+    await c.write([done(ada, 2, day(1)), done(grace, 1, day(2))], undefined, null);
     await c.write([done(ada, 1, day(3))]);
     await c.write([done(ada, 2, day(1))]);
     const runs = await c.runs();
@@ -157,8 +167,61 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     expect((await detail()).journey).toMatchObject({
       name: 'Welcome',
       state: 'completed',
-      milestones: [{ name: 'Step 2' }],
+      milestones: [
+        { completed_at: null },
+        { name: 'Step 2', completed_at: expect.any(String) },
+        { completed_at: null },
+        { completed_at: null },
+      ],
     });
+    expect(await c.runs()).toMatchObject([{ progress: { done: 1, total: 4 } }]);
+  });
+
+  it('shows a run once its walk is complete, so that its place in the list is final', async () => {
+    const c = await community();
+    const listed = async () =>
+      t.db.tenant(c.ws, async (tx) => [
+        (await listAutomations(tx, owner, { limit: 10 })).runs.length,
+        (await listActions(tx, owner, { limit: 10 })).actions.length,
+      ]);
+    await c.write([done(ada, 2, day(1)), done(grace, 2, day(2))], undefined, null);
+    expect(await listed()).toEqual([0, 0]);
+    // Nothing new on the last page still ends the walk.
+    await c.write([done(ada, 1, day(6))], undefined, null);
+    await c.write([], []);
+    expect(await listed()).toEqual([2, 2]);
+    const [first] = await c.runs();
+    expect(first?.at.slice(0, 10)).toBe(day(2).slice(0, 10));
+
+    const page = await t.db.tenant(c.ws, (tx) => listAutomations(tx, owner, { limit: 1 }));
+    const actions = await t.db.tenant(c.ws, (tx) => listActions(tx, owner, { limit: 1 }));
+    // An earlier milestone that turns up later cannot move a run between two pages.
+    await c.write([done(grace, 1, day(9))]);
+    const rest = await t.db.tenant(c.ws, (tx) =>
+      listAutomations(tx, owner, { limit: 5, cursor: page.nextCursor ?? '' }),
+    );
+    expect(page.runs[0]?.id).toBe(first?.id);
+    expect(rest.runs).toHaveLength(1);
+    expect(rest.runs[0]?.id).not.toBe(first?.id);
+    const others = await t.db.tenant(c.ws, (tx) =>
+      listActions(tx, owner, { limit: 5, cursor: actions.nextCursor ?? '' }),
+    );
+    expect(others.actions).toHaveLength(1);
+  });
+
+  it('answers a state that journeys never have with an empty page', async () => {
+    const c = await community();
+    await c.write([done(ada, 1, day(1))]);
+    for (const state of ['waiting', 'failed', 'skipped', 'unknown', 'no_update'] as const)
+      expect(await c.runs({ origin: 'tightknit', state })).toEqual([]);
+  });
+
+  it('does not call a run stalled while its source is not being read', async () => {
+    const c = await community();
+    await c.write([done(ada, 1, day(30))], undefined, day(25));
+    expect(await c.runs()).toMatchObject([{ state: 'running' }]);
+    await c.write([], []);
+    expect(await c.runs()).toMatchObject([{ state: 'stalled' }]);
   });
 
   it('names the member to teammates only, and keeps runs out of contributions and history', async () => {
@@ -208,7 +271,6 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
         reason: 'Different people',
       }),
     );
-    await c.write([done(ada, 3, day(1)), done(grace, 3, day(0))]);
     const { rows } = await t.db.tenant(c.ws, (tx) =>
       tx.execute<{ external_id: string; member_id: string }>(
         sql`select external_id,member_id from identities`,
@@ -219,6 +281,71 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     expect(await holders()).toEqual({
       [day(5).slice(0, 10)]: member.get(ada),
       [day(4).slice(0, 10)]: member.get(grace),
+    });
+    // Erasing one of the two leaves the other's run alone.
+    await redactMember(t.db, c.ws, {
+      memberId: member.get(ada) ?? '',
+      reason: 'Asked to be erased',
+    });
+    expect(Object.values(await holders())).toEqual([member.get(grace)]);
+  });
+
+  it('gives a run that began while two people were merged to the right one after a split', async () => {
+    const c = await community();
+    await t.db.tenant(c.ws, (tx) =>
+      mergeMembers(tx, { memberId: c.ada.memberId, otherMemberId: c.grace.memberId }),
+    );
+    // Finished during the merge: no later progress will come to correct it.
+    await c.write([done(ada, 1, day(5)), done(grace, 1, day(4)), done(grace, undefined, day(4))]);
+    await t.db.tenant(c.ws, (tx) =>
+      splitMemberIdentity(tx, c.grace.id, {
+        by: { type: 'user', id: 'reviewer' },
+        allowPinned: true,
+        reason: 'Different people',
+      }),
+    );
+    await t.db.tenant(c.ws, async (tx) => {
+      const { rows } = await tx.execute<{ external_id: string; member_id: string }>(
+        sql`select external_id,member_id from identities`,
+      );
+      for (const { external_id, member_id } of rows) {
+        const { actions } = await listActions(tx, owner, { member_id, limit: 10 });
+        expect(actions.map((a) => a.state)).toEqual([
+          external_id === grace ? 'succeeded' : 'attempted',
+        ]);
+      }
+    });
+  });
+
+  it('starts nothing for an account erased through another connection to the community', async () => {
+    const c = await community({ communityName: 'Ours' });
+    const other = await t.db.tenant(c.ws, async (tx) => {
+      const connection = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"tightknit","communityName":"Ours"}' where id=${connection}`,
+      );
+      // Ada's copy here is held by another member, who stays.
+      const twin = await seedIdentity(tx, connection, { externalId: ada });
+      await mergeMembers(tx, { memberId: c.grace.memberId, otherMemberId: twin.memberId });
+      return connection;
+    });
+    await redactMember(t.db, c.ws, { memberId: c.ada.memberId, reason: 'Asked to be erased' });
+    await t.db.tenant(c.ws, async (tx) => {
+      await writeJourneyProgress(tx, other, 'tightknit', {
+        journeys: [definition()],
+        journeyProgress: [done(ada, 1, day(1))],
+        journeysThrough: day(0),
+      });
+      await writeProviderOutcomes(tx, other, 'tightknit', [
+        {
+          provider: 'tightknit',
+          key: 'alog_SAMPLE000001',
+          externalId: ada,
+          kind: 'award_given',
+          at: day(1),
+        },
+      ]);
+      expect((await tx.execute(sql`select 1 from community_actions`)).rows).toEqual([]);
     });
   });
 
@@ -271,7 +398,8 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
       // Two pages the first time.
       milestone_achievements: [
         ...Array.from({ length: 50 }, () => row(day(40), { milestone_id: mile(1) })),
-        row(day(60), { milestone_id: mile(1), member_id: grace, member: { ...member, id: grace } }),
+        // No name yet, and its progress still counts.
+        row(day(60), { milestone_id: mile(1), member_id: grace, member: { id: grace } }),
       ],
       journey_achievements: [],
     };

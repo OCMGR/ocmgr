@@ -164,8 +164,10 @@ export async function listAutomations(
  left(w.name,128) name,'Tightknit'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,s.member_id direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
  from community_actions a join community_action_subjects s on s.action_id=a.id and s.member_id is not null
  join provider_workflows w on w.id=a.provider_workflow_id join connections c on c.id=w.connection_id
- where a.principal='workspace' and a.kind=${JOURNEY_KIND} ${(q.state && journeys[q.state]) ?? sql.empty()}`,
+ where a.principal='workspace' and a.kind=${JOURNEY_KIND} and a.progressed_at is not null ${(q.state && journeys[q.state]) ?? sql.empty()}`,
     );
+  // Some states exist for one origin only.
+  if (!branches.length) return { runs: [], nextCursor: null };
   // Both the trigger and the optional profile use the same send. Join
   // once on the bounded page, keeping the subscription check. The send
   // primary key includes the workspace, so a row can have at most one match.

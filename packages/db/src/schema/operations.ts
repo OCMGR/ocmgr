@@ -174,6 +174,9 @@ export const communityActions = pgTable(
     parentId: uuid('parent_id'),
     // The observed workflow this run belongs to: a row in provider_workflows.
     providerWorkflowId: uuid('provider_workflow_id'),
+    // Observed workflow runs only: when it last moved. Null until the walk that
+    // found the run is complete, and its start date with it.
+    progressedAt: timestamptz('progressed_at'),
     occurredAt: timestamptz('occurred_at').notNull(),
   },
   (t) => [
@@ -195,6 +198,8 @@ export const providerWorkflows = pgTable(
     externalId: str('external_id'),
     name: str('name'),
     steps: jsonb('steps').$type<{ id: string; name: string }[]>().notNull(),
+    /** Progress has been read up to here. */
+    checkedAt: timestamptz('checked_at'),
   },
   (t) => [
     tenantPolicy(),

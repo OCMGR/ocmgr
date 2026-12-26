@@ -65,8 +65,13 @@ function selected(c: TK) {
   };
   return groups[c.selection];
 }
-const bad = () =>
-  new Error('Unexpected community activity response. Check API access and source settings.');
+/** `retryable` separates a provider that is down from one that refused or changed. */
+class UnreadableError extends Error {
+  constructor(readonly retryable = false) {
+    super('Unexpected community activity response. Check API access and source settings.');
+  }
+}
+const bad = () => new UnreadableError();
 // A fixed upper bound prevents new activity moving the cursor across pages.
 // Replay five minutes for delayed visibility. A checkpoint moves only with
 // the final page, in the same transaction as the observations.
@@ -113,7 +118,7 @@ async function request(
         const wait = connectorRetryAfterMs(response.headers.get('retry-after'), Date.now());
         throw new ConnectorRateLimitError(Math.max(1, Math.ceil((wait ?? 60_000) / 1000)));
       }
-      throw bad();
+      throw new UnreadableError(response.status >= 500);
     }
     return record.parse(
       await readJsonBounded(response, {
@@ -123,8 +128,9 @@ async function request(
       }),
     );
   } catch (e) {
-    if (e instanceof ConnectorRateLimitError) throw e;
-    throw bad();
+    if (e instanceof ConnectorRateLimitError || e instanceof UnreadableError) throw e;
+    // No answer, or one cut short.
+    throw new UnreadableError(true);
   }
 }
 
@@ -266,7 +272,30 @@ async function journeyPage(ctx: ConnectorContext<TK>, c: JourneyCursor, probe = 
       ...ctx.pieceStore,
       ...(nextCursor ? {} : { journeysThrough: c.until }),
     },
+    ...(nextCursor ? {} : { journeysThrough: new Date(c.until).toISOString() }),
   };
+}
+const JOURNEYS_REFUSED =
+  'Datum couldn’t read journeys from Tightknit. Check that the key has access to journeys and members, or choose outcomes without journeys.';
+/**
+ * A key can read the activity log and not journeys. Resuming at a page it can
+ * never read would keep every later sync from the log, so give the walk up and
+ * say why. The watermark stays, so nothing is missed once the key can read
+ * them. An outage is different: the same page is worth asking for again.
+ */
+async function journeyPageOrSkip(ctx: ConnectorContext<TK>, c: JourneyCursor) {
+  try {
+    return await journeyPage(ctx, c);
+  } catch (e) {
+    if (!(e instanceof UnreadableError) || e.retryable) throw e;
+    return {
+      fragments: [],
+      activities: [],
+      stats: { requests: 2 },
+      nextCursor: null,
+      optionalScopeFailure: JOURNEYS_REFUSED,
+    };
+  }
 }
 function journeyStart(ctx: ConnectorContext<TK>, until: number): JourneyCursor {
   const high = ctx.pieceStore?.journeysThrough;
@@ -280,7 +309,11 @@ function journeyStart(ctx: ConnectorContext<TK>, until: number): JourneyCursor {
 
 async function tightPage(ctx: ConnectorContext<TK>, c: TKCursor | null, probe = false) {
   await checkCommunity(ctx);
-  if (c && 'stage' in c) return journeyPage(ctx, c);
+  if (c && 'stage' in c) {
+    if (tracksJourneys(ctx.config)) return journeyPageOrSkip(ctx, c);
+    // Left by a walk from before journeys were turned off.
+    c = null;
+  }
   const w = windowFor(ctx, c, 30);
   const get = (url: URL) => request('tightknit', url, ctx.credentials.apiKey, ctx.signal);
   const url = new URL('https://api.tightknit.ai/v1/activity_logs');
@@ -400,20 +433,29 @@ export const tightknitConnector: Connector<TK, TKCursor> = {
     verify: { description: 'Check community name and read access to the selected activity log.' },
   },
   async verify(ctx) {
+    let logRead = false;
     try {
       await tightPage(ctx, null, true);
+      logRead = true;
       if (tracksJourneys(ctx.config)) {
         const start = journeyStart(ctx, Date.parse(ctx.now()));
         await journeyPage(ctx, start, true);
         await journeyPage(ctx, { ...start, stage: 'journeys' }, true);
       }
       return { ok: true, details: {}, message: 'Tightknit activity log connected.' };
-    } catch {
+    } catch (e) {
+      if (e instanceof ConnectorRateLimitError || (e instanceof UnreadableError && e.retryable))
+        return {
+          ok: false,
+          details: { retryable: true },
+          message: 'Tightknit is busy or not answering. Verify again later.',
+        };
       return {
         ok: false,
         details: {},
-        message:
-          'Check the Tightknit community name and the key’s access to the activity log and journeys.',
+        message: logRead
+          ? JOURNEYS_REFUSED
+          : 'Check the Tightknit community name and the key’s access to the activity log.',
       };
     }
   },

@@ -147,15 +147,64 @@ it('reads who finished which milestone, then who finished the journey, and nothi
   ]);
   expect(last.nextCursor).toBeNull();
   expect(last.pieceStore?.journeysThrough).toBe(Date.parse(now));
+  expect([first, second, last].map((p) => p.journeysThrough)).toEqual([undefined, undefined, now]);
 });
 it('continues journey progress where the last sync ended, and refuses a page token that repeats', async () => {
   serve({ milestone_achievements: [{ data: [], next_cursor: 'same' }] });
   const through = Date.parse('2026-12-19T11:45:00.000Z');
   const log = await tk.backfill({ ...tkctx, pieceStore: { journeysThrough: through } }, null);
   expect(log.nextCursor).toMatchObject({ stage: 'milestones', from: through - 300000 });
-  await expect(
-    tk.backfill(tkctx, { stage: 'milestones', from: 0, until: 1, cursor: 'same' }),
-  ).rejects.toThrow('Unexpected');
+  const repeated = await tk.backfill(tkctx, { ...walk, cursor: 'same' });
+  expect(repeated).toMatchObject({ nextCursor: null, optionalScopeFailure: expect.any(String) });
+});
+const walk = { stage: 'milestones', from: 0, until: 1, cursor: null } as const;
+/** Refuse the journey lists with one status, and answer everything else. */
+function refuseJourneys(status: number) {
+  request.mockImplementation(async (input) => {
+    const path = new URL(String(input)).pathname.replace('/v1/', '');
+    if (path === 'api_key') return Response.json(community);
+    return path === 'activity_logs'
+      ? Response.json({ data: [] })
+      : new Response('{}', { status, headers: { 'Retry-After': '60' } });
+  });
+}
+it('keeps reading the activity log when the key cannot read journeys', async () => {
+  refuseJourneys(403);
+  const page = await tk.backfill({ ...tkctx, pieceStore: { communityThrough: 5 } }, walk);
+  expect(page).toMatchObject({
+    nextCursor: null,
+    optionalScopeFailure: expect.stringContaining('access to journeys'),
+  });
+  // Neither watermark moves, so a key that can read them later misses nothing.
+  expect(page.pieceStore).toBeUndefined();
+  expect(page.journeysThrough).toBeUndefined();
+  expect(await tk.verify(tkctx)).toEqual({
+    ok: false,
+    details: {},
+    message: expect.stringContaining('access to journeys'),
+  });
+});
+it('waits for a provider that is down or busy, and never calls that missing access', async () => {
+  for (const status of [429, 503]) {
+    refuseJourneys(status);
+    await expect(tk.backfill(tkctx, walk)).rejects.toThrow();
+    expect(await tk.verify(tkctx)).toMatchObject({ ok: false, details: { retryable: true } });
+  }
+  request.mockRejectedValue(new Error('reset'));
+  expect(await tk.verify(tkctx)).toMatchObject({ details: { retryable: true } });
+});
+it('drops a journey page left over from before journeys were turned off', async () => {
+  serve({});
+  const page = await tk.backfill(
+    { ...tkctx, config: { ...tkctx.config, selection: 'awards' } },
+    walk,
+  );
+  expect(page.nextCursor).toBeNull();
+  expect(page.pieceStore).toHaveProperty('communityThrough');
+  expect(request.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+    '/v1/api_key',
+    '/v1/activity_logs',
+  ]);
 });
 it('checks access to journeys when the source follows them', async () => {
   serve({});
