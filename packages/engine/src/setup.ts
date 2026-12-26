@@ -6,7 +6,7 @@ import { releaseHeldRoutes } from './routing/reconnect-hold.js';
 
 import { isDeepStrictEqual, toUSVString } from 'node:util';
 import { type Connector, VerifyResult } from '@ocmgr/core';
-import { schema, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { isCarrierConnection } from './carriers.js';
@@ -453,6 +453,10 @@ export async function verifyConnection(
       // Do not attach a result for old credentials/config to an edited connection,
       // or to a token a refresh has since replaced. Acquire the fences in order:
       // vault, graph, row.
+      // An enrichment check that passed can activate the source, which needs the
+      // vault fence exclusive.
+      if (result.ok && row.kind === 'enrichment')
+        await lockWorkspace(tx, 'exclusive', 'connection.activate');
       const currentCredentials = await readCredentialsForUpdate(tx, id, { graph: true });
       const [current] = await tx
         .select()
