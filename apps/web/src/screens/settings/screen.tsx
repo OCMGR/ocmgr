@@ -49,6 +49,9 @@ export function Settings() {
 
   const label = (item: (typeof settingsSections)[number]) =>
     item.id === 'billing' && !hasBilling ? 'Usage' : item.label;
+  // "Members · Settings", which the Members page's own tab can't be mistaken for.
+  const open = chosen ? settingsSections.find((item) => item.id === section) : undefined;
+  const tabTitle = open ? `${label(open)} · Settings` : 'Settings';
   const matches = (item: (typeof settingsSections)[number]) =>
     `${item.group} ${label(item)}`.toLowerCase().includes(find.trim().toLowerCase());
 
@@ -56,6 +59,7 @@ export function Settings() {
     <>
       <PageHeader
         title="Settings"
+        tabTitle={tabTitle}
         summary={workspace?.name ?? ''}
         phoneSummary={null}
         {...(chosen ? { phoneParent: { label: 'Settings', to: '/settings', search: {} } } : {})}

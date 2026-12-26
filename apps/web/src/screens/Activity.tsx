@@ -1,7 +1,17 @@
 import { type ShownTone, shownTone, toneIsSure } from '@ocmgr/core/tone-confidence';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   type ActivityEvent,
   ApiError,
@@ -124,8 +134,32 @@ function ViewTabs({
 }) {
   const phone = usePhone();
   const enabled = useSession().data?.workflows;
+  const tabs = useRef<HTMLFieldSetElement>(null);
+  // A profile opens the last tab directly, often beyond the visible strip.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `enabled` and `presence` add tabs to observe.
+  useLayoutEffect(() => {
+    const row = tabs.current;
+    if (!row) return;
+    const reveal = () => {
+      const active = row.querySelector(`button[data-view="${view}"]`);
+      if (!active) return;
+      const bounds = row.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.right > bounds.right) row.scrollLeft += tab.right - bounds.right + 16;
+      else if (tab.left < bounds.left) row.scrollLeft -= bounds.left - tab.left + 16;
+    };
+    reveal();
+    // The tabs widen when their counts load, which leaves the strip's own size alone.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    for (const tab of row.querySelectorAll('button')) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [view, enabled, presence]);
   return (
-    <fieldset className="m-0 flex h-14 w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-0 px-4 py-2 max-md:[scrollbar-width:none] md:overflow-visible md:h-[42px] md:w-auto md:items-stretch md:gap-6 md:px-6 md:py-0">
+    <fieldset
+      ref={tabs}
+      className="m-0 flex h-14 w-full max-w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-0 px-4 py-2 max-md:[scrollbar-width:none] md:h-[42px] md:w-auto md:items-stretch md:gap-6 md:px-6 md:py-0"
+    >
       <legend className="sr-only">Activity view</legend>
       {VIEWS.filter(([value]) =>
         value === 'milestones' ? enabled : presence || value !== 'presence',
@@ -147,6 +181,7 @@ function ViewTabs({
             key={value}
             type="button"
             aria-label={`${displayLabel}${value === 'reply' || value === 'first' ? ` ${counts[value] === undefined ? '–' : grouped(counts[value])}` : ''}`}
+            data-view={value}
             aria-pressed={view === value}
             onClick={() => onChange(value)}
             className={cx(
@@ -385,7 +420,7 @@ function ActivityList({
   });
   const actions = (
     <div className="flex items-center gap-2">
-      {isOwner && (view !== 'presence' || presenceExport) && (
+      {isOwner && (view !== 'presence' || (!search.member && presenceExport)) && (
         <Tooltip
           content="Every row matching these filters, as CSV. Titles and metadata only, never message text."
           docsHref={docsUrl(view === 'presence' ? 'activity/presence' : 'activity')}
@@ -453,7 +488,9 @@ function ActivityList({
           }
           summary={
             view === 'presence' ? (
-              presenceSummary
+              search.member ? undefined : (
+                presenceSummary
+              )
             ) : (
               <>
                 {view === 'reply' && (
@@ -496,7 +533,8 @@ function ActivityList({
             aria-expanded={phoneFilters}
             onClick={() => setPhoneFilters(!phoneFilters)}
           >
-            Filters & actions
+            {/* The chip is folded away with the filters here, so the button names it. */}
+            Filters & actions{search.member && ' · Member'}
           </button>
         )}
         {view === 'presence' && <div ref={setPresenceControls} className="ml-auto pr-6" />}
@@ -519,6 +557,9 @@ function ActivityList({
               }
               onChange={(value) => set({ team: scopeSearch(value) })}
             />
+            {search.member && (
+              <FilterChip label="Member" onRemove={() => set({ member: undefined })} />
+            )}
             {/* An organisation's "All" link narrows the feed; say so. */}
             {search.organisation && (
               <FilterChip
@@ -654,6 +695,8 @@ function ActivityList({
       )}
       {view === 'presence' ? (
         <Presence
+          memberId={search.member}
+          onClearMember={() => set({ member: undefined })}
           onSummary={setPresenceSummary}
           onExport={setPresenceExport}
           controlsContainer={presenceControls}
@@ -694,6 +737,12 @@ function ActivityList({
               since: undefined,
               until: undefined,
               started: undefined,
+              member: undefined,
+              organisation: undefined,
+              exclude_activity_tag: undefined,
+              first: undefined,
+              reply: undefined,
+              team: undefined,
               ...(!scoped ? { segment: undefined } : {}),
             })
           }

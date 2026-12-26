@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
 import { Callout } from '../ui/Callout.js';
 import { Card } from '../ui/Card.js';
@@ -156,6 +157,7 @@ export function Webhooks() {
       void query.refetch();
     },
   });
+  usePageTitle(owner ? null : 'Webhooks', 'Destinations');
   if (!owner) return <p className="p-6">Only workspace owners can manage webhooks.</p>;
   const list = query.data;
   const filters = options.data;
@@ -535,6 +537,7 @@ export function WebhookHistory() {
   // Narrow, the webhook goes under the event instead of cutting its name.
   const compact = usePhone() || width < 680;
   const narrow = width < 860;
+  usePageTitle(owner ? null : 'Webhook deliveries', 'Outbox');
   if (!owner) return <p className="p-6">Only workspace owners can review these deliveries.</p>;
   const columns = compact ? 2 : narrow ? 4 : 5;
   const summary = 'Analytics and shared issues · Last 14 days';

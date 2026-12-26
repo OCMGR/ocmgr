@@ -415,6 +415,35 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
   });
 
   it.each([
+    ['a search', { filter: { field: 'contact.search', op: 'contains', value: 'acme' } }],
+    ['the legacy search', { query: 'acme' }],
+  ] as const)(
+    'puts a new member in a segment of %s once their company is worked out',
+    async (_, definition) => {
+      const p = await setup();
+      await h.db.tenant(p.ws, (tx) => createSegment(tx, { name: 'Acme people', definition }));
+      const open = () =>
+        h.db.tenant(
+          p.ws,
+          async (tx) =>
+            (await tx.execute(sql`select member_id from segment_memberships where left_at is null`))
+              .rows.length,
+        );
+      await h.db.tenant(p.ws, async (tx) => {
+        await shared(tx);
+        await ingestProfile(tx, page(p, 'ada'));
+      });
+      // The company comes from the email domain, and the ingest left that for later.
+      expect(await open()).toBe(0);
+      await h.db.tenant(p.ws, refreshDerivedProfiles);
+      expect(await open()).toBe(1);
+      // A search is not a coworker's concern: nothing is left for the segment sweep.
+      const [row] = await h.db.tenant(p.ws, (tx) => tx.select().from(schema.segments));
+      expect(row?.refreshQueuedAt).toBeNull();
+    },
+  );
+
+  it.each([
     ['00000000-0000-0000-0000-000000000000', true],
     ['ffffffff-ffff-ffff-ffff-ffffffffffff', false],
   ] as const)(

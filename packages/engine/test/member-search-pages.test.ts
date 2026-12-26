@@ -40,6 +40,98 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
   afterAll(async () => {
     await t?.close();
   });
+  it('finds the people at a company worked out from an email domain or a GitHub org', async () => {
+    const ws = await seedWorkspace(t.system);
+    const other = await seedWorkspace(t.system);
+    const seedCompanies = (workspace: string) =>
+      t.db.tenant(workspace, async (tx) => {
+        const connection = await seedConnection(tx);
+        const member = async (attrs: Record<string, unknown>) => {
+          const { memberId } = await seedIdentity(tx, connection);
+          await tx.execute(sql`insert into member_profiles(member_id,attrs)
+            values (${memberId}::uuid, ${JSON.stringify(attrs)}::jsonb)`);
+          return memberId;
+        };
+        const company = async (key: string, kind: string, name: string, people: string[]) => {
+          const [row] = (
+            await tx.execute<{ id: string }>(sql`insert into organisations(key,kind,name)
+              values (${key}, ${kind}, ${name}) returning id`)
+          ).rows;
+          for (const id of people)
+            await tx.execute(sql`insert into organisation_members(organisation_id,member_id)
+              values (${row?.id}::uuid, ${id}::uuid)`);
+          return row?.id as string;
+        };
+        const inferred = await member({ name: 'Ada' });
+        const both = await member({ name: 'Grace', company: 'Zephyr Labs' });
+        const org = await member({ name: 'Edsger' });
+        const erased = await member({ name: 'Barbara' });
+        const none = await member({ name: 'Alan', email: ['alan@zephyr-labs.example'] });
+        const { memberId: noProfile } = await seedIdentity(tx, connection);
+        // An erasure takes away its own membership, not a coworker's: the members
+        // list goes on showing the company beside them.
+        const labs = await company('domain:zephyr-labs.example', 'email_domain', 'Zephyr Labs', [
+          inferred,
+          both,
+          noProfile,
+          erased,
+        ]);
+        await company('github:zephyr', 'github_org', 'zephyr', [org, both]);
+        await tx.execute(sql`update organisation_members set erasure_pending = true
+          where organisation_id = ${labs}::uuid and member_id = ${erased}::uuid`);
+        return { inferred, both, org, none, noProfile, erased };
+      });
+    const mine = await seedCompanies(ws);
+    const theirs = await seedCompanies(other);
+    await t.db.tenant(ws, async (tx) => {
+      const cases: [string, string[]][] = [
+        ['zephyr', [mine.inferred, mine.both, mine.org, mine.noProfile]],
+        ['ZEPHYR labs', [mine.inferred, mine.both, mine.noProfile]],
+        // Whole words, as for a company somebody stated.
+        ['zeph', []],
+        // A domain is not a name; contact.email_domain is the condition for one.
+        ['zephyr-labs.example', []],
+      ];
+      for (const [query, people] of cases) {
+        const wanted = [...people].sort();
+        const listed = await listMembers(tx, { query });
+        expect(listed.members.map((m) => m.memberId).sort(), query).toEqual(wanted);
+        expect(listed.total, query).toBe(wanted.length);
+        const found = await searchMembers(tx, { query });
+        expect(found.members.map((m) => m.memberId).sort(), query).toEqual(wanted);
+        expect(found.total, query).toBe(wanted.length);
+        expect((await searchMemberIds(tx, { query })).sort(), query).toEqual(wanted);
+        // Saving the search as a segment has to keep the same people.
+        // Membership tests a few named members, which is compiled differently.
+        for (const [not, fewMembers] of [
+          [false, false],
+          [true, false],
+          [false, true],
+          [true, true],
+        ]) {
+          const condition = { field: 'contact.search', op: 'contains', value: query } as const;
+          const predicate = await segmentPredicate(
+            tx,
+            { filter: not ? { not: condition } : condition },
+            undefined,
+            { fewMembers: fewMembers === true },
+          );
+          if (!predicate) throw new Error('missing search predicate');
+          const ids = (
+            await tx.execute<{ id: string }>(sql`select m.id from members m
+              left join member_profiles p on p.member_id = m.id
+              where m.status = 'active' and ${predicate}`)
+          ).rows.map((r) => r.id);
+          for (const id of Object.values(mine))
+            expect(ids.includes(id), `${not ? 'NOT ' : ''}${query}`).toBe(
+              people.includes(id) !== not,
+            );
+          expect(ids).not.toContain(theirs.inferred);
+        }
+      }
+    });
+  });
+
   it('rechecks indexed candidates with the original search semantics on every surface', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
