@@ -58,7 +58,15 @@ export function rejectUnreadBody(body: unknown, accepted: readonly string[]): vo
 }
 
 export function rejectUnknownQuery(c: Context<ApiEnv>, accepted: readonly string[]): void {
-  const unknown = Object.keys(c.req.queries()).filter((key) => !accepted.includes(key));
+  const query = c.req.queries();
+  // A blank filter can mean "no filter". A blank or conflicting preview
+  // flag must never fall back to executing the action.
+  for (const key of ['dry_run', 'dryRun']) {
+    const values = query[key];
+    if (values?.some((value) => value === '' || value !== values[0]))
+      throw badRequest(`Supply a single true or false value for ${key}.`);
+  }
+  const unknown = Object.keys(query).filter((key) => !accepted.includes(key));
   if (!unknown.length) return;
   const suggestions = unknown.flatMap((key) => {
     const normalize = (s: string) => s.replace(/[_-]/g, '').toLowerCase();

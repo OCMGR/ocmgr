@@ -36,7 +36,7 @@ import { restGuidance } from '../rest-text.js';
 import type { ServerDeps } from '../types.js';
 import { sessionQueryFields } from '../workspace-precondition.js';
 import { apiKeyCapabilities } from './api-keys.js';
-import { TAG_PARAMS } from './bindings/shared.js';
+import { object, TAG_PARAMS } from './bindings/shared.js';
 import { boundRoutes } from './bindings.js';
 import { openThenUnlink } from './csv-download.js';
 import { queryInput, rejectUnknownQuery } from './query.js';
@@ -188,26 +188,40 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       // whose binding reads no body is refused by `queryInput` if it has one.
       const body =
         route.method === 'GET' ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
-      const queryOnly =
-        route.method === 'GET' || (route.method === 'DELETE' && !route.optionalDeleteBody);
       // A tag filter's comma is a list separator unless the whole value is a
       // tag's name; only that question needs the database, and only when a
       // value has a comma in it to ask about.
-      queryInput(c, route, body);
-      const commaTagValues = queryOnly
-        ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
-        : [];
+      let raw = queryInput(c, route, body);
+      const commaTagValues =
+        route.method === 'GET'
+          ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
+          : [];
       if (commaTagValues.length > 0) {
         c.set(
           'wholeTagNames',
           await deps.db.tenant(principal.workspaceId, (tx) => liveTagNames(tx, commaTagValues)),
         );
+        raw = route.input(c, body);
       }
-      const raw = route.input(c, body);
       // The tool's schema is the validator. A REST client and an agent get the
       // same "you sent the wrong thing" for the same mistake, because it is the
       // same schema saying so.
       const parsed = route.definition.input.parse(raw);
+      // Path-only bindings and schemas that strip unknown keys can both drop
+      // preview flags. A raw push or identity fragment is data, not options.
+      // JSON null is how some clients send no body, and it can carry no flag.
+      if (route.bodyKey === undefined && body !== undefined && body !== null) {
+        const options = object(body, 'the request body');
+        for (const key of ['dry_run', 'dryRun'] as const) {
+          if (!Object.hasOwn(options, key)) continue;
+          const value = options[key];
+          if (typeof value !== 'boolean' || (parsed as Record<string, unknown>)[key] !== value)
+            throw badRequest(
+              `This request cannot apply ${key} from the JSON body.`,
+              'Check the route in /openapi.json for supported preview options and where to send them.',
+            );
+        }
+      }
       c.set('dryRun', isDryRunArgs(parsed));
       const createWorkspace = deps.createWorkspace;
       const workflowReportOnly =

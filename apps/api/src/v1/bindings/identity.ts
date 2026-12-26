@@ -106,13 +106,7 @@ export const binding58 = bindTool(TOOL_DEFINITIONS.unmerge_link, {
   input: (c, body) => ({
     ...(body === undefined ? {} : object(body, 'the request body')),
     link_id: c.req.param('id'),
-    ...only({ reason: str(c, 'reason') }),
-    // `?allow_relink=true` opts out of the negative assertion an undo writes
-    // by default. Absent means absent, so the tool's own default applies —
-    // any other spelling is `false`, never "the safer thing by accident".
-    ...(str(c, 'allow_relink') !== undefined
-      ? { allow_relink: str(c, 'allow_relink') === 'true' }
-      : {}),
+    ...only({ reason: str(c, 'reason'), allow_relink: bool(c, 'allow_relink') }),
   }),
 });
 
