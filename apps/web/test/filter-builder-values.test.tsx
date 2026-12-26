@@ -134,6 +134,9 @@ it('uses the same day bounds for activity counts and lets the window be cleared'
       <FilterBuilder root={toBuilderRoot(filter)} fields={SEGMENT_FIELDS} onChange={changed} />
     </QueryClientProvider>,
   );
+  // Before any connections are available the saved source is the fallback option.
+  expect(screen.getByLabelText('Activity source')).toHaveValue('github');
+  expect(screen.getByLabelText('Activity source')).toHaveDisplayValue('GitHub');
   const input = screen.getByLabelText('Activity window in days');
   for (const value of ['1.5', '3651', '0']) {
     fireEvent.change(input, { target: { value } });

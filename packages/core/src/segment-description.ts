@@ -9,11 +9,58 @@ import type {
   SegmentFieldDescriptor,
   SegmentFilter,
 } from './segment-filter.js';
+import type { SourceKind } from './types.js';
 
 type SegmentDefinition = StoredSegmentDefinition & {
   seen_since?: StoredSegmentDefinition['activeSince'];
 };
 const CUSTOM_FIELD_PREFIX = 'contact.custom.';
+
+/**
+ * What the web app calls each kind of source, so a sentence reads "GitHub" where
+ * the filter stores `github`. A web test compares this list with `sourceName`.
+ */
+const SOURCE_LABELS: Readonly<Record<SourceKind, string>> = {
+  self: 'Added by hand',
+  github: 'GitHub',
+  slack: 'Slack',
+  discourse: 'Discourse',
+  vanilla: 'Vanilla',
+  bevy: 'Bevy',
+  'gainsight-cc': 'Gainsight Customer Communities',
+  gradual: 'Gradual',
+  bettermode: 'Bettermode',
+  circle: 'Circle',
+  flarum: 'Flarum',
+  verint: 'Verint',
+  dev: 'DEV',
+  stackoverflow: 'Stack Overflow',
+  meetup: 'Meetup',
+  luma: 'Luma',
+  discord: 'Discord',
+  generic: 'Push API',
+  csv: 'CSV import',
+  enrichment: 'Enrichment',
+};
+
+/** The words for a closed vocabulary's stored values, by the field that holds them. */
+const VALUE_LABELS: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map<
+  string,
+  Readonly<Record<string, string>>
+>([
+  ['contact.sources', SOURCE_LABELS],
+  ['organisation.kind', { email_domain: 'Email domain', github_org: 'GitHub organization' }],
+]);
+
+/** The label for one stored value, or the value itself when the list has none. */
+function labelOf(labels: Readonly<Record<string, string>> | undefined, value: string): string {
+  return labels !== undefined && Object.hasOwn(labels, value) ? (labels[value] as string) : value;
+}
+
+export function sourceName(source: string): string {
+  return labelOf(SOURCE_LABELS, source);
+}
+
 export function isAll(node: SegmentFilter): node is { all: SegmentFilter[] } {
   return Array.isArray((node as { all?: unknown }).all);
 }
@@ -119,19 +166,22 @@ export function shortDate(value: string): string {
   return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
-function valueText(value: SegmentConditionValue | undefined): string {
+function valueText(
+  value: SegmentConditionValue | undefined,
+  labels?: Readonly<Record<string, string>>,
+): string {
   if (value === undefined) return '';
-  if (Array.isArray(value)) return list(value.map((v) => String(v)));
+  if (Array.isArray(value)) return list(value.map((v) => labelOf(labels, String(v))));
   if (typeof value === 'object') return `${value.days} days`;
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  return String(value);
+  return labelOf(labels, String(value));
 }
 
 /** The `where` an `activity.*` condition carries, as a parenthesised aside. */
 export function describeWhere(where: ActivityWhere | undefined): string {
   if (where === undefined) return '';
   const parts: string[] = [];
-  if (where.source !== undefined) parts.push(where.source);
+  if (where.source !== undefined) parts.push(sourceName(where.source));
   if (where.types !== undefined && where.types.length > 0) parts.push(list(where.types));
   if (where.channel !== undefined) parts.push(`in ${where.channel}`);
   if (where.within_last_days !== undefined) {
@@ -158,7 +208,7 @@ export function describeCondition(
     return `People with ${condition.value} or more linked accounts`;
   }
   const label = fieldLabel(condition.field, fields);
-  const value = valueText(condition.value);
+  const value = valueText(condition.value, VALUE_LABELS.get(condition.field));
   const where = describeWhere(condition.where);
   const clause = ((): string => {
     switch (condition.op) {
