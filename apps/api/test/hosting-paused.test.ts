@@ -140,6 +140,19 @@ describe.skipIf(databaseUrl() === null)('a paused hosted instance', () => {
     const pushed = await h.request(`/v1/sources/${connection}/push`, { method: 'POST', body: raw });
     expect(pushed.status).toBe(402);
     const inbound = inboundJobs({ hosted: true, dispatch: vi.fn() });
+    // The minute sweep must not undo the intake decision. After renewal
+    // the same receipt is discoverable without another delivery from the source.
+    const sweep = () => inbound.sweep.run({}, context(new Date(Date.now() + 60_000)));
+    await sweep();
+    expect(queued).not.toHaveBeenCalled();
+    await setHosting(h.t, null);
+    await sweep();
+    expect(queued).toHaveBeenCalledWith(
+      inbound.process,
+      { workspaceId: h.workspaceId, id: receipt.inbound_event_id },
+      expect.any(Object),
+    );
+    await pauseHosting(h.t);
     await inbound.process.run(
       { workspaceId: h.workspaceId, id: receipt.inbound_event_id },
       context(),

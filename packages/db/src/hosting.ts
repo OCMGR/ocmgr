@@ -56,7 +56,7 @@ export interface HostingAccess {
   status: HostingStatus | null;
   readOnlyAt: Date | null;
   manageUrl: string | null;
-  /** One sentence for a notice or the 402. `null` when open. */
+  /** Text for a notice or the 402. `null` when open. */
   message: string | null;
 }
 
@@ -73,16 +73,21 @@ export function hostingAccess(state: HostingState | null, now: Date = new Date()
   if (state === null) return OPEN_ACCESS;
   const { status, readOnlyAt, manageUrl } = state;
   const base = { status, readOnlyAt, manageUrl };
-  if (readOnlyAt !== null && now.getTime() >= readOnlyAt.getTime())
+  if (readOnlyAt !== null && now.getTime() >= readOnlyAt.getTime()) {
+    const reason =
+      status === 'past_due'
+        ? 'The last payment did not go through and the grace period has run out.'
+        : 'The subscription ended and the grace period has run out.';
     return {
       ...base,
       state: 'read_only',
       writes: false,
       message:
-        status === 'past_due'
-          ? 'The last payment did not go through and the grace period has run out.'
-          : 'The subscription ended and the grace period has run out.',
+        state.pausedAt !== null && now >= state.pausedAt
+          ? `${reason} Imports and routine deliveries are paused. Webhooks expire after 14 days.`
+          : reason,
     };
+  }
   if (status === 'active' && readOnlyAt === null)
     return { ...base, state: 'open', writes: true, message: null };
   return {
@@ -92,12 +97,12 @@ export function hostingAccess(state: HostingState | null, now: Date = new Date()
     message:
       status === 'past_due'
         ? 'The last payment did not go through. Update the payment method.'
-        : 'The subscription ends at the close of the paid period.',
+        : 'The subscription has ended. Renew to keep writing after the grace period.',
   };
 }
 
 export const HOSTING_HINT =
-  'Pay or renew from Settings → Usage. Reads, search and export keep working, and nothing is deleted.';
+  'Pay or renew from Settings → Usage. Reads, search and export keep working, and normal retention periods still apply.';
 
 /**
  * Whether ingest and background movement are stopped. The caller parks the work

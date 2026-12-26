@@ -709,7 +709,11 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
         ctx.log('sink: test entries failed', { failure: failureSummary(error) });
       }
       await retry.run({ workspaceId }, ctx);
-      const walks = await ctx.db.tenant(workspaceId, incompleteSinkBackfills);
+      // Do not restart every unfinished walk once a minute during a pause.
+      // Recovery above still picks up erasures, and retention below still runs.
+      const walks = await ctx.db.tenant(workspaceId, async (tx) =>
+        (await movementPaused(tx, runtime.hosted, ctx.now())) ? [] : incompleteSinkBackfills(tx),
+      );
       for (const sinkId of walks) await ctx.enqueue(backfillPage, { workspaceId, sinkId });
       if (enqueued > 0) ctx.log('sink: swept the event log', { enqueued, pages });
       /*

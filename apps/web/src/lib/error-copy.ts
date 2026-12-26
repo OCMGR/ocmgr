@@ -74,7 +74,7 @@ export function errorCopy(
     RATE_LIMITED: { message: 'Too many requests. Try again in a minute.', action: 'wait' },
     PAYMENT_REQUIRED: {
       message:
-        'The hosted subscription has ended, so changes are paused. Everything stays readable.',
+        'Changes are paused. Check the subscription in Settings → Usage. You can still read and export data.',
       action: 'usage',
     },
     NOT_IMPLEMENTED: { message: "This isn't available on this instance.", action: null },

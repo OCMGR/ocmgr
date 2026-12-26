@@ -27,6 +27,15 @@ describe('hostingAccess', () => {
     expect(hostingAccess(state(), now)).toMatchObject({ state: 'open', message: null });
   });
 
+  it('distinguishes an ended subscription from a later pause in background work', () => {
+    const readOnlyAt = new Date(now.getTime() + day);
+    const pausedAt = new Date(now.getTime() + 2 * day);
+    const ended = state({ status: 'canceled', readOnlyAt, pausedAt });
+    expect(hostingAccess(ended, now).message).toContain('subscription has ended');
+    expect(hostingAccess(ended, readOnlyAt).message).not.toContain('Imports');
+    expect(hostingAccess(ended, pausedAt).message).toContain('Webhooks expire after 14 days');
+  });
+
   it.each(['past_due', 'canceled'] as const)(
     'keeps writes through the grace period, then refuses them (%s)',
     (status) => {

@@ -28,7 +28,7 @@ const action =
 /** What stops, and when. */
 function consequence(hosting: HostingState): string {
   if (!hosting.writes)
-    return 'This workspace is read-only. Reading, search and export still work, and nothing has been deleted.';
+    return 'This workspace is read-only. You can still read, search and export data. Normal retention periods still apply.';
   return hosting.readOnlyAt === null
     ? 'Everything still works.'
     : `Everything works until ${dayMonthYear(hosting.readOnlyAt)}. After that, this workspace is read-only.`;

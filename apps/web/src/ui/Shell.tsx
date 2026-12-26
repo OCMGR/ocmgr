@@ -731,12 +731,12 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
                     content={
                       <div className="flex w-[216px] flex-col gap-1">
                         <span className="font-medium">
-                          {stats.data?.hosting.hosted
+                          {stats.data?.hosting?.hosted
                             ? `Your plan includes ${limit.max} workspaces`
                             : `This instance allows ${limit.max} workspaces`}
                         </span>
                         <span>
-                          {stats.data?.hosting.hosted
+                          {stats.data?.hosting?.hosted
                             ? 'Ask OCMGR support for more.'
                             : 'Raise OCMGR_MAX_WORKSPACES to add more.'}
                         </span>

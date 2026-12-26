@@ -862,7 +862,10 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
     expect(enqueue).toHaveBeenCalledWith(jobs.deliver, delivery);
     expect(enqueue).toHaveBeenCalledTimes(1);
     enqueue.mockClear();
-    // Another sweep while the first page is pending must not start a retry chain.
+    // Another sweep must leave the unfinished walk on its saved cursor.
+    await jobs.sweep.run({ workspaceId: f.ws, prune: false }, ctx);
+    expect(enqueue).not.toHaveBeenCalledWith(jobs.backfillPage, expect.anything());
+    enqueue.mockClear();
     await jobs.backfillPage.run(page, ctx);
     expect(enqueue).not.toHaveBeenCalled();
     for (const [capDeferrals, startAfter] of [

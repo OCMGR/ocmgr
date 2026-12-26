@@ -19,7 +19,10 @@ beforeEach(reset);
 describe('on a self-hosted instance', () => {
   it('renders usage with no subscription panel and no banner', async () => {
     mountAt('/settings?section=usage');
-    expect(await screen.findByRole('region', { name: 'Daily data movement' })).toBeVisible();
+    // The first visit also loads the Settings screen and chart modules.
+    expect(
+      await screen.findByRole('region', { name: 'Daily data movement' }, { timeout: 5000 }),
+    ).toBeVisible();
     expect(screen.getByTestId('usage')).toBeInTheDocument();
     // The sidebar count renders from the same stats response as the subscription.
     const nav = screen.getByRole('navigation', { name: 'Sections' });
@@ -82,7 +85,7 @@ describe('on a hosted instance', () => {
     expect(plan).toHaveTextContent('grace period has run out');
     const banner = await screen.findByTestId('hosting-banner');
     expect(banner).toHaveTextContent('read-only');
-    expect(banner).toHaveTextContent(/nothing has been deleted/i);
+    expect(banner).toHaveTextContent(/read, search and export data/i);
   });
 
   it('names the day writing stops, on every screen, while a payment is owed', async () => {

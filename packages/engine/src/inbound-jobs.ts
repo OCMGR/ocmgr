@@ -461,6 +461,19 @@ export function inboundJobs(runtime: InboundRuntime) {
       for (let page = 0; page < INBOUND_SWEEP_SCAN_PAGES && pending.length < 1000; page++) {
         ctx.signal?.throwIfAborted();
         const rows = await ctx.db.sweeper((tx) => pendingInboundPage(tx, 1000, through, after));
+        // One subscription covers the whole instance. Leave the backlog on
+        // its receipts instead of turning every held webhook into a retry chain.
+        // Retention above still runs, and jobs already queued check again in admit.
+        const first = rows[0];
+        if (
+          page === 0 &&
+          first &&
+          runtime.hosted === true &&
+          (await ctx.db.tenant(first.workspaceId, (tx) => movementPaused(tx, true, ctx.now())))
+        ) {
+          recovery = undefined;
+          return;
+        }
         scanned += rows.length;
         const queued = ctx.queuedInbound
           ? await ctx.queuedInbound(rows.map((row) => row.id))
