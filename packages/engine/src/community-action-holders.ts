@@ -286,7 +286,7 @@ export async function subjectHolderSql(tx: TenantTx, scope: SQL | undefined) {
       sql`(${JSON.stringify(Object.fromEntries(holders))}::jsonb ->> ${subject}.member_id::text)::uuid`,
     );
   reads.push(sql`${subject}.member_id`);
-  return { holder: sql`coalesce(${sql.join(reads, sql`, `)})`, swaps };
+  return sql<string | null>`coalesce(${sql.join(reads, sql`, `)})`;
 }
 
 /** The holder each window gives these actions' subjects, keyed `action:stored`. */

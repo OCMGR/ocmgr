@@ -37,6 +37,7 @@ import { useWidth } from '../ui/useWidth.js';
 import { Workflow } from './Workflow.js';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
+export type ActionChoices = { kind?: Query['kind']; state?: Query['state'] };
 function resultLabel(kind: string, state: string) {
   return kind === 'slack_workflow' && state === 'attempted' ? 'No final result' : wording(state);
 }
@@ -67,10 +68,10 @@ export function Actions({
     controls: ReactNode;
     hideControlsOnPhone: boolean;
     since: string;
-    onSinceChange: (day: string) => void;
     /** The last day shown. */
     until: string;
-    onUntilChange: (day: string) => void;
+    choices: ActionChoices;
+    onChoicesChange: (choices: ActionChoices) => void;
     member: string;
     onMemberChange: (member: string) => void;
     onItemChange: (item: string) => void;
@@ -100,13 +101,13 @@ export function Actions({
   }
   const [localSince, setLocalSince] = useState('');
   const since = milestones?.since ?? localSince;
-  const setSince = milestones?.onSinceChange ?? setLocalSince;
   const [actor, setActor] = useState('');
   const [localMember, setLocalMember] = useState('');
   const memberFilter = milestones?.member ?? localMember;
   const setMemberFilter = milestones?.onMemberChange ?? setLocalMember;
-  const [kind, choose] = useState<Query['kind']>();
-  const [state, set] = useState<Query['state']>();
+  const [localChoices, setLocalChoices] = useState<ActionChoices>({});
+  const { kind, state } = milestones?.choices ?? localChoices;
+  const setChoices = milestones?.onChoicesChange ?? setLocalChoices;
   const [evidence, source] = useState<Query['evidence']>();
   const filter = {
     record_type: outcomes ? ('member_event' as const) : ('intervention' as const),
@@ -154,19 +155,17 @@ export function Actions({
           milestones?.hideControlsOnPhone && 'max-md:hidden',
         )}
       >
-        {milestones?.controls}
-        <label className="flex items-center gap-2 text-fine text-muted">
-          From
-          <DateFilterInput value={since} onChange={setSince} />
-        </label>
-        {milestones && (
+        {milestones ? (
+          milestones.controls
+        ) : (
           <label className="flex items-center gap-2 text-fine text-muted">
-            To
-            <DateFilterInput value={milestones.until} onChange={milestones.onUntilChange} />
+            From
+            <DateFilterInput value={since} onChange={setLocalSince} />
           </label>
         )}
         {!member && (
           <MemberCondition
+            team={milestones ? (milestones.filter.team ?? 'all') : undefined}
             value={memberFilter}
             onChange={setMemberFilter}
             disabled={false}
@@ -195,7 +194,9 @@ export function Actions({
           label="Action type"
           className="w-[130px]"
           value={kind ?? ''}
-          onChange={(e) => choose((e.target.value || undefined) as Query['kind'])}
+          onChange={(e) =>
+            setChoices({ kind: (e.target.value || undefined) as Query['kind'], state })
+          }
         >
           <option value="">All types</option>
           {[
@@ -231,7 +232,9 @@ export function Actions({
           label="Action outcome"
           className="w-[130px]"
           value={state ?? ''}
-          onChange={(e) => set((e.target.value || undefined) as Query['state'])}
+          onChange={(e) =>
+            setChoices({ kind, state: (e.target.value || undefined) as Query['state'] })
+          }
         >
           <option value="">All outcomes</option>
           {(outcomes
@@ -315,6 +318,8 @@ export function Actions({
               )
             ) : outcomes && narrowed ? (
               'No milestones or events match these filters. Datum reads them from Tightknit.'
+            ) : milestones?.filter.team === false ? (
+              'No milestones or events found for the community. Everyone includes the team. You can connect Tightknit in Settings → Sources.'
             ) : outcomes ? (
               'No milestones or events yet. Connect Tightknit in Settings → Sources, then run a sync.'
             ) : (

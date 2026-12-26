@@ -185,7 +185,7 @@ it('narrows milestones by the filters chosen on the other tabs', async () => {
   });
 });
 
-it('leaves staff out of milestones by default, as the other tabs do', async () => {
+function mountMilestones(search = '') {
   setAuth({ workflows: true });
   const reads: URLSearchParams[] = [];
   server.use(
@@ -194,13 +194,91 @@ it('leaves staff out of milestones by default, as the other tabs do', async () =
       return HttpResponse.json({ actions: [], nextCursor: null });
     }),
   );
-  mountAt('/activity?view=milestones');
-  await screen.findByText(/No milestones or events yet/);
+  return { ...mountAt(`/activity?view=milestones${search}`), reads };
+}
+
+it('leaves staff out of milestones by default, as the other tabs do', async () => {
+  const { reads, user } = mountMilestones();
+  await screen.findByText(
+    'No milestones or events found for the community. Everyone includes the team. You can connect Tightknit in Settings → Sources.',
+  );
   expect(Object.fromEntries(reads[0] ?? [])).toEqual({
     record_type: 'member_event',
     team: 'false',
   });
-  expect(screen.getByRole('button', { name: 'Community' })).toBeVisible();
+  const community = screen.getByRole('button', { name: 'Community' });
+  expect(community).toBeVisible();
+  await user.click(community);
+  await user.click(await screen.findByRole('menuitemradio', { name: 'Everyone' }));
+  await screen.findByText(/No milestones or events yet/);
+});
+
+it('searches for a milestone member within the selected scope', async () => {
+  const scopes: (string | null)[] = [];
+  server.use(
+    http.get('/v1/members', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      if (query.get('query') === 'Alex') scopes.push(query.get('team'));
+      return HttpResponse.json({ members: [] });
+    }),
+  );
+  const { user, router } = mountMilestones('&team=only');
+  await user.type(await screen.findByRole('combobox', { name: 'Member' }), 'Alex');
+  await screen.findByText('No members match');
+  expect(scopes).toEqual(['true']);
+  // The same search must run again if only the scope changes.
+  for (const scope of [{ team: true }, {}] as const) {
+    await act(() => router.navigate({ to: '/activity', search: { view: 'milestones', ...scope } }));
+    await screen.findByText('No members match');
+  }
+  expect(scopes).toEqual(['true', 'all', 'false']);
+});
+
+it('keeps the milestone date just edited when it crosses the other end', async () => {
+  const { router } = mountMilestones('&since=2026-03-01&until=2026-03-07');
+  fireEvent.change(await screen.findByLabelText('From'), { target: { value: '2026-03-08' } });
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ view: 'milestones', since: '2026-03-08' }),
+  );
+  const to = screen.getByLabelText('To');
+  expect(to).toHaveAttribute('max', '9999-12-30');
+  fireEvent.change(to, { target: { value: '2026-03-05' } });
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ view: 'milestones', until: '2026-03-05' }),
+  );
+});
+
+it('waits for a typed milestone year before changing the range', async () => {
+  const { router } = mountMilestones('&since=2026-03-01&until=2026-03-07');
+  const to = await screen.findByLabelText('To');
+  fireEvent.focus(to);
+  fireEvent.keyDown(to, { key: '2' });
+  await act(async () => {
+    fireEvent.change(to, { target: { value: '0002-03-08' } });
+  });
+  expect(screen.getByLabelText('From')).toHaveValue('2026-03-01');
+  fireEvent.change(to, { target: { value: '2026-03-08' } });
+  fireEvent.blur(to);
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      since: '2026-03-01',
+      until: '2026-03-08',
+    }),
+  );
+});
+
+it('counts milestone type and outcome among the folded phone filters', async () => {
+  const { user, router } = mountMilestones();
+  await user.click(await screen.findByRole('button', { name: 'Filters' }));
+  await user.selectOptions(await screen.findByLabelText('Action type'), 'award_given');
+  await user.selectOptions(screen.getByLabelText('Action outcome'), 'failed');
+  await user.click(screen.getByRole('button', { name: 'Filters · 2' }));
+  expect(router.state.location.search).toEqual({ view: 'milestones' });
+});
+
+it('explains a first contributions filter on a milestone link', async () => {
+  mountMilestones('&first=true');
+  await screen.findByText('Your filter on first contributions only applies to contributions.');
 });
 
 it('labels a shared oldest-first contribution feed with its actual order', async () => {

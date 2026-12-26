@@ -182,11 +182,11 @@ function project(row: {
     run_id: row.liveRun,
   });
 }
-function select(tx: TenantTx) {
+function select(tx: TenantTx, holder?: SQL<string | null>) {
   return tx
     .select({
       action: actions,
-      member: subjects.memberId,
+      member: holder ?? subjects.memberId,
       liveRun: sql<
         string | null
       >`(select r.id from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id where r.id=${actions.runId} and d.created_at>now()-interval '14 days')`,
@@ -256,13 +256,7 @@ async function readPage<T>(tx: TenantTx, read: () => Promise<T>): Promise<T> {
 }
 
 // Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
-async function namesFor(
-  tx: TenantTx,
-  a: OperationsAccess,
-  projected: ReturnType<typeof project>[],
-  swaps?: readonly SwappedReference[],
-) {
-  const rows = await currentHolders(tx, projected, swaps);
+async function namesFor(tx: TenantTx, a: OperationsAccess, rows: ReturnType<typeof project>[]) {
   if (!a.human || !rows.length) return rows;
   const labels = rows.some((r) => r.provider)
     ? await tx.execute<{ id: string; name: string }>(
@@ -362,29 +356,27 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
     checks.push(sql`${actions.occurredAt}>=${parseInstantBound('since', q.since)}::timestamptz`);
   if (q.source)
     checks.push(
-      sql`(${actions.principal}='workspace' and ${actions.clientId} in (select c.id::text from connections c where c.kind=${q.source}))`,
+      sql`(${actions.principal}='workspace' and
+        case when ${actions.kind}='slack_workflow' then 'slack' else 'generic' end = ${q.source})`,
     );
   if (q.cursor)
     checks.push(
       sql`(${actions.occurredAt},${actions.id})<(select community_actions.occurred_at,community_actions.id from community_actions join community_action_subjects on community_action_subjects.action_id=community_actions.id where community_actions.id=${q.cursor} and ${visible(a)})`,
     );
   const people = await memberFilters(tx, q);
-  const held = people.length ? await subjectHolderSql(tx, and(...checks)) : undefined;
-  if (held)
+  const holder = people.length ? await subjectHolderSql(tx, and(...checks)) : undefined;
+  if (holder)
     checks.push(
-      sql`exists (select 1 from (select ${held.holder} as member_id offset 0) held where ${sql.join(people, sql` and `)})`,
+      sql`exists (select 1 from (select ${holder} as member_id offset 0) held where ${sql.join(people, sql` and `)})`,
     );
-  const rows = await select(tx)
+  // Display the id tested by the filter. A later statement can see a merge or erasure.
+  const rows = await select(tx, holder)
     .where(and(...checks))
     .orderBy(desc(actions.occurredAt), desc(actions.id))
     .limit(q.limit + 1);
+  const page = rows.slice(0, q.limit).map(project);
   return {
-    actions: await namesFor(
-      tx,
-      a,
-      rows.slice(0, q.limit).map(project),
-      held?.swaps ?? filter?.swaps,
-    ),
+    actions: await namesFor(tx, a, holder ? page : await currentHolders(tx, page, filter?.swaps)),
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
@@ -445,7 +437,7 @@ async function readAction(tx: TenantTx, a: OperationsAccess, id: string) {
   );
   const journey = row.action.kind === JOURNEY_KIND ? await readJourney(tx, id) : undefined;
   return actionDetail.parse({
-    ...(await namesFor(tx, a, [project(row)]))[0],
+    ...(await namesFor(tx, a, await currentHolders(tx, [project(row)])))[0],
     ...(journey ? { journey } : {}),
     history: facts.map((f) => ({
       source:

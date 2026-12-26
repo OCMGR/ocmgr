@@ -48,7 +48,7 @@ describe.skipIf(databaseUrl() === null)('community action filters', () => {
       // Tags and segments need the exclusive fence before a report shares it.
       await lockWorkspace(tx, 'exclusive');
       const tightknit = await seedConnection(tx, 'generic');
-      const slack = await seedConnection(tx, 'slack');
+      const slack = await seedConnection(tx, 'generic');
       const github = await seedConnection(tx);
       const people = [
         await seedIdentity(tx, github),

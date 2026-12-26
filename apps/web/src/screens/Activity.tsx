@@ -71,6 +71,7 @@ import {
   More,
   Tag,
 } from '../ui/primitives.js';
+import { RangeDays } from '../ui/RangeDay.js';
 import { Scope, ScopeStatus, type ScopeValue, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
 import { grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { Skeleton } from '../ui/Skeleton.js';
@@ -81,6 +82,7 @@ import { useToast } from '../ui/Toast.js';
 import { ToneSummary } from '../ui/ToneSummary.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { WriteAccess } from '../ui/WriteAccess.js';
+import type { ActionChoices } from './Actions.js';
 import {
   AgentPane,
   agentSendToast,
@@ -239,6 +241,7 @@ function feedOnlyFilters(search: ActivitySearch): string[] {
     [search.tag ?? search.exclude_activity_tag, 'activity tag'],
     [search.title, 'title'],
     [search.started, 'who started it'],
+    [search.first, 'first contributions'],
   ];
   return named.filter(([value]) => value).map(([, name]) => name);
 }
@@ -246,6 +249,7 @@ function feedOnlyFilters(search: ActivitySearch): string[] {
 function Milestones({ search }: { search: ActivitySearch & { item?: string | undefined } }) {
   const navigate = useNavigate();
   const [phoneFilters, setPhoneFilters] = useState(false);
+  const [choices, setChoices] = useState<ActionChoices>({});
   const go = (patch: Partial<typeof search>, replace = false) =>
     void navigate({
       to: '/activity',
@@ -265,6 +269,8 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
     search.actor_tag,
     search.since,
     search.until,
+    choices.kind,
+    choices.state,
   ].filter(Boolean).length;
   return (
     <>
@@ -313,13 +319,14 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
                     value={search.actor_tag}
                     onChange={(actor_tag) => set({ actor_tag })}
                   />
+                  <RangeDays range={search} onChange={set} />
                 </>
               ),
               hideControlsOnPhone: !phoneFilters,
               since: search.since ?? '',
-              onSinceChange: (since) => set({ since: since || undefined }),
               until: search.until ?? '',
-              onUntilChange: (until) => set({ until: until || undefined }),
+              choices,
+              onChoicesChange: setChoices,
               member: search.member ?? '',
               onMemberChange: (member) => set({ member: member || undefined }),
               onItemChange: (item) => go({ item: item || undefined }, !item),
@@ -852,7 +859,6 @@ function groupByDay(events: ActivityEvent[]): { day: string; events: ActivityEve
   return out;
 }
 
-/** A picker that is a chip once something is chosen, as on Members. */
 /**
  * Who, and from where: the filters the contribution views and the milestones
  * share. `children` follow the scope.
@@ -932,6 +938,7 @@ function TagMenu({
   );
 }
 
+/** A picker that is a chip once something is chosen, as on Members. */
 function ChoiceMenu({
   label,
   sourceIcons = false,

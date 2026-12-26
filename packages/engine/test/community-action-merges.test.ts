@@ -687,9 +687,13 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     expect(history[0]?.rows).toBe(0);
   });
 
-  /** A pool that runs `hook` once, on other connections, just before the first
+  /** A pool that runs `hook` once, on other connections, at the first
    * statement matching `pattern`. */
-  function interleaved(pattern: RegExp, hook: () => Promise<void>) {
+  function interleaved(
+    pattern: RegExp,
+    hook: () => Promise<void>,
+    when: 'before' | 'after' = 'before',
+  ) {
     let count = 0;
     const pool = new Proxy(t.pool, {
       get(target, prop, receiver) {
@@ -702,8 +706,11 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
           const hookedQuery = async (...args: Parameters<typeof query>) => {
             const config = args[0] as string | { text?: string };
             const text = typeof config === 'string' ? config : (config.text ?? '');
-            if (pattern.test(text) && ++count === 1) await hook();
-            return query(...args);
+            if (!pattern.test(text) || ++count !== 1) return query(...args);
+            if (when === 'before') await hook();
+            const result = await query(...args);
+            if (when === 'after') await hook();
+            return result;
           };
           return new Proxy(client, {
             get(target, prop, receiver) {
@@ -717,6 +724,42 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     });
     return { pool, seen: () => count };
   }
+
+  // The page uses Drizzle's quoted table names. The retired-id lookup does not.
+  const pageSelect = /from "community_actions" inner join "community_action_subjects"/;
+
+  it('does not show a team member when a merge commits just before the filtered page', async () => {
+    const { ws, actor, survivor, stranger, survivorParent } = await merged();
+    await t.db.tenant(ws, (tx) => tagMember(tx, { memberId: stranger, tag: 'team' }));
+    const { pool, seen } = interleaved(pageSelect, async () => {
+      const mergedAgain = await t.db.tenant(ws, (tx) =>
+        mergeMembers(tx, { memberId: survivor, otherMemberId: stranger }),
+      );
+      expect(mergedAgain.memberId).toBe(stranger);
+    });
+    const page = await createDb(pool).tenant(ws, (tx) =>
+      listActions(tx, actor, { team: false, limit: 50 }),
+    );
+    expect(seen()).toBe(1);
+    expect(page.actions.find((row) => row.id === survivorParent)?.member_id).toBe(survivor);
+    expect(page.actions.map((row) => row.member_id)).not.toContain(stranger);
+  });
+
+  it('keeps the tested holder when erasure follows the filtered page read', async () => {
+    const { ws, actor, moved, survivorParent } = await handedOver();
+    const { pool, seen } = interleaved(
+      pageSelect,
+      async () => {
+        await redactMember(t.db, ws, { memberId: moved, reason: 'erasure request' });
+      },
+      'after',
+    );
+    const page = await createDb(pool).tenant(ws, (tx) =>
+      listActions(tx, actor, { team: false, limit: 50 }),
+    );
+    expect(seen()).toBe(1);
+    expect(page.actions.find((row) => row.id === survivorParent)?.member_id).toBe(moved);
+  });
 
   it('reads a page from one view of the graph while a split commits', async () => {
     const { ws, actor, report, survivor, absorbed, parent } = await merged();
