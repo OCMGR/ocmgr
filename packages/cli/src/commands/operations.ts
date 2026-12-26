@@ -12,6 +12,7 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
   name: string,
   title: string,
   tool: ToolDefinition<I, O>,
+  idFlag = '--id <uuid>',
 ) {
   const command = root
     .command(name)
@@ -19,7 +20,7 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
     .option('--input <json>', 'JSON object matching the REST or MCP input');
   // Only the shorthands this input takes; the others would be refused after being advertised.
   const fields = tool.input.shape;
-  if ('id' in fields) command.option('--id <uuid>', 'Record identifier');
+  if ('id' in fields) command.option(idFlag, 'Record identifier');
   if ('limit' in fields) command.option('--limit <n>', 'Page size');
   if ('cursor' in fields) command.option('--cursor <cursor>', 'Next page');
   command.action(
@@ -36,12 +37,21 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
         }
         if (!body || typeof body !== 'object' || Array.isArray(body))
           throw new CliError('USAGE', 'Provide a JSON object with --input.');
-        const q = tool.input.parse({
+        // An explicit flag overrides --input even when a shell variable
+        // expands to an empty string. Never fall back to another record.
+        // A paging loop starts with an empty cursor, which is the first page.
+        const input = {
           ...body,
-          ...(opts.limit ? { limit: Number(opts.limit) } : {}),
-          ...(opts.cursor ? { cursor: opts.cursor } : {}),
-          ...(opts.id ? { id: opts.id } : {}),
-        });
+          ...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
+          ...(opts.cursor === undefined ? {} : { cursor: opts.cursor || undefined }),
+          ...(opts.id === undefined ? {} : { id: opts.id }),
+        };
+        // Subscription IDs and some cursors accept opaque strings.
+        if (typeof input.id === 'string' && !input.id.trim())
+          throw new CliError('USAGE', 'Provide a non-empty record ID in --id or --input.');
+        if (opts.cursor && !opts.cursor.trim())
+          throw new CliError('USAGE', '--cursor requires a non-empty page token.');
+        const q = tool.input.parse(input);
         if (opts.dryRun && tool.write) {
           out.result({ dryRun: true, action: tool.name });
           return;
@@ -98,6 +108,7 @@ export function eventsCommands(root: Command) {
     'reporting',
     'Configure opt-in progress reporting for an event subscription',
     TOOL_DEFINITIONS.configure_workflow_reporting,
+    '--id <subscriptionId>',
   );
   register(
     run,

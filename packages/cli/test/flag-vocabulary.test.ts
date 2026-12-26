@@ -1,15 +1,17 @@
 import { SourceKind } from '@ocmgr/core';
+import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import { Command } from 'commander';
 import { afterEach, expect, it, vi } from 'vitest';
 import { commandRoot } from '../src/command-root.js';
 import { registerLabels } from '../src/commands/labels.js';
+import { registerLinks } from '../src/commands/links.js';
 import { registerMembers } from '../src/commands/members.js';
+import { eventsCommands, registerOperations } from '../src/commands/operations.js';
 import { registerWorkspaceSettings } from '../src/commands/organisations.js';
 import { registerRouting } from '../src/commands/routing.js';
 import { validateToolFlags } from '../src/tool-flags.js';
 
-// Each of these is refused as USAGE before a database is opened. DATABASE_URL
-// points nowhere, so a command that reached it would fail as DATABASE instead.
+// DATABASE_URL points nowhere so a command reaching it fails as DATABASE.
 const WS = '00000000-0000-4000-8000-000000000001';
 const MEMBER = '00000000-0000-4000-8000-000000000002';
 
@@ -18,27 +20,39 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function run(...args: string[]) {
+async function invoke(...args: string[]) {
+  process.exitCode = undefined;
   vi.stubEnv('DATABASE_URL', 'postgres://nobody@127.0.0.1:1/none');
   vi.stubEnv('OCMGR_BILLING', '');
   const program = commandRoot();
   registerLabels(program);
+  registerLinks(program);
   registerMembers(program);
+  registerOperations(program);
+  eventsCommands(program.command('events'));
   registerWorkspaceSettings(program);
   registerRouting(program);
   const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   try {
     await program.parseAsync(['--json', '--workspace', WS, ...args], { from: 'user' });
-    const text = stderr.mock.calls.map((c) => String(c[0])).join('');
     return {
-      error: JSON.parse(text).error as { code: string; message: string; hint?: string },
+      stderr: stderr.mock.calls.map((c) => String(c[0])).join(''),
+      stdout: stdout.mock.calls.map((c) => String(c[0])).join(''),
       exit: process.exitCode,
     };
   } finally {
     stderr.mockRestore();
     stdout.mockRestore();
   }
+}
+
+async function run(...args: string[]) {
+  const { stderr, exit } = await invoke(...args);
+  return {
+    exit,
+    error: JSON.parse(stderr).error as { code: string; message: string; hint?: string },
+  };
 }
 
 it('refuses unused activity options before opening the database', async () => {
@@ -87,6 +101,86 @@ it('refuses an unknown routing source before database access and names the valid
   expect(r.error.code).toBe('USAGE');
   expect(r.error.message).toContain('--source');
   for (const kind of SourceKind.options) expect(r.error.hint).toContain(kind);
+});
+
+it.each(['campaign', 'content', 'event', 'note'])(
+  'refuses to set and clear the link %s together',
+  async (field) => {
+    const result = await run('links', 'update', MEMBER, `--${field}`, MEMBER, `--clear-${field}`);
+    expect(result.exit).toBe(2);
+    expect(result.error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining(`--clear-${field}`),
+    });
+  },
+);
+
+it('refuses an empty --id instead of acting on the record in --input', async () => {
+  const result = await run(
+    'attention',
+    'show',
+    '--input',
+    JSON.stringify({ id: MEMBER }),
+    '--id',
+    '',
+  );
+  expect(result.error.code).toBe('USAGE');
+});
+
+it('validates the effective subscription ID even when the tool accepts non-UUID identifiers', async () => {
+  const preview = (id: string, ...overrides: string[]) =>
+    invoke(
+      'events',
+      'reporting',
+      '--dry-run',
+      '--input',
+      JSON.stringify({ id, enabled: false, plan: { name: 'Follow up', steps: [] } }),
+      ...overrides,
+    );
+  for (const result of [await preview('cr_example', '--id', ''), await preview('   ')]) {
+    expect(result.exit).toBe(2);
+    expect(JSON.parse(result.stderr).error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('--id'),
+    });
+  }
+  const valid = await preview('', '--id', 'cr_example');
+  expect(valid.stderr).toBe('');
+  expect(JSON.parse(valid.stdout)).toEqual({
+    dryRun: true,
+    action: 'configure_workflow_reporting',
+  });
+});
+
+it('refuses a blank --limit override for a page in --input', async () => {
+  const input = JSON.stringify({ limit: 2 });
+  const result = await run('attention', 'list', '--input', input, '--limit', '');
+  expect(result.error.code).toBe('USAGE');
+});
+
+it('reads the first page for an empty --cursor, not the page in --input', async () => {
+  const read = vi
+    .spyOn(TOOL_DEFINITIONS.list_attention_items, 'handler')
+    .mockRejectedValue(new Error('stop before the database'));
+  const input = JSON.stringify({ cursor: MEMBER, limit: 2 });
+  await run('attention', 'list', '--input', input, '--cursor', '');
+  const query = read.mock.lastCall?.[1];
+  read.mockRestore();
+  expect(query).toMatchObject({ limit: 2 });
+  expect(query?.cursor).toBeUndefined();
+});
+
+it('rejects a whitespace-only --cursor even for opaque page tokens', async () => {
+  const result = await run('automations', 'list', '--cursor', '   ');
+  expect(result.error).toMatchObject({
+    code: 'USAGE',
+    message: expect.stringContaining('--cursor'),
+  });
+});
+
+it('refuses whitespace-only file destinations', async () => {
+  const result = await run('activity', 'export', '--out', '   ');
+  expect(result.error).toMatchObject({ code: 'USAGE', message: expect.stringContaining('--out') });
 });
 
 it('refuses a custom-field subject or type outside the vocabulary', async () => {
