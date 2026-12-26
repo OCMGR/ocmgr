@@ -9,7 +9,9 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { boundPage } from '../src/bound-cursor.js';
 import { encodeCursor, listActivity } from '../src/query.js';
+import { decodeKeysetCursor } from '../src/query-helpers.js';
 
 describe.skipIf(databaseUrl() === null)('activity keysets and projection', () => {
   let t: TestDatabase;
@@ -89,7 +91,7 @@ describe.skipIf(databaseUrl() === null)('activity keysets and projection', () =>
         '00000000-0000-4000-8000-000000000001',
         '00000000-0000-4000-8000-000000000002',
         '00000000-0000-4000-8000-000000000003',
-      ];
+      ] as const;
       for (const [i, id] of ids.entries()) {
         await tx.insert(schema.activityEvents).values({
           id,
@@ -122,7 +124,29 @@ describe.skipIf(databaseUrl() === null)('activity keysets and projection', () =>
       await expect(listActivity(tx, { limit: 1, cursor: encodeCursor(1) })).rejects.toThrow(
         /cursor/i,
       );
+      // Pre-upgrade cursors included the daily bucket settings in their binding.
+      const settings = { type: 'issue', tz: 'UTC', days: 7, limit: 1 };
+      const old = await boundPage(ws, 'listActivity', settings, async () => ({
+        nextCursor: encodeCursor(1),
+      }));
+      const resumed = await listActivity(tx, { ...settings, cursor: old.nextCursor });
+      expect(resumed.events.map((e) => e.id)).toEqual([ids[1]]);
+      expect(resumed.nextCursor).toBeDefined();
+      // A second replica can still run the previous code during a rolling upgrade.
+      // It will only accept the original binding, with the original settings.
+      const checkOlderReplica = (cursor: string, options: { type: string }, id: string) =>
+        boundPage(ws, 'listActivity', { ...options, cursor }, async ({ cursor: position }) => {
+          expect(decodeKeysetCursor(position, 'activity')).toMatchObject({ id });
+          return {};
+        });
+      await checkOlderReplica(resumed.nextCursor as string, settings, ids[1]);
+      await expect(
+        listActivity(tx, { ...settings, type: 'reply', cursor: resumed.nextCursor as string }),
+      ).rejects.toThrow(/filters or sort/);
+      const final = await listActivity(tx, { type: 'issue', cursor: resumed.nextCursor as string });
+      expect(final.events.map((e) => e.id)).toEqual([ids[2]]);
       const first = await listActivity(tx, { limit: 1, type: 'issue' });
+      await checkOlderReplica(first.nextCursor as string, { type: 'issue' }, ids[0]);
       await expect(
         listActivity(tx, { limit: 1, type: 'reply', cursor: first.nextCursor as string }),
       ).rejects.toThrow(/filters or sort/);
