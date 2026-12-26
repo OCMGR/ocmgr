@@ -81,7 +81,9 @@ function checkOptionValues(argv: readonly string[], command: Command): void {
     if (flag === '--') break;
     if (!requiresValue.has(flag)) continue;
     const next = argv[index + 1]?.split('=', 1)[0];
-    if (next && flags.has(next)) {
+    // A misspelled flag (`--actor --dryrun`) isn't known to any command, and it
+    // is just as dangerous to swallow. Text such as an SQL comment has a space.
+    if (next && (flags.has(next) || /^--[a-z][a-z-]*$/.test(next))) {
       throw new CliError(
         'USAGE',
         `${flag} needs a value before the next option.`,

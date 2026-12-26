@@ -28,6 +28,7 @@ async function withoutDatabaseUrl<T>(fn: () => Promise<T>): Promise<T> {
 describe('run()', () => {
   it.each([
     ['--actor', ['tags', 'create', 'demo', '--actor', '--dry-run']],
+    ['--actor', ['tags', 'create', 'demo', '--actor', '--dryrun']],
     ['--actor', ['--actor', '--dry-run', 'tags', 'create', 'demo', '--actor', 'operator']],
     ['--actor', ['members', 'search', '--actor']],
     ['--company', ['members', 'search', '--company', '--team']],
