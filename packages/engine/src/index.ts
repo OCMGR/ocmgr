@@ -133,6 +133,7 @@ export * from './ingest.js';
 export * from './instance-apps.js';
 export * from './instant.js';
 export * from './intake-retry.js';
+export { followJourneyAccounts } from './journey-progress.js';
 export * from './judgment.js';
 export * from './judgment-eval.js';
 export * from './judgment-state.js';

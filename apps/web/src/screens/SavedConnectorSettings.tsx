@@ -8,11 +8,13 @@ import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
+import { optionLabel } from './SourceConnect.js';
 
 // Explicit opt-in: setup inputs also contain credentials, identity-scope pins,
 // and settings with dedicated editors. None belong in a general settings form.
 const EDITABLE: Record<string, readonly string[]> = {
   circle: ['posts', 'comments', 'events', 'enabled', 'monthlyRequestBudget', 'pageSize'],
+  tightknit: ['stalledAfterDays'],
 };
 type Input = ConnectorSetup['inputs'][number];
 type Values = Record<string, string>;
@@ -36,21 +38,27 @@ export function SavedConnectorSettings({
 }) {
   const inputs = (EDITABLE[setup.kind] ?? []).flatMap((name) => {
     const input = setup.inputs.find((candidate) => candidate.name === name);
-    return input && ['boolean', 'json'].includes(input.kind) ? [input] : [];
+    return input && (input.options || ['boolean', 'json'].includes(input.kind)) ? [input] : [];
   });
   if (!inputs.length) return null;
   return (
-    <SettingsForm key={connectionId} {...{ connectionId, config, inputs, onRestart, importing }} />
+    <SettingsForm
+      key={connectionId}
+      kind={setup.kind}
+      {...{ connectionId, config, inputs, onRestart, importing }}
+    />
   );
 }
 
 function SettingsForm({
+  kind,
   connectionId,
   config,
   inputs,
   onRestart,
   importing,
 }: {
+  kind: string;
   connectionId: string;
   config: Record<string, unknown>;
   inputs: Input[];
@@ -79,7 +87,13 @@ function SettingsForm({
         changed[input.name] = value;
         // Null is the shared config-merge API's "use connector default" operation.
         patch[input.name] =
-          value === '' ? null : input.kind === 'boolean' ? value === 'true' : Number(value);
+          value === ''
+            ? null
+            : input.options
+              ? value
+              : input.kind === 'boolean'
+                ? value === 'true'
+                : Number(value);
       }
       await unwrap(
         await api.PATCH('/v1/connections/{id}', {
@@ -113,8 +127,12 @@ function SettingsForm({
   }, [config, inputs, dirty, save.isPending]);
 
   const field = (input: Input) => (
-    <Field key={input.name} label={input.label}>
-      {input.kind === 'boolean' ? (
+    <Field
+      key={input.name}
+      label={input.label}
+      {...(input.options && input.description ? { hint: input.description } : {})}
+    >
+      {input.options || input.kind === 'boolean' ? (
         <Select
           id={`saved-${input.name}`}
           value={values[input.name] ?? ''}
@@ -126,8 +144,15 @@ function SettingsForm({
           }}
         >
           <option value="">Use connector default</option>
-          <option value="true">Enabled</option>
-          <option value="false">Disabled</option>
+          {(input.options ?? ['true', 'false']).map((option) => (
+            <option key={option} value={option}>
+              {input.options
+                ? optionLabel(kind, input.name, option)
+                : option === 'true'
+                  ? 'Enabled'
+                  : 'Disabled'}
+            </option>
+          ))}
         </Select>
       ) : (
         <TextInput
@@ -172,6 +197,7 @@ function SettingsForm({
       {restart.error && <ErrorLine>Could not restart the import. Try again.</ErrorLine>}
     </div>
   );
+  const advanced = inputs.filter((input) => input.kind === 'json');
   const showRestart = restartRequired || restart.data?.status === 'enqueued';
   return (
     <section aria-label="Collection settings" className="flex flex-col gap-3">
@@ -185,27 +211,30 @@ function SettingsForm({
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          {inputs.filter((input) => input.kind === 'boolean').map(field)}
+          {inputs.filter((input) => input.kind !== 'json').map(field)}
         </div>
-        <p className="text-fine text-muted">
-          Daily reconciliation is off by default. With it off, use Run now to import updates.
-        </p>
-        <Disclosure title="Advanced limits" className="w-full">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {inputs.filter((input) => input.kind === 'json').map(field)}
-          </div>
+        {kind === 'circle' && (
           <p className="text-fine text-muted">
-            Keep the request budget below your remaining Circle allowance; it is not a billing cap.
+            Daily reconciliation is off by default. With it off, use Run now to import updates.
           </p>
-          {!showRestart && (
-            <div>
-              <p className="mb-2 text-fine text-muted">
-                Restart an unfinished import after changing collection settings.
-              </p>
-              {restartControl}
-            </div>
-          )}
-        </Disclosure>
+        )}
+        {advanced.length > 0 && (
+          <Disclosure title="Advanced limits" className="w-full">
+            <div className="grid gap-3 sm:grid-cols-2">{advanced.map(field)}</div>
+            <p className="text-fine text-muted">
+              Keep the request budget below your remaining Circle allowance; it is not a billing
+              cap.
+            </p>
+            {!showRestart && (
+              <div>
+                <p className="mb-2 text-fine text-muted">
+                  Restart an unfinished import after changing collection settings.
+                </p>
+                {restartControl}
+              </div>
+            )}
+          </Disclosure>
+        )}
         <Control type="submit" disabled={!dirty || save.isPending || restart.isPending}>
           {save.isPending ? 'Saving…' : 'Save collection settings'}
         </Control>
@@ -216,7 +245,9 @@ function SettingsForm({
               ? 'Settings saved.'
               : restartRequired
                 ? 'Settings saved. Restart the import to apply the changed collection settings.'
-                : 'Settings saved. Changes apply to the next import.'}
+                : advanced.length
+                  ? 'Settings saved. Changes apply to the next import.'
+                  : 'Settings saved.'}
           </p>
         )}
       </form>

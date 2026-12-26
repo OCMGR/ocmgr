@@ -98,6 +98,7 @@ import {
 } from './events-hooks.js';
 import { eraseEphemeralReferences } from './gateway-ephemeral.js';
 import { eraseInbound, rawInboundAccountKeys, rawInboundErasureScope } from './inbound.js';
+import { accountRunIds, JOURNEY_KIND } from './journey-progress.js';
 import { eraseJudgments } from './judgment.js';
 import { rebuildKeys } from './keys.js';
 import { resolveMemberId } from './member-resolution.js';
@@ -634,7 +635,20 @@ export async function redactMember(
     await tx
       .update(subjects)
       .set({ memberId: null })
-      .where(scopeWhere(scope, sql`${subjects.memberId}`, sql`${subjects.createdAt}`));
+      .where(
+        and(
+          scopeWhere(scope, sql`${subjects.memberId}`, sql`${subjects.createdAt}`),
+          // Decided below, by account.
+          sql`not exists (select 1 from community_actions a where a.workspace_id = ${subjects.workspaceId}
+            and a.id = ${subjects.actionId} and a.kind = ${JOURNEY_KIND})`,
+        ),
+      );
+    const journeyRuns = await accountRunIds(tx, identityIds);
+    if (journeyRuns.length)
+      await tx
+        .update(subjects)
+        .set({ memberId: null })
+        .where(sql`${subjects.actionId} = any(${sql.param(journeyRuns)}::uuid[])`);
     // Who each piece of evidence was about when it was written (migration
     // 0383). Not dated by window: provider outcomes stamp the source's own
     // time, and only the insert trigger ever reads the column, so clearing it
