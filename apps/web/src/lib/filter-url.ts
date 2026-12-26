@@ -11,8 +11,7 @@
  *
  * Decoding is forgiving in one direction only: a parameter that is not a tree
  * is `undefined`, never a guess. The table then shows everybody the other chips
- * select, and the chip that would have said "filtered" is simply absent — which
- * is visible, rather than a list silently narrowed by half a filter.
+ * select. The screen warns when it could not apply a supplied filter.
  */
 import { safeParseOrganisationFilter } from '@ocmgr/core/organisation-filter';
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
@@ -22,15 +21,22 @@ function toBase64Url(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  return base64Url(binary).replace(/=+$/, '');
+}
+
+function base64Url(binary: string): string {
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_');
 }
 
 function fromBase64Url(value: string): string | undefined {
   try {
-    const padded = value.replaceAll('-', '+').replaceAll('_', '/');
-    const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
+    // atob accepts unpadded input. Check the round trip so damaged links
+    // cannot silently change a condition or its value.
+    const binary = atob(value.replaceAll('-', '+').replaceAll('_', '/'));
+    const padded = base64Url(binary);
+    if (value !== padded && value !== padded.replace(/=+$/, '')) return undefined;
     const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     return undefined;
   }

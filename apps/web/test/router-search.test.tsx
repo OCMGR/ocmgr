@@ -171,10 +171,19 @@ it.each([
   ['members', encodeFilter({ field: 'organisation.members', op: 'gte', value: 3 })],
   ['organisations', encodeFilter({ field: 'contact.company', op: 'contains', value: 'Acme' })],
 ])('ignores a filter from the wrong language on /%s', async (page, filter) => {
-  mountAt(`/${page}?filter=${filter}`);
+  const { user, router } = mountAt(`/${page}?filter=${filter}&team=true`);
   await waitFor(() => expect(sent(`/v1/${page}`)).toBeDefined());
   expect(sent(`/v1/${page}`)?.has('filter')).toBe(false);
+  expect(screen.getByText(/couldn’t apply the advanced filter/i)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Save as segment' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Remove invalid filter' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ team: true }));
+  expect(screen.queryByText(/couldn’t apply the advanced filter/i)).toBeNull();
+});
+
+it('warns when a shared segment draft opens without its filter', async () => {
+  mountAt('/segments?open=new&tab=filter&filter=broken');
+  expect(await screen.findByText(/couldn’t apply the advanced filter/i)).toBeVisible();
 });
 
 describe('an address no screen answers', () => {

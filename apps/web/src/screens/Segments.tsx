@@ -689,6 +689,10 @@ function Detail({
   const phone = usePhone();
   const fetchedReferenceLabels = useFilterReferenceLabels();
   const creating = id === 'new';
+  const seedFilter = useMemo(
+    () => (creating ? decodeFilter(seed, 'member') : undefined),
+    [creating, seed],
+  );
   const navigate = useNavigate();
   const toast = useToast();
   const status = useSegmentStatus(creating ? undefined : id, tab === 'filter' ? 5_000 : 10_000);
@@ -764,7 +768,7 @@ function Detail({
        * screen (ADR 0036, decision 2): the form opens with it filled in, and
        * the preview below prices it before anybody presses Create.
        */
-      const tree = decodeFilter(seed, 'member') ?? null;
+      const tree = seedFilter ?? null;
       const templateName =
         TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(tree))?.name ?? '';
       setName(templateName);
@@ -795,7 +799,7 @@ function Detail({
       ]),
     );
     setSeeded(id);
-  }, [creating, id, seeded, status.data, seed]);
+  }, [creating, id, seeded, status.data, seedFilter]);
 
   const previousTab = useRef(tab);
   useEffect(() => {
@@ -1094,6 +1098,12 @@ function Detail({
                 disabled={save.isPending}
                 className="flex min-w-0 flex-col gap-5 px-4 pt-4 pb-6 md:gap-7 md:px-6 md:pt-7"
               >
+                {creating && seed && !seedFilter && !filter && (
+                  <ErrorLine>
+                    Couldn’t apply the advanced filter in this link. Add conditions or use a new
+                    link.
+                  </ErrorLine>
+                )}
                 <details
                   open={!phone || nameOpen}
                   onToggle={(event) => phone && setNameOpen(event.currentTarget.open)}
