@@ -110,6 +110,21 @@ it.skipIf(databaseUrl() === null)(
               query.text.includes(') setup_latest_run'),
             );
             expect(queries).toHaveLength(3);
+            // Only a webhook-only predicate can use ingest_runs_latest_webhook_idx.
+            expect(
+              queries.some(
+                ({ text }) =>
+                  text.includes("candidate.kind = 'webhook'") &&
+                  text.includes("r.kind = 'webhook'"),
+              ),
+            ).toBe(true);
+            expect(
+              queries.filter(
+                ({ text }) =>
+                  text.includes("candidate.kind in ('backfill', 'import')") &&
+                  text.includes("r.kind in ('backfill', 'import')"),
+              ),
+            ).toHaveLength(2);
             if (benchmark)
               for (const query of queries) {
                 const result = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(

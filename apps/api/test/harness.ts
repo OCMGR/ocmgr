@@ -114,9 +114,8 @@ export interface HarnessOptions {
    */
   billing?: (t: TestDatabase) => BillingDeps;
   /**
-   * The inline cap on an export, and where an export past it is written. Both
-   * are `ocmgr serve` options; a suite sets them to make the "too large, here
-   * is a path" branch reachable without exporting a real community.
+   * The inline cap on an export, and where an explicitly downloaded export is
+   * spooled before the response unlinks it. Both are `ocmgr serve` options.
    */
   inlineExportBytes?: number;
   exportDir?: string;

@@ -264,7 +264,7 @@ describe.skipIf(databaseUrl() === null)('gateway resolution and administration',
       });
       const preview = await previewReferences(
         tx,
-        parseGatewayPolicy({ fields: ['email'] }),
+        parseGatewayPolicy({ fields: ['email'], tools: ['send'] }),
         'send',
         refs,
       );
@@ -343,7 +343,7 @@ describe.skipIf(databaseUrl() === null)('gateway resolution and administration',
         references: [{ allowed: false, available: true }],
       });
       expect(await tx.select().from(schema.auditEvents)).toEqual(before);
-      await setGatewayPolicy(tx, s.server.id, { fields: ['email'] }, userActor);
+      await setGatewayPolicy(tx, s.server.id, { fields: ['email'], tools: ['send'] }, userActor);
       const preview = await previewResolution(tx, args);
       expect(preview).toMatchObject({
         would_call: true,

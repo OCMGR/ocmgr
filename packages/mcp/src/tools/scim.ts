@@ -10,31 +10,26 @@ import {
   ScimTokenOutput,
 } from '../scim-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
   credential: boolean,
   fn: (access: NonNullable<ToolContext['scimAccess']>) => Promise<T>,
 ): Promise<T> {
+  const advice = credential && 'Issue SCIM tokens in Settings → Security or the CLI.';
+  if (ctx.surface === 'mcp' && !ctx.hosted && !ctx.scimAccess) {
+    if (advice) throw new RequestRefusedError('CONFIG', advice);
+    throw signInUnavailable(ctx);
+  }
   if (!ctx.adminEnabled)
     throw new RequestRefusedError('FORBIDDEN', 'SCIM administration requires admin scope.');
-  if (credential && ctx.hosted)
-    throw new RequestRefusedError(
-      'FORBIDDEN',
-      'Issue SCIM tokens in Settings → Security or the CLI.',
-    );
-  if (!ctx.scimAccess) throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (advice && ctx.hosted) throw new RequestRefusedError('FORBIDDEN', advice);
+  if (!ctx.scimAccess) throw signInUnavailable(ctx);
   try {
     return await fn(ctx.scimAccess);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      ['FORBIDDEN', 'CONFIG', 'CONFLICT', 'NOT_FOUND', 'USAGE'].includes(String(error.code))
-    )
-      throw new RequestRefusedError(error.code as 'FORBIDDEN', error.message);
-    throw error;
+    throw accessRefusal(error);
   }
 }
 export const get_scim_connection = defineTool({

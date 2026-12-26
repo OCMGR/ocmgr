@@ -24,12 +24,14 @@
  *   own and takes them out of every community count, so the form says so
  *   before anybody types it.
  */
+
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useCanWrite } from '../api/permissions.js';
 import { useUpdateTag } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { type TagRow, useAllTags, useCreateTag, useDeleteTag } from '../api/tags.js';
+import { counted } from '../lib/counted.js';
 import { shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Field, SearchInput, Textarea, TextInput } from '../ui/Field.js';
@@ -424,7 +426,7 @@ function Row({
             </Control>
           </form>
         </td>
-        {!phone && <td colSpan={4} />}
+        {!phone && <td colSpan={5} />}
       </tr>
     );
   }
@@ -504,7 +506,7 @@ function Row({
             to="/members"
             search={{ tag: tag.name, team: true }}
             className="text-ink hover:underline"
-            aria-label={`${grouped(tag.memberCount)} members tagged ${tag.name}`}
+            aria-label={`${counted(tag.memberCount, 'member')} tagged ${tag.name}`}
           >
             {grouped(tag.memberCount)}
           </Link>
@@ -522,7 +524,7 @@ function Row({
             to="/organisations"
             search={{ tag: tag.name, team: true, min: 0, corporate: false }}
             className="hover:underline"
-            aria-label={`${grouped(tag.organisationCount)} organizations tagged ${tag.name}`}
+            aria-label={`${counted(tag.organisationCount, 'organization')} tagged ${tag.name}`}
           >
             {grouped(tag.organisationCount)}
           </Link>
@@ -631,80 +633,84 @@ function NewTag({
       }}
       width="max-w-[520px]"
     >
-      <Field label="Name">
-        <TextInput
-          disabled={create.isPending}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="champion"
-          aria-label="Tag name"
-        />
-      </Field>
-      {known !== undefined && (
-        <div className="flex flex-col gap-2">
-          <p className="text-fine text-muted">
-            “{known.name}” already exists, on {grouped(known.memberCount)}{' '}
-            {known.memberCount === 1 ? 'person' : 'people'}. Saving will not make a second one.
-          </p>
-          <div className="flex items-center justify-between rounded-control border border-rule bg-panel p-3 text-base">
-            <strong>{known.name}</strong>
-            <span className="font-mono text-fine text-muted">
-              {grouped(known.memberCount)} members · {grouped(known.organisationCount)}{' '}
-              organizations
-            </span>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (create.isPending || trimmed === '') return;
+          setFailure(null);
+          create.mutate(
+            { name: trimmed, description: description.trim() },
+            {
+              onSuccess: (tag) =>
+                onCreated(
+                  tag.name,
+                  known !== undefined ? 'existed' : archived !== undefined ? 'restored' : 'new',
+                ),
+              onError: (error) => setFailure(error.message),
+            },
+          );
+        }}
+      >
+        <Field label="Name">
+          <TextInput
+            autoFocus
+            disabled={create.isPending}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="champion"
+            aria-label="Tag name"
+          />
+        </Field>
+        {known !== undefined && (
+          <div className="flex flex-col gap-2">
+            <p className="text-fine text-muted">
+              “{known.name}” already exists, on {grouped(known.memberCount)}{' '}
+              {known.memberCount === 1 ? 'person' : 'people'}. Saving will not make a second one.
+            </p>
+            <div className="flex items-center justify-between rounded-control border border-rule bg-panel p-3 text-base">
+              <strong>{known.name}</strong>
+              <span className="font-mono text-fine text-muted">
+                {counted(known.memberCount, 'member')} ·{' '}
+                {counted(known.organisationCount, 'organization')}
+              </span>
+            </div>
           </div>
+        )}
+        {archived !== undefined && (
+          /* Restoring brings back the tag, not who carried it. */
+          <p className="text-fine text-muted">
+            “{archived.name}” is archived. Creating it restores the tag, but not its assignments:
+            archiving took it off everyone, so it starts with nobody. Segments that use it are
+            re-evaluated straight away.
+          </p>
+        )}
+        {trimmed === 'team' && (
+          <p className="text-fine text-muted">
+            <code className="font-mono">team</code> is reserved: it marks somebody as one of your
+            own and takes them out of every community count.
+          </p>
+        )}
+        <Field label="What it is for">
+          <Textarea
+            disabled={create.isPending}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="People who have spoken at one of our events"
+            aria-label="Tag description"
+            rows={3}
+          />
+        </Field>
+        {failure !== null && <p className="text-base text-ink">{failure}</p>}
+        <div className="flex items-center gap-2">
+          <Control type="submit" variant="solid" disabled={create.isPending || trimmed === ''}>
+            {create.isPending ? 'Saving…' : 'Create tag'}
+          </Control>
+          <Control variant="ghost" disabled={create.isPending} onClick={onClose}>
+            Cancel
+          </Control>
         </div>
-      )}
-      {archived !== undefined && (
-        /* Restoring brings back the tag, not who carried it. */
-        <p className="text-fine text-muted">
-          “{archived.name}” is archived. Creating it restores the tag, but not its assignments:
-          archiving took it off everyone, so it starts with nobody. Segments that use it are
-          re-evaluated straight away.
-        </p>
-      )}
-      {trimmed === 'team' && (
-        <p className="text-fine text-muted">
-          <code className="font-mono">team</code> is reserved: it marks somebody as one of your own
-          and takes them out of every community count.
-        </p>
-      )}
-      <Field label="What it is for">
-        <Textarea
-          disabled={create.isPending}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="People who have spoken at one of our events"
-          aria-label="Tag description"
-          rows={3}
-        />
-      </Field>
-      {failure !== null && <p className="text-base text-ink">{failure}</p>}
-      <div className="flex items-center gap-2">
-        <Control
-          variant="solid"
-          disabled={create.isPending || trimmed === ''}
-          onClick={() => {
-            setFailure(null);
-            create.mutate(
-              { name: trimmed, description: description.trim() },
-              {
-                onSuccess: (tag) =>
-                  onCreated(
-                    tag.name,
-                    known !== undefined ? 'existed' : archived !== undefined ? 'restored' : 'new',
-                  ),
-                onError: (error) => setFailure(error.message),
-              },
-            );
-          }}
-        >
-          {create.isPending ? 'Saving…' : 'Create tag'}
-        </Control>
-        <Control variant="ghost" disabled={create.isPending} onClick={onClose}>
-          Cancel
-        </Control>
-      </div>
+      </form>
     </Overlay>
   );
 }

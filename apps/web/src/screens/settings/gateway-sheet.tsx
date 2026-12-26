@@ -359,7 +359,6 @@ function DataAccess({
   const save = useSetGatewayPolicy(gateway.id);
   const toast = useToast();
   const [fields, setFields] = useRebasedDraft(policy.fields ?? EMPTY_LIST, rebaseList);
-  const [onlyTools, setOnlyTools] = useDraft(policy.tools !== undefined);
   const [tools, setTools] = useRebasedDraft(policy.tools ?? EMPTY_LIST, rebaseList);
   const [embed, setEmbed] = useDraft(policy.embed ?? false);
   const [perCall, setPerCall] = useDraft(String(policy.max_members_per_call ?? 50), Number);
@@ -378,22 +377,19 @@ function DataAccess({
     perCallN >= 1 &&
     perCallN <= 1000 &&
     Number.isInteger(planOverN) &&
-    planOverN >= 0 &&
-    (!onlyTools || tools.length > 0);
-  const { tools: _savedTools, ...rest } = policy;
+    planOverN >= 0;
   const next: GatewayPolicy = {
-    ...rest,
+    ...policy,
     fields,
     embed,
+    tools,
     max_members_per_call: perCallN,
     require_plan_over: planOverN,
     act_only: actOnly,
-    ...(onlyTools ? { tools } : {}),
   };
   const dirty =
     !sameList(fields, policy.fields ?? []) ||
-    onlyTools !== (policy.tools !== undefined) ||
-    (onlyTools && !sameList(tools, policy.tools ?? [])) ||
+    !sameList(tools, policy.tools ?? []) ||
     embed !== (policy.embed ?? false) ||
     perCallN !== (policy.max_members_per_call ?? 50) ||
     planOverN !== (policy.require_plan_over ?? 10) ||
@@ -405,7 +401,7 @@ function DataAccess({
     setFields((prev) => (on ? [...new Set([...prev, field])] : prev.filter((f) => f !== field)));
   const summary = [
     `${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`,
-    onlyTools ? `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}` : 'all tools',
+    `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`,
     ...(actOnly ? ['act only'] : []),
   ].join(' · ');
 
@@ -440,20 +436,14 @@ function DataAccess({
 
       <Section
         title="Tools"
-        description="Which tools these fields may go to."
+        description="Only explicitly approved tools are visible and callable."
         aside={
-          <Segmented
-            label="Tools"
-            value={onlyTools ? 'only' : 'all'}
-            onChange={(v) => setOnlyTools(v === 'only')}
-            options={[
-              { value: 'all', label: 'All tools' },
-              { value: 'only', label: 'Only these' },
-            ]}
-          />
+          <span className="shrink-0 text-fine text-muted">
+            <span className="font-semibold text-ink tabular-nums">{tools.length}</span> approved
+          </span>
         }
       >
-        {onlyTools && <ToolChips tools={tools} onChange={setTools} />}
+        <ToolChips tools={tools} onChange={setTools} />
       </Section>
 
       <Section title="Limits">
@@ -465,7 +455,7 @@ function DataAccess({
             disabled={save.isPending}
             onChange={setEmbed}
           />
-          <LimitRow title="Members per call" description="Up to 1,000.">
+          <LimitRow title="Members per call" description="1 to 1,000.">
             <TextInput
               type="number"
               min={1}
@@ -615,7 +605,7 @@ function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: str
         className="w-[140px]"
       />
       {tools.length === 0 && (
-        <span className="text-fine text-muted">Add at least one tool, or choose All tools.</span>
+        <span className="text-fine text-muted">No tools approved. Add a tool to allow it.</span>
       )}
     </div>
   );

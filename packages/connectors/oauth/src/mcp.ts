@@ -79,6 +79,8 @@ export function mcpOAuthProvider(options: {
             ? OAuthTokensSchema.parse(JSON.parse(c.mcp_tokens))
             : undefined;
         c.mcp_public_url = options.publicUrl;
+        // The server this grant is for: it must never be sent to another one.
+        c.mcp_server_url = options.url;
         c.mcp_tokens = JSON.stringify({
           ...tokens,
           ...((tokens.refresh_token ?? old?.refresh_token)

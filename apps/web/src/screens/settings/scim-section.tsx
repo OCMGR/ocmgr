@@ -9,6 +9,7 @@ import {
   useScimConnection,
 } from '../../api/scim.js';
 import type { SsoProvider } from '../../api/sso.js';
+import { people } from '../../lib/counted.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
 import { ssoProviderInfo } from '../../lib/sso.js';
@@ -152,7 +153,7 @@ export function ScimSection({
                 <div className="min-w-0">
                   <p className="truncate text-row font-medium">{label}</p>
                   <p className="mt-1 text-fine text-muted">
-                    SCIM 2.0 · {data.activeUsers} people provisioned
+                    SCIM 2.0 · {people(data.activeUsers)} provisioned
                   </p>
                 </div>
               </div>

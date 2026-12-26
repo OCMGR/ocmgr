@@ -20,6 +20,7 @@ import {
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { gatewayCommands } from './operations.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
@@ -178,7 +179,7 @@ export function registerGateway(program: Command) {
   gateway
     .command('policy <id>')
     .description('Replace the complete policy; audit before/after field lists')
-    .requiredOption('--policy <json>', 'Policy with fields, optional tools and member limits')
+    .requiredOption('--policy <json>', 'Policy with fields, approved tools and member limits')
     .action(
       withOutput(async (out, opts: Options, id: string) => {
         GatewayIdInput.parse({ id });
@@ -215,13 +216,18 @@ export function registerGateway(program: Command) {
     .description('Read resolution audit: members, fields, server, tool and actor; never values')
     .option('--server <id>', 'Gateway server UUID')
     .option('--member <id>', 'Member UUID')
-    .option('--since <instant>', 'ISO timestamp lower bound')
+    .option('--since <instant>', 'Only resolutions at or after this date or timestamp')
     .option('--limit <n>', 'Page size, at most 200')
     .option('--cursor <uuid>', 'nextCursor from the previous page')
     .action(
       withOutput(async (out, opts: Options) => {
         const input = ResolutionPageInput.parse(
-          only({ ...page(opts), server: opts.server, member: opts.member, since: opts.since }),
+          only({
+            ...page(opts),
+            server: opts.server,
+            member: opts.member,
+            since: isoDate(opts.since, '--since'),
+          }),
         );
         out.result(await run(opts, false, (tx) => listResolutions(tx, input)));
       }),

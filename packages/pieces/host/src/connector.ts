@@ -173,6 +173,8 @@ export function pieceConfigSchema(mapping: PieceMapping) {
     shape.presenceHost = z.string().min(1).max(253).optional();
   }
   for (const [name, input] of Object.entries(mapping.piece.props)) {
+    const field = mapping.piece.setup.inputs.find((setup) => setup.name === name);
+    const expected = field?.description ?? field?.label;
     let value: z.ZodType = z
       .string()
       .min(1)
@@ -181,9 +183,9 @@ export function pieceConfigSchema(mapping: PieceMapping) {
         (v) =>
           (!input.pattern || reviewedPattern(input.pattern).test(v)) &&
           (!input.values || input.values.includes(v)),
-        mapping.piece.setup.inputs.find((field) => field.name === name)?.description ??
-          mapping.piece.setup.inputs.find((field) => field.name === name)?.label ??
-          'Invalid piece input',
+        expected === undefined
+          ? 'This value is not accepted.'
+          : `This value is not accepted. Expected: ${expected}`,
       );
     if (input.default !== undefined) value = value.default(input.default);
     else if (

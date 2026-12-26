@@ -27,6 +27,12 @@ const policyFor = (input: unknown, generation = 3) =>
 const identity = (args: Record<string, unknown>) => args;
 
 describe('protected gateway catalogue', () => {
+  it('shows the shape of a reference when one is malformed', () => {
+    expect(() => findReferences({ email: '{{datum:nobody.email}}' })).toThrow(
+      /email.*datum:<member id>\.<field> in double braces/,
+    );
+  });
+
   it('describes a zero-argument tool that omits properties as a reviewable action', () => {
     const action = describeAction({ name: 'whoami', inputSchema: { type: 'object' } });
     expect(action).toMatchObject({ supported: true, inputs: [] });

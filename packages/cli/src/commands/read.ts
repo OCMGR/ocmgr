@@ -16,9 +16,10 @@ import {
 } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { writeExportOutput } from './export-output.js';
-import { connectionId, isoDate, memberFilterTree, sourceKind } from './members.js';
+import { connectionId, memberFilterTree, sourceKind } from './members.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 export const MEMBER_SELECTION_LIMIT = 10_000;

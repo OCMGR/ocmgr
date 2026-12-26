@@ -920,7 +920,7 @@ function refusePrivkeyOnTheCommandLine(value: string | undefined): void {
 }
 
 /** Validate before fetching a dump or handing credentials to a database client. */
-function validateRestoreDestination(value: string): void {
+export function validateDatabaseUrl(value: string, flag: string): void {
   try {
     const url = new URL(value);
     if (!['postgres:', 'postgresql:'].includes(url.protocol)) {
@@ -935,7 +935,7 @@ function validateRestoreDestination(value: string): void {
     // Never echo the supplied URL: it may contain the database password.
     throw new CliError(
       'USAGE',
-      '--into must be a valid postgres:// or postgresql:// database URL',
+      `${flag} must be a valid postgres:// or postgresql:// database URL`,
       'Use postgres://user:password@host:5432/database, with URL-encoded credentials.',
     );
   }
@@ -978,7 +978,7 @@ export function registerRestore(program: Command): void {
           dump: string | undefined,
         ) => {
           refusePrivkeyOnTheCommandLine(opts.privkey);
-          validateRestoreDestination(opts.into);
+          validateDatabaseUrl(opts.into, '--into');
           if (opts.decisions === true && dump === undefined) {
             throw new CliError(
               'USAGE',

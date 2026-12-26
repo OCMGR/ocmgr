@@ -8,6 +8,7 @@ import {
   SlackExportBatch,
 } from '@ocmgr/engine';
 import { z } from 'zod';
+import { guidanceText } from '../guidance.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
 
 /**
@@ -406,12 +407,16 @@ export const prepare_connection_webhook = defineTool({
     requireConnectionAdmin(ctx);
     if (!ctx.webhook)
       throw new RequestRefusedError('CONFIG', 'Webhook setup runtime is unavailable.');
-    return ctx.webhook(
+    const result = await ctx.webhook(
       input.id,
       input.dryRun,
       input.rotateDeliveryToken,
       input.finishPendingRotationOnly,
     );
+    // The hint is authored for every surface; the web page shows it as written.
+    return ctx.surface === 'mcp' || ctx.surface === 'rest'
+      ? { ...result, hint: guidanceText(result.hint, ctx.surface) }
+      : result;
   },
 });
 

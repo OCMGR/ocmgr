@@ -276,6 +276,33 @@ export async function finishEnrichmentMcpOAuth(
   }
   return { connectionId: attempt.connectionId, denied: false };
 }
+/** Ask for a new sign-in, unless the grant that failed has since been replaced. */
+async function markNeedsReauth(
+  db: Pick<TenantDb, 'tenant'>,
+  ws: string,
+  id: string,
+  expected: string,
+  tokens: string,
+) {
+  await db
+    .tenant(ws, async (tx) => {
+      // Compared and marked under the row, so a replacement waits or goes first.
+      await tx
+        .select({ id: schema.connections.id })
+        .from(schema.connections)
+        .where(eq(schema.connections.id, id))
+        .for('no key update');
+      const current = await loadTx(tx, id);
+      // A stale refresh must not change the replacement connection's status.
+      if (
+        binding(current.config, current.credentials) !== expected ||
+        current.credentials.mcp_tokens !== tokens
+      )
+        return;
+      await connectionNeedsReauth(tx, id);
+    })
+    .catch(() => {});
+}
 /** OAuth refresh uses short vault transactions; no tenant transaction spans discovery or token I/O. */
 export async function enrichmentMcpToken(
   db: Pick<TenantDb, 'tenant'>,
@@ -297,6 +324,13 @@ export async function enrichmentMcpToken(
     return initial.credentials.apiKey;
   }
   if (!initial.credentials.mcp_tokens) throw new OAuthClientError('invalid_grant');
+  // Somebody changed the server address after signing in: the old server's
+  // token stays here until they connect to the new one.
+  const grantedTo = initial.credentials.mcp_server_url;
+  if (grantedTo !== undefined && grantedTo !== initial.config.url) {
+    if (!dryRun) await markNeedsReauth(db, ws, id, expected, initial.credentials.mcp_tokens);
+    throw new OAuthClientError('invalid_grant');
+  }
   // This is also the public URL used during authorization; it is not a server key.
   const publicUrl = initial.credentials.mcp_public_url;
   if (!publicUrl) throw new OAuthClientError('config');
@@ -349,29 +383,16 @@ export async function enrichmentMcpToken(
             : 'provider',
         );
       }
-      await db
-        .tenant(ws, async (tx) => {
-          // Compared and marked under the row, so a replacement waits or goes first.
-          await tx
-            .select({ id: schema.connections.id })
-            .from(schema.connections)
-            .where(eq(schema.connections.id, id))
-            .for('no key update');
-          const current = await loadTx(tx, id);
-          // A stale refresh must not change the replacement connection's status.
-          if (
-            binding(current.config, current.credentials) !== expected ||
-            current.credentials.mcp_tokens !== initial.credentials.mcp_tokens
-          )
-            return;
-          await connectionNeedsReauth(tx, id);
-        })
-        .catch(() => {});
+      await markNeedsReauth(db, ws, id, expected, initial.credentials.mcp_tokens);
       throw new OAuthClientError('invalid_grant');
     }
   }
   const current = await load(db, ws, id);
-  if (binding(current.config, current.credentials) !== expected)
+  const currentServer = current.credentials.mcp_server_url;
+  if (
+    binding(current.config, current.credentials) !== expected ||
+    (currentServer !== undefined && currentServer !== current.config.url)
+  )
     throw new ConnectionConfigChangedError();
   try {
     const token = OAuthTokensSchema.parse(

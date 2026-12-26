@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CliError } from '../src/cli-error.js';
+import { cliText } from '../src/cli-text.js';
 import { Output } from '../src/output.js';
 
 function capture(json = false) {
@@ -17,6 +18,18 @@ function capture(json = false) {
 }
 
 describe('human output', () => {
+  it('keeps destination file paths literal and still translates commands', () => {
+    for (const text of [
+      'Invalid automation settings: config.list_events (unknown), credentials.token.',
+      'A Claude routine has no setting named credentials.apiKey.',
+      'Settings are config.url and config.instructions; the token goes in credentials.token.',
+    ])
+      expect(cliText(text)).toBe(text);
+    expect(cliText('Check config.list_events, then list_events.')).toBe(
+      'Check config.list_events, then ocmgr events list.',
+    );
+  });
+
   it('renders operational guidance in JSON without changing graph content', () => {
     const io = capture(true);
     const value = {

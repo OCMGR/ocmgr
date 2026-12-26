@@ -53,6 +53,7 @@ import {
   updateTag,
 } from '../src/index.js';
 import { listOrganisations, tagOrganisation, tagOrganisations } from '../src/organisations.js';
+import { encodeCursor } from '../src/query-helpers.js';
 import { redactMember } from '../src/redact.js';
 
 const T0 = '2026-09-01T00:00:00.000Z';
@@ -67,6 +68,39 @@ describe.skipIf(databaseUrl() === null)('labels', () => {
   let grace: { identityId: string; memberId: string };
   /** The member the merge left holding both sets of labels. */
   let survivorId: string;
+
+  it('pages old and new tag types together, including from unfiltered offsets', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await t.db.tenant(workspace, async (tx) => {
+      await tx.insert(schema.tags).values([
+        { name: 'A', entityTypes: ['member'] },
+        { name: 'B', entityTypes: ['company'] },
+        { name: 'C', entityTypes: ['activity'] },
+        { name: 'D', entityTypes: ['contact'] },
+        { name: 'E', entityTypes: ['organisation'] },
+        { name: 'F', entityTypes: ['organization'] },
+      ]);
+      for (const entityType of ['member', 'contact', 'company', 'organisation', 'organization']) {
+        const names = ['member', 'contact'].includes(entityType) ? ['A', 'D'] : ['B', 'E', 'F'];
+        const options = { entityType, limit: 1 };
+        let cursor: string | undefined;
+        for (const name of names) {
+          const page = await listTags(tx, { ...options, ...(cursor ? { cursor } : {}) });
+          expect(page.total).toBe(names.length);
+          expect(page.tags.map((tag) => tag.name)).toEqual([name]);
+          cursor = page.nextCursor;
+        }
+        expect(cursor).toBeUndefined();
+        const resumed = await listTags(tx, {
+          ...options,
+          legacyUnfilteredCursor: true,
+          cursor: encodeCursor(3),
+        });
+        expect(resumed.tags.map((tag) => tag.name)).toEqual([names[1]]);
+        expect(resumed.total).toBe(names.length);
+      }
+    });
+  });
 
   it('finds staff, classified bots and staff-only companies from their tag assignment counts', async () => {
     const ws = await seedWorkspace(t.system);

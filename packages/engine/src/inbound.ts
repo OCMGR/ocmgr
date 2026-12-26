@@ -192,6 +192,7 @@ export const PushSourceData = z.strictObject({
     ),
   payload: z
     .unknown()
+    .refine((value) => value !== undefined, 'Give the records to push as `payload`.')
     .describe(
       'Generic mapping input: in the standard format, `{"users":[…],"activities":[…]}`; each activity needs `id`, `userId`, `type` and `occurredAt` (ISO timestamp), and may carry a `threadId` shared by its thread root and replies, and a `title` of at most 200 characters, a short label such as a topic title and never message text. Over REST this is the whole request body, not wrapped in `payload`. For a generic Manual connection configured with manual:true, strict metadata {member_id,id,type,title,ref?,occurred_at}; no message body is accepted.',
     ),
@@ -571,6 +572,8 @@ export async function recordInbound(
     raw: Buffer;
     headers?: Record<string, string>;
     verified: boolean;
+    /** Signed network deliveries without an authenticated freshness window. */
+    rememberDelivery?: boolean;
     adapter?: string;
     now?: Date;
     observedAt?: Date;
@@ -641,9 +644,59 @@ export async function recordInbound(
   } else if (connection.kind === 'bettermode' && adapter === 'connector' && input.verified)
     stored = selectedBettermodeBody(stored, connection.config);
   const now = input.now ?? new Date();
+  // Claim the signed identity in the same transaction as its transport row.
+  // The tenant-scoped retry ledger outlives the 14-day transport sweep. Never
+  // persist the body, headers or provider ID here: only the receipt's own id, so
+  // a repeat is answered as a duplicate after the sweep as it is before it. An
+  // error would make a sender that repeats an unchanged body disable its webhook.
+  let receiptId: string | undefined;
+  if (input.rememberDelivery && input.verified && input.replayedFrom === undefined) {
+    const ledger = schema.toolIdempotency;
+    const digest = createHash('sha256')
+      .update(connection.id)
+      .update('\0')
+      .update(providerEventId)
+      .digest('hex');
+    receiptId = randomUUID();
+    const [claim] = await tx
+      .insert(ledger)
+      .values({
+        tool: 'webhook:delivery',
+        principal: connection.id,
+        keyHash: digest,
+        inputHash: digest,
+        result: { inbound_event_id: receiptId },
+        completedAt: now,
+        expiresAt: sql`'infinity'::timestamptz`,
+      })
+      .onConflictDoNothing()
+      .returning({ key: ledger.keyHash });
+    if (!claim) {
+      const [prior] = await tx
+        .select({ id: e.id })
+        .from(e)
+        .where(and(eq(e.connectionId, input.connectionId), eq(e.providerEventId, providerEventId)));
+      if (prior) return { inbound_event_id: prior.id, duplicate: true };
+      const [swept] = await tx
+        .select({ result: ledger.result })
+        .from(ledger)
+        .where(
+          and(
+            eq(ledger.tool, 'webhook:delivery'),
+            eq(ledger.principal, connection.id),
+            eq(ledger.keyHash, digest),
+          ),
+        );
+      return {
+        inbound_event_id: z.uuid().parse(swept?.result?.inbound_event_id),
+        duplicate: true,
+      };
+    }
+  }
   const [created] = await tx
     .insert(e)
     .values({
+      ...(receiptId === undefined ? {} : { id: receiptId }),
       connectionId: input.connectionId,
       providerEventId,
       ...stored,

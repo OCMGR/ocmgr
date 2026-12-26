@@ -163,7 +163,7 @@ export function assertChannelIsARoom(channelId: string): void {
   if (namesAPerson(channelId)) {
     throw new RequestRefusedError(
       'USAGE',
-      `"${channelId}" is a person or a direct message, not a channel. To message somebody, name them as the person destination (destination_user_id / --user), which only reaches your own team`,
+      `"${channelId}" is a person or a direct message, not a channel. To message somebody, name them as the person destination (destination_user_id; CLI: \`--user\`), which only reaches your own team`,
     );
   }
 }

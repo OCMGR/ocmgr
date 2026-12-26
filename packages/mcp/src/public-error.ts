@@ -7,7 +7,7 @@ import {
   PartialRecipientMintError,
   uniqueViolation,
 } from '@ocmgr/engine';
-import { ToolAccessError } from './context.js';
+import { ToolAccessError, ToolLimitError } from './context.js';
 import { guidanceText } from './guidance.js';
 
 const IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -17,6 +17,10 @@ const COLUMN_LIST =
 
 const identifier = (value: string | undefined): string | undefined =>
   value !== undefined && IDENTIFIER.test(value) ? value : undefined;
+
+export type PublicError = Omit<ClassifiedError, 'code'> & {
+  code: ClassifiedError['code'] | ToolLimitError['code'];
+};
 
 /**
  * The columns a unique violation collided on, without `workspace_id` and with
@@ -49,10 +53,12 @@ function collidingColumns(
 }
 
 /** Remote callers receive actionable domain errors, never raw driver diagnostics. */
-function classifyPublicError(error: unknown): ClassifiedError {
+function classifyPublicError(error: unknown): PublicError {
   // The engine discarded the underlying diagnostics and kept the confirmed receipt.
   if (error instanceof PartialRecipientMintError) return classifyError(error);
   if (error instanceof ToolAccessError)
+    return { kind: 'invalid_input', code: error.code, message: error.message };
+  if (error instanceof ToolLimitError)
     return { kind: 'invalid_input', code: error.code, message: error.message };
   // This wrapper deliberately includes the provider's original message for
   // local diagnostics; unlike domain errors, its text is not ours to trust.
@@ -124,15 +130,27 @@ function classifyPublicError(error: unknown): ClassifiedError {
   return classified;
 }
 
+// These messages quote names or ids. Only their separate hints contain guidance.
+export function renderErrorMessage(result: PublicError, render: (text: string) => string): string {
+  if (
+    result.code === 'NOT_FOUND' ||
+    result.kind === 'unique_violation' ||
+    result.kind === 'organisation_card_cooldown' ||
+    (result.code === 'CONFLICT' && result.kind === 'invalid_input' && result.hint !== undefined)
+  )
+    return result.message;
+  return render(result.message);
+}
+
 /** Sanitize once, then render directly for the caller so command arguments survive. */
 export function publicError(
   error: unknown,
   renderText: (text: string) => string = (text) => guidanceText(text, 'mcp'),
-): ClassifiedError {
+): PublicError {
   const result = classifyPublicError(error);
   return {
     ...result,
-    message: renderText(result.message),
+    message: renderErrorMessage(result, renderText),
     ...(result.hint === undefined ? {} : { hint: renderText(result.hint) }),
   };
 }

@@ -68,6 +68,10 @@ export const ORGANISATION_TABS = ['people', 'activity', 'notes', 'about'] as con
 const sectionLabel = 'text-section-m md:text-base font-semibold text-ink';
 const actionLink = 'text-base font-semibold text-accent-text hover:underline';
 
+/** What a button opened below the fold comes to meet the person who asked for it. */
+const bringIntoView = (element: HTMLElement | null) =>
+  element?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+
 export function Organisation() {
   const { key } = useParams({ from: '/organisations/$key' });
   return <OrganisationPage key={key} />;
@@ -496,7 +500,7 @@ function OrganisationPage() {
                       />
                     )}
                     {details && (
-                      <>
+                      <div ref={bringIntoView} className="flex flex-col gap-6">
                         <ToneSummary organisation={o.key ?? o.id} />
                         <OrganisationCustomFields key={`fields:${o.id}`} organisation={o} />
                         {o.domain && <CrmFacts domain={o.domain} inline />}
@@ -523,7 +527,7 @@ function OrganisationPage() {
                             ))}
                           </section>
                         )}
-                      </>
+                      </div>
                     )}
                   </>
                 )}

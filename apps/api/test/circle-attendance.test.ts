@@ -109,7 +109,8 @@ describe.skipIf(databaseUrl() === null)('Circle durable attendance receipt', () 
     expect((await change({ headlessMemberId: null })).status).toBe(400);
   });
   it('requires exact URL authentication, rejects wrong bindings and strips retained transport', async () => {
-    expect(safeRequestPath(`/webhooks/circle/${connection}/${secret}`)).not.toContain(secret);
+    for (const kind of ['circle', 'discourse', 'generic', 'piece'])
+      expect(safeRequestPath(`/webhooks/${kind}/${connection}/${secret}`)).not.toContain(secret);
     expect((await send(payload, 'wrong')).status).toBe(401);
     // Hookdeck forwards the suffix supplied by Circle. Its added headers do not
     // authorize a missing/wrong suffix, even if a filter is changed upstream.

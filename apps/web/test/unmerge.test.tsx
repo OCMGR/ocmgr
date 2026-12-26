@@ -185,8 +185,8 @@ describe('recent auto-merges', () => {
     const { user } = mountAt('/merges');
     await screen.findByText('github:priyar');
     await user.click(screen.getByRole('button', { name: 'Undo all of these' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Undo 1 merges?' });
-    expect(within(dialog).getByRole('button', { name: 'Undo 1 merges' })).toBeEnabled();
+    const dialog = await screen.findByRole('dialog', { name: 'Undo 1 merge?' });
+    expect(within(dialog).getByRole('button', { name: 'Undo 1 merge' })).toBeEnabled();
     expect(within(dialog).getByText(/2 merges touch an erased member/)).toBeVisible();
   });
 

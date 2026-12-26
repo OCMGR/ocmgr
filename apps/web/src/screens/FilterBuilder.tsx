@@ -15,12 +15,13 @@
  * more pull requests in the last 30 days" into the incomplete "activity count
  * is at least 1".
  */
-import { customBooleanValue } from '@ocmgr/core';
+import { customBooleanValue, MAX_WITHIN_DAYS } from '@ocmgr/core';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAllTags, useConnections, useOrganisations } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { docsUrl } from '../lib/docs.js';
+import { sourceName } from '../lib/language.js';
 import { connectedSources } from '../lib/routing-sources.js';
 import {
   type ActivityWhere,
@@ -775,6 +776,54 @@ function Condition({
 // The value, by type
 // ---------------------------------------------------------------------------
 
+/**
+ * A number box that can be emptied while somebody types a new number. Writing
+ * a fallback back into the box would put its digits in front of the ones they
+ * type: clearing "30" and typing "45" has to give 45, not 145. The filter
+ * keeps the last whole number until there is another, and leaving the box
+ * shows it again.
+ */
+function NumberInput({
+  value,
+  days = false,
+  onClear,
+  onNumber,
+  ...rest
+}: {
+  value: number | undefined;
+  days?: boolean;
+  placeholder?: string;
+  onClear?: () => void;
+  onNumber: (value: number) => void;
+  'aria-label': string;
+  className?: string;
+}) {
+  const [typed, setTyped] = useState<string>();
+  return (
+    <TextInput
+      {...rest}
+      type="number"
+      min={days ? 1 : undefined}
+      max={days ? MAX_WITHIN_DAYS : undefined}
+      step={days ? 1 : 'any'}
+      value={typed ?? value ?? ''}
+      onChange={(e) => {
+        const next = e.target.value;
+        setTyped(next);
+        if (next === '' && !e.target.validity.badInput) onClear?.();
+        const number = Number(next);
+        if (
+          next.trim() !== '' &&
+          Number.isFinite(number) &&
+          (!days || (Number.isInteger(number) && number >= 1 && number <= MAX_WITHIN_DAYS))
+        )
+          onNumber(number);
+      }}
+      onBlur={() => setTyped(undefined)}
+    />
+  );
+}
+
 function Value({
   field,
   condition,
@@ -791,12 +840,11 @@ function Value({
     const { days } = dayWindowValue(value);
     return (
       <span className="inline-flex items-center gap-1.5">
-        <TextInput
-          type="number"
-          min={1}
+        <NumberInput
+          days
           aria-label={label}
           value={days}
-          onChange={(e) => onChange({ days: Math.max(1, Number(e.target.value) || 1) })}
+          onNumber={(next) => onChange({ days: next })}
           className="w-20"
         />
         <span className="text-base text-muted">days</span>
@@ -808,19 +856,17 @@ function Value({
     const pair = Array.isArray(value) && value.length === 2 ? (value as [number, number]) : [0, 0];
     return (
       <span className="inline-flex items-center gap-1.5">
-        <TextInput
-          type="number"
+        <NumberInput
           aria-label={`${label}, from`}
           value={Number(pair[0])}
-          onChange={(e) => onChange([Number(e.target.value) || 0, Number(pair[1])])}
+          onNumber={(next) => onChange([next, Number(pair[1])])}
           className="w-20"
         />
         <span className="text-base text-muted">and</span>
-        <TextInput
-          type="number"
+        <NumberInput
           aria-label={`${label}, to`}
           value={Number(pair[1])}
-          onChange={(e) => onChange([Number(pair[0]), Number(e.target.value) || 0])}
+          onNumber={(next) => onChange([Number(pair[0]), next])}
           className="w-20"
         />
       </span>
@@ -871,11 +917,10 @@ function Value({
 
   if (field.type === 'number') {
     return (
-      <TextInput
-        type="number"
+      <NumberInput
         aria-label={label}
         value={typeof value === 'number' ? value : 0}
-        onChange={(e) => onChange(Number(e.target.value) || 0)}
+        onNumber={onChange}
         className="w-24"
       />
     );
@@ -892,6 +937,11 @@ function Value({
     />
   );
 }
+
+const ORGANISATION_KINDS: Record<string, string> = {
+  email_domain: 'Email domain',
+  github_org: 'GitHub organization',
+};
 
 /**
  * `any_of` / `none_of`: a set of chips, plus whatever the workspace can offer
@@ -955,7 +1005,11 @@ function ManyValues({
       ? tags.data?.find((t) => t.id === v)?.name
       : wantsSegments
         ? segments.data?.segments.find((s) => s.id === v)?.name
-        : undefined) ?? v;
+        : field.id === 'contact.sources'
+          ? sourceName(v)
+          : field.id === 'organisation.kind'
+            ? ORGANISATION_KINDS[v]
+            : undefined) ?? v;
 
   const add = (v: string) => {
     const trimmed = v.trim();
@@ -1174,18 +1228,13 @@ function Where({
       />
       <span className="inline-flex items-center gap-1.5">
         <span className="text-fine text-muted">in the last</span>
-        <TextInput
-          type="number"
-          min={1}
+        <NumberInput
+          days
           aria-label="Activity window in days"
           placeholder="∞"
-          value={w.within_last_days ?? ''}
-          onChange={(e) =>
-            set({
-              within_last_days:
-                e.target.value === '' ? undefined : Math.max(1, Number(e.target.value) || 1),
-            })
-          }
+          value={w.within_last_days}
+          onClear={() => set({ within_last_days: undefined })}
+          onNumber={(within_last_days) => set({ within_last_days })}
           className="w-20"
         />
         <span className="text-fine text-muted">days</span>

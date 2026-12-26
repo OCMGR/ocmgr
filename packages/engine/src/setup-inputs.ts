@@ -3,7 +3,7 @@ import { githubInstanceApp } from '@ocmgr/connector-github';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
 import { slackInstanceApp } from '@ocmgr/connector-slack';
 import { type Connector, type ConnectorSetup, renderSetup } from '@ocmgr/core';
-import { isProvenanceConnection } from './fragments.js';
+import { isCarrierConnection } from './carriers.js';
 
 /** Resolve instance availability outside the pure setup renderer. */
 export function renderConnectionSetup(
@@ -35,7 +35,8 @@ export function missingSetupInputs(
   connector: Connector | undefined,
   credentials: Record<string, string>,
 ): string[] {
-  const internal = isProvenanceConnection(row);
+  // Nobody connects the row a manual activity lands on, so it has no setup to finish.
+  const internal = isCarrierConnection(row);
   const setup = connector
     ? renderConnectionSetup(
         connector.setup,

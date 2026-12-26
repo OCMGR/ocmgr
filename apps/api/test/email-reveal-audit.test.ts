@@ -232,5 +232,11 @@ describe.skipIf(databaseUrl() === null)('automatic email reveal receipts', () =>
     expect(
       (await receipts()).events.find((event) => event.actor.id === ctx.actor.id)?.subjects,
     ).toEqual({ memberIds: [merged.memberId] });
+    // The same ID in capitals is the same member, not a merged one.
+    const shouted = await TOOL_DEFINITIONS.get_member.handler(ctx, {
+      id: merged.memberId.toUpperCase(),
+    });
+    expect(shouted.memberId).toBe(merged.memberId);
+    expect(shouted).not.toHaveProperty('requestedMemberId');
   });
 });

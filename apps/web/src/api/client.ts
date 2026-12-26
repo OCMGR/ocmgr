@@ -14,6 +14,7 @@
  * sign-out, every "not you?", and every shared laptop.
  */
 import createClient from 'openapi-fetch';
+import { plainInput } from '../lib/ui-error-text.js';
 import { workspaceFetch } from './browser-session.js';
 import type { operations, paths } from './schema.js';
 
@@ -109,7 +110,7 @@ export function unwrap<T>(result: { data?: T; error?: unknown; response: Respons
       throw new ApiError(
         result.response.status,
         body.error.code,
-        body.error.message,
+        plainInput(body.error.message),
         body.error.hint,
       );
     }

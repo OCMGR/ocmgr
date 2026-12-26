@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PieceMapping } from '../src/catalogue.js';
 import { installPiece } from '../src/install.js';
@@ -87,7 +88,9 @@ it('installs with npm ci --ignore-scripts using the exact reviewed lock and keep
   await writeFile(join(state.root, 'pieces/fixture.lock.json'), reviewed);
   const spawnMock = vi.mocked(spawn);
   spawnMock.mockImplementation((_command, _args, options) => {
-    const child = new EventEmitter() as ChildProcess;
+    const child = Object.assign(new EventEmitter() as ChildProcess, {
+      stderr: new PassThrough(),
+    });
     void (async () => {
       const cwd = String(options?.cwd);
       const packageDir = join(cwd, 'node_modules', mapping.piece.name);

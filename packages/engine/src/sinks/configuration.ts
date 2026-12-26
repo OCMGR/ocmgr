@@ -755,7 +755,7 @@ export async function validateAnalyticsConfig(
     !(await eventsIncludePersonalData(tx))
   )
     throw new RequestRefusedError(
-      'CONFIG',
+      'USAGE',
       'Analytics email keys and activity titles require events_include_personal_data.',
       'Turn on Include personal data in events, or choose member_id and turn titles off.',
     );

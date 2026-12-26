@@ -17,6 +17,7 @@ import { Fragment, useState } from 'react';
 import type { BulkUnmerged, LinkRow as Link } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useBulkUnmerge, useLinks, useUndoBulkAction, useUnmerge } from '../api/queries.js';
+import { counted } from '../lib/counted.js';
 import { dayMonthYear, percent, sourceName } from '../lib/language.js';
 import { daysAgo } from '../lib/since.js';
 import { Segmented } from '../ui/LogTable.js';
@@ -235,8 +236,11 @@ export function Merges() {
                   setConfirming(null);
                   const groupId = result.groupId;
                   toast({
-                    message: `${result.removed.toLocaleString('en-GB')} merges undone.`,
-                    detail: `${result.separated.toLocaleString('en-GB')} pairs are two people again.`,
+                    message: `${counted(result.removed, 'merge')} undone.`,
+                    detail:
+                      result.separated === 1
+                        ? '1 pair is two people again.'
+                        : `${counted(result.separated, 'pair')} are two people again.`,
                     ...(groupId === undefined
                       ? {}
                       : {
@@ -261,7 +265,7 @@ export function Merges() {
                                 });
                               if (back === undefined) return;
                               toast({
-                                message: `${back.relinked.toLocaleString('en-GB')} merges restored.`,
+                                message: `${counted(back.relinked, 'merge')} restored.`,
                               });
                             },
                           },
@@ -300,7 +304,7 @@ function BulkConfirm({
 }) {
   const n = preview.selected - preview.pinned - preview.erased;
   return (
-    <Overlay title={`Undo ${n.toLocaleString('en-GB')} merges?`} onClose={onClose}>
+    <Overlay title={`Undo ${counted(n, 'merge')}?`} onClose={onClose}>
       <div className="flex flex-col gap-4 p-5">
         <p className="text-nav text-muted">
           Eligible merges the matcher made on its own in {window} under this filter will be undone,
@@ -344,7 +348,7 @@ function BulkConfirm({
             Cancel
           </Control>
           <Control variant="solid" disabled={busy || n === 0} onClick={onConfirm}>
-            {busy ? 'Undoing…' : `Undo ${n.toLocaleString('en-GB')} merges`}
+            {busy ? 'Undoing…' : `Undo ${counted(n, 'merge')}`}
           </Control>
         </div>
       </div>

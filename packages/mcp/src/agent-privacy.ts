@@ -20,7 +20,7 @@ import {
 import { agentGraph, ORGANISATION_IDENTITY_KEYS } from '@ocmgr/events';
 import { z } from 'zod';
 import { cursorInput, cursorScopes, privateCursor } from './agent-cursor.js';
-import { ToolAccessError, type ToolContext } from './context.js';
+import { ToolAccessError, type ToolContext, ToolLimitError } from './context.js';
 import {
   type AgentRefusal,
   MEMBER_IDENTITY_KEYS,
@@ -407,7 +407,16 @@ function scrubError(error: unknown, mode: Exclude<AgentPrivacyMode, 'standard'>)
     mode === 'pseudonymous' ? maskPhonesIn(maskEmailsIn(text)) : maskEmailsIn(text);
   error.message = scrub(error.message);
   const withHint = error as Error & { hint?: unknown };
-  if (typeof withHint.hint === 'string') withHint.hint = scrub(withHint.hint);
+  const hint = withHint.hint;
+  if (typeof hint === 'string') {
+    if (Object.hasOwn(error, 'hint')) withHint.hint = scrub(hint);
+    else
+      Object.defineProperty(error, 'hint', {
+        value: scrub(hint),
+        configurable: true,
+        writable: true,
+      });
+  }
   return error;
 }
 
@@ -577,7 +586,10 @@ export async function invokeTool<I extends z.ZodType, O extends z.ZodType>(
       try {
         return await invokePrivateTool(tool, ctx, args);
       } catch (error) {
-        outcome = error instanceof ToolAccessError ? error.code : classifyError(error).code;
+        outcome =
+          error instanceof ToolAccessError || error instanceof ToolLimitError
+            ? error.code
+            : classifyError(error).code;
         // A refusal the caller caused (bad input, missing access, not found) keeps
         // its outcome attribute but does not force-keep the trace; server-side
         // failures (INTERNAL, DATABASE, CONNECTOR, …) do.

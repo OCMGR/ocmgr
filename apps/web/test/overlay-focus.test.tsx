@@ -41,6 +41,16 @@ it('keeps focus in the field across a re-render of the screen behind', () => {
   expect(onClosed).toHaveBeenCalledTimes(1);
 });
 
+it('leaves focus in the field a dialog opens on', () => {
+  render(
+    <Overlay title="Search members" onClose={() => undefined}>
+      {/* biome-ignore lint/a11y/noAutofocus: the behaviour under test. */}
+      <input aria-label="Search" autoFocus />
+    </Overlay>,
+  );
+  expect(document.activeElement).toBe(screen.getByLabelText('Search'));
+});
+
 /*
  * ⌘K opens over any dialog. Both listen on `document` in the capture phase,
  * so Escape must close only the palette and leave the underlying dialog

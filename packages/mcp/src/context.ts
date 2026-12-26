@@ -71,6 +71,15 @@ export class ToolAccessError extends Error {
     super(message);
   }
 }
+/** A caller-safe served-tool resource refusal using API-only error codes. */
+export class ToolLimitError extends Error {
+  constructor(
+    readonly code: 'PAYLOAD_TOO_LARGE' | 'RATE_LIMITED',
+    message: string,
+  ) {
+    super(message);
+  }
+}
 /** A nested hosted operation exhausted its existing principal rate budget. */
 export class ExploreRateLimitError extends Error {}
 
@@ -109,6 +118,12 @@ export interface ToolContext extends ApiKeyCapabilities {
   agentPrivacy?: AgentPrivacyCache;
   /** Connected through the hosted MCP endpoint, rather than local stdio. */
   hosted?: boolean;
+  /**
+   * A direct terminal context whose instance operator holds DATABASE_URL.
+   * Served REST and hosted MCP contexts never receive this capability,
+   * regardless of their workspace role.
+   */
+  instanceOperator?: true;
   /** Recheck hosted read authorization and input-specific admin gates per explore operation. */
   exploreAccess?(required?: 'write'): Promise<{ adminEnabled: boolean; writeEnabled: boolean }>;
   /**
@@ -301,6 +316,8 @@ export interface ToolContext extends ApiKeyCapabilities {
   importRoot?: string;
   /** Above this many bytes an export becomes a file. Default 64,000. */
   inlineExportBytes?: number;
+  /** Defined on served requests: only an explicit REST attachment may retain a spill file. */
+  retainExportFile?: boolean;
   /** Directory the `ocmgr://docs/*` resources are read from. */
   docsDir?: string;
 }
@@ -313,7 +330,7 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
   /** Per-request mode cache; see ToolContext.agentPrivacy. */
   agentPrivacy?: AgentPrivacyCache;
   exploreAccess?: ToolContext['exploreAccess'];
-  /** The caller is the instance operator (stdio); see ToolContext.instanceJudgmentUsage. */
+  /** The caller holds direct instance-operator access; see ToolContext.instanceOperator. */
   instanceOperator?: boolean;
   /** Connector secret fallbacks; absent means vault credentials only. */
   credentialEnv?: NodeJS.ProcessEnv;
@@ -346,6 +363,8 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
   /** Remote connector paths must stay beneath this directory; local operators leave it unset. */
   importRoot?: string;
   inlineExportBytes?: number;
+  /** Defined on served requests; local stdio keeps its existing server-file behavior. */
+  retainExportFile?: boolean;
   docsDir?: string;
   activityTagged?(eventId: string): Promise<void>;
   relabel?(memberIds: readonly string[]): Promise<void>;
@@ -508,6 +527,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
     surface: options.surface ?? 'mcp',
     writeEnabled: options.writeEnabled ?? false,
     adminEnabled: options.adminEnabled ?? false,
+    ...(options.instanceOperator === true ? { instanceOperator: true as const } : {}),
     run: (fn) => options.db.tenant(options.workspaceId, fn),
     gateway: { db: options.db },
     links: {
@@ -523,6 +543,9 @@ export function directContext(options: DirectContextOptions): ToolContext {
     ...(options.exportDir !== undefined ? { exportDir: options.exportDir } : {}),
     ...(options.inlineExportBytes !== undefined
       ? { inlineExportBytes: options.inlineExportBytes }
+      : {}),
+    ...(options.retainExportFile !== undefined
+      ? { retainExportFile: options.retainExportFile }
       : {}),
     ...(options.docsDir !== undefined ? { docsDir: options.docsDir } : {}),
     ...(options.relabel !== undefined ? { relabel: options.relabel } : {}),

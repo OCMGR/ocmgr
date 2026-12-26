@@ -913,16 +913,15 @@ describe.skipIf(databaseUrl() === null)('checks against a migrated database', ()
     await t?.close();
   });
 
-  it('warns about private egress across workspaces without requiring events', async () => {
+  it('warns about explicit private egress across workspaces without requiring events', async () => {
     await seedWorkspace(t.system);
     await seedWorkspace(t.system);
-    for (const env of [{}, { OCMGR_EGRESS_PRIVATE: 'allow' }]) {
-      const result = await egressWorkspaceCheck(env, t.db);
-      expect(result.ok).toBe(true);
-      expect(result.detail).toContain('Warning:');
-      expect(result.detail).toContain('more than one workspace');
-      expect(result.hint).toContain('OCMGR_EGRESS_PRIVATE=deny');
-    }
+    const result = await egressWorkspaceCheck({ OCMGR_EGRESS_PRIVATE: 'allow' }, t.db);
+    expect(result.ok).toBe(true);
+    expect(result.detail).toContain('Warning:');
+    expect(result.detail).toContain('more than one workspace');
+    expect(result.hint).toContain('OCMGR_EGRESS_PRIVATE=deny');
+    expect((await egressWorkspaceCheck({}, t.db)).detail).not.toContain('Warning:');
     expect(
       (await egressWorkspaceCheck({ OCMGR_EGRESS_PRIVATE: 'deny' }, t.db)).detail,
     ).not.toContain('Warning:');
@@ -1411,7 +1410,7 @@ describe('outbound events', () => {
   });
 
   it('reports the policy and the one admitted origin as egress_private', () => {
-    expect(egressCheck({}).detail).toBe('Private-network egress: allow');
+    expect(egressCheck({}).detail).toBe('Private-network egress: deny');
     expect(egressCheck({ OCMGR_HOSTED: '1' }).detail).toBe('Private-network egress: deny');
     const denied = egressCheck({ OCMGR_EGRESS_PRIVATE: 'deny', OUTPOST_URL: `${base}/` });
     expect(denied.status).toBe('ok');
@@ -1447,15 +1446,16 @@ describe('outbound events', () => {
     ]);
   });
 
-  it('warns when an unset policy runs the app under allow and the compose events image under deny', () => {
-    const warned = egressCheck({ OUTPOST_URL: 'http://outpost:3333', OCMGR_EGRESS_PRIVATE: '' });
-    expect(warned.status).toBe('ok');
-    expect(warned.detail).toContain('Private-network egress: allow');
-    expect(warned.detail).toContain('Warning: OCMGR_EGRESS_PRIVATE is unset');
-    expect(warned.detail).toContain('defaults to deny');
-    expect(warned.hint).toContain('Set OCMGR_EGRESS_PRIVATE explicitly');
-    // Unset with no delivery configured, or set explicitly either way, is not a mismatch.
-    expect(egressCheck({}).detail).toBe('Private-network egress: allow');
+  it('uses the same deny default as the compose events image when policy is unset', () => {
+    const defaulted = egressCheck({
+      OUTPOST_URL: 'http://outpost:3333',
+      OCMGR_EGRESS_PRIVATE: '',
+    });
+    expect(defaulted.status).toBe('ok');
+    expect(defaulted.detail).toContain('Private-network egress: deny');
+    expect(defaulted.detail).toContain('operator-configured origin http://outpost:3333');
+    expect(defaulted.detail).not.toContain('Warning');
+    expect(egressCheck({}).detail).toBe('Private-network egress: deny');
     expect(
       egressCheck({ OUTPOST_URL: 'http://outpost:3333', OCMGR_EGRESS_PRIVATE: 'allow' }).detail,
     ).toBe('Private-network egress: allow');

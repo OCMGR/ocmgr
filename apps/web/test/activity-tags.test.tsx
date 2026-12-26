@@ -88,7 +88,7 @@ describe('activity labels and audiences', () => {
       }),
     );
     expect(screen.getByRole('menu')).toHaveClass('fixed');
-    await user.type(screen.getByRole('textbox', { name: 'Activity tag name' }), 'feedback');
+    await user.type(screen.getByRole('combobox', { name: 'Activity tag name' }), 'feedback');
     await user.click(screen.getByRole('button', { name: 'Apply tag' }));
     await waitFor(() =>
       expect(writes).toEqual([

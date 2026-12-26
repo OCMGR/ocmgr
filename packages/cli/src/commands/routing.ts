@@ -37,7 +37,7 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
-import { positiveInt } from './members.js';
+import { positiveInt } from '../number-flag.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 import { read, write } from './tenant.js';
 
@@ -417,7 +417,9 @@ export function registerRouting(program: Command): void {
               ...(opts.channelName !== undefined
                 ? { destinationChannelName: opts.channelName }
                 : {}),
-              ...(opts.template !== undefined ? { template: opts.template } : {}),
+              ...(opts.template !== undefined
+                ? { template: opts.template === '' ? null : opts.template }
+                : {}),
               ...(enabled !== undefined ? { enabled } : {}),
               actor: terminalActor(),
             }),

@@ -24,6 +24,13 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     await t?.close();
   });
 
+  it('names the choices for an unknown action without assuming a terminal', async () => {
+    const ws = await seedWorkspace(t.system);
+    await expect(t.db.tenant(ws, (tx) => listAudit(tx, { action: 'nonsense' }))).rejects.toThrow(
+      /Unknown audit action "nonsense"\. Use kind merges, undone, splits or erasure-refusals/,
+    );
+  });
+
   it('carry both accounts, masked, with their current member', async () => {
     const ws = await seedWorkspace(t.system);
     const { a, b } = await t.db.tenant(ws, async (tx) => {

@@ -511,3 +511,26 @@ it('keeps multiple links separate and distinguishes API and import decisions fro
   expect(dialog.getByText('CRM contacts')).toBeVisible();
   expect(dialog.queryByText(/Merged automatically/)).toBeNull();
 });
+
+it('returns to Contributions when Back restores a source', async () => {
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/community-actions', () =>
+      HttpResponse.json({ actions: [], items: [], nextCursor: null }),
+    ),
+    http.get('/v1/activity', () => HttpResponse.json({ events: [event(1)], total: 1 })),
+  );
+  const { user, router } = mountAt('/members/mem-1?source=github');
+  const choices = within(await screen.findByRole('group', { name: 'History type' }));
+  await user.click(choices.getByRole('button', { name: 'Actions' }));
+  await waitFor(() => expect(router.state.location.search.source).toBeUndefined());
+  expect(choices.getByRole('button', { name: 'Actions' })).toHaveAttribute('aria-pressed', 'true');
+  router.history.back();
+  await waitFor(() => expect(router.state.location.search.source).toBe('github'));
+  await waitFor(() =>
+    expect(choices.getByRole('button', { name: 'Contributions' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    ),
+  );
+});

@@ -6,6 +6,7 @@ import { changeDestination, useDestination } from '../../api/destinations.js';
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import { useDestinations } from '../../api/queries.js';
 import claudeLogo from '../../assets/agents/claude.svg';
+import { counted } from '../../lib/counted.js';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
@@ -240,8 +241,8 @@ function RoutineRule({
           Last delivered: {lastDelivered ? dayMonthYear(lastDelivered) : 'none recorded'}
           {' · '}
           {d.deliveryStats
-            ? `${d.deliveryStats.counts.failed} failures in the last ${d.deliveryStats.windowDays} days`
-            : `${d.recentFailures} recent failures`}
+            ? `${counted(d.deliveryStats.counts.failed, 'failure')} in the last ${d.deliveryStats.windowDays} days`
+            : counted(d.recentFailures ?? 0, 'recent failure')}
         </p>
         {d.failureReason && <p className="text-fine text-danger">{d.failureReason}</p>}
         <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-4">

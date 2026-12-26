@@ -45,6 +45,7 @@ import type { PgColumn } from 'drizzle-orm/pg-core';
 import { recordActivityAttributions } from './activity-attributions.js';
 import { recordActivityContexts } from './activity-contexts.js';
 import { recordAttendance } from './attendance.js';
+import { isProvenanceConnection } from './carriers.js';
 import { chunk } from './chunk.js';
 import { deferConnectionHealth } from './connection-health.js';
 import { recordCrmAssertions } from './crm.js';
@@ -426,6 +427,8 @@ export async function ingest(
     .select({
       id: connections.id,
       kind: connections.kind,
+      name: connections.name,
+      config: connections.config,
       pageObservedAt: sql<string>`statement_timestamp()::text`,
     })
     .from(connections)
@@ -789,7 +792,9 @@ export async function ingest(
     // PostgreSQL would round .1239999 to .124 and miss this key on replay.
     const sourceAt = preciseIsoTimestamp(f.observedAt, at.toISOString());
     let observedAt = microsecondBound(sourceAt, 'floor');
-    touch(identityId, observedAt);
+    // A correction or an enrichment lands on a carrier: writing a fact about
+    // somebody is not a sign that they were there.
+    if (!isProvenanceConnection(connection)) touch(identityId, observedAt);
     const single = obsKey(identityId, f.field);
     // A value set again after a clear is a new sighting, even if it is the
     // value cleared: appended, strictly after the clear it follows, because

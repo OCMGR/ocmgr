@@ -95,6 +95,15 @@ export interface ExportChunk {
   text: string;
   rows: number;
 }
+
+/** A remote envelope reached its inline ceiling and is not allowed to create a retained file. */
+export class ExportInlineLimitError extends Error {
+  constructor(readonly inlineBytes: number) {
+    super(`Export exceeds the ${inlineBytes}-byte inline limit`);
+    this.name = 'ExportInlineLimitError';
+  }
+}
+
 export async function* renderExport<T>(
   pages: AsyncIterable<readonly T[]>,
   options: {
@@ -139,6 +148,8 @@ export async function collectExport(
     format: 'csv' | 'json';
     dir?: string;
     inlineBytes: number;
+    /** False for remote envelopes, whose callers cannot consume a server-local path. */
+    spill?: boolean;
   },
 ) {
   let bytes = 0,
@@ -151,6 +162,7 @@ export async function collectExport(
       bytes += Buffer.byteLength(chunk.text);
       rows += chunk.rows;
       if (!file && bytes > options.inlineBytes) {
+        if (options.spill === false) throw new ExportInlineLimitError(options.inlineBytes);
         const dir = options.dir ?? defaultExportDir();
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await checkDefaultExportDirectory(dir);

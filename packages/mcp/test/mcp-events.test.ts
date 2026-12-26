@@ -21,7 +21,6 @@ const subscription = (id: string, principal = 'api:owner'): Subscription => ({
   workspaceId,
   clientId: null,
   grantId: null,
-  grantGeneration: null,
   purpose: null,
   eventName: 'member.created',
   arguments: {},

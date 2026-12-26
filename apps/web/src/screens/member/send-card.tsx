@@ -30,13 +30,13 @@ const AGENT_HELP: Record<SendSubject, string> = {
   activity:
     'A Claude routine starts one run about this person and this activity, on your Claude plan: its kind, title and link, never its text. Your own agent subscription (ChatGPT) gets one member.sent event pointing at both. Never an email address.',
   organisation:
-    'A Claude routine starts one run about this organisation, on your Claude plan: its name, domain and id. Your own agent subscription (ChatGPT) gets one organisation.sent event. Your note goes with it.',
+    'A Claude routine starts one run about this organization, on your Claude plan: its name, domain and id. Your own agent subscription (ChatGPT) gets one organisation.sent event. Your note goes with it.',
 };
 
 const AGENT_PLACEHOLDER: Record<SendSubject, string> = {
   member: 'draft a reply to their last issue',
   activity: 'draft a reply to this',
-  organisation: 'summarise what they have asked about lately',
+  organisation: 'summarize what they have asked about lately',
 };
 
 /**

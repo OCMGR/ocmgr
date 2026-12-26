@@ -7,6 +7,7 @@ import type { ToolContext } from '../src/context.js';
 import { EXPLORE_ALLOWLIST, EXPLORE_EXCLUSIONS } from '../src/explore/allowlist.js';
 import { ExploreEnvironment } from '../src/explore/config.js';
 import { compactSchema, HELP_BYTES, toolHelp } from '../src/explore/discovery.js';
+import { runSandbox } from '../src/explore/runner.js';
 import { createMcpServer } from '../src/server.js';
 import { explore, exploreDispatch } from '../src/tools/explore.js';
 import { TOOLS } from '../src/tools.js';
@@ -23,6 +24,29 @@ const ctx: ToolContext = {
 };
 afterEach(() => vi.unstubAllEnvs());
 describe('explore explicit policy', () => {
+  it('names the refused request field without repeating its value', async () => {
+    const result = await runSandbox(
+      `return [
+        await ocmgr.gatewayHelp("", "lookup"),
+        await ocmgr.gatewayHelp({secret: true}, "lookup"),
+        await ocmgr.help({secret: true}),
+        await ocmgr.call("test", {}, {pick: "secret"}),
+        await ocmgr.call("test", {}, {pick: [""]}),
+        await ocmgr.call("test", {}, {pick: ["ok", "x".repeat(257)]})
+      ]`,
+      async () => null,
+      { bindings: 'act' },
+    );
+    expect(result.value).toEqual(
+      ['server', 'server', 'string name', 'pick must be an array', 'pick[0]', 'pick[1]'].map(
+        (field) => ({
+          error: { code: 'USAGE', message: expect.stringContaining(field) },
+        }),
+      ),
+    );
+    expect(JSON.stringify(result.value)).not.toMatch(/secret|xxx/);
+  });
+
   it('classifies every read and permits only non-admin reads', () => {
     const allowed = new Set<string>(EXPLORE_ALLOWLIST);
     expect(allowed.size).toBe(EXPLORE_ALLOWLIST.length);

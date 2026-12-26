@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Tooltip } from './Tooltip.js';
+import { popoverOwnsKey } from './usePopover.js';
 
 export interface BulkAction {
   id: string;
@@ -43,7 +44,8 @@ export function BulkBar({
           aria-label="Bulk actions"
           aria-busy={!!busy}
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && !busy) {
+            // Escape in an open menu closes the menu, not the selection.
+            if (event.key === 'Escape' && !busy && !popoverOwnsKey(event.nativeEvent)) {
               event.preventDefault();
               event.stopPropagation();
               onClear();

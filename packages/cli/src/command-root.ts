@@ -36,6 +36,5 @@ export function commandRoot(program: Command = new Command('ocmgr')): Command {
     .option('--workspace <id>', `Workspace id (default: $${WORKSPACE_ENV})`)
     .option('--actor <label>', 'Terminal operator label (default: $OCMGR_ACTOR or OS username)')
     .option('--dry-run', 'Validate and report without writing')
-    .showHelpAfterError('(run with --help for usage)')
     .exitOverride();
 }

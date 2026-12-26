@@ -9,25 +9,16 @@
  * version prefix, unlike Slack. The raw bytes are hashed exactly as received;
  * re-serialising parsed JSON changes them and every signature fails.
  *
- * Two consequences of "no timestamp in the signed material" are worth stating,
- * because they are the difference from the Slack handler next door:
+ * Discourse signs no timestamp. The API therefore derives a connection-scoped
+ * replay key from the signed body and retains a claim after transport expiry.
+ * X-Discourse-Event-Id is metadata only, never proof of freshness.
  *
- * - **There is no freshness window to enforce.** Discourse signs nothing that
- *   dates the request, so a captured delivery stays valid forever and this code
- *   cannot refuse it on age. What actually stops a replay is the id scheme:
- *   every activity below carries the same `externalId` its backfill counterpart
- *   would (`topic:<id>`, `post:<id>`, `like:<post>:<user>`), observations are
- *   append-only and keyed on their value, and ingest keys activity on
- *   `(connection_id, external_id)` — so a replayed delivery appends nothing.
- * - **`X-Discourse-Event-Id`** is Discourse's own per-delivery id and is
- *   returned as `providerEventId` for the `inbound_events` dedupe ADR 0021
- *   describes.
- *
- * The secret belongs to the *connection*, not to the forum: Discourse generates
- * one webhook secret per webhook, the operator pastes it in at setup, and it is
- * stored as a credential (`DISCOURSE_WEBHOOK_SECRET` in Phase 0).
+ * Discourse's body secret is provider-managed and can be copied between
+ * webhooks. The prepared callback URL therefore also carries an independent
+ * OCMGR-generated secret. Both credentials must match: the body HMAC proves
+ * Discourse knowledge, while the URL secret binds those bytes to one connection.
  */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   ActivityEvent,
   ConnectorContext,
@@ -35,7 +26,11 @@ import type {
   WebhookRequest,
   WebhookResult,
 } from '@ocmgr/core';
-import { canonicalInstanceValue, stripTrailingCharacters } from '@ocmgr/core';
+import {
+  canonicalInstanceValue,
+  stripTrailingCharacters,
+  URL_SECRET_MIN_LENGTH,
+} from '@ocmgr/core';
 import {
   type ActivityOptions,
   associatedAccountFragments,
@@ -74,6 +69,7 @@ export class DiscourseWebhookError extends Error {
   constructor(
     readonly reason:
       | 'no_secret'
+      | 'bad_receiver'
       | 'missing_signature'
       | 'bad_signature'
       | 'wrong_instance'
@@ -96,6 +92,40 @@ export function header(req: WebhookRequest, name: string): string | undefined {
 /** The `sha256=…` value Discourse would send for this body. Exported for tests and docs. */
 export function signBody(secret: string, rawBody: string): string {
   return `${SIGNATURE_PREFIX}${createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+}
+
+/**
+ * Bind a provider-signed body to one connection using an independent URL secret.
+ * Discourse signs only the body, so a reused provider secret cannot provide this
+ * binding: the generated receiver value must match the target connection too.
+ */
+export function verifyReceiver(req: WebhookRequest, connectionId: string, secret: string): void {
+  const path = new URL(req.url).pathname.split('/');
+  let supplied = '';
+  try {
+    supplied =
+      path.length === 5 &&
+      path[1] === 'webhooks' &&
+      path[2] === 'discourse' &&
+      path[3] === connectionId
+        ? decodeURIComponent(path[4] ?? '')
+        : '';
+  } catch {
+    // A malformed percent escape is not another representation of a credential.
+  }
+  if (
+    req.method !== 'POST' ||
+    secret.length < URL_SECRET_MIN_LENGTH ||
+    supplied.length === 0 ||
+    !timingSafeEqual(
+      createHash('sha256').update(supplied).digest(),
+      createHash('sha256').update(secret).digest(),
+    )
+  )
+    throw new DiscourseWebhookError(
+      'bad_receiver',
+      'discourse webhook receiver secret does not match this connection',
+    );
 }
 
 /** Throw unless the request carries a correct Discourse signature. */
@@ -124,7 +154,7 @@ export function verifySignature(req: WebhookRequest, secret: string): void {
 }
 
 /**
- * Refuse a delivery that a *different* forum sent, even a correctly signed one.
+ * Refuse a delivery that names a *different* forum after both credentials match.
  *
  * `X-Discourse-Instance` is the sending forum's own base URL
  * (`Jobs::EmitWebHookEvent#build_webhook_headers` sends `Discourse.base_url`),
@@ -135,10 +165,11 @@ export function verifySignature(req: WebhookRequest, secret: string): void {
  * id**, which every forum mints from 1. A delivery from the wrong forum does
  * not fail loudly — it silently writes forum B's user 12 onto forum A's user
  * 12, merging two strangers into one identity, and observations are
- * append-only, so nothing takes it back. The signature does not catch this on
- * its own: an operator who pastes one generated secret into two forums, or who
- * copies a connection's config to stand up a staging forum, has two senders
- * holding the same key.
+ * append-only, so nothing takes it back. The body signature does not catch this
+ * on its own: an operator who pastes one generated secret into two forums, or
+ * who copies a connection's config to stand up a staging forum, has two senders
+ * holding the same key. The receiver URL secret is the authentication boundary;
+ * this header remains defense in depth.
  *
  * A missing header is allowed. The header has been sent since Discourse 2.x,
  * but it is not part of the signed material, and refusing on absence would turn

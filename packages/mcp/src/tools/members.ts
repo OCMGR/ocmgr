@@ -8,7 +8,6 @@ import {
   addIdentityFragment,
   addNoteWithMentions,
   auditEmailReveal,
-  collectExport,
   DeleteNoteInput,
   DeleteNoteOutput,
   deleteNote,
@@ -36,6 +35,7 @@ import {
   renderExport,
   requestEnrichment,
   UpdateNoteInput,
+  UpdateNoteOutput,
   updateNoteWithMentions,
 } from '@ocmgr/engine';
 import { z } from 'zod';
@@ -62,6 +62,7 @@ import { TOOL_PRIVACY } from '../tool-privacy.js';
 
 import {
   activityFilters,
+  collectToolExport,
   DEFAULT_INLINE_EXPORT_BYTES,
   defineTool,
   linkSettingsOf,
@@ -359,7 +360,7 @@ export const export_activity = defineTool({
   privacy: TOOL_PRIVACY.export_activity,
   title: 'Export activity',
   description:
-    'Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.',
+    'Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.',
   input: ExportActivityInput,
   output: ExportActivityOutput,
   annotations: READ('Export activity'),
@@ -386,9 +387,10 @@ export const export_activity = defineTool({
       ...activityFilters(input.filters),
     });
     const format = input.format ?? 'csv';
-    // The members export's bargain: committed pages, never the whole feed in
-    // memory, and a private file (0600 in a 0700 directory, swept after the TTL).
-    const { rows, ...result } = await collectExport(
+    // Committed pages keep the database transaction bounded. Local callers and
+    // explicit REST downloads may spill; remote envelopes stop at the inline cap.
+    const { rows, ...result } = await collectToolExport(
+      ctx,
       renderExport(pages, {
         format,
         workspaceId: ctx.workspaceId,
@@ -412,7 +414,7 @@ export const export_members = defineTool({
   privacy: TOOL_PRIVACY.export_members,
   title: 'Export members',
   description:
-    'Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.',
+    'Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.',
   input: ExportMembersInput,
   output: ExportMembersOutput,
   annotations: WRITE('Export members', false),
@@ -436,7 +438,7 @@ export const export_members = defineTool({
       // this inside collection also removes a spilled file if auditing fails.
       await ctx.run((tx) => auditEmailReveal(tx, { memberCount }, ctx.actor, ctx.surface ?? 'mcp'));
     }
-    const { rows, ...result } = await collectExport(auditedChunks(), {
+    const { rows, ...result } = await collectToolExport(ctx, auditedChunks(), {
       format,
       subject: 'members',
       inlineBytes: ctx.inlineExportBytes ?? DEFAULT_INLINE_EXPORT_BYTES,
@@ -453,7 +455,7 @@ export const update_note = defineTool({
   description:
     'Edit a note as its original author, retaining a revision. An API key can edit only notes it wrote. Only newly mentioned teammates are notified.',
   input: UpdateNoteInput,
-  output: NoteOutput,
+  output: UpdateNoteOutput,
   annotations: WRITE('Edit your note', true),
   write: true,
   cli: 'ocmgr notes update',

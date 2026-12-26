@@ -56,6 +56,7 @@ export function SsoDomainSheet({
         >
           <Field label="Domain">
             <TextInput
+              autoFocus
               required
               aria-describedby={add.isError ? 'sso-domain-error' : undefined}
               aria-invalid={add.isError || undefined}

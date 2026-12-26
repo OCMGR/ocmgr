@@ -43,6 +43,7 @@ import {
   sameInstanceValue,
 } from '@ocmgr/core';
 import { lockWorkspace as lockGraph, schema, type TenantTx } from '@ocmgr/db';
+import { McpUrl } from '@ocmgr/enrichment-mcp';
 import { SEGMENT_NO_DELETION_TOKEN, s3Partition } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
@@ -90,6 +91,40 @@ export function secretsInConfig(
   if (connector.setup.auth?.kind === 'oauth2')
     declared.push({ name: 'clientId', env: null }, { name: 'clientSecret', env: null });
   return declared.filter((i) => Object.hasOwn(config, i.name));
+}
+
+/**
+ * Refuse a credential no part of this source reads, such as a misspelt
+ * `api_key`: stored, it is reported as held while the source still has none.
+ * OAuth sources are left out, because a provider's grant decides those names.
+ */
+function assertKnownCredentials(
+  connector: Connector,
+  credentials: z.infer<typeof CredentialPatch> | undefined,
+  stored: Record<string, string> = {},
+): void {
+  if (connector.setup.auth?.kind === 'oauth2') return;
+  const declared = [...connector.setup.inputs, ...(connector.setup.ownApp?.inputs ?? [])]
+    .filter((input) => input.kind === 'secret')
+    .map((input) => input.name);
+  if (declared.length === 0) return;
+  const known = new Set([
+    ...declared,
+    // `secret` is the webhook secret where a source names no other.
+    connector.webhookSecretKey ?? 'secret',
+    // Stored by the webhook set-up beside the source's own.
+    'hookdeckState',
+    'hookdeckDeliveryToken',
+  ]);
+  const unknown = Object.entries(credentials ?? {})
+    .filter(([name, value]) => value !== null && !known.has(name) && !Object.hasOwn(stored, name))
+    .map(([name]) => name);
+  if (unknown.length > 0)
+    throw new RequestRefusedError(
+      'USAGE',
+      `credentials: ${connector.name} does not use ${unknown.join(', ')}. Nothing was stored.`,
+      `It takes ${[...new Set(declared)].join(', ')}.`,
+    );
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -258,7 +293,7 @@ export async function servedImportPathWarning(
   } catch (err) {
     if (!(err instanceof PathOutsideImportRootError)) throw err;
     const directory = resolve(importRoot, workspaceId);
-    return `This path is outside ${directory}, the only directory queued and served imports read (the web app, REST, MCP, \`ocmgr ingest --enqueue\` and scheduled runs), so those runs will fail. Move the file into ${directory} and run \`ocmgr connection update ${connectionId} --config '{"path":"${directory}/<file>"}'\`, or import it only from this terminal with \`ocmgr ingest ${connectionId}\`.`;
+    return `This path is outside ${directory}, the only directory queued and served imports read (the web app, REST, MCP, a queued import and scheduled runs), so those runs will fail. Move the file into ${directory} and run \`ocmgr connection update ${connectionId} --config '{"path":"${directory}/<file>"}'\`, or import it with \`ocmgr ingest ${connectionId}\` at a terminal.`;
   }
 }
 
@@ -587,16 +622,17 @@ export async function updateConnection(
   const validated = parseConnectorConfig(connector, merged);
   const refusal = connector.configUpdateRefusal?.(baseConfig, validated);
   if (refusal) throw new RequestRefusedError('USAGE', refusal);
-  assertUrlSecret(connector, validated, input.credentials?.secret);
+  const urlSecretKey = connector.webhookUrlSecretKey ?? 'secret';
+  assertUrlSecret(connector, validated, input.credentials?.[urlSecretKey]);
   // A config change that makes the stored secret the URL's only proof (a
   // generic source switched to `signature.algorithm: none`) is held to the
   // same floor as storing a short one.
   if (
-    input.credentials?.secret === undefined &&
+    input.credentials?.[urlSecretKey] === undefined &&
     authenticatesByUrlSecret(connector, validated) &&
     !authenticatesByUrlSecret(connector, storedConnectorSettings(before))
   )
-    assertUrlSecret(connector, validated, (await readCredentials(tx, row.id)).secret);
+    assertUrlSecret(connector, validated, (await readCredentials(tx, row.id))[urlSecretKey]);
   const parsed = preparedSettings(connector, validated, input.preparation?.config);
   const connectorName = typeof storedConnector === 'string' ? storedConnector : connector.name;
   const after = {
@@ -740,9 +776,16 @@ export async function updateConnection(
   let changedCredentials: string[] = [];
   let replacedOAuthApp = false;
   const sheetsModeChanged = connectorName === 'piece:google-sheets' && before.app !== parsed.app;
-  if (input.credentials !== undefined || sheetsModeChanged) {
+  const credentialUpdate = input.credentials !== undefined || sheetsModeChanged;
+  const previousMcpUrl =
+    connectorName === 'enrichment' && before.provider === 'mcp'
+      ? McpUrl.parse(before.url)
+      : undefined;
+  const mcpMoved = previousMcpUrl !== undefined && previousMcpUrl !== parsed.url;
+  if (credentialUpdate || mcpMoved) {
     const patch = CredentialPatch.parse(input.credentials ?? {});
     const current = await readCredentials(tx, row.id);
+    assertKnownCredentials(connector, patch, current);
     const next = { ...current };
     for (const [key, value] of Object.entries(patch)) {
       if (value === null) delete next[key];
@@ -785,7 +828,7 @@ export async function updateConnection(
       (current.clientId || replacedOAuthApp)
     )
       throw new RequestRefusedError(
-        'CONFIG',
+        'USAGE',
         `Replacing the ${connectorName === 'piece:zoom' ? 'Zoom' : 'Google Sheets'} OAuth app requires its client ID and client secret together.`,
       );
     if (replacedOAuthApp) for (const key of grantKeys) delete next[key];
@@ -798,10 +841,18 @@ export async function updateConnection(
     // Removing the ID takes its secret, or a later call could pair it with a new ID.
     if ((zoomAppChanged || sheetsAppChanged) && !next.clientId && !patch.clientSecret)
       delete next.clientSecret;
-    credentials = Object.keys(next).sort();
+    if (credentialUpdate) credentials = Object.keys(next).sort();
     changedCredentials = changedKeys(current, next);
-    if (changedCredentials.length)
+    // Bind a legacy grant before losing its server, after counting the caller's edits.
+    const stamp = mcpMoved && next.mcp_tokens && current.mcp_server_url === undefined;
+    if (stamp) next.mcp_server_url = previousMcpUrl;
+    if (credentials && changedCredentials.length)
       await setCredentials(tx, row.id, credentials.length ? next : null);
+    else if (stamp)
+      await setCredentials(tx, row.id, next, {
+        preserveConnectionVerification: true,
+        preserveSinkVerification: true,
+      });
     if (connectorName === 'segment' && Object.keys(patch).length && next.publicApiToken?.trim()) {
       // Cleanup remains due even while ordinary writes wait for sink verification.
       const { sinkDeliveries, sinks } = schema;
@@ -874,6 +925,7 @@ export async function createConnection(
 ) {
   const secrets = secretsInConfig(connector, input.config);
   if (secrets.length) throw new SecretInConfigError(secrets);
+  assertKnownCredentials(connector, input.credentials);
   const validated = parseConnectorConfig(connector, input.config);
   // Nothing is stored yet, so all of it counts as a change.
   const refusal = connector.configUpdateRefusal?.({}, validated);
@@ -896,7 +948,11 @@ export async function createConnection(
   const initialCredentials = process.env.OCMGR_MASTER_KEYS
     ? initialSetupCredentials(connector.name, input.credentials)
     : (input.credentials ?? {});
-  assertUrlSecret(connector, validated, initialCredentials.secret);
+  assertUrlSecret(
+    connector,
+    validated,
+    initialCredentials[connector.webhookUrlSecretKey ?? 'secret'],
+  );
   await assertConnectionEgress(validated);
   const prepared = preparedSettings(connector, validated, input.preparation);
   const config = {

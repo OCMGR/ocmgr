@@ -68,11 +68,10 @@ import { terminalActor } from '../actor.js';
 import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
+import { nonNegativeInt, positiveInt } from '../number-flag.js';
 import { registerImageDownload } from './entity-images.js';
 import { writeExportOutput } from './export-output.js';
 import { queueDeferredSegments } from './labels.js';
-import { positiveInt } from './members.js';
-import { nonNegativeInt } from './review.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 type Tx = Parameters<Parameters<ReturnType<typeof openHandles>['db']['tenant']>[1]>[0];

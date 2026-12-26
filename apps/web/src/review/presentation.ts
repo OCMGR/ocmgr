@@ -9,6 +9,17 @@ export function pairTitle(item: ReviewItem): string {
   return `${safe(item.a, [item.a.name, item.a.handle])} ↔ ${safe(item.b, [cardIdentifier(item.b), item.b.name])}`;
 }
 
+/**
+ * A decision on file that still stands. A merge split since then leaves its item
+ * `accepted`, and the engine takes a fresh decision on that pair, so whether the
+ * two accounts share a member now decides it rather than the status alone.
+ */
+export function isSettled(item: ReviewItem): boolean {
+  const together = item.a.memberId === item.b.memberId;
+  if (item.status === 'accepted' || item.status === 'linked') return together;
+  return item.status === 'rejected' && !together;
+}
+
 type QueueStatus = QueueFilter['status'];
 
 /*

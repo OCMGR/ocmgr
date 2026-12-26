@@ -30,6 +30,7 @@ import {
 } from '../api/presence.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { encodeFilter } from '../lib/filter-url.js';
 import { Checkbox } from '../ui/Checkbox.js';
@@ -1208,7 +1209,7 @@ function PresenceCohort({
           >
             {person.name ?? 'Member'}
             <span className="block truncate text-fine text-muted md:hidden">
-              {person.visitedDays30d} days observed in 30 days
+              {counted(person.visitedDays30d, 'day')} observed in 30 days
               {person.lastVisited ? ` · last ${shortDay(person.lastVisited)}` : ''}
             </span>
           </Link>

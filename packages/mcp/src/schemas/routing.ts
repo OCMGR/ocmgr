@@ -313,7 +313,13 @@ export const ListDiscoveredTargetsInput = z.strictObject({
   page: DiscoveryOptions.shape.page,
   // Private agent envelopes include authenticated encryption overhead. The
   // connector still validates the unwrapped provider cursor against 2048.
-  cursor: z.union([DiscoveryOptions.shape.cursor, z.string().startsWith('ap1.').max(8192)]),
+  cursor: z.union([
+    DiscoveryOptions.shape.cursor,
+    z
+      .string()
+      .regex(/^ap1\..*/, 'Invalid string: must start with "ap1."')
+      .max(8192),
+  ]),
 });
 
 export const ListDiscoveredTargetsOutput = z.object({

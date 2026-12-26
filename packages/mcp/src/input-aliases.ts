@@ -3,6 +3,7 @@ import { z } from 'zod';
 /** Compatibility spellings for the inconsistent person/source selectors. */
 const ALIASES: Record<string, Record<string, string>> = {
   list_presence: { member_id: 'memberId', connection_id: 'connectionId' },
+  get_segment_member_status: { member_id: 'memberId' },
   set_segment_member_status: { member_id: 'memberId', member_ids: 'memberIds' },
   inspect_migration: { connection_id: 'connectionId' },
   list_activity: { memberId: 'member_id' },
@@ -50,7 +51,16 @@ export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
     shape[alias] = original.shape[key]
       .optional()
       .describe(`Alias for ${key}; use either spelling.`);
-    shape[key] = original.shape[key].optional();
+    // Either spelling satisfies a required selector, which JSON Schema's
+    // `required` cannot say, so its description does.
+    const canonical: z.ZodType = original.shape[key];
+    shape[key] = canonical.safeParse(undefined).success
+      ? canonical.optional()
+      : canonical
+          .optional()
+          .describe(
+            [canonical.description, `Required unless ${alias} is given.`].filter(Boolean).join(' '),
+          );
   }
   const normalize = (value: Record<string, unknown>) => {
     const result = { ...value };
@@ -64,21 +74,50 @@ export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
   // canonical shape to existing handlers. Conflicting spellings never win silently.
   const result = z
     .strictObject(shape)
-    .superRefine((value, ctx) => {
-      const seen = { ...value };
-      for (const [alias, key] of active) {
-        if (seen[alias] === undefined) continue;
-        if (seen[key] !== undefined && !sameSelector(seen[key], seen[alias]))
-          ctx.addIssue({
-            code: 'custom',
-            path: [alias],
-            message: `${alias} and ${key} must agree; supply one spelling.`,
-          });
-        seen[key] ??= seen[alias];
-      }
-      const parsed = original.safeParse(normalize(value));
-      if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ ...issue });
-    })
+    .superRefine(
+      (value, ctx) => {
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
+        const seen: Record<string, unknown> = { ...value };
+        for (const [alias, key] of active) {
+          if (seen[alias] === undefined) continue;
+          if (seen[key] !== undefined && !sameSelector(seen[key], seen[alias]))
+            ctx.addIssue({
+              code: 'custom',
+              path: [alias],
+              message: `${alias} and ${key} must agree; supply one spelling.`,
+            });
+          seen[key] ??= seen[alias];
+        }
+        const parsed = original.safeParse(normalize(value));
+        if (parsed.success) return;
+        // The shape above has already reported what is wrong with a field somebody
+        // supplied; what it cannot see is a missing selector or a cross-field rule.
+        const canonicalKey = new Map<PropertyKey | undefined, string>(active);
+        const key = (issue: z.core.$ZodIssue) => {
+          const [first, ...rest] = issue.path;
+          return JSON.stringify([
+            canonicalKey.get(first) ?? first,
+            ...rest,
+            issue.code,
+            // The outer shape may have replaced a union's generic message with branch hints.
+            issue.code === 'unrecognized_keys'
+              ? issue.keys
+              : issue.code === 'invalid_union'
+                ? issue.errors
+                : issue.message,
+          ]);
+        };
+        const reported = new Set(
+          ctx.issues.map((issue) =>
+            key(z.core.util.finalizeIssue({ ...issue }, undefined, z.config())),
+          ),
+        );
+        for (const issue of parsed.error.issues)
+          if (!reported.has(key(issue))) ctx.addIssue({ ...issue });
+        // Run beside a field the shape refused, so one answer names every problem.
+      },
+      { when: () => true },
+    )
     // This still runs after the refinement above refused the value. Throwing here
     // would replace its issues with a bare ZodError, so leave a refused value be.
     .overwrite((value) => {

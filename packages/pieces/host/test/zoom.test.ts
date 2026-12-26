@@ -265,7 +265,7 @@ describe('reviewed patterns are anchored by the host, not by their text', () => 
     prop.pattern = '^[A-Za-z0-9]{6,32}|x$';
     const schema = pieceConfigSchema(mapping);
     expect(() => schema.parse({ [name]: 'abcdef12' })).not.toThrow();
-    expect(() => schema.parse({ [name]: '../../x' })).toThrow();
+    expect(() => schema.parse({ [name]: '../../x' })).toThrow('This value is not accepted.');
     expect(() => schema.parse({ [name]: 'abcdef12/../../x' })).toThrow();
   });
 

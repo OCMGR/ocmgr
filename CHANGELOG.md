@@ -20,6 +20,65 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.5.0] - 2026-12-26
+
+### Breaking changes
+
+- **Fix command line and REST API dates, dry runs, exports and error messages** ([#188](https://github.com/OCMGR/ocmgr/pull/188))
+
+  - A request that sends JSON fields to a route that takes no body now gets a 400. Remove the body, or move `dry_run` to the query string.
+  - A credential name that the source does not use now gets a 400. `GET /v1/connectors/{kind}` lists the names.
+  - A blank value for a command line selector, and a date without a year, are now refused. Leave the flag out, or write the year.
+
+- **Prevent unintended REST writes from ignored dry runs and empty bulk filters** ([#191](https://github.com/OCMGR/ocmgr/pull/191))
+
+  Bulk member changes affect `POST /v1/tags/{id}/members`, `POST /v1/segments/{id}/members`, and the MCP tools `tag_members` and `add_to_segment`. Replace an empty `filter` with `"all": true` only when you intend to change the entire community. Otherwise supply a meaningful filter or explicit member IDs. Omit unused selectors.
+
+  For native REST writes, send request options as a JSON object. Omit the body when a route needs no options. A JSON `null` body still counts as no body. Source pushes and identity fragments keep their own payload formats.
+
+  Use the preview flag spelling and location listed in `/openapi.json`. For example, use `DELETE /v1/tags/{id}?dry_run=true` or `POST /v1/tags/{id}/delete` with `{"dry_run":true}`. Send preview controls only on routes that support them. Omit unused boolean flags or send `true` or `false`.
+
+- **Restrict workspace privileges, bound exports and protect webhook deliveries and private networks** ([#190](https://github.com/OCMGR/ocmgr/pull/190))
+
+  - Approve the tools of each existing gateway, before you upgrade if you can. Datum now exposes only the tools that you list, and a gateway without a list exposes none.
+  - If your instance has more than one workspace, unset `OCMGR_ENV_CREDENTIALS` before you upgrade. Store each source's secrets on its connection instead. The API and worker don't start with several workspaces while the variable is `1`.
+  - Prepare each Discourse webhook again, and register its new private URL in the forum. Datum refuses the forum's deliveries until you do, and setup status says so. Treat the URL as a secret. Then sync the source to collect the members, topics and posts that you missed. Datum can't recover likes from that time, because they arrive only by webhook.
+  - After you upgrade, change the signing secret of each existing GitHub, Vanilla and signed (HMAC) generic source, in Datum and at the sender. Datum now remembers every signed delivery. It can't recognize a repeat of a delivery from before the upgrade once the stored copy expires after 14 days.
+  - If a generic source sends the same signed content twice on purpose, give each one its own event identity. Datum now treats the second as a duplicate.
+  - `OCMGR_EGRESS_PRIVATE` now defaults to `deny`, so Datum refuses destinations on private networks. If you never set the variable, check these before you upgrade:
+    - Private integrations and PostgreSQL destinations, even with a public host, need `OCMGR_EGRESS_PRIVATE=allow`. Use `allow` only on a trusted, isolated installation.
+    - Event destinations that are queues, streams or storage, such as SQS, Kafka or S3, need `OCMGR_QUEUE_DESTINATIONS=allow`. Otherwise Datum turns them off, and they stay off until you enable them again.
+    - Discourse connections need an `https://` forum address. Datum no longer sends the admin key over plain HTTP.
+  - Download large exports over REST with `download=1`. Database statement reports and resets now work only from the instance's command line.
+
+### Added
+
+- Identify Datum in Segment calls and make the Public API token optional ([#176](https://github.com/OCMGR/ocmgr/pull/176))
+- Name the test and group in outcome webhooks ([#177](https://github.com/OCMGR/ocmgr/pull/177))
+- Send Outcomes test groups and results to analytics sinks ([#181](https://github.com/OCMGR/ocmgr/pull/181))
+
+### Fixed
+
+- Count weeks and months in UTC whatever time zone Postgres is set to ([#174](https://github.com/OCMGR/ocmgr/pull/174)). If your Postgres doesn't run in UTC, segments that filter on a date without a time can change.
+- Leave your team and bots out of outcomes that start from a segment ([#175](https://github.com/OCMGR/ocmgr/pull/175))
+- Keep retrying erasures that a destination rejects ([#178](https://github.com/OCMGR/ocmgr/pull/178))
+- Keep erased members out of workflow webhooks ([#179](https://github.com/OCMGR/ocmgr/pull/179))
+- Keep waiting automation deliveries when a destination is edited, and retry interrupted sends ([#180](https://github.com/OCMGR/ocmgr/pull/180))
+- Fix 35 bugs found in a section-by-section sweep of the docs ([#182](https://github.com/OCMGR/ocmgr/pull/182))
+- Fix stale reviews, tracking links, import timestamps and API request handling ([#183](https://github.com/OCMGR/ocmgr/pull/183))
+- Fix CLI privacy settings, event replay windows, migration cutovers and presence imports ([#184](https://github.com/OCMGR/ocmgr/pull/184))
+- Keep saved dates and day counts when switching filter comparisons and correct report parameter labels ([#185](https://github.com/OCMGR/ocmgr/pull/185))
+- Keep erased members out of late outcomes, run webhooks and analytics sends ([#187](https://github.com/OCMGR/ocmgr/pull/187))
+- Fix MCP tool discovery, roster pagination and Explore previews ([#186](https://github.com/OCMGR/ocmgr/pull/186))
+- **Breaking:** Fix command line and REST API dates, dry runs, exports and error messages ([#188](https://github.com/OCMGR/ocmgr/pull/188))
+- Prevent unintended CLI bulk edits, feedback submissions and CSV output ([#189](https://github.com/OCMGR/ocmgr/pull/189))
+- **Breaking:** Prevent unintended REST writes from ignored dry runs and empty bulk filters ([#191](https://github.com/OCMGR/ocmgr/pull/191))
+- Fix answers that MCP clients rejected, oversized tool results and unclear refusals ([#193](https://github.com/OCMGR/ocmgr/pull/193))
+
+### Security
+
+- **Breaking:** Restrict workspace privileges, bound exports and protect webhook deliveries and private networks ([#190](https://github.com/OCMGR/ocmgr/pull/190))
+
 ## [0.4.0] - 2026-12-24
 
 ### Breaking changes
@@ -304,6 +363,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.5.0]: https://github.com/OCMGR/ocmgr/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/OCMGR/ocmgr/compare/v0.3.6...v0.4.0
 [0.3.6]: https://github.com/OCMGR/ocmgr/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/OCMGR/ocmgr/compare/v0.3.4...v0.3.5

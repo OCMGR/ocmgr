@@ -2,10 +2,12 @@ import { expect, it } from 'vitest';
 import { resolveEgressConfig, resolveEgressPolicy } from '../src/doctor/env.js';
 import { warnEgressHosts } from '../src/runtime-env.js';
 
-it('resolves hosted and self-host defaults with explicit operator overrides', () => {
-  expect(resolveEgressPolicy({})).toBe('allow');
+it('defaults every runtime to deny and preserves explicit operator overrides', () => {
+  expect(resolveEgressPolicy({})).toBe('deny');
+  expect(resolveEgressPolicy({ OCMGR_EGRESS_PRIVATE: '' })).toBe('deny');
   expect(resolveEgressPolicy({ OCMGR_HOSTED: '1' })).toBe('deny');
   expect(resolveEgressPolicy({ OCMGR_HOSTED: '1', OCMGR_EGRESS_PRIVATE: 'allow' })).toBe('allow');
+  expect(resolveEgressPolicy({ OCMGR_EGRESS_PRIVATE: 'allow' })).toBe('allow');
   expect(resolveEgressPolicy({ OCMGR_EGRESS_PRIVATE: 'deny' })).toBe('deny');
   expect(() => resolveEgressPolicy({ OCMGR_EGRESS_PRIVATE: 'oops' })).toThrow();
 });
@@ -28,7 +30,7 @@ it('admits exactly the OUTPOST_URL origin for the events client, and nothing wit
   });
   // The origin only: a path, a trailing slash and a default port all normalise away.
   expect(resolveEgressConfig({ OUTPOST_URL: 'https://delivery.example:443/2025-07-01/' })).toEqual({
-    policy: 'allow',
+    policy: 'deny',
     admit: { events: 'https://delivery.example' },
     hosts: {},
   });

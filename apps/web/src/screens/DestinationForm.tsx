@@ -13,6 +13,7 @@ import { useAllTags } from '../api/queries/tags.js';
 import type { operations } from '../api/schema.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -30,6 +31,9 @@ const message = (err: unknown): string =>
     : err instanceof Error
       ? err.message
       : 'That did not go through.';
+
+/** Header-map refusals name the header and never its value, so they can be shown beside secrets. */
+const HEADER_PROBLEM = /^(?:Invalid webhook header map\.|The custom header ")/;
 
 /** The one URL shape Claude issues for a routine; the server checks it again. */
 const FIRE_URL =
@@ -359,6 +363,12 @@ export function DestinationForm({
                 setError(
                   'Paste the API trigger token Claude showed when you added the trigger, not a Claude API key.',
                 );
+              else if (err instanceof ApiError && HEADER_PROBLEM.test(err.message))
+                setError(
+                  err.message === 'Invalid webhook header map.'
+                    ? 'Enter the custom headers as a JSON object of names and text values, such as {"X-Team": "community"}.'
+                    : err.message,
+                );
               else
                 setError(
                   'Could not save the destination. Check the settings and credentials and retry.',
@@ -368,9 +378,7 @@ export function DestinationForm({
         }}
       >
         <h3 className="text-cell font-semibold">
-          {existing
-            ? 'Edit destination'
-            : `New ${automationNames[kind] ?? schema?.label.toLowerCase() ?? kind}`}
+          {existing ? 'Edit destination' : `New ${automationNames[kind] ?? schema?.label ?? kind}`}
         </h3>
         {automation && <AutomationHelp kind={kind} />}
         {types.error && <ErrorLine>{message(types.error)}</ErrorLine>}
@@ -478,7 +486,7 @@ export function DestinationForm({
               ? 'Counting…'
               : volume.error
                 ? 'Could not estimate volume.'
-                : `${volume.data?.eventsLast7Days ?? 0} matching events in the last 7 days`}
+                : `${counted(volume.data?.eventsLast7Days ?? 0, 'matching event')} in the last 7 days`}
             {volume.data?.highVolume && <Pill dim>High volume</Pill>}
             {routine ? (
               <RoutineHelp label="About routine volume">

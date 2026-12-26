@@ -4,6 +4,7 @@
  * shows runs or a push source's delivery log, and Settings is how it is wired.
  * Setup steps live in the docs and connect flow; this page links to them.
  */
+
 import {
   type MutationState,
   useInfiniteQuery,
@@ -36,6 +37,7 @@ import {
   type Verification,
 } from '../api/sources.js';
 import { verifyConnection } from '../api/verification.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
 import { ago, dayKey, localDayMonth, localHourMinute } from '../lib/since.js';
 import { kindOf, reconnectHref } from '../lib/source-catalogue.js';
@@ -338,7 +340,7 @@ function ConnectionScreen({
         }),
       ),
   });
-  const push = kind === 'generic';
+  const push = kind === 'generic' || kind === 'commonroom-compat';
   const slackUpload = kind === 'slack-export' && c?.browserUpload === true;
   const tabs: SourceTab[] = [
     'overview',
@@ -1554,7 +1556,7 @@ function capabilityRows(
         read === undefined
           ? '—'
           : read
-            ? `${grouped(c.identityCount)} accounts · bots left out`
+            ? `${counted(c.identityCount, 'account')} · bots left out`
             : `Missing ${!scopes.includes('users:read') ? 'users:read' : 'channels:read'}`,
       action: 'reconnect',
     },
@@ -1598,7 +1600,7 @@ function capabilityRows(
       status: presence?.lastError
         ? 'Last push failed'
         : presence?.enabled
-          ? `${presence.lastSuccessAt ? `Pushed ${when(presence.lastSuccessAt)}` : 'No pushes yet'}${people !== undefined ? ` · ${grouped(people)} people seen today` : ''}`
+          ? `${presence.lastSuccessAt ? `Pushed ${when(presence.lastSuccessAt)}` : 'No pushes yet'}${people !== undefined ? ` · ${counted(people, 'person', 'people')} seen today` : ''}`
           : 'Off',
     },
     {
@@ -1926,7 +1928,7 @@ function SourceStats({ connection: c }: { connection: Connection }) {
     {
       label: 'Linked to another source',
       value: !empty && d?.linked.share != null ? `${Math.round(d.linked.share * 100)}%` : '—',
-      suffix: d && !empty ? `${grouped(d.linked.accounts)} accounts` : undefined,
+      suffix: d && !empty ? `${counted(d.linked.accounts, 'account')}` : undefined,
       tip: "Share of this source's accounts joined to an account from another source. Team excluded.",
       doc: docsUrl('members/matching'),
     },
@@ -2149,12 +2151,14 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
       ? [
           run.pages ? `${run.pages} ${run.pages === 1 ? 'page' : 'pages'}` : undefined,
           run.counts.identitiesRead !== undefined
-            ? `${grouped(run.counts.identitiesRead)} accounts read`
+            ? `${counted(run.counts.identitiesRead, 'account')} read`
             : undefined,
           run.counts.identitiesCreated !== undefined
             ? `${grouped(run.counts.identitiesCreated)} new`
             : undefined,
-          run.counts.people !== undefined ? `${grouped(run.counts.people)} people seen` : undefined,
+          run.counts.people !== undefined
+            ? `${counted(run.counts.people, 'person', 'people')} seen`
+            : undefined,
           run.counts.unclassifiedActors !== undefined
             ? `${grouped(run.counts.unclassifiedActors)} unreadable ${run.counts.unclassifiedActors === 1 ? 'account' : 'accounts'}, activity left out`
             : undefined,
@@ -2360,10 +2364,12 @@ function LatestImport({
                     : latest.status.charAt(0).toUpperCase() + latest.status.slice(1)}
               </span>
               {counts?.identitiesRead !== undefined && (
-                <span className="text-muted">{grouped(counts.identitiesRead)} accounts read</span>
+                <span className="text-muted">{counted(counts.identitiesRead, 'account')} read</span>
               )}
               {counts?.activities !== undefined && (
-                <span className="text-muted">{grouped(counts.activities)} activities</span>
+                <span className="text-muted">
+                  {counted(counts.activities, 'activity', 'activities')}
+                </span>
               )}
             </>
           ) : (
@@ -2747,6 +2753,9 @@ function SlackSigningSecret({ connectionId }: { connectionId: string }) {
   );
 }
 
+/** Prepared addresses already brought into view, so a return to the tab stays where it is. */
+const shownAddresses = new WeakSet<object>();
+
 /** Masked URLs and guarded navigation, with explanations in tooltips. */
 function WebhookSettings({
   connection: c,
@@ -2790,8 +2799,16 @@ function WebhookSettings({
       : lastResult;
   const secret =
     !!result?.url && (result.urlContainsSecret ?? webhookUrlCarriesSecret(result.url, c.kind));
+  // The address is at the end of a long tab, and the action that asked for it can be in the header.
+  const section = useRef<HTMLDivElement>(null);
+  const prepared = state?.status === 'success' ? state.data : undefined;
+  useEffect(() => {
+    if (!prepared || shownAddresses.has(prepared)) return;
+    shownAddresses.add(prepared);
+    section.current?.scrollIntoView?.({ block: 'center' });
+  }, [prepared]);
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div ref={section} className="flex min-w-0 flex-col gap-3">
       <SettingsLeaveGuard dirty={false} revealed={secret && revealed} />
       <div>
         <Control

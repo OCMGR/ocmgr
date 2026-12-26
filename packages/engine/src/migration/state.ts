@@ -4,7 +4,7 @@ import { lockWorkspace as lockErasure } from '@ocmgr/vault';
 import { and, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from '../chunk.js';
-import { ConnectionNotFoundError, MigrationSourceError, MigrationStateError } from '../errors.js';
+import { ConnectionNotFoundError, MigrationStateError } from '../errors.js';
 import { startIngestRun } from '../runs.js';
 import { withoutNul } from '../without-nul.js';
 import {
@@ -66,7 +66,7 @@ export async function startMigration(
     connection.config.connector !== 'commonroom' ||
     connection.config.sourceWorkspace !== input.sourceWorkspace
   )
-    throw new MigrationSourceError('workspace');
+    throw otherMigrationWorkspace();
   const [bindingConflict] = await tx
     .select({ id: runs.id })
     .from(runs)
@@ -120,7 +120,7 @@ export async function startMigration(
       'Resume or cancel the existing migration before starting another.',
     );
   if (inspection && inspection.sourceWorkspace !== input.sourceWorkspace)
-    throw new MigrationSourceError('workspace');
+    throw otherMigrationWorkspace();
   const ingestRunId = await startIngestRun(tx, input.connectionId, 'import');
   const [run] = await tx
     .insert(runs)
@@ -222,10 +222,16 @@ export async function changeMigrationState(tx: TenantTx, id: string, action: 're
   return migrationStatus(tx, id);
 }
 /** Upload normalized, bounded pages; domain import is performed by the same worker as REST/MCP. */
+/** The caller named a workspace, or a connection, that this migration cannot use. */
+export const otherMigrationWorkspace = () =>
+  new MigrationStateError(
+    'USAGE',
+    'That is not the Common Room workspace this connection is for. Send the connection’s own sourceWorkspace, or use a connection made for the other workspace.',
+  );
 export async function stageMigrationPage(tx: TenantTx, raw: z.infer<typeof MigrationUploadInput>) {
   const input = MigrationUploadInput.parse({ ...raw, page: withoutNul(raw.page) });
   if (Buffer.byteLength(JSON.stringify(input.page)) > 8 * 1024 * 1024)
-    throw new MigrationSourceError('contract');
+    throw new MigrationStateError('USAGE', 'A page may hold at most 8 MiB. Send smaller pages.');
   // Tombstone reads and payload writes share the redactor's fence, before graph/row locks.
   // Vault fence shared: only excludes erasure and rotation (ADR 0053).
   await lockErasure(tx, 'shared');
@@ -237,10 +243,18 @@ export async function stageMigrationPage(tx: TenantTx, raw: z.infer<typeof Migra
     .select()
     .from(streams)
     .where(and(eq(streams.runId, input.id), eq(streams.dataset, input.dataset)));
-  if (stream?.transport !== 'bundle' || input.page.records.some((r) => r.dataset !== input.dataset))
-    throw new MigrationSourceError('contract');
+  if (stream?.transport !== 'bundle')
+    throw new MigrationStateError(
+      'USAGE',
+      `This migration does not take ${input.dataset} pages: start it with that dataset and transport bundle.`,
+    );
+  if (input.page.records.some((r) => r.dataset !== input.dataset))
+    throw new MigrationStateError(
+      'USAGE',
+      `Every record on a ${input.dataset} page must have dataset ${input.dataset}.`,
+    );
   if (input.cursor && input.cursor === input.page.nextCursor)
-    throw new MigrationSourceError('contract');
+    throw new MigrationStateError('USAGE', 'nextCursor must differ from this page’s own cursor.');
   const cursorKey = migrationCursorKey(input.cursor),
     digest = migrationHash(JSON.stringify(input.page));
   const [previous] = await tx

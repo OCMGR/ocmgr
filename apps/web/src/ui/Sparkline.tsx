@@ -168,9 +168,10 @@ export function VolumeStrip({
         <span className="text-fine text-muted">{label}</span>
         <span className="text-fine text-accent-text">
           {(!moved && rangeLabel) ||
-            (formatDate
-              ? `Showing ${formatDate(days[draft[0]]?.date ?? '')} – ${formatDate(days[draft[1]]?.date ?? '')}`
-              : `${days[draft[0]]?.date} – ${days[draft[1]]?.date}`)}
+            ((moved || draft[0] > 0 || draft[1] < days.length - 1) &&
+              (formatDate
+                ? `Showing ${formatDate(days[draft[0]]?.date ?? '')} – ${formatDate(days[draft[1]]?.date ?? '')}`
+                : `${days[draft[0]]?.date} – ${days[draft[1]]?.date}`))}
         </span>
       </div>
       <div

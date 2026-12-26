@@ -116,3 +116,17 @@ it('keeps a pending or failed secret replacement local to the form', async () =>
   expect(input).toHaveValue(draft);
   expect(queryClient.getMutationCache().getAll()).toEqual(mutations);
 });
+
+it('says a mapping is not valid JSON beside its save button', async () => {
+  const { user } = mountAt('/sources/c-generic?tab=settings');
+  const panel = within(await screen.findByRole('region', { name: 'Webhook source settings' }));
+  const mapping = panel.getByLabelText(/^JSON mapping/);
+  await user.clear(mapping);
+  await user.type(mapping, '{{broken');
+  const save = panel.getByRole('button', { name: 'Save mapping settings' });
+  await user.click(save);
+  const problem = await panel.findByRole('alert');
+  expect(problem).toHaveTextContent('The mapping is not valid JSON.');
+  expect(save.closest('form')).toContainElement(problem);
+  expect(patches()).toEqual([]);
+});

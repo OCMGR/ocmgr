@@ -1,4 +1,9 @@
-import { auditErasureRefusal, configureEgress, MemberErasedError } from '@ocmgr/engine';
+import {
+  auditErasureRefusal,
+  classifyError,
+  configureEgress,
+  MemberErasedError,
+} from '@ocmgr/engine';
 /** Glue between commander actions and the output/error conventions. */
 import { instanceJudgment } from '@ocmgr/judgment';
 import type { Command } from 'commander';
@@ -75,7 +80,7 @@ export function withOutput<O extends GlobalOptions, A extends unknown[]>(
           { actor: terminalActor(opts.actor), surface: 'cli', path: names.join(' ') },
           (auditError) =>
             out.note('warning: the refusal could not be recorded in the audit log', {
-              error: auditError instanceof Error ? auditError.message : String(auditError),
+              error: classifyError(auditError).message,
             }),
         );
         await handles?.close().catch(() => undefined);

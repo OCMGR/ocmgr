@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { cloneElement, type ReactNode, useEffect, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
+import { counted, people } from '../lib/counted.js';
 import { Card } from '../ui/Card.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { inputClass, Select, TextInput } from '../ui/Field.js';
@@ -207,7 +208,8 @@ function Estimate({
   o: Options;
   review?: () => void;
 }) {
-  const count = d.once && d.start !== 'question' ? 'people' : 'entries';
+  const once = d.once && d.start !== 'question';
+  const count = (n: number) => (once ? people(n) : counted(n, 'entry', 'entries'));
   const row = (key: string, label: string, value: ReactNode) => (
     <div key={key} className="flex min-h-8 items-center justify-between gap-3 text-base text-ink">
       <span className="truncate" title={label}>
@@ -220,7 +222,7 @@ function Estimate({
     <div className="flex flex-col gap-2">
       {data.eligible !== null && (
         <p className="text-row font-semibold text-ink">
-          {data.eligible} {count} would have qualified
+          {count(data.eligible)} would have qualified
         </p>
       )}
       <p className="text-fine text-muted">{data.note}</p>
@@ -462,13 +464,12 @@ export function Builder({
   const conflict =
     (d.startSegment && d.startSegment === d.goalSegment) ||
     d.audience.some((a) => a.id === d.startSegment || (a.id === d.goalSegment && !a.exclude));
+  const badHours = !(d.hours > 0 && d.hours <= 8760 && Number.isInteger(d.hours));
   const ready =
     !conflict &&
     chosen &&
     target &&
-    d.hours > 0 &&
-    d.hours <= 8760 &&
-    Number.isInteger(d.hours) &&
+    !badHours &&
     (d.start !== 'segment' || !!d.startSegment) &&
     (d.start !== 'workflow' || !!d.workflow) &&
     (d.start !== 'question' || !!d.rule) &&
@@ -557,7 +558,9 @@ export function Builder({
   const review = () => stage(base);
   const summary = ready
     ? question(d, o)
-    : 'Choose a starting event and a goal to see your question.';
+    : chosen && target && badHours
+      ? 'Enter a whole number of hours, from 1 to 8,760.'
+      : 'Choose a starting event and a goal to see your question.';
   const missingAudience =
     template === 'regular' && !o.segments.some((v) => v.name.toLowerCase() === 'newcomers');
   const canSave = ready && !!name.trim() && !save.isPending;
@@ -788,7 +791,9 @@ export function Builder({
             ? (preview.error?.message ?? 'Estimating recent matches…')
             : conflict
               ? 'Choose different start, audience and target segments.'
-              : 'Complete your choices to preview recent matches.'}
+              : chosen && target && badHours
+                ? 'Enter a whole number of hours, from 1 to 8,760.'
+                : 'Complete your choices to preview recent matches.'}
         </p>
       )}
       {ready && (!preview.data || preview.isError) && (
@@ -804,6 +809,7 @@ export function Builder({
   );
   const nameField = (
     <TextInput
+      autoFocus={naming}
       aria-label="Name"
       className="w-full md:w-[280px]"
       value={name}

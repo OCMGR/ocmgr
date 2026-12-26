@@ -15,6 +15,14 @@ import { SettingsSection } from '../ui/SettingsSection.js';
 
 const usageDay = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
 
+/** "2026-12" as "December 2026". */
+const monthName = (month: string) =>
+  new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
 export function Usage() {
   const query = useUsage();
   const client = useQueryClient();
@@ -110,7 +118,7 @@ export function Usage() {
           >
             {data.months.map((m, index) => (
               <option key={m.month} value={index}>
-                {m.month}
+                {monthName(m.month)}
               </option>
             ))}
           </Select>

@@ -23,7 +23,7 @@ import { WORKSPACE_PERSON_HINT } from '@ocmgr/core';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { type CallToolResult, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { auditErasureRefusal, classifyError, isDryRunArgs } from '@ocmgr/engine';
+import { auditErasureRefusal, classifyError, isDryRunArgs, pgError } from '@ocmgr/engine';
 import { invokeTool } from './agent-privacy.js';
 import {
   CHART_APP_HTML,
@@ -34,11 +34,11 @@ import {
   presentReportChart,
   supportsChartApp,
 } from './chart-app.js';
-import { ToolAccessError, type ToolContext } from './context.js';
+import { ToolAccessError, type ToolContext, ToolLimitError } from './context.js';
 import { type HostedEventsOptions, registerEventsProtocol } from './events-protocol.js';
 import { guidanceText } from './guidance.js';
 import { SETUP_PROMPT_ARGS, setupPromptText } from './prompts.js';
-import { publicError } from './public-error.js';
+import { publicError, renderErrorMessage } from './public-error.js';
 import { DOC_RESOURCES, HOSTED_DOC_RESOURCES, readDoc, resolveDocsDir } from './resources.js';
 import {
   actDiscoveryInstructions,
@@ -53,7 +53,6 @@ import { WORKFLOW_PROMPTS, workflowPromptText } from './workflow-prompts.js';
 /** The product name clients show for this server; code identifiers stay `ocmgr`. */
 export const SERVER_NAME = 'datum';
 export const SERVER_TITLE = 'Datum';
-export const SERVER_VERSION = '0.1.0';
 
 /**
  * What the server tells a client it is for. Clients show this to the model
@@ -95,15 +94,18 @@ function hintOf(err: unknown): string | undefined {
  * lives in this package rather than the engine, so it is read first.
  */
 export function renderError(err: unknown): { code: string; message: string; hint?: string } {
-  if (err instanceof ToolAccessError) {
+  if (err instanceof ToolAccessError || err instanceof ToolLimitError) {
     const hint = hintOf(err);
     return { code: err.code, message: err.message, ...(hint !== undefined ? { hint } : {}) };
   }
   const classified = classifyError(err);
-  const hint = hintOf(err) ?? classified.hint;
+  // A driver hint can quote the same stored value as the rejected row.
+  const hint = /^(22|23)/.test(pgError(err)?.code ?? '')
+    ? classified.hint
+    : (hintOf(err) ?? classified.hint);
   return {
     code: classified.code,
-    message: guidanceText(classified.message, 'mcp'),
+    message: renderErrorMessage(classified, (text) => guidanceText(text, 'mcp')),
     ...(hint !== undefined ? { hint: guidanceText(hint, 'mcp') } : {}),
   };
 }
@@ -221,6 +223,8 @@ export type ErrorDisclosure = 'public' | 'local';
 export interface McpServerOptions {
   agentPrivacy?: 'standard' | 'masked' | 'pseudonymous';
   toolListMode?: ToolListMode;
+  /** The running build's version, as `/healthz` and `ocmgr --version` report it. */
+  version?: string;
   /** Authenticated workspace name, resolved through its tenant transaction. */
   workspaceName?: string;
   /** Effective live scopes, already intersected with role/consent. Absent on stdio. */
@@ -240,8 +244,15 @@ export interface McpServerOptions {
 /** An MCP server bound to one workspace through `ctx`. */
 export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}): McpServer {
   const hosted = options.hostedScopes !== undefined;
-  if (hosted) ctx = { ...ctx, hosted: true };
+  // A hosted client cannot consume a path on this server. Oversized results
+  // stop at the inline cap instead of leaving a spool file behind.
+  if (hosted) ctx = { ...ctx, hosted: true, retainExportFile: false };
   const mode = options.toolListMode ?? 'compact';
+  const serverInfo = {
+    name: SERVER_NAME,
+    title: SERVER_TITLE,
+    version: options.version ?? '0.0.0',
+  };
   const instructions = [
     SERVER_INSTRUCTIONS,
     ...(options.agentPrivacy === 'masked'
@@ -268,16 +279,13 @@ export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}
           hostedDiscoveryInstructions(options.hostedScopes),
         ]),
   ].join('\n\n');
-  const server = new McpServer(
-    { name: SERVER_NAME, title: SERVER_TITLE, version: SERVER_VERSION },
-    {
-      // GHSA-46jr-4wx8-v453: byte limits alone do not bound schema validation.
-      // Hosted calls count nested array elements and object keys before Zod;
-      // local stdio retains the operator's existing bulk-input behaviour.
-      ...(options.hostedScopes === undefined ? {} : { maxToolInputElements: 10_000 }),
-      instructions,
-    },
-  );
+  const server = new McpServer(serverInfo, {
+    // GHSA-46jr-4wx8-v453: byte limits alone do not bound schema validation.
+    // Hosted calls count nested array elements and object keys before Zod;
+    // local stdio retains the operator's existing bulk-input behaviour.
+    ...(options.hostedScopes === undefined ? {} : { maxToolInputElements: 10_000 }),
+    instructions,
+  });
   for (const tool of TOOLS)
     register(server, ctx, tool, options.errorDisclosure ?? 'public', options.onToolFailure);
 
@@ -373,7 +381,7 @@ export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}
   if (options.hostedEvents)
     registerEventsProtocol(server, options.hostedEvents, {
       instructions,
-      serverInfo: { name: SERVER_NAME, title: SERVER_TITLE, version: SERVER_VERSION },
+      serverInfo,
     });
   return server;
 }

@@ -129,22 +129,38 @@ function settings(raw: unknown) {
   const config = RoutineConfig.safeParse(input.config);
   const selection = RoutineSelection.safeParse({ topics: input.topics, filters: input.filters });
   const credentials = RoutineCredentials.safeParse(input.credentials);
-  // Name the part that is wrong so callers can tell whether the URL, the
-  // token or a filter was refused.
-  if (!config.success) {
-    const url = config.error.issues.some((issue) => issue.path[0] === 'url');
+  if (!config.success || !credentials.success) {
+    const unknown: string[] = [];
+    for (const [group, result] of Object.entries({ config, credentials }))
+      for (const issue of result.error?.issues ?? [])
+        if (issue.code === 'unrecognized_keys')
+          unknown.push(...issue.keys.map((key) => `${group}.${key}`));
+    const extra = unknown.length
+      ? `A Claude routine has no setting named ${unknown.join(', ')}.`
+      : '';
+    const url = config.error?.issues.some((issue) => issue.path[0] === 'url');
+    if (config.error?.issues.some((issue) => issue.code !== 'unrecognized_keys'))
+      throw new DestinationConfigError(
+        [
+          extra,
+          url ? 'The Fire URL is not one Claude issues.' : 'Invalid Claude routine instructions.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        url
+          ? 'Paste the Fire URL from the routine’s Edit → Instructions in Claude: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire, with nothing after /fire.'
+          : 'Keep the instructions to 4,000 characters.',
+      );
+    if (credentials.error?.issues.some((issue) => issue.code !== 'unrecognized_keys'))
+      throw new DestinationConfigError(
+        [extra, 'The routine token is missing or malformed.'].filter(Boolean).join(' '),
+        'Paste the API trigger token Claude showed when you added the trigger, not a Claude API key.',
+      );
     throw new DestinationConfigError(
-      url ? 'The Fire URL is not one Claude issues.' : 'Invalid Claude routine instructions.',
-      url
-        ? 'Paste the Fire URL from the routine’s Edit → Instructions in Claude: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire, with nothing after /fire.'
-        : 'Keep the instructions to 4,000 characters.',
+      extra,
+      'Settings are config.url and config.instructions; the token goes in credentials.token.',
     );
   }
-  if (!credentials.success)
-    throw new DestinationConfigError(
-      'The routine token is missing or malformed.',
-      'Paste the API trigger token Claude showed when you added the trigger, not a Claude API key.',
-    );
   if (!selection.success)
     throw new DestinationConfigError(
       'Invalid Claude routine events or filters.',

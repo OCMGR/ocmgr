@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { Json200 } from '../api/client.js';
 import { useSinkDeliveries, useSinks } from '../api/queries.js';
-import { dayMonthYear } from '../lib/language.js';
+import { eventVerb } from '../lib/activity-types.js';
+import { dayMonthYear, sourceName } from '../lib/language.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { grouped } from '../ui/Shell.js';
@@ -101,6 +102,14 @@ export const EVENT_STATUS: Record<string, string> = {
   unpublished: 'Not sent',
 };
 
+/** Changed fields whose stored name is not the word for them. */
+const CHANGED_WORDS: Record<string, string> = {
+  activity_90d: '90-day activity',
+  first_seen: 'first seen',
+  last_seen: 'last seen',
+  exclusion: 'visibility',
+};
+
 const text = (v: unknown): string | undefined =>
   typeof v === 'string' && v !== '' ? v : undefined;
 
@@ -113,10 +122,14 @@ export function eventSummary(topic: string, payload: Record<string, unknown>): s
   const profile = (payload.profile ?? {}) as Record<string, unknown>;
   const who = text(profile.name);
   const changed = Array.isArray(payload.changed)
-    ? payload.changed.filter((c): c is string => typeof c === 'string').join(', ')
+    ? payload.changed
+        .filter((c): c is string => typeof c === 'string')
+        .map((c) => CHANGED_WORDS[c] ?? c.replaceAll('_', ' '))
+        .join(', ')
     : '';
   const segment = text(payload.segment_name);
   const org = text(payload.name);
+  const source = text(payload.source);
   switch (topic) {
     case 'member.created':
       return who && `${who} joined`;
@@ -139,9 +152,18 @@ export function eventSummary(topic: string, payload: Record<string, unknown>): s
     case 'member.untagged':
       return text(payload.tag_name) && `Untagged ${text(payload.tag_name)}`;
     case 'identity.created':
-      return text(payload.source) && `New ${text(payload.source)} account`;
+      return source && `New ${sourceName(source)} account`;
     case 'activity.created':
-      return text(payload.ref);
+      return (
+        text(payload.ref) ??
+        [text(payload.type) && eventVerb(String(payload.type)), source && sourceName(source)]
+          .filter(Boolean)
+          .join(' · ')
+      );
+    case 'activity.tagged':
+      return text(payload.tag_name) && `Tagged ${text(payload.tag_name)}`;
+    case 'import.completed':
+      return source && sourceName(source);
     case 'connection.unhealthy':
       return text(payload.reason);
     default:

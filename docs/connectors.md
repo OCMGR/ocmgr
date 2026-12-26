@@ -73,10 +73,10 @@ Environment fallback is **local-operator only**: terminal commands and stdio
 MCP may use it. REST, hosted MCP, webhooks and background workers use stored
 vault credentials only by default. An operator of a single-tenant instance may
 set `OCMGR_ENV_CREDENTIALS=1` on the API and workers to enable fallback there too.
-Never enable it on a multi-tenant instance: a workspace owner can point a
-connector at a server they control and receive the instance's credential.
-`ocmgr doctor` warns about ignored environment credentials and about enabling
-this flag with more than one workspace.
+API and worker startup refuse this flag when more than one workspace exists,
+and workspace creation refuses a second workspace while it remains enabled.
+`ocmgr doctor` warns about ignored environment credentials and fails when this
+flag is enabled with more than one workspace.
 
 Declare an `env:` fallback only when a human will plausibly run that connector
 from a terminal before there is a workspace to store anything in.

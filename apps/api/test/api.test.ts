@@ -666,7 +666,7 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
     expect(envelope.format).toBe('csv');
   });
 
-  it('downloads the whole export when it went to a file, and leaves no copy behind', async () => {
+  it('streams requested exports and refuses remote spill files', async () => {
     const exportDir = mkdtempSync(join(tmpdir(), 'ocmgr-export-'));
     tempDirs.push(exportDir);
     const small = await apiHarness({
@@ -685,21 +685,69 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
         expect((await res.text()).split('\n')[0]).toContain('name');
       }
       expect(readdirSync(exportDir)).toEqual([]);
-      // Without asking for the file, the envelope still names where it is.
-      const envelope = await small.request('/v1/export', { token: small.token });
-      expect(await envelope.json()).toMatchObject({ truncated: true, format: 'csv' });
-      expect(readdirSync(exportDir)).toHaveLength(1);
+      for (const path of ['/v1/export', '/v1/export/organisations']) {
+        const envelope = await small.request(path, { token: small.token });
+        expect(envelope.status).toBe(413);
+        expect(await envelope.json()).toMatchObject({
+          error: { code: 'PAYLOAD_TOO_LARGE' },
+        });
+        expect(readdirSync(exportDir)).toEqual([]);
+      }
+      const mcp = await small.request(`/mcp/${small.workspaceId}`, {
+        method: 'POST',
+        token: small.readToken,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'export_organisations', arguments: {} },
+        }),
+      });
+      expect(mcp.status).toBe(200);
+      expect(await mcp.json()).toMatchObject({
+        result: {
+          isError: true,
+          content: [{ text: expect.stringContaining('PAYLOAD_TOO_LARGE') }],
+        },
+      });
+      expect(readdirSync(exportDir)).toEqual([]);
     } finally {
       await small.close();
     }
   });
 
   it('will not hand a browser a JSON export as text/csv', async () => {
-    const res = await h.request('/v1/export?format=json&download=1', {
-      headers: { accept: 'text/csv' },
-    });
+    const res = await h.request('/v1/export?format=json', { headers: { accept: 'text/csv' } });
     expect(res.headers.get('Content-Type')).toContain('application/json');
     expect((await res.json()) as { format: string }).toMatchObject({ format: 'json' });
+  });
+
+  it('streams a JSON export asked for as a file, whatever its size', async () => {
+    const exportDir = mkdtempSync(join(tmpdir(), 'ocmgr-json-export-'));
+    const small = await apiHarness({ inlineExportBytes: 1, exportDir });
+    try {
+      for (const download of ['1', 'true']) {
+        const res = await small.request(`/v1/export?format=json&download=${download}`, {
+          token: small.token,
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Content-Type')).toBe('application/json');
+        expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="members.json"');
+        // The export itself, not the envelope naming a file on the server.
+        expect(await res.text()).not.toContain('truncated');
+      }
+      expect(readdirSync(exportDir)).toEqual([]);
+      const refused = await small.request('/v1/export?download=yes', { token: small.token });
+      expect(refused.status).toBe(400);
+      expect(readdirSync(exportDir)).toEqual([]);
+    } finally {
+      await small.close();
+      rmSync(exportDir, { recursive: true, force: true });
+    }
   });
 
   it('a member id that is not in this workspace is a NOT_FOUND envelope', async () => {

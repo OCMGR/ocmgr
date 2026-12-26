@@ -2,6 +2,13 @@
 const COMMANDS: Record<string, string> = {
   tag_members: 'ocmgr tags bulk',
   list_custom_fields: 'ocmgr custom-fields list',
+  list_inbound: 'ocmgr inbound list',
+  list_routing_rules: 'ocmgr routing rule list',
+  publish_events: 'ocmgr events publish',
+  restore_organisation: 'ocmgr organisations restore',
+  merge_members: 'ocmgr members merge',
+  unmerge_link: 'ocmgr merge undo',
+  start_migration: 'ocmgr migration start',
   list_events: 'ocmgr events list',
   list_outbox_deliveries: 'ocmgr events outbox',
   list_delivery_attempts: 'ocmgr events attempts',
@@ -31,22 +38,38 @@ const COMMANDS: Record<string, string> = {
   list_destination_types: 'ocmgr events destination types',
   send_member_to_agent: 'ocmgr members send-agent <memberId>',
   send_organisation_to_agent: 'ocmgr organisations send-agent <organisationId>',
+  push_source_data: 'ocmgr sources push <id>',
+  prepare_connection_webhook: 'ocmgr connection webhook <id>',
   update_destination: 'ocmgr events destination update <id> --file <path>',
 };
 
 export function cliText(text: string): string {
+  // Destination commands take a JSON file, including its credential fields.
+  if (
+    /^(Invalid automation settings:|A Claude routine has no setting|Settings are config\.url)/.test(
+      text,
+    )
+  )
+    return text;
   return text
     .replace(
       /Use explore with ocmgr\.help\("[^"]+"\) for the full schema\./g,
       'Run this command with --help for the full schema.',
     )
-    .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (name) => COMMANDS[name] ?? name)
-    .replace(/credentials\.token/g, '--secret-file <path> (JSON containing token)')
+    .replace(/run_backfill and cursor: null/g, 'ocmgr ingest <connectionId> --cursor null')
+    .replace(
+      /(?<!\b(?:config|credentials)\.)\b[a-z]+(?:_[a-z]+)+\b/g,
+      (name) => COMMANDS[name] ?? name,
+    )
+    .replace(
+      /credentials\.token(?! using ocmgr events destination update\b)/g,
+      '--secret-file <path> (JSON containing token)',
+    )
     .replace(/pinned: false/g, '--unpin')
     .replace(/cursor: null/g, '--cursor null')
     .replace(/archived: false/g, '--restore')
     .replace(/include_archived: true/g, '--include-archived')
-    .replace(/teamDomains/g, '--team-domains')
+    .replace(/(?<!\b(?:config|credentials)\.)teamDomains/g, '--team-domains')
     .replace(/name for a display label/g, '--name for a display label')
     .replace(/credentials\.apiKey/g, '--secret-file <path> (JSON containing apiKey)')
     .replace(/credentials\.apiToken/g, '--secret-file <path> (JSON containing apiToken)')
@@ -62,6 +85,6 @@ export function cliText(text: string): string {
     )
     .replace(
       /\bposition is not one this endpoint issued\b/g,
-      '--cursor is not a cursor returned by events list',
+      '--cursor or --after is not a position returned by `ocmgr events list`',
     );
 }

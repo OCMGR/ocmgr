@@ -10,36 +10,28 @@ import {
   TrustedIssuerResult,
   TrustedIssuerUpdate,
 } from '../trusted-issuer-schemas.js';
-import { defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
   dryRun: boolean,
   fn: (service: TrustedIssuerAccess) => Promise<T>,
 ): Promise<T> {
+  if (ctx.surface === 'mcp' && !ctx.hosted && !ctx.trustedIssuerAccess)
+    throw signInUnavailable(ctx);
   if (!ctx.adminEnabled)
     throw new RequestRefusedError(
       'FORBIDDEN',
       'Trusted issuer administration requires admin scope.',
     );
-  if (!ctx.trustedIssuerAccess)
-    throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (!ctx.trustedIssuerAccess) throw signInUnavailable(ctx);
   try {
     const service = ctx.trustedIssuerAccess(dryRun);
     await service.assertOwner();
     // The service owns mutation audit, including rollback/no audit on dry runs.
     return await fn(service);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      ['FORBIDDEN', 'CONFIG', 'CONFLICT', 'NOT_FOUND', 'USAGE'].includes(String(error.code))
-    )
-      throw new RequestRefusedError(
-        error.code as 'FORBIDDEN' | 'CONFIG' | 'CONFLICT' | 'NOT_FOUND' | 'USAGE',
-        error.message,
-      );
-    throw error;
+    throw accessRefusal(error);
   }
 }
 export const list_trusted_issuers = defineTool({

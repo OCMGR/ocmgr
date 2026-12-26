@@ -85,7 +85,7 @@ import { ApiError, badRequest, forbidden } from './errors.js';
 import type { ApiEnv, Principal, SessionPrincipalContext } from './principal.js';
 import { requireScope } from './principal.js';
 import type { ServerDeps } from './types.js';
-import { rejectUnknownQuery } from './v1/query.js';
+import { rejectUnknownQuery, rejectUnreadBody } from './v1/query.js';
 
 /**
  * Everything the routes need from the process. Absent from `ServerDeps` unless
@@ -270,6 +270,10 @@ export function billingRouter(deps: ServerDeps & { billing: BillingDeps }): Hono
     rejectUnknownQuery(c, []);
     const principal = requirePerson(c.get('principal'), 'open the billing portal');
     await refuseChildBilling(deps, principal.workspaceId);
+    rejectUnreadBody(
+      await readJson(c, deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES, { emptyIsAbsent: true }),
+      [],
+    );
     const { url } = await portalUrl(deps.billing.client, principal.workspaceId);
     return c.json({ url });
   });

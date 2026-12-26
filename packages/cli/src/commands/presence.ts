@@ -80,9 +80,12 @@ export function registerPresence(program: Command) {
             const { rows } = await writeExportOutput(
               presenceExportChunks((fn) => h.db.tenant(ws, fn), input, ws),
               out,
-              { ...(opts.out ? { file: opts.out } : {}), ...(opts.dryRun ? { dryRun: true } : {}) },
+              {
+                ...(opts.out === undefined ? {} : { file: opts.out }),
+                dryRun: opts.dryRun === true,
+              },
             );
-            out.result({ path: opts.out, rows });
+            out.result({ path: opts.out, rows, ...(opts.dryRun ? { dryRun: true } : {}) });
           } finally {
             await h.close();
           }

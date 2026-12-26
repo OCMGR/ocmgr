@@ -21,12 +21,14 @@
  *   other columns are not sortable, and their headers are not buttons that
  *   pretend otherwise.
  */
+
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { workspaceStorageKey } from '../api/browser-session.js';
 import type { MemberRow } from '../api/client.js';
 import type { MemberSort } from '../api/queries.js';
+import { counted } from '../lib/counted.js';
 import { accountSource, accountSourceTitle } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
 import type { MemberSelection } from './MemberBulk.js';
@@ -586,7 +588,7 @@ function Row({
           <span className="flex items-center gap-2">
             <Sparkline
               values={weeks}
-              label={`${member.activityCount ?? 0} events over twelve weeks`}
+              label={`${counted(member.activityCount ?? 0, 'event')} over twelve weeks`}
               tone="quiet"
             />
             <span className="ml-auto shrink-0 whitespace-nowrap text-row font-semibold text-ink tabular-nums">

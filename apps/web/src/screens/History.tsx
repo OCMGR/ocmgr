@@ -14,6 +14,7 @@ import { Fragment, useState } from 'react';
 import type { AuditRow } from '../api/client.js';
 import { type AuditFilter, useAudit, useUnmerge } from '../api/queries.js';
 import { useSession } from '../api/session.js';
+import { actionWords } from '../lib/audit-words.js';
 import { dayMonthYear } from '../lib/language.js';
 import { dayKey, localFormatter } from '../lib/since.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
@@ -32,47 +33,8 @@ const ACTIONS = [
   { label: 'Erasure refusals', value: 'erasure-refusals' },
 ] as const;
 
-const ACTION_WORDS: Record<string, string> = {
-  'link.added': 'merged',
-  'link.removed': 'undid the merge of',
-  'member.merged': 'folded one member into another',
-  'members.merged': 'merged two members',
-  'member.split': 'split a member',
-  'member.emails_revealed': 'revealed email addresses',
-  'member.redacted': 'erased a member’s personal data',
-  'identity.split': 'split an account out',
-  'review.decided': 'decided a review item',
-  'review.reopened': 'reopened a review item',
-  'member.write_refused': 'attempted a write to an erased member',
-  'negative_assertion.added': 'recorded that two accounts are different people',
-  'negative_assertion.revoked': 'withdrew a “not the same” decision',
-  'connection.created': 'connected a source',
-  'connection.connected': 'connected a source',
-  'report.created': 'created a report',
-  'report.updated': 'changed a report',
-  'report.deleted': 'deleted a report',
-  'manual_activity.accepted': 'added an activity by hand',
-  'note.added': 'added a note',
-  'tag.deleted': 'deleted a tag',
-  'api_key.created': 'created an API key',
-  'profile.corrected': 'corrected a profile',
-  'api_key.revoked': 'revoked an API key',
-  'workspace_user.added': 'joined the workspace',
-  'workspace_user.invited': 'invited somebody to the workspace',
-  'workspace_user.invitation_canceled': 'cancelled an invitation',
-  'workspace_user.role_changed': 'changed somebody’s role',
-  'workspace_user.removed': 'removed somebody from the workspace',
-  'workspace_user.sign_in_requested': 'asked for a sign-in link',
-  'workspace_user.two_factor_reset': 'reset somebody’s two-factor sign-in',
-};
-
-/** The graph's own changes are the matcher's; everything else the system writes is OCMGR's. */
+/** The graph's own changes are the matcher's; everything else the system writes is Datum's. */
 const MATCHER_ACTIONS = new Set(['link.added', 'link.removed', 'member.merged']);
-
-/** `report.created` → "report created": a sentence, never the raw event key. */
-function actionWords(action: string): string {
-  return ACTION_WORDS[action] ?? action.replace(/[._]+/g, ' ');
-}
 
 /**
  * An enterprise grant's actor chain, in the order the request travelled:
@@ -266,6 +228,7 @@ function Row({
     surface?: string;
     path?: string;
     erased_at?: string;
+    name?: unknown;
   };
   const linkId = event.action === 'link.added' ? subjects.linkId : undefined;
   const isMerge = event.action === 'link.added' || event.action === 'link.removed';
@@ -288,7 +251,12 @@ function Row({
         : [subjects.survivor ?? subjects.memberId].filter(
             (id): id is string => typeof id === 'string',
           )
-      ).map((id) => ({ id }));
+      ).map((id) => {
+        const name = event.members?.find((member) => member.memberId === id)?.name;
+        return { id, ...(name ? { name } : {}) };
+      });
+  // A tag's or a segment's own name says which one the row is about.
+  const subject = typeof subjects.name === 'string' && subjects.name ? subjects.name : undefined;
   const actor =
     isEmailReveal && event.actor.type !== 'user'
       ? (event.actor.id ?? actorWords(event, me))
@@ -312,6 +280,7 @@ function Row({
         >
           {actor} {actionWords(event.action)}
           {isMerge ? ` ${mergeLabel(event)}` : ''}
+          {subject !== undefined && ` “${subject}”`}
           {people.map((person) => (
             <Fragment key={person.id}>
               {' · '}

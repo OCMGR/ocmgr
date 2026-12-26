@@ -40,3 +40,22 @@ it.each(['web', 'rest', 'cli', 'mcp'] as const)(
     expect(screen.queryByRole('button', { name: 'Undo this merge' })).not.toBeInTheDocument();
   },
 );
+
+it('names the member and the tag a row is about', async () => {
+  const memberId = '44444444-4444-4444-8444-444444444444';
+  const row: AuditRow = {
+    id: '55555555-5555-4555-8555-555555555555',
+    action: 'tag.added',
+    actor: { type: 'user', id: 'reviewer-123' },
+    subjects: { memberId, name: 'champion' },
+    members: [{ memberId, name: 'Ada Lovelace' }],
+    createdAt: '2026-10-20T10:00:00Z',
+  };
+  server.use(http.get('/v1/audit', () => HttpResponse.json({ total: 1, events: [row] })));
+  mountAt('/history');
+  expect(await screen.findByText(/tagged a member “champion”/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Ada Lovelace' })).toHaveAttribute(
+    'href',
+    `/members/${memberId}`,
+  );
+});

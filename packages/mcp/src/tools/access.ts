@@ -10,11 +10,10 @@ import {
 } from '../access-schemas.js';
 import type { ToolContext } from '../context.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { defineTool, READ, requireConnectionAdmin, WRITE } from './shared.js';
+import { defineTool, READ, requireConnectionAdmin, signInUnavailable, WRITE } from './shared.js';
 
 function access(ctx: ToolContext) {
-  if (!ctx.workspaceAccess)
-    throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable on this instance.');
+  if (!ctx.workspaceAccess) throw signInUnavailable(ctx);
   return ctx.workspaceAccess;
 }
 export const list_workspace_users = defineTool({

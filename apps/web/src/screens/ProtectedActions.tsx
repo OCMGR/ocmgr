@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { type Gateway, useGateways } from '../api/gateways.js';
 import { useApiKeys, useSession } from '../api/session.js';
+import { useWorkspaceUsers } from '../api/two-factor.js';
 import { CONTACT_FIELDS } from '../lib/gateway-fields.js';
+import { stamp, wording } from '../lib/workflow-labels.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
@@ -40,6 +42,10 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
       unwrap(await api.GET('/v1/gateway-requests/{id}', { params: { path: { id } } })),
   });
   const r = request.data;
+  const users = useWorkspaceUsers(owner).data?.users;
+  const requester = r?.requester?.startsWith('user:')
+    ? (users?.find((u) => `user:${u.userId}` === r.requester)?.name ?? 'A teammate')
+    : r?.requester;
   const gateway = useGateways(owner).data?.servers.find((g) => g.id === r?.server);
   const save = useMutation({
     mutationFn: async (decision: 'approved' | 'declined') =>
@@ -73,7 +79,8 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
   return (
     <div className={panelStack}>
       <p className="text-muted">
-        {r.requester} · {r.state} · expires {new Date(r.expires).toLocaleString()}
+        {requester} · {wording(r.state)}
+        {r.state === 'pending' && ` · expires ${stamp(r.expires)}`}
       </p>
       {gateway && (
         <>
@@ -87,7 +94,7 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
           ) : (
             <p>
               Shared field list · {gateway.policy.fields?.join(', ') || 'No fields'} ·{' '}
-              {gateway.policy.tools?.join(', ') ?? 'All tools'}
+              {gateway.policy.tools?.join(', ') || 'No tools'}
             </p>
           )}
         </>
