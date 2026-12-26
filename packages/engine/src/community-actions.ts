@@ -17,6 +17,16 @@ import { parseInstantBound } from './instant.js';
 import { JOURNEY_KIND, readJourney } from './journey-progress.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
+  attendanceSql,
+  type ImportedMilestone,
+  importedMilestones,
+  instantKey,
+  milestoneActivitySql,
+  milestoneTitleSql,
+  newestFirst,
+  quizSql,
+} from './milestone-activity.js';
+import {
   checkOperations,
   conflict,
   forbidden,
@@ -58,6 +68,15 @@ const kind = z.enum([
   'award_given',
   'event_registered',
   'event_unregistered',
+  'event_attended',
+  'event_checked_in',
+  'course_enrolled',
+  'course_completed',
+  'course_ended',
+  'certificate_issued',
+  'certificate_revoked',
+  'onboarding_completed',
+  'quiz_taken',
 ]);
 const provider = z.enum(['tightknit', 'slack-workflows']);
 const state = z.enum([
@@ -81,7 +100,11 @@ export const actionInput = z.strictObject({
 const recordType = z.enum(['intervention', 'member_event', 'provider_execution']);
 const classification = sql`case when community_actions.principal='workspace' and community_actions.kind in ('slack_workflow','tightknit_journey') then 'provider_execution' when community_actions.principal='workspace' and community_actions.kind in ('journey_completed','milestone_completed','award_given','event_registered','event_unregistered') then 'member_event' else 'intervention' end`;
 export const actionQuery = z.strictObject({
-  record_type: recordType.optional(),
+  record_type: recordType
+    .optional()
+    .describe(
+      'member_event is milestones and events: what Tightknit reports, and the event registrations and attendance, courses, quizzes, certificates, onboarding and badges that other sources import. The imported ones are listed only when you ask for member_event.',
+    ),
   until: z.iso.datetime({ offset: true }).optional(),
   ...pageInput,
   member_id: z.uuid().optional(),
@@ -135,6 +158,17 @@ const view = z.object({
   occurred_at: z.string(),
   parent_id: z.uuid().nullable(),
   run_id: z.uuid().nullable(),
+  source: SourceKind.optional().describe('The source that this was imported from.'),
+  dated_by: z
+    .literal('received')
+    .optional()
+    .describe(
+      'The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.',
+    ),
+  title: z
+    .string()
+    .optional()
+    .describe('What the event or course is called. Only for a person in the web app.'),
 });
 export const actionPage = z.object({ actions: z.array(view), nextCursor: z.uuid().nullable() });
 export const actionDetail = view.extend({
@@ -182,11 +216,30 @@ function project(row: {
     run_id: row.liveRun,
   });
 }
+/** Seen by its own source, so confirmed. */
+function projectImported(a: OperationsAccess, row: ImportedMilestone) {
+  return view.parse({
+    id: row.id,
+    record_type: 'member_event',
+    member_id: row.member,
+    actor: (a.human && row.connection) || row.source,
+    kind: row.kind,
+    state: row.state,
+    evidence: 'confirmed',
+    occurred_at: new Date(row.at).toISOString(),
+    parent_id: null,
+    run_id: null,
+    source: row.source,
+    ...(row.received ? { dated_by: 'received' } : {}),
+    ...(a.human && row.title ? { title: row.title } : {}),
+  });
+}
 function select(tx: TenantTx, holder?: SQL<string | null>) {
   return tx
     .select({
       action: actions,
       member: holder ?? subjects.memberId,
+      at: instantKey(sql`${actions.occurredAt}`),
       liveRun: sql<
         string | null
       >`(select r.id from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id where r.id=${actions.runId} and d.created_at>now()-interval '14 days')`,
@@ -323,7 +376,24 @@ async function memberFilters(
   return parts;
 }
 
+/** Only a question about members' milestones, whoever reported them, takes in the imported ones. */
+const wantsImported = (q: z.infer<typeof actionQuery>) =>
+  q.record_type === 'member_event' &&
+  !q.provider &&
+  !q.actor &&
+  (q.evidence ?? 'confirmed') === 'confirmed';
+
+/** Where the last row of the previous page sits. It can be of either sort. */
+async function pageStart(tx: TenantTx, a: OperationsAccess, id: string) {
+  const [action] = await select(tx).where(and(eq(actions.id, id), visible(a)));
+  if (action) return { at: action.at, id };
+  const [imported] = await importedMilestones(tx, { ids: [id], limit: 1 });
+  return imported && { at: imported.at, id };
+}
+
 async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof actionQuery>) {
+  const start = q.cursor ? await pageStart(tx, a, q.cursor) : undefined;
+  if (q.cursor && !start) return { actions: [], nextCursor: null };
   const filter = q.member_id
     ? await subjectHeldBy(
         tx,
@@ -359,9 +429,9 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
       sql`(${actions.principal}='workspace' and
         case when ${actions.kind}='slack_workflow' then 'slack' else 'generic' end = ${q.source})`,
     );
-  if (q.cursor)
+  if (start)
     checks.push(
-      sql`(${actions.occurredAt},${actions.id})<(select community_actions.occurred_at,community_actions.id from community_actions join community_action_subjects on community_action_subjects.action_id=community_actions.id where community_actions.id=${q.cursor} and ${visible(a)})`,
+      sql`(${actions.occurredAt},${actions.id})<(${start.at}::timestamptz,${start.id}::uuid)`,
     );
   const people = await memberFilters(tx, q);
   const holder = people.length ? await subjectHolderSql(tx, and(...checks)) : undefined;
@@ -374,10 +444,43 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
     .where(and(...checks))
     .orderBy(desc(actions.occurredAt), desc(actions.id))
     .limit(q.limit + 1);
-  const page = rows.slice(0, q.limit).map(project);
+  const imported = wantsImported(q)
+    ? await importedMilestones(tx, {
+        ...(q.member_id ? { memberId: q.member_id } : {}),
+        ...(q.source ? { source: q.source } : {}),
+        ...(q.team === undefined ? {} : { team: q.team }),
+        ...(q.segment ? { segment: q.segment } : {}),
+        ...(q.organisation ? { organisation: q.organisation } : {}),
+        ...(q.actor_tags ? { actorTags: q.actor_tags } : {}),
+        ...(q.since ? { since: q.since } : {}),
+        ...(q.until ? { until: q.until } : {}),
+        kind: q.kind,
+        state: q.state,
+        before: start,
+        limit: q.limit + 1,
+      })
+    : [];
+  // Both came newest first, so the page is the newest of the two together.
+  const merged = newestFirst<
+    { at: string; id: string } & ({ row: (typeof rows)[number] } | { imported: ImportedMilestone })
+  >([
+    ...rows.map((row) => ({ at: row.at, id: row.action.id, row })),
+    ...imported.map((row) => ({ at: row.at, id: row.id, imported: row })),
+  ]);
+  const page = merged.slice(0, q.limit);
+  const reported = page.flatMap((entry) => ('row' in entry ? [project(entry.row)] : []));
+  const shown = new Map(
+    (holder ? reported : await currentHolders(tx, reported, filter?.swaps)).map((r) => [r.id, r]),
+  );
   return {
-    actions: await namesFor(tx, a, holder ? page : await currentHolders(tx, page, filter?.swaps)),
-    nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
+    actions: await namesFor(
+      tx,
+      a,
+      page.flatMap((entry) =>
+        'row' in entry ? (shown.get(entry.id) ?? []) : [projectImported(a, entry.imported)],
+      ),
+    ),
+    nextCursor: merged.length > q.limit ? (page.at(-1)?.id ?? null) : null,
   };
 }
 /** A merge can retire even the id the caller just resolved. Compare both
@@ -416,7 +519,14 @@ async function evidenceHolder(
 }
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
-  return readPage(tx, () => readAction(tx, a, id));
+  return readPage(tx, async () => {
+    const [row] = await importedMilestones(tx, { ids: [id], limit: 1 });
+    if (!row) return readAction(tx, a, id);
+    return actionDetail.parse({
+      ...(await namesFor(tx, a, [projectImported(a, row)]))[0],
+      history: [{ source: row.source, state: row.state, at: row.importedAt }],
+    });
+  });
 }
 
 async function readAction(tx: TenantTx, a: OperationsAccess, id: string) {
@@ -585,7 +695,12 @@ export async function reportAction(
 // Seek both streams at the same microsecond boundary. The discriminator breaks
 // ties between independently generated activity and action IDs.
 export const timelineInput = z.strictObject({
-  record_type: z.enum(['member_event', 'intervention', 'contribution']).optional(),
+  record_type: z
+    .enum(['member_event', 'intervention', 'contribution'])
+    .optional()
+    .describe(
+      'member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course.',
+    ),
   id: z.uuid(),
   limit: pageInput.limit,
   cursor: z.string().max(500).optional(),
@@ -607,6 +722,7 @@ export const timelineOutput = z.object({
         kind,
         state,
         evidence: z.string(),
+        dated_by: view.shape.dated_by,
       }),
       z.object({
         ...entry,
@@ -646,26 +762,39 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
     ? sql`(at_time,type,id)<(${after[0]}::timestamptz,${after[1]}::text,${after[2]}::uuid)`
     : sql`true`;
   const take = q.limit + 1;
+  const contributed =
+    q.record_type === 'member_event'
+      ? milestoneActivitySql()
+      : q.record_type === 'intervention'
+        ? sql`false`
+        : sql`true`;
   const rows = (
-    await tx.execute<{ type: string; id: string; at: string }>(sql`
+    await tx.execute<{ type: string; id: string; at: string; dated_by: string | null }>(sql`
  with contributions as (
- select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? sql`left(a.payload->>'title',256)` : sql`null::text`} as title,null::text as state,null::text as evidence
- ${activityFrom(false, true)} where ${where}
+ select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? milestoneTitleSql : sql`null::text`} as title,null::text as state,null::text as evidence,null::text as dated_by
+ ${activityFrom(false, true)} where ${where} and ${contributed}
  ), outreach as (
- select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence
+ select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence,null::text as dated_by
  from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
  where ${visible(a)} and ${held} and community_actions.kind<>${JOURNEY_KIND}
+ ), observed as (
+ select a.occurred_at at_time,'action'::text as type,a.id,'member_event'::text as record_type,case a.type when 'quiz' then 'quiz_taken' else 'event_attended' end as kind,null::text as source,null::text as title,a.state,'confirmed'::text as evidence,case a.type when 'attendance' then 'received' end as dated_by
+ from (select id,identity_id,type,occurred_at,state from ${attendanceSql} union all select id,identity_id,type,occurred_at,state from ${quizSql}) a join identities i on i.id=a.identity_id where ${where}
  )
  select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
- (select * from contributions where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
+ (select * from contributions where ${filter} order by at_time desc,id desc limit ${take})
  union all
  (select * from outreach where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
+ union all
+ (select * from observed where ${filter} and ${!q.record_type || q.record_type === 'member_event'} order by at_time desc,id desc limit ${take})
  ) page order by at_time desc,type desc,id desc limit ${take}`)
   ).rows;
   const last = rows[q.limit - 1];
   return timelineOutput.parse({
     member_id: member,
-    items: rows.slice(0, q.limit),
+    items: rows
+      .slice(0, q.limit)
+      .map(({ dated_by, ...row }) => (dated_by ? { ...row, dated_by } : row)),
     coverage: 'visible_records_only',
     nextCursor:
       last && rows.length > q.limit

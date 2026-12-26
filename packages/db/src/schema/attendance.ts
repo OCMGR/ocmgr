@@ -52,5 +52,8 @@ export const attendanceObservations = pgTable(
     index('attendance_observations_identity_page_idx')
       .on(t.workspaceId, t.identityId, t.id)
       .where(sql`${t.redactedAt} is null`),
+    index('attendance_observations_recent_idx')
+      .on(t.workspaceId, t.observedAt, t.id)
+      .where(sql`${t.redactedAt} is null`),
   ],
 );

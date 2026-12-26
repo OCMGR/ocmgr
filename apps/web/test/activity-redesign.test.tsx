@@ -142,12 +142,11 @@ it('narrows milestones by the filters chosen on the other tabs', async () => {
   const filters = `source=github&segment=seg-1&organisation=domain%3Aacme.io&actor_tag=Champion&since=${day(-9)}&until=${day(-2)}`;
   const { user, router } = mountAt(`/activity?view=all&${filters}&team=only&tone=negative&title=a`);
   await user.click(await screen.findByRole('button', { name: 'Milestones & events' }));
-  await screen.findByText(
-    'No milestones or events match these filters. Datum reads them from Tightknit.',
-  );
+  await screen.findByText('No milestones or events match these filters.');
   const last = () => Object.fromEntries(reads.at(-1) ?? []);
   expect(last()).toEqual({
     record_type: 'member_event',
+    source: 'github',
     segment: 'seg-1',
     organisation: 'domain:acme.io',
     actor_tags: 'Champion',
@@ -157,7 +156,7 @@ it('narrows milestones by the filters chosen on the other tabs', async () => {
     until: new Date(`${day(-1)}T00:00:00`).toISOString(),
   });
   expect(
-    screen.getByText('Your filters on source, tone and title only apply to contributions.'),
+    screen.getByText('Your filters on tone and title only apply to contributions.'),
   ).toBeVisible();
 
   await user.click(screen.getByRole('button', { name: 'Remove filter: Organization: acme.io' }));
@@ -199,7 +198,7 @@ function mountMilestones(search = '') {
 it('leaves staff out of milestones by default, as the other tabs do', async () => {
   const { reads, user } = mountMilestones();
   await screen.findByText(
-    'No milestones or events found for the community. Everyone includes the team. You can connect Tightknit in Settings → Sources.',
+    'No milestones or events found for the community. Everyone includes the team. You can connect an events, course or community source in Settings → Sources.',
   );
   expect(Object.fromEntries(reads[0] ?? [])).toEqual({
     record_type: 'member_event',
@@ -210,6 +209,55 @@ it('leaves staff out of milestones by default, as the other tabs do', async () =
   await user.click(community);
   await user.click(await screen.findByRole('menuitemradio', { name: 'Everyone' }));
   await screen.findByText(/No milestones or events yet/);
+});
+
+it('names an imported event, a quiz result and an attendance Circle put no time to', async () => {
+  setAuth({ workflows: true });
+  const at = '2026-11-02T12:00:00.000Z';
+  const row = {
+    record_type: 'member_event',
+    member_id: '018f0000-0000-7000-8000-000000000010',
+    evidence: 'confirmed',
+    parent_id: null,
+    run_id: null,
+    occurred_at: at,
+    source: 'circle',
+    actor: 'Community on Circle',
+  };
+  const attended = {
+    ...row,
+    id: '018f0000-0000-7000-8000-000000000021',
+    kind: 'event_attended',
+    state: 'succeeded',
+    title: 'Town hall',
+    dated_by: 'received',
+  };
+  const quiz = (id: number, state: string) => ({
+    ...row,
+    id: `018f0000-0000-7000-8000-0000000000${id}`,
+    kind: 'quiz_taken',
+    state,
+  });
+  server.use(
+    http.get('/v1/community-actions', () =>
+      HttpResponse.json({
+        actions: [attended, quiz(22, 'succeeded'), quiz(23, 'unknown')],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/community-actions/:id', () =>
+      HttpResponse.json({ ...attended, history: [{ source: 'circle', state: 'succeeded', at }] }),
+    ),
+  );
+  const { user } = mountAt('/activity?view=milestones');
+  const anchor = await screen.findByRole('button', { name: 'Attended an event' });
+  const entry = anchor.closest('tr') as HTMLElement;
+  expect(entry).toHaveTextContent(/Town hall · Confirmed on 2 Nov 2026/);
+  expect(entry).toHaveTextContent('Community on Circle');
+  expect(screen.getAllByRole('button', { name: 'Course quiz' })).toHaveLength(2);
+  expect(screen.getByText('Passed')).toBeVisible();
+  await user.click(anchor);
+  expect(await screen.findByText(/Circle doesn’t say when they attended/)).toBeVisible();
 });
 
 it('searches for a milestone member within the selected scope', async () => {

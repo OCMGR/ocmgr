@@ -2766,6 +2766,13 @@
       "when": 1798301216588,
       "tag": "0394_hosting_state",
       "breakpoints": true
+    },
+    {
+      "idx": 395,
+      "version": "7",
+      "when": 1798321516887,
+      "tag": "0395_milestone_activity_index",
+      "breakpoints": true
     }
   ]
 }

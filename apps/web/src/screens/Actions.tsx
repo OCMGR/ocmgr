@@ -4,6 +4,7 @@ import { type ReactNode, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
+import { eventVerb } from '../lib/activity-types.js';
 import { sourceName } from '../lib/language.js';
 import { byDay, clock, localFormatter, localMidnight, zone } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
@@ -39,7 +40,10 @@ import { Workflow } from './Workflow.js';
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
 export type ActionChoices = { kind?: Query['kind']; state?: Query['state'] };
 function resultLabel(kind: string, state: string) {
-  return kind === 'slack_workflow' && state === 'attempted' ? 'No final result' : wording(state);
+  if (kind === 'slack_workflow' && state === 'attempted') return 'No final result';
+  if (kind === 'quiz_taken' && state === 'succeeded') return 'Passed';
+  if (kind === 'quiz_taken' && state === 'unknown') return 'No result';
+  return wording(state);
 }
 const tones: Record<string, DotTone> = {
   succeeded: 'healthy',
@@ -56,6 +60,9 @@ const formatStamp = localFormatter('en-GB', {
   minute: '2-digit',
 });
 const at = (v: string) => formatStamp(new Date(v));
+/** A source that doesn't say when something happened: the time shown is when it told us. */
+const received = (r: { dated_by?: string | undefined }, on: string) =>
+  r.dated_by === 'received' ? `Confirmed on ${at(on)}` : undefined;
 export function Actions({
   member,
   milestones,
@@ -64,7 +71,7 @@ export function Actions({
   member?: string;
   /** The Activity page's milestones, narrowed by the filters its other tabs share. */
   milestones?: {
-    filter: Pick<Query, 'team' | 'segment' | 'organisation' | 'actor_tags'>;
+    filter: Pick<Query, 'source' | 'team' | 'segment' | 'organisation' | 'actor_tags'>;
     controls: ReactNode;
     hideControlsOnPhone: boolean;
     since: string;
@@ -207,6 +214,15 @@ export function Actions({
                   'award_given',
                   'event_registered',
                   'event_unregistered',
+                  'event_attended',
+                  'event_checked_in',
+                  'course_enrolled',
+                  'course_completed',
+                  'course_ended',
+                  'certificate_issued',
+                  'certificate_revoked',
+                  'onboarding_completed',
+                  'quiz_taken',
                 ]
               : []),
             ...(outcomes
@@ -238,11 +254,11 @@ export function Actions({
         >
           <option value="">All outcomes</option>
           {(outcomes
-            ? ['succeeded', 'failed', 'attempted']
+            ? ['succeeded', 'failed', 'unknown']
             : ['succeeded', 'failed', 'unknown', 'proposed', 'attempted', 'approved', 'declined']
           ).map((s) => (
             <option key={s} value={s}>
-              {outcomes ? resultLabel('slack_workflow', s) : wording(s)}
+              {outcomes && s === 'unknown' ? 'No result' : wording(s)}
             </option>
           ))}
         </Select>
@@ -317,11 +333,11 @@ export function Actions({
                 'Loading actions…'
               )
             ) : outcomes && narrowed ? (
-              'No milestones or events match these filters. Datum reads them from Tightknit.'
+              'No milestones or events match these filters.'
             ) : milestones?.filter.team === false ? (
-              'No milestones or events found for the community. Everyone includes the team. You can connect Tightknit in Settings → Sources.'
+              'No milestones or events found for the community. Everyone includes the team. You can connect an events, course or community source in Settings → Sources.'
             ) : outcomes ? (
-              'No milestones or events yet. Connect Tightknit in Settings → Sources, then run a sync.'
+              'No milestones or events yet. Connect an events, course or community source in Settings → Sources, then run a sync.'
             ) : (
               'No recorded actions in this view.'
             )}
@@ -334,7 +350,7 @@ export function Actions({
                 const who = r.member_id
                   ? (r.member_name ?? `Member ${r.member_id.slice(0, 8)}`)
                   : undefined;
-                const by = r.provider ? r.actor : undefined;
+                const by = r.provider || r.source ? r.actor : undefined;
                 const evidence = r.provider === 'slack-workflows' ? undefined : wording(r.evidence);
                 const outcome = (
                   <ResultDot tone={tones[r.state] ?? 'quiet'}>
@@ -353,8 +369,11 @@ export function Actions({
                       <CellAnchor
                         secondary={
                           compact
-                            ? [!member && who, by, evidence].filter(Boolean).join(' · ')
-                            : undefined
+                            ? [r.title, received(r, r.occurred_at), !member && who, by, evidence]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : [r.title, received(r, r.occurred_at)].filter(Boolean).join(' · ') ||
+                              undefined
                         }
                       >
                         <button
@@ -491,6 +510,13 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
                   {detail.data.member_name ?? 'View member'} →
                 </Link>
               )}
+              {detail.data.title && <p>{detail.data.title}</p>}
+              {detail.data.dated_by === 'received' && (
+                <p>
+                  {received(detail.data, detail.data.occurred_at)}.{' '}
+                  {sourceName(detail.data.source ?? '')} doesn’t say when they attended.
+                </p>
+              )}
               <p className="text-muted">Recorded by {detail.data.actor}</p>
               {journey ? (
                 <JourneyMilestones journey={journey} />
@@ -604,8 +630,8 @@ export function MemberHistory({
                       <CellAnchor
                         secondary={[
                           r.record_type === 'member_event' ? 'Milestone or event' : 'Action',
-                          wording(r.state),
-                          wording(r.evidence),
+                          resultLabel(r.kind, r.state),
+                          received(r, r.at) ?? wording(r.evidence),
                         ].join(' · ')}
                       >
                         <button
@@ -618,8 +644,8 @@ export function MemberHistory({
                         </button>
                       </CellAnchor>
                     ) : (
-                      <CellAnchor secondary={`${evidenceSource(r.source)} · ${wording(r.kind)}`}>
-                        {r.title || wording(r.kind)}
+                      <CellAnchor secondary={`${evidenceSource(r.source)} · ${eventVerb(r.kind)}`}>
+                        {r.title || eventVerb(r.kind)}
                       </CellAnchor>
                     )}
                   </Td>
