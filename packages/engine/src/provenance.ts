@@ -486,16 +486,18 @@ export function derivedCompany(
  * display name, not a key — the key stays the domain — so a name that reads
  * slightly wrong for an unusual TLD costs a person nothing, while a wrong key
  * would split one company into two rows.
+ *
+ * The live demo's fictional companies are subdomains of ours, so they take
+ * their names from the subdomain: `acme-labs-demo.ocmgr.com` → "Acme Labs".
  */
 export function organisationNameFromDomain(domain: string): string {
-  const parts = asciiDnsSeparators(domain)
-    .toLowerCase()
-    .split('.')
-    .filter((p) => p !== '');
+  const host = asciiDnsSeparators(domain).toLowerCase();
+  const parts = host.split('.').filter((p) => p !== '');
   const two = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
   let index = parts.length - 2;
   if (parts.length >= 3 && two.has(parts[parts.length - 2] ?? '')) index = parts.length - 3;
-  const label = parts[Math.max(0, index)] ?? domain;
+  const demo = /^([-_]*[a-z0-9][a-z0-9_-]*)-demo\.ocmgr\.com\.?$/.exec(host)?.[1];
+  const label = demo ?? parts[Math.max(0, index)] ?? domain;
   return label
     .split(/[-_]/)
     .filter((w) => w !== '')

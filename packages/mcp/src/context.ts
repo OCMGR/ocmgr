@@ -110,6 +110,8 @@ export interface ToolContext extends ApiKeyCapabilities {
   agentChannel?: boolean;
   /** REST admitted a paired reporter without general write scope. */
   workflowReportOnly?: boolean;
+  /** A signed-in visitor of the live demo's workspace, who may read its runs and tests. */
+  demo?: boolean;
   /**
    * The workspace's agent privacy mode, read at most once per holder: one per
    * hosted MCP or REST request and one per explore run. Never set on stdio's
@@ -319,6 +321,8 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
   agentChannel?: boolean;
   /** REST admitted a paired reporter without general write scope. */
   workflowReportOnly?: boolean;
+  /** See ToolContext.demo. */
+  demo?: boolean;
   /** Per-request mode cache; see ToolContext.agentPrivacy. */
   agentPrivacy?: AgentPrivacyCache;
   exploreAccess?: ToolContext['exploreAccess'];
@@ -490,6 +494,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
     ...(options.notificationEmail ? { notificationEmail: options.notificationEmail } : {}),
     agentChannel: options.agentChannel ?? false,
     workflowReportOnly: options.workflowReportOnly ?? false,
+    ...(options.demo ? { demo: true } : {}),
     ...(options.agentPrivacy === undefined ? {} : { agentPrivacy: options.agentPrivacy }),
     workspaceId: options.workspaceId,
     ...(options.enqueueInbound === undefined ? {} : { enqueueInbound: options.enqueueInbound }),

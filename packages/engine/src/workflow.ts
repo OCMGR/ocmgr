@@ -320,14 +320,17 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
   const [d] = await (write ? query.for('update') : query);
   if (!d) return unavailable();
   const [def] = await tx.select().from(definitions).where(eq(definitions.id, d.definitionId));
+  if (!def) return unavailable();
+  // Runs of another demo visitor's own agent have a user principal and stay private.
+  const shared = !write && !a.owner && !!a.demo && def.principal.startsWith('api:');
+  const checked = write || (!a.owner && !a.operator && !shared);
   if (
-    !def ||
-    (((!a.owner && !a.operator) || write) &&
-      (def.principal !== a.principal || ((write || !a.human) && def.clientId !== a.client)))
+    checked &&
+    (def.principal !== a.principal || ((write || !a.human) && def.clientId !== a.client))
   )
     return unavailable();
   const definition = plan.parse(def.plan);
-  if (write || (!a.owner && !a.operator)) {
+  if (checked) {
     if (definition.webhook_key) {
       await reporter(tx, definition.webhook_key);
       if (
@@ -356,7 +359,7 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
     )
       return unavailable();
   }
-  return { d, definition };
+  return { d, definition, shared };
 }
 export async function workflowAccess(
   tx: TenantTx,
@@ -373,7 +376,7 @@ export async function workflowAccess(
   return { ...bound, r };
 }
 export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
-  const { r, d, definition } = await workflowAccess(tx, a, id, false);
+  const { r, d, definition, shared } = await workflowAccess(tx, a, id, false);
   // The binding protects the entire dispatch. Report-only credentials receive
   // an acknowledgement without the owner's labels, links or other executions.
   if (definition.webhook_key && a.principal === `api:${definition.webhook_key}`)
@@ -437,7 +440,7 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     state: r.state,
     sequence: r.sequence,
     name: definition.name,
-    ...(receipt
+    ...(receipt && !shared
       ? { receipt_id: receipt.id, ...(receipt.url ? { session_url: receipt.url } : {}) }
       : {}),
     plan: definition.steps,
@@ -461,8 +464,9 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
           },
         }
       : {}),
-    link:
-      r.hostRun && decision?.allowed
+    link: shared
+      ? null
+      : r.hostRun && decision?.allowed
         ? hostPage(r.hostRun)
         : r.externalId && definition.link
           ? definition.link.replace('{id}', r.externalId)
