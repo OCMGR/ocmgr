@@ -40,10 +40,12 @@ import {
 } from '@ocmgr/connector-slack';
 import { connectorForConnection } from '@ocmgr/connectors';
 import { schema, type TenantTx } from '@ocmgr/db';
+import { confirmAppInstallation, policyFetch } from '@ocmgr/egress';
 import {
   ConnectionNotFoundError,
   claimInstanceAppTenant,
   connectionActivated,
+  instanceAppConflict,
   readCredentials,
   readCredentialsForUpdate,
   setCredentials,
@@ -860,6 +862,18 @@ export function manifestConnectRouter(
         'Slack installation belongs to a different workspace than this connection.',
       );
     const teamId = metadata.teamId;
+    if (instance && slackApp && deps.oauthRelay) {
+      const result = await confirmAppInstallation(
+        { op: 'slack.connect', appId: slackApp.appId, teamId, token: tokens.access_token ?? '' },
+        deps.manifestFetch ?? policyFetch,
+      );
+      if (result === 'claimed') throw instanceAppConflict('slack');
+      if (result !== 'ok')
+        throw new ApiError(
+          'CONNECTOR',
+          'Datum could not confirm the Slack installation. Start Connect again.',
+        );
+    }
     await deps.db.tenant(p.workspaceId, async (tx) => {
       const current = await loadForUpdate(tx, attempt.connectionId, 'slack');
       if (bind(current.row.config, current.credentials) !== binding)

@@ -163,6 +163,7 @@ describe.skipIf(databaseUrl() === null)('the instance HubSpot app (ADR 0026 amen
     const id = await create(h.workspaceId);
     const callback = await connect(owner, id, 1001);
     expect(callback.status).toBe(302);
+    expect(provider).toHaveBeenCalledTimes(1); // No relay, only the token exchange.
     expect(callback.headers.get('location')).toBe(`https://ocmgr.test/sources?connected=${id}`);
     const row = await connection(h.workspaceId, id);
     expect(row.config).toMatchObject({ app: 'instance', hubspotPortalId: '1001' });

@@ -20,6 +20,7 @@ import {
 import { connectorForConnection } from '@ocmgr/connectors';
 import { ConnectionAuthScopes } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
+import { confirmAppInstallation, policyFetch } from '@ocmgr/egress';
 import {
   ConnectionNotFoundError,
   claimInstanceAppTenant,
@@ -27,6 +28,7 @@ import {
   finishCommonRoomOAuth,
   finishEnrichmentMcpOAuth,
   finishGatewayMcpOAuth,
+  instanceAppConflict,
   readCredentials,
   readCredentialsForUpdate,
   setCredentials,
@@ -61,6 +63,28 @@ function binding(
     cimd,
   });
 }
+
+function hubspotPortalId(payload: unknown, config: Record<string, unknown>): string {
+  const hubId =
+    payload && typeof payload === 'object' && 'hub_id' in payload ? payload.hub_id : undefined;
+  if (
+    !(
+      (typeof hubId === 'number' && Number.isSafeInteger(hubId) && hubId > 0) ||
+      (typeof hubId === 'string' && /^[0-9]+$/.test(hubId))
+    )
+  )
+    throw new ApiError(
+      'CONFIG',
+      'HubSpot did not identify the authorized portal. Reconnect to bind the account.',
+    );
+  if (config.hubspotPortalId !== undefined && config.hubspotPortalId !== String(hubId))
+    throw new ApiError(
+      'CONFIG',
+      'Create a new connection to authorize a different HubSpot portal.',
+    );
+  return String(hubId);
+}
+
 /*
  * The instance's own OAuth app (ADR 0026's amendment): a connection
  * with no app of its own is authorised against the instance's, whose client
@@ -298,6 +322,24 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
           tokens.access_token ?? '',
         )
       : undefined;
+    if (kind === 'piece:hubspot' && instance && deps.oauthRelay) {
+      const portalId = hubspotPortalId(tokenPayload, loaded.row.config);
+      const result = await confirmAppInstallation(
+        {
+          op: 'hubspot.connect',
+          appId: instance.appId,
+          portalId,
+          token: tokens.access_token ?? '',
+        },
+        policyFetch,
+      );
+      if (result === 'claimed') throw instanceAppConflict(kind);
+      if (result !== 'ok')
+        throw new ApiError(
+          'CONNECTOR',
+          'Datum could not confirm the HubSpot installation. Start Connect again.',
+        );
+    }
     await deps.db.tenant(principal.workspaceId, async (tx) => {
       // Vault, graph, row: the fences `connectionActivated` below expects in that order.
       const current = await readCredentialsForUpdate(tx, attempt.connectionId, { graph: true });
@@ -343,31 +385,13 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
         config = { ...config, ...granted };
       }
       if (kind === 'piece:hubspot') {
-        const hubId =
-          tokenPayload && typeof tokenPayload === 'object' && 'hub_id' in tokenPayload
-            ? tokenPayload.hub_id
-            : undefined;
-        if (
-          !(
-            (typeof hubId === 'number' && Number.isSafeInteger(hubId) && hubId > 0) ||
-            (typeof hubId === 'string' && /^[0-9]+$/.test(hubId))
-          )
-        )
-          throw new ApiError(
-            'CONFIG',
-            'HubSpot did not identify the authorized portal. Reconnect to bind the account.',
-          );
-        if (config.hubspotPortalId !== undefined && config.hubspotPortalId !== String(hubId))
-          throw new ApiError(
-            'CONFIG',
-            'Create a new connection to authorize a different HubSpot portal.',
-          );
-        config = { ...config, hubspotPortalId: String(hubId) };
+        const portalId = hubspotPortalId(tokenPayload, config);
+        config = { ...config, hubspotPortalId: portalId };
         if (instance) {
           // One HubSpot account feeds one connection at a time (ADR 0026 amendment).
           await claimInstanceAppTenant(tx, {
             kind: 'piece:hubspot',
-            tenantId: String(hubId),
+            tenantId: portalId,
             connectionId: attempt.connectionId,
             ...(deps.now ? { now: deps.now() } : {}),
           });

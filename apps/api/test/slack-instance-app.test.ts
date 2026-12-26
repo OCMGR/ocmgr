@@ -139,6 +139,7 @@ describe.skipIf(databaseUrl() === null)('the instance Slack app (ADR 0026 amendm
     });
     const callback = await connect(owner, connection, 'T_ONE');
     expect(callback.status).toBe(302);
+    expect(provider).toHaveBeenCalledTimes(1); // No relay, only the token exchange.
     expect(callback.headers.get('location')).toBe(`/sources?connected=${connection}`);
     const [row] = await h.t.db.tenant(h.workspaceId, (tx) =>
       tx.select().from(schema.connections).where(eq(schema.connections.id, connection)),

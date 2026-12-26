@@ -58,6 +58,22 @@ export async function requestAppBroker(
   });
 }
 
+/** Only the status is public. Neither the response nor a fetch error may escape with the token. */
+export async function confirmAppInstallation(
+  request:
+    | { op: 'slack.connect'; appId: string; teamId: string; token: string }
+    | { op: 'hubspot.connect'; appId: string; portalId: string; token: string },
+  fetcher: typeof fetch = policyFetch,
+): Promise<'ok' | 'claimed' | 'failed'> {
+  try {
+    const response = await requestAppBroker(request, fetcher);
+    void response.body?.cancel().catch(() => {});
+    return response.ok ? 'ok' : response.status === 409 ? 'claimed' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
 /** Refuse stale Fly secrets on both the web and worker processes before serving. */
 export function cellAppProblem(env: Env) {
   if (!requiresAppBroker(env)) return;
