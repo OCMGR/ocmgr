@@ -407,11 +407,8 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
     }
     if (v2) {
       /**
-       * Two shapes on this surface, and both are theirs. A 501 is
-       * `{reason, docs}`, as on `/community/v1`, because "not built / never
-       * will be" is not one of the error codes their v2 schema enumerates and
-       * a caller needs to be able to tell it from a bad request. Everything
-       * else is their `{success: false, error: {code, message}}`.
+       * Their v2 schema has no error code for unsupported operations.
+       * Keep the 501 distinct from a bad request, as on `/community/v1`.
        */
       if (err instanceof V2NotImplemented) {
         return c.json(
@@ -419,9 +416,14 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
           501,
         );
       }
+      // The notification hook requires a top-level message even when JSON
+      // decoding fails. Keep the nested error for existing v2 clients.
+      const notificationError =
+        api.status === 400 && c.req.method === 'POST' && c.req.path === '/api/v2/data-available';
       return c.json(
         {
           success: false,
+          ...(notificationError ? { message: compatMessage } : {}),
           error: {
             code: err instanceof V2Error ? err.v2Code : v2CodeFor(api),
             message: compatMessage,
