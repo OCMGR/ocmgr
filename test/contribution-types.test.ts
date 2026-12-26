@@ -111,21 +111,23 @@ describe('the non-contribution activity types', () => {
     expect(lists(statement ?? '')).toEqual([engineList()]);
   });
 
-  it('keeps the contribution-day rollup, its refresh and its live recount aligned', () => {
-    const file = readdirSync(join(ROOT, 'packages/db/migrations'))
+  it.each([
+    ['refresh', /CREATE OR REPLACE FUNCTION analytics_private\.refresh\(\)[\s\S]*?END \$fn\$/],
+    [
+      'live recount',
+      /CREATE (?:OR REPLACE )?VIEW analytics\.contribution_days\b[\s\S]*?;-->\s*statement-breakpoint/,
+    ],
+  ])('keeps the contribution-day rollup aligned in its %s', (_name, pattern) => {
+    // The incremental refresh and the view's live recount of dirty keys each
+    // spell the list. The one that last defined each is the one that runs.
+    const statement = readdirSync(join(ROOT, 'packages/db/migrations'))
       .filter((f) => f.endsWith('.sql'))
       .sort()
       .reverse()
-      .find((f) =>
-        /CREATE TABLE analytics_private\.contribution_days\b/.test(
-          read(`packages/db/migrations/${f}`),
-        ),
-      );
-    expect(file).toBeDefined();
-    const text = read(`packages/db/migrations/${file}`).replace(/--[^\n]*/g, '');
-    // The one-time fill, the incremental refresh and the view's live recount
-    // of dirty keys each spell the list; every copy is the engine's.
-    expect(lists(text)).toEqual([engineList(), engineList(), engineList()]);
+      .map((f) => pattern.exec(read(`packages/db/migrations/${f}`))?.[0])
+      .find((found) => found !== undefined);
+    expect(statement).toBeDefined();
+    expect(lists((statement ?? '').replace(/--[^\n]*/g, ''))).toEqual([engineList()]);
   });
 
   it('are spelled out nowhere else: listPresence and the recipes use the constant or the column', () => {

@@ -928,6 +928,53 @@ export function likeActivity(
   };
 }
 
+/** A badge as `/badges.json` lists it: the enabled ones the forum shows. */
+export interface DiscourseBadge {
+  id: number;
+  name: string;
+  slug?: string | null;
+  grant_count?: number | null;
+}
+
+/** One grant (`UserBadgeSerializer`), the same in a listing and in a webhook. */
+export interface DiscourseUserBadge {
+  id?: number;
+  badge_id?: number;
+  user_id?: number;
+  granted_at?: string | null;
+}
+
+/**
+ * A badge a member was given. `null` for a grant to a bot or a malformed row.
+ *
+ * Something the forum did, usually by itself, so it is not a contribution
+ * (`NON_CONTRIBUTION_TYPES`). Neither who granted it nor the post it was
+ * granted for is kept: the post can be a personal message.
+ */
+export function badgeActivity(
+  ctx: Ctx,
+  grant: DiscourseUserBadge,
+  badge: DiscourseBadge | undefined,
+  options: { baseUrl: string },
+): ActivityEvent | null {
+  const { id, badge_id: badgeId, user_id: userId, granted_at: grantedAt } = grant;
+  if (!Number.isSafeInteger(id) || !Number.isSafeInteger(badgeId)) return null;
+  if (!isPerson({ id: userId }) || typeof userId !== 'number') return null;
+  if (typeof grantedAt !== 'string' || Number.isNaN(Date.parse(grantedAt))) return null;
+  const slug = typeof badge?.slug === 'string' && badge.slug.length > 0 ? badge.slug : '-';
+  return {
+    source: 'discourse',
+    connectionId: ctx.connectionId,
+    externalId: `badge:${id}`,
+    identityExternalId: userExternalId(userId),
+    type: 'badge_granted',
+    occurredAt: grantedAt,
+    ref: `${options.baseUrl}/badges/${badgeId}/${encodeURIComponent(slug)}`,
+    payload: { badge_id: badgeId, ...(badge ? { title: badge.name } : {}) },
+    ingestRunId: ctx.ingestRunId,
+  };
+}
+
 /**
  * A suspension is a fact about a member the graph should carry, and there is no
  * observation field for account standing — so, like a deactivated Slack

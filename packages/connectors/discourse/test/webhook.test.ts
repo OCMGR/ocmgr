@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createDiscourseConnector,
   DiscourseConfig,
+  DiscourseCursor,
   DiscourseWebhookError,
   parseEvent,
   signBody,
@@ -418,6 +419,58 @@ describe('events', () => {
       externalId: 'post:9006',
       type: 'post_created',
       identityExternalId: '13',
+    });
+  });
+
+  describe('a badge', () => {
+    const badge = (user_badge: Record<string, unknown>) =>
+      delivery('user_badge_granted', {
+        user_badge: {
+          id: 31,
+          badge_id: 5,
+          user_id: 12,
+          granted_by_id: -1,
+          granted_at: '2024-03-01T10:00:00.000Z',
+          created_at: '2024-03-01T10:05:00.000Z',
+          post_id: 9005,
+          topic_id: 101,
+          ...user_badge,
+        },
+      });
+
+    it('is the activity the backfill reads, named from the forum’s list', async () => {
+      const fake = fakeDiscourse();
+      const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
+      const result = await source.handleWebhook?.(ctxFor(), badge({}));
+      const walked = await source.backfill(
+        ctxFor(),
+        DiscourseCursor.parse({ stream: 'badges', page: 0, badge: 5, categories: [] }),
+      );
+      expect(result?.activities).toEqual([
+        walked.activities.find((row) => row.externalId === 'badge:31'),
+      ]);
+      await source.handleWebhook?.(ctxFor(), badge({ id: 40, user_id: 13 }));
+      // Once for the two deliveries, once for the walk.
+      expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(2);
+    });
+
+    it('is left out when the forum hides it, a bot holds it or badges are off', async () => {
+      const source = connector();
+      for (const [ctx, request] of [
+        [ctxFor(), badge({ badge_id: 9 })],
+        [ctxFor(), badge({ user_id: -1 })],
+        [ctxFor({ badges: false }), badge({})],
+      ] as const)
+        expect((await source.handleWebhook?.(ctx, request))?.activities).toEqual([]);
+    });
+
+    it('is kept without its name when the forum refuses its list', async () => {
+      const fake = fakeDiscourse({ forbid: ['/badges.json'] });
+      const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
+      const result = await source.handleWebhook?.(ctxFor(), badge({}));
+      expect(result?.activities).toMatchObject([
+        { externalId: 'badge:31', payload: { badge_id: 5 }, ref: `${BASE_URL}/badges/5/-` },
+      ]);
     });
   });
 

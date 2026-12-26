@@ -2,7 +2,8 @@ import { type SQL, sql } from 'drizzle-orm';
 
 /**
  * The one definition of a contribution: any activity but these
- * types. They are channel membership and account lifecycle rows — the Slack
+ * types. They are channel membership and account lifecycle rows, and badges,
+ * which a forum gives by itself for posts that already count — the Slack
  * poll's daily refresh stamps a `membership` row with the ingest clock for
  * every member newly in a channel, so counting them would make a newcomer who
  * only joined a channel "active" that week.
@@ -61,6 +62,7 @@ export const NON_CONTRIBUTION_TYPES = [
   'gradual.club_left',
   'gradual.space_joined',
   'gradual.space_removed',
+  'badge_granted',
 ] as const;
 
 /**

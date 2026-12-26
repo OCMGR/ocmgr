@@ -16,10 +16,10 @@
  * username is not decoration — it decides what every call can see, and `verify`
  * reports which of the two access levels the connection actually has.
  *
- * The backfill walks three streams in order: the member list, then topics per
- * category, then the site-wide post stream. Post text is never stored (ADR
- * 0007): a post contributes activity plus the references `postReferences` finds
- * in it.
+ * The backfill walks four streams in order: the member list, then topics per
+ * category, then the site-wide post stream, then badges. Post text is never
+ * stored (ADR 0007): a post contributes activity plus the references
+ * `postReferences` finds in it.
  *
  * Nothing here fails a run over a degradation. A key that is not admin, a
  * category that 403s, a profile that 404s: each becomes a warning on the page
@@ -59,10 +59,13 @@ import {
 import {
   type ActivityOptions,
   associatedAccountFragments,
+  badgeActivity,
   type DiscourseAdminUser,
+  type DiscourseBadge,
   type DiscoursePost,
   type DiscourseProfile,
   type DiscourseTopic,
+  type DiscourseUserBadge,
   emailVerification,
   externalIdFragments,
   isPerson,
@@ -78,7 +81,7 @@ import {
   userFieldFragments,
   userFragments,
 } from './parse.js';
-import { parseEvent, verifyInstance, verifyReceiver, verifySignature } from './webhook.js';
+import { header, parseEvent, verifyInstance, verifyReceiver, verifySignature } from './webhook.js';
 
 export * from './client.js';
 export * from './config.js';
@@ -94,11 +97,17 @@ export const ADMIN_PAGE_SIZE = 100;
 /** `PostsController#latest` hard-codes `.limit(50)`. A short page is the last page. */
 export const POSTS_PAGE_SIZE = 50;
 
+/** `UserBadgesController::MAX_BADGES`. A short page is the last page of a badge. */
+export const BADGES_PAGE_SIZE = 96;
+
 const NOT_ADMIN_WARNING =
   'Discourse: the member list is unavailable — this API key is not an admin key, or its Api-Username is not staff. Topics and posts were still read, so members appear only where they posted, with no email addresses and no linked login accounts. Create an "All Users"/admin key at <base>/admin/api/keys.';
 
 const POSTS_UNAVAILABLE_WARNING =
   "Discourse: the site-wide post stream (/posts.json) was refused, so no post activity was read. The forum may have `login_required` set, or the key's granular scope may not cover posts. Members and topics are unaffected.";
+
+const BADGES_UNAVAILABLE_WARNING =
+  'Discourse: the badges were refused, so some or all are missing. Reading them needs a key with Global scope, and badges turned on at the forum. Set `badges` to false on this source if you do not want them. Members, topics and posts are unaffected.';
 
 const NO_EMAIL_WARNING =
   'Discourse: the member list returned no email addresses. The key can list users but not read their emails, so this connector cannot link forum members to other sources on a verified address.';
@@ -203,17 +212,25 @@ export const discourseSetup: ConnectorSetup = {
       description:
         'On by default. Reads /admin/users/{id}.json per member for the login providers they signed in with; a GitHub login links the member to their GitHub identity with no address. One request per member, admin key only.',
     },
+    {
+      name: 'badges',
+      label: 'Read badges',
+      kind: 'boolean',
+      required: false,
+      description:
+        'On by default. Reads who was granted each badge the forum lists and shows it in Milestones & events. Badges are not counted as contributions.',
+    },
   ],
   humanSteps: [
     {
       human_url: '<base>/admin/api/keys',
       what_to_say:
-        'Open Admin → API → Keys on your forum and click "New API Key". Set the description to "ocmgr", User Level to "All Users" (this is what makes it an admin key), and Scope to "Global" (or Granular with read access to Users, Topics and Posts). Store the key with update_connection credentials.apiKey and the admin username it acts as with credentials.apiUsername (`system` is fine). A key that is not "All Users" reads no member list and no email addresses, so the forum cannot be linked to your other sources automatically.',
+        'Open Admin → API → Keys on your forum and click "New API Key". Set the description to "ocmgr", User Level to "All Users" (this is what makes it an admin key), and Scope to "Global" (or Granular with read access to Users, Topics and Posts, which cannot read badges). Store the key with update_connection credentials.apiKey and the admin username it acts as with credentials.apiUsername (`system` is fine). A key that is not "All Users" reads no member list and no email addresses, so the forum cannot be linked to your other sources automatically.',
     },
     {
       human_url: '<base>/admin/api/web_hooks',
       what_to_say:
-        'Optional, for live updates: store the generated Discourse Secret with update_connection credentials.webhookSecret, then call prepare_connection_webhook and use its complete private URL as the Payload URL in Admin → API → Webhooks → "New Webhook". Set content type application/json and tick "User Event", "Topic Event", "Post Event" and "Like Event" under "Select individual events". Datum requires both the provider signature and the connection-specific URL secret.',
+        'Optional, for live updates: store the generated Discourse Secret with update_connection credentials.webhookSecret, then call prepare_connection_webhook and use its complete private URL as the Payload URL in Admin → API → Webhooks → "New Webhook". Set content type application/json and tick "User Event", "Topic Event", "Post Event", "Like Event" and "Badge Event" under "Select individual events". Datum requires both the provider signature and the connection-specific URL secret.',
     },
   ],
   verify: {
@@ -251,18 +268,69 @@ class RunWarnings {
   }
 }
 
-/** Custom user field id → label, remembered for the life of one run. */
-class UserFieldLabels {
-  private readonly byRun = new Map<string, Record<string, string>>();
-  get(runId: string): Record<string, string> | undefined {
+/** A listing that holds for a whole run, remembered for the life of that run. */
+class PerRun<T> {
+  private readonly byRun = new Map<string, T>();
+  get(runId: string): T | undefined {
     return this.byRun.get(runId);
   }
-  set(runId: string, labels: Record<string, string>): void {
-    this.byRun.set(runId, labels);
+  set(runId: string, value: T): void {
+    this.byRun.set(runId, value);
     while (this.byRun.size > 32) {
       const oldest = this.byRun.keys().next().value;
       if (oldest === undefined || oldest === runId) break;
       this.byRun.delete(oldest);
+    }
+  }
+}
+
+const LISTING_TTL_MS = 15 * 60_000;
+const LISTING_MISS_MS = 60_000;
+
+/**
+ * A forum listing that names what a webhook only numbers, remembered per
+ * connection for a while. An id it has not heard of is asked about again at
+ * most once a minute.
+ */
+class WebhookListing<T> {
+  private readonly byConnection = new Map<string, { at: number; rows: ReadonlyMap<number, T> }>();
+  constructor(private readonly clock: () => number = Date.now) {}
+
+  async get(
+    ctx: ConnectorContext<DiscourseConfig>,
+    id: number,
+    load: () => Promise<ReadonlyMap<number, T> | null>,
+  ): Promise<ReadonlyMap<number, T> | undefined> {
+    const now = this.clock();
+    // A changed key or impersonated user can see a different set of rows.
+    const key = createHash('sha256')
+      .update(
+        JSON.stringify([
+          ctx.connectionId,
+          ctx.config.baseUrl,
+          ctx.credentials.apiUsername,
+          ctx.credentials.apiKey,
+        ]),
+      )
+      .digest('hex');
+    const cached = this.byConnection.get(key);
+    if (
+      cached !== undefined &&
+      now - cached.at < LISTING_TTL_MS &&
+      (cached.rows.has(id) || now - cached.at < LISTING_MISS_MS)
+    )
+      return cached.rows;
+    try {
+      const rows = await load();
+      if (rows === null) return undefined;
+      if (this.byConnection.size >= 256 && !cached) this.byConnection.clear();
+      this.byConnection.set(key, { at: now, rows });
+      return rows;
+    } catch (err) {
+      // A limit defers the delivery, which will be retried; anything else
+      // leaves the id without its name rather than losing the event.
+      if (err instanceof ConnectorRateLimitError) throw err;
+      return cached?.rows;
     }
   }
 }
@@ -337,7 +405,9 @@ export function createDiscourseConnector(
   options: DiscourseConnectorOptions = {},
 ): Connector<DiscourseConfig, DiscourseCursor, DiscourseDiscovery> {
   const warnings = new RunWarnings();
-  const fieldLabels = new UserFieldLabels();
+  /** Custom user field id → label. */
+  const fieldLabels = new PerRun<Record<string, string>>();
+  const runBadges = new PerRun<DiscourseBadge[]>();
   // Shared by every client this connector makes, so the one-request-a-second
   // pacing survives the page boundary. A fresh client per page would forget it
   // every time, which is exactly when a paged walk spends its budget fastest.
@@ -354,9 +424,9 @@ export function createDiscourseConnector(
    * remembered for a while; a category it has not heard of is asked about again
    * at most once a minute.
    */
-  const webhookCategories = new Map<string, { at: number; slugs: Map<number, string> }>();
-  const CATEGORY_TTL_MS = 15 * 60_000;
-  const CATEGORY_MISS_MS = 60_000;
+  const webhookCategories = new WebhookListing<string>(options.now);
+  /** Connection → the badges the forum lists: a badge delivery carries only ids. */
+  const webhookBadges = new WebhookListing<DiscourseBadge>(options.now);
 
   const clientFor = (ctx: ConnectorContext<DiscourseConfig>): DiscourseClient =>
     new DiscourseClient({
@@ -402,37 +472,40 @@ export function createDiscourseConnector(
       return undefined; // parseEvent says what is wrong with the body
     }
     if (typeof categoryId !== 'number') return undefined;
-    const now = options.now?.() ?? Date.now();
-    // A changed key or impersonated user can see a different set of categories.
-    const cacheKey = createHash('sha256')
-      .update(
-        JSON.stringify([
-          ctx.connectionId,
-          ctx.config.baseUrl,
-          ctx.credentials.apiUsername,
-          ctx.credentials.apiKey,
-        ]),
-      )
-      .digest('hex');
-    const cached = webhookCategories.get(cacheKey);
-    if (
-      cached !== undefined &&
-      now - cached.at < CATEGORY_TTL_MS &&
-      (cached.slugs.has(categoryId) || now - cached.at < CATEGORY_MISS_MS)
-    )
-      return cached.slugs;
-    try {
+    return webhookCategories.get(ctx, categoryId, async () => {
       const categories = await listCategories(clientFor(ctx));
-      const slugs = new Map(categories.map((c) => [c.id, c.slug]));
-      if (webhookCategories.size >= 256 && !cached) webhookCategories.clear();
-      webhookCategories.set(cacheKey, { at: now, slugs });
-      return slugs;
-    } catch (err) {
-      // A limit defers the delivery, which will be retried; anything else
-      // leaves the category as its id rather than losing the topic.
-      if (err instanceof ConnectorRateLimitError) throw err;
-      return cached?.slugs;
+      return new Map(categories.map((c) => [c.id, c.slug]));
+    });
+  };
+
+  /** The badges the forum lists, in id order; `null` when it refuses. */
+  const listBadges = async (client: DiscourseClient): Promise<DiscourseBadge[] | null> => {
+    const res = await client.getAllowing<{ badges?: DiscourseBadge[] }>('/badges.json', {});
+    if (res === null) return null;
+    return listedRows(res.data.badges, 'badge')
+      .filter((badge) => typeof badge.name === 'string')
+      .sort((a, b) => a.id - b.id);
+  };
+
+  /** The forum's badges, for a badge delivery; `undefined` for anything else. */
+  const webhookBadgeNames = async (
+    ctx: ConnectorContext<DiscourseConfig>,
+    req: WebhookRequest,
+  ): Promise<ReadonlyMap<number, DiscourseBadge> | undefined> => {
+    if (!ctx.config.badges || header(req, 'x-discourse-event') !== 'user_badge_granted')
+      return undefined;
+    let badgeId: unknown;
+    try {
+      badgeId = (JSON.parse(req.rawBody) as { user_badge?: { badge_id?: unknown } })?.user_badge
+        ?.badge_id;
+    } catch {
+      return undefined; // parseEvent says what is wrong with the body
     }
+    if (typeof badgeId !== 'number') return undefined;
+    return webhookBadges.get(ctx, badgeId, async () => {
+      const badges = await listBadges(clientFor(ctx));
+      return badges === null ? null : new Map(badges.map((badge) => [badge.id, badge]));
+    });
   };
 
   const selectedCategories = (
@@ -727,6 +800,65 @@ export function createDiscourseConnector(
     };
   };
 
+  /** One page of one badge's grants, and the badge to read next. */
+  const badgesPage = async (
+    client: DiscourseClient,
+    ctx: ConnectorContext<DiscourseConfig>,
+    cur: DiscourseCursor,
+  ): Promise<{
+    fragments: IdentityFragment[];
+    activities: ActivityEvent[];
+    stats: Record<string, number>;
+    next: { badge: number; page: number } | null;
+    unavailable: boolean;
+  }> => {
+    const refused = { fragments: [], activities: [], stats: {}, next: null, unavailable: true };
+    let badges = runBadges.get(ctx.ingestRunId);
+    if (badges === undefined) {
+      const listed = await listBadges(client);
+      if (listed === null) return refused;
+      badges = listed.filter((badge) => badge.grant_count !== 0);
+      runBadges.set(ctx.ingestRunId, badges);
+    }
+    const from = cur.badge ?? 0;
+    const badge = badges.find((row) => row.id >= from);
+    if (badge === undefined)
+      return { fragments: [], activities: [], stats: {}, next: null, unavailable: false };
+    // The badge a resumed cursor names can be gone: start the next one afresh.
+    const page = badge.id === cur.badge ? cur.page : 0;
+    const res = await client.getAllowing<{
+      user_badge_info?: { user_badges?: Array<DiscourseUserBadge & { id: number }> };
+      users?: DiscourseAdminUser[];
+    }>('/user_badges.json', { badge_id: badge.id, offset: page * BADGES_PAGE_SIZE });
+    if (res === null) return refused;
+    const grants = listedRows(res.data.user_badge_info?.user_badges, 'badge grant');
+    const users = new Map((res.data.users ?? []).map((user) => [user.id, user]));
+    const fragments: IdentityFragment[] = [];
+    const activities: ActivityEvent[] = [];
+    for (const grant of grants) {
+      const activity = badgeActivity(ctx, grant, badge, client);
+      if (activity === null) continue;
+      activities.push(activity);
+      // A key that cannot read the member list still learns who this is.
+      const user = users.get(grant.user_id ?? 0);
+      if (typeof user?.username === 'string')
+        fragments.push(...userFragments(ctx, user, { baseUrl: client.baseUrl }));
+    }
+    const following = badges.find((row) => row.id > badge.id);
+    return {
+      fragments,
+      activities,
+      stats: { badges: activities.length },
+      next:
+        grants.length >= BADGES_PAGE_SIZE
+          ? { badge: badge.id, page: page + 1 }
+          : following === undefined
+            ? null
+            : { badge: following.id, page: 0 },
+      unavailable: false,
+    };
+  };
+
   return {
     name: 'discourse',
     source: 'discourse',
@@ -910,7 +1042,11 @@ export function createDiscourseConnector(
           (ctx.config.topics ? selectedCategories(await listCategories(client), ctx) : []);
         cur = { ...cursor, categories };
       }
-      const streams = { topics: ctx.config.topics, posts: ctx.config.posts };
+      const streams = {
+        topics: ctx.config.topics,
+        posts: ctx.config.posts,
+        badges: ctx.config.badges,
+      };
       const categoryNames = new Map(categories.map((c) => [c.id, c.slug]));
       const activityOptions: ActivityOptions = { baseUrl: client.baseUrl, categoryNames };
 
@@ -947,7 +1083,8 @@ export function createDiscourseConnector(
 
       // A cursor minted before the category list shrank, or a topic stream on a
       // forum whose categories are all excluded.
-      if (cur.stream === 'posts' && !streams.posts) return done();
+      if (cur.stream === 'badges' && !streams.badges) return done();
+      if (cur.stream === 'posts' && !streams.posts) return done([], [], {}, step());
       if (cur.stream === 'topics' && (!streams.topics || cur.categoryIndex >= categories.length)) {
         return done([], [], {}, step());
       }
@@ -990,9 +1127,20 @@ export function createDiscourseConnector(
         return done([], page.activities, page.stats, next);
       }
 
+      if (cur.stream === 'badges') {
+        const page = await badgesPage(client, ctx, cur);
+        if (page.unavailable) {
+          warnings.add(ctx.ingestRunId, BADGES_UNAVAILABLE_WARNING);
+          return done([], [], { skippedStreams: 1 }, step());
+        }
+        const next =
+          page.next !== null ? { ...cur, ...page.next, categories: [...categories] } : step();
+        return done(page.fragments, page.activities, page.stats, next);
+      }
+
       const page = await postsPage(client, ctx, cur.before, activityOptions);
       if (page.unavailable) {
-        // The other two streams say so when the key cannot read them, and so
+        // The other streams say so when the key cannot read them, and so
         // does this one: an empty page that ended the walk would be
         // indistinguishable from a forum with no posts. `/posts.json` is
         // refused on a forum with `login_required` and by a key whose granular
@@ -1029,12 +1177,15 @@ export function createDiscourseConnector(
       // grow a second code path for the case that it has not.
       const labels = fieldLabels.get(ctx.ingestRunId);
       const categoryNames = await webhookCategoryNames(ctx, req);
+      const badgeNames = await webhookBadgeNames(ctx, req);
       return parseEvent(req, ctx, {
         baseUrl,
         storeText: ctx.config.storeText,
         includeStaged: ctx.config.includeStaged,
         includeSuspended: ctx.config.includeSuspended,
+        badges: ctx.config.badges,
         ...(categoryNames !== undefined ? { categoryNames } : {}),
+        ...(badgeNames !== undefined ? { badgeNames } : {}),
         ...(ctx.config.idp !== undefined ? { idp: ctx.config.idp } : {}),
         ...(labels !== undefined ? { userFieldLabels: labels } : {}),
       });

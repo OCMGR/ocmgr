@@ -32,6 +32,7 @@ const EMITTED: ReadonlyArray<readonly [source: string, type: string, kind: Kind]
   ['discourse', 'post_created', 'contribution'],
   ['discourse', 'like', 'passive'],
   ['discourse', 'suspended', 'passive'],
+  ['discourse', 'badge_granted', 'passive'],
   ['github', 'issue', 'question'],
   ['github', 'discussion', 'question'],
   ['github', 'pr', 'contribution'],

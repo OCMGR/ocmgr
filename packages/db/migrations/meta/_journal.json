@@ -2773,6 +2773,13 @@
       "when": 1798321516887,
       "tag": "0395_milestone_activity_index",
       "breakpoints": true
+    },
+    {
+      "idx": 396,
+      "version": "7",
+      "when": 1798322469987,
+      "tag": "0396_badges_not_contributions",
+      "breakpoints": true
     }
   ]
 }

@@ -34,10 +34,13 @@ import {
 import {
   type ActivityOptions,
   associatedAccountFragments,
+  badgeActivity,
   type DiscourseAdminUser,
+  type DiscourseBadge,
   type DiscoursePost,
   type DiscourseProfile,
   type DiscourseTopic,
+  type DiscourseUserBadge,
   externalIdFragments,
   isPerson,
   likeActivity,
@@ -62,6 +65,7 @@ export const HANDLED_EVENTS = [
   'post_created',
   'post_liked',
   'like_created',
+  'user_badge_granted',
 ] as const;
 export type HandledEvent = (typeof HANDLED_EVENTS)[number];
 
@@ -230,6 +234,10 @@ export interface ParseEventOptions extends ActivityOptions {
   includeStaged?: boolean;
   /** `config.includeSuspended`; absent keeps suspended accounts, as the backfill's default does. */
   includeSuspended?: boolean;
+  /** `config.badges`; absent reads badge grants, as the backfill's default does. */
+  badges?: boolean;
+  /** Badge id → badge, for its name: the delivery carries only the id. */
+  badgeNames?: ReadonlyMap<number, DiscourseBadge>;
 }
 
 /** Discourse delivers system-visible profile fields for staged email-in accounts too. */
@@ -389,6 +397,19 @@ export function parseEvent(
           occurredAt: typeof created_at === 'string' ? created_at : null,
         }),
       );
+      break;
+    }
+    case 'user_badge_granted': {
+      // `{"user_badge": {id, granted_at, badge_id, user_id, …}}`: ids only.
+      const grant = envelope.user_badge;
+      if (options.badges === false || typeof grant !== 'object' || grant === null) break;
+      const row = grant as DiscourseUserBadge;
+      const badge = options.badgeNames?.get(row.badge_id ?? 0);
+      // The forum's list was read and this badge is not on it: the forum hides
+      // it, and the backfill would not read it either.
+      if (options.badgeNames !== undefined && badge === undefined) break;
+      const activity = badgeActivity(ctx, row, badge, options);
+      if (activity !== null) activities.push(activity);
       break;
     }
     default:

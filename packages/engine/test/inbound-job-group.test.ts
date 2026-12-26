@@ -119,6 +119,12 @@ describe('inbound scheduling groups', () => {
     ['discourse', { 'x-discourse-event': 'post_created' }, { post: { id: 99, user_id: 42 } }, '42'],
     [
       'discourse',
+      { 'x-discourse-event': 'user_badge_granted' },
+      { user_badge: { id: 99, badge_id: 5, user_id: 42 } },
+      '42',
+    ],
+    [
+      'discourse',
       { 'x-discourse-event': 'like_created' },
       { like: { user: { id: 42 }, post: { user_id: 99 } } },
       '42',

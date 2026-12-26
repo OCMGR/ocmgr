@@ -243,6 +243,8 @@ function subject(input: InboundGroupInput, payload: unknown): string | undefined
       case 'post_liked':
       case 'like_created':
         return key(at(payload, '/like/user/id'));
+      case 'user_badge_granted':
+        return key(at(payload, '/user_badge/user_id'));
       default:
         return undefined;
     }
