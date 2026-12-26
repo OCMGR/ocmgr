@@ -17,6 +17,9 @@ const replies = new Set([
   'productUpdate.Replied',
 ]);
 
+/** Who earned which badge. The one badge callback Gainsight documents. */
+export const GAINSIGHT_BADGE_EVENT = 'Yip.UserBadgeEarned';
+
 export function gainsightContentHidden(data: {
   visibility?: unknown;
   status?: unknown;
@@ -46,6 +49,8 @@ export function gainsightWebhookReferences(
     keys = [kindId, 'publicId', 'replyId', 'replyPublicId', 'replyAuthorId', 'markedAsAnswerBy'];
   else if (event === 'IdentityAccess.UserRegistered' || event === 'integration.UserProfileUpdated')
     keys = ['userId'];
+  // The callback also lists every badge the user holds. Only the new one is kept.
+  else if (event === GAINSIGHT_BADGE_EVENT) keys = ['userId', 'newBadgeId'];
   else return undefined;
   const out: Record<string, string | boolean> = {};
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return out;
@@ -66,5 +71,10 @@ export function gainsightWebhookReferences(
     )
   )
     out.answeredAt = data.answeredAt;
+  if (event === GAINSIGHT_BADGE_EVENT && typeof data.newBadgeName === 'string') {
+    // Postgres can store neither a NUL nor half of a surrogate pair.
+    const name = data.newBadgeName.replace(/[\p{Cc}\p{Cs}]/gu, '').trim();
+    if (name) out.newBadgeName = [...name].slice(0, 256).join('');
+  }
   return out;
 }

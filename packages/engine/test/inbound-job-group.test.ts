@@ -173,6 +173,7 @@ describe('inbound scheduling groups', () => {
     ['luma', { type: 'guest.registered', data: { id: 'guest-1', user_id: 'user-42' } }, 'user-42'],
     ['gradual', { userId: '42' }, '42'],
     ['gainsight-cc', { authorId: '42' }, '42'],
+    ['gainsight-cc', { userId: '42', newBadgeId: '40' }, '42'],
     [
       'bettermode',
       { data: { name: 'reaction.added', actor: { id: '42' }, object: { postId: '99' } } },

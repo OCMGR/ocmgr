@@ -20130,6 +20130,13 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "dated_by": {
+                                "type": "string",
+                                "enum": [
+                                  "received"
+                                ],
+                                "description": "The source confirms that this happened but not when: occurred_at is when Datum received the confirmation."
                               }
                             },
                             "required": [

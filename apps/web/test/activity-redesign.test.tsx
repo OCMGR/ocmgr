@@ -297,6 +297,44 @@ it('opens a course completion only under a member’s milestones and events', as
   expect(await screen.findByText('Recorded by Gradual')).toBeVisible();
 });
 
+it('says that a badge is dated by its receipt, and names the source that left the date out', async () => {
+  setAuth({ workflows: true });
+  const at = '2026-11-02T12:00:00.000Z';
+  const badge = {
+    id: '018f0000-0000-7000-8000-000000000031',
+    record_type: 'member_event',
+    member_id: '018f0000-0000-7000-8000-000000000010',
+    kind: 'award_given',
+    state: 'succeeded',
+    evidence: 'confirmed',
+    parent_id: null,
+    run_id: null,
+    occurred_at: at,
+    source: 'gainsight-cc',
+    actor: 'Customer community',
+    title: 'Superstar',
+    dated_by: 'received',
+  };
+  server.use(
+    http.get('/v1/community-actions', () =>
+      HttpResponse.json({ actions: [badge], nextCursor: null }),
+    ),
+    http.get('/v1/community-actions/:id', () =>
+      HttpResponse.json({
+        ...badge,
+        history: [{ source: 'gainsight-cc', state: 'succeeded', at }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/activity?view=milestones');
+  const anchor = await screen.findByRole('button', { name: 'Award received' });
+  expect(anchor.closest('tr')).toHaveTextContent(/Superstar · Confirmed on 2 Nov 2026/);
+  await user.click(anchor);
+  expect(
+    await screen.findByText(/Gainsight Customer Communities doesn’t say when this happened/),
+  ).toBeVisible();
+});
+
 it('searches for a milestone member within the selected scope', async () => {
   const scopes: (string | null)[] = [];
   server.use(

@@ -4,6 +4,16 @@ Regional User and Community APIs. Walks `users`, then `topics`, `ideas` and `pro
 
 Configuration: `{"baseUrl":"https://community.example.com"}` plus optional `region`, `moderatorId`, `idp` and `pageSize`. Run `ocmgr connection setup gainsight-cc --json` for human steps and verification.
 
+## Badges
+
+Badges arrive only through the `Yip.UserBadgeEarned` webhook. Subscribe it to the connection's callback URL with `?event=Yip.UserBadgeEarned`, like the other events. Each one becomes a `badge_granted` activity, which Datum shows in Milestones & events and does not count as a contribution.
+
+The callback names the user and the badge, but has no award ID and no time. So:
+
+- The date is when Datum received the callback, and the payload says so (`datedBy: received`).
+- The key is the user ID and the badge ID. A repeated callback adds nothing, and neither does a badge that is taken away and earned again.
+- Badges earned before the subscription are not imported, because the User API does not document when a badge was earned. Gainsight documents no callback for a badge that is taken away, so it stays.
+
 ## Completeness is proved, not assumed
 
 Every list here is an offset walk against a window the vendor caps at 10,000 records, and all four pin `sort=createdAt` — paged without one while the tenant is live, an insert ahead of the offset pushes another row across a page boundary and it is never returned, and the overlap check is structurally unable to detect a skip.

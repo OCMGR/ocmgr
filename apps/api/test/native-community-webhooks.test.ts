@@ -283,7 +283,7 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
         gainsightCcConnector as unknown as Connector,
       ),
     );
-    for (const event of ['article.Created', 'article.Published']) {
+    for (const event of ['article.Created', 'article.Published', 'Yip.UserBadgeEarned']) {
       const response = await h.request(`/webhooks/gainsight-cc/${row.id}?event=${event}`, {
         method: 'POST',
         body: '{"id":5}',
@@ -297,6 +297,7 @@ describe.skipIf(databaseUrl() === null)('native community webhook gateway', () =
       tx.select().from(schema.inboundEvents).where(eq(schema.inboundEvents.connectionId, row.id)),
     );
     expect(receipts.map((receipt) => receipt.headers['x-ocmgr-provider-event']).sort()).toEqual([
+      'Yip.UserBadgeEarned',
       'article.Created',
       'article.Published',
     ]);

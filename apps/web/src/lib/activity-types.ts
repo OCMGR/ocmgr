@@ -147,6 +147,7 @@ export const SOURCE_TYPES: Record<string, readonly string[]> = {
     'gainsight-cc.idea.created',
     'gainsight-cc.article.created',
     'gainsight-cc.productUpdate.created',
+    'badge_granted',
   ],
   gradual: [
     'gradual.forum_post_created',

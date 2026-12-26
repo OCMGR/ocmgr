@@ -642,7 +642,11 @@ export function MemberHistory({
                         {drawerLink(r.id, wording(r.kind))}
                       </CellAnchor>
                     ) : (
-                      <CellAnchor secondary={`${evidenceSource(r.source)} · ${eventVerb(r.kind)}`}>
+                      <CellAnchor
+                        secondary={[evidenceSource(r.source), eventVerb(r.kind), received(r, r.at)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      >
                         {record
                           ? drawerLink(r.id, r.title || eventVerb(r.kind))
                           : r.title || eventVerb(r.kind)}

@@ -12637,6 +12637,11 @@ export interface operations {
                   kind: string;
                   source: string;
                   title: string | null;
+                  /**
+                   * @description The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.
+                   * @enum {string}
+                   */
+                  dated_by?: 'received';
                 }
             )[];
             nextCursor: string | null;

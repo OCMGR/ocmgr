@@ -9,6 +9,7 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorRequestError,
+  GAINSIGHT_BADGE_EVENT,
   gainsightWebhookReferences,
   gainsightContentHidden as hidden,
   type IdentityFragment,
@@ -303,6 +304,24 @@ function topicActivity(ctx: Ctx, topic: z.infer<typeof Topic>, kind: Kind): Acti
   );
 }
 
+/**
+ * A badge a user was given. The community gives it, so it is not a contribution
+ * (`NON_CONTRIBUTION_TYPES`), and it has the type every source's badges share.
+ *
+ * Gainsight sends no award ID and no time. It is keyed on the user and the
+ * badge, so a repeated callback is the same row, and dated by its receipt.
+ */
+function badgeActivity(ctx: Ctx, userId: string, badgeId: string, name?: string): ActivityEvent {
+  return {
+    ...own(ctx),
+    externalId: `badge:${userId}:${badgeId}`,
+    identityExternalId: userId,
+    type: 'badge_granted',
+    occurredAt: ctx.now(),
+    payload: { badgeId, ...(name ? { title: name } : {}), datedBy: 'received' },
+  };
+}
+
 // Bound provider payloads even when Content-Length is absent or misleading.
 async function readJson(response: Response): Promise<unknown> {
   if (!response.body)
@@ -591,7 +610,7 @@ export function createGainsightCcConnector(
         {
           human_url: 'https://api2-eu-west-1.insided.com/docs/',
           what_to_say:
-            'Create credentials in Control → Integrations → API. Choose your regional API. Subscribe each supported event using its own callback URL with ?event=question.Replied (replace the event name) and this connection’s Webhook Basic Auth username and password as the subscription username and password.',
+            'Create credentials in Control → Integrations → API. Choose your regional API. Subscribe each supported event using its own callback URL with ?event=question.Replied (replace the event name) and this connection’s Webhook Basic Auth username and password as the subscription username and password. For badges, subscribe Yip.UserBadgeEarned. Gainsight sends only badges earned after that, without the date they were earned.',
         },
       ],
       verify: {
@@ -942,6 +961,20 @@ export function createGainsightCcConnector(
         if (user.userid !== userId)
           throw new Error('Gainsight user hydration returned a different ID');
         return { fragments: profile(ctx, user), activities: [] };
+      }
+      if (eventName === GAINSIGHT_BADGE_EVENT) {
+        const userId = Id.parse(data.userId);
+        const badgeId = Id.parse(data.newBadgeId);
+        const raw = await visibleWebhookRecord(() => request(ctx, `/user/${userId}`));
+        if (!raw || userId === '0') return { fragments: [], activities: [] };
+        const user = User.parse(raw);
+        if (user.userid !== userId)
+          throw new Error('Gainsight user hydration returned a different ID');
+        const name = typeof data.newBadgeName === 'string' ? data.newBadgeName : undefined;
+        return {
+          fragments: profile(ctx, user),
+          activities: [badgeActivity(ctx, userId, badgeId, name)],
+        };
       }
       const [kindName, action] = eventName.split('.');
       const kind = Kind.parse(kindName);

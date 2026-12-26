@@ -284,6 +284,11 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
       ['gradual', undefined],
     ]);
     expect((await open('luma')).dated_by).toBe('received');
+    const { items } = await t.db.tenant(ws, (tx) =>
+      memberTimeline(tx, owner, timelineInput.parse({ id: ada, record_type: 'member_event' })),
+    );
+    const datedBy = new Map(items.map((i) => [names.get(i.id), i.dated_by]));
+    expect([datedBy.get('luma'), datedBy.get('bevy')]).toEqual(['received', undefined]);
     expect(await open('bevy')).not.toHaveProperty('dated_by');
     expect(await open('gradual')).not.toHaveProperty('dated_by');
   });
@@ -309,6 +314,40 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
       ['event_registered', 'luma', 'Community call', 'succeeded', 'confirmed'],
     ]);
     expect((await shown(agent)).map((row) => row[2])).toEqual([undefined, undefined]);
+  });
+
+  it('says when a badge is dated by its receipt, because its source gave no date', async () => {
+    const badge = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'gainsight-cc');
+      const [account] = await tx
+        .insert(schema.identities)
+        .values({ connectionId, sourceKind: 'gainsight-cc', memberId: grace, externalId: '2000' })
+        .returning();
+      const [row] = await tx
+        .insert(schema.activityEvents)
+        .values({
+          connectionId,
+          identityId: account?.id as string,
+          externalId: 'badge:2000:40',
+          type: 'badge_granted',
+          occurredAt: new Date('2026-11-20T12:00:00Z'),
+          payload: { badgeId: '40', title: 'Superstar', datedBy: 'received' },
+        })
+        .returning();
+      return row?.id as string;
+    });
+    const shown = { kind: 'award_given', title: 'Superstar', dated_by: 'received' };
+    const { actions } = await read({ source: 'gainsight-cc' }, owner);
+    expect(actions).toMatchObject([{ ...shown, source: 'gainsight-cc' }]);
+    expect(await t.db.tenant(ws, (tx) => getAction(tx, owner, badge))).toMatchObject(shown);
+    const { items } = await t.db.tenant(ws, (tx) =>
+      memberTimeline(tx, owner, timelineInput.parse({ id: grace })),
+    );
+    expect(items.map((i) => [i.kind, i.dated_by])).toEqual([
+      ['badge_granted', 'received'],
+      ['gradual.certificate_issued', undefined],
+      ['gradual.course_completed', undefined],
+    ]);
   });
 
   it('opens one, and refuses to open or act on what is not one', async () => {
