@@ -28,7 +28,7 @@ const action =
 /** What stops, and when. */
 function consequence(hosting: HostingState): string {
   if (!hosting.writes)
-    return `You can still read, search and export, but you can’t make changes until you ${hosting.status === 'past_due' ? 'pay' : 'renew'}. Normal retention periods still apply.`;
+    return `You can still read, search and export, but you can’t make changes until you ${hosting.status === 'past_due' ? 'pay' : 'renew'}.`;
   return hosting.readOnlyAt === null
     ? 'Everything still works.'
     : `Everything works until ${dayMonthYear(hosting.readOnlyAt)}. After that, you can still read, search and export, but you can’t make changes.`;
