@@ -84,6 +84,11 @@ describe.skipIf(databaseUrl() === null)('fragment attribution after a split', ()
           .from(schema.identities)
           .where(eq(schema.identities.connectionId, first.connectionId));
         expect(actors).toHaveLength(2);
+        // Adding a fact about somebody does not mean they were seen.
+        expect(actors.map((actor) => [actor.firstSeen, actor.lastSeen])).toEqual([
+          [null, null],
+          [null, null],
+        ]);
         expect(actors.find((actor) => actor.id === first.identityId)?.memberId).toBe(
           split.toMemberId,
         );

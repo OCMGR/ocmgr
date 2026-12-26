@@ -455,7 +455,7 @@ function DataAccess({
             disabled={save.isPending}
             onChange={setEmbed}
           />
-          <LimitRow title="Members per call" description="Up to 1,000.">
+          <LimitRow title="Members per call" description="1 to 1,000.">
             <TextInput
               type="number"
               min={1}

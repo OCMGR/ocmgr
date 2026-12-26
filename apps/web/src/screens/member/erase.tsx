@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
 import { clearSessionData } from '../../api/session-cache.js';
+import { counted } from '../../lib/counted.js';
 import { Field, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Overlay } from '../../ui/Overlay.js';
@@ -88,9 +89,10 @@ export function EraseMember({
         {scope && (
           <>
             <p className="text-base">
-              This includes {scope.ownIdentities} linked account(s), {scope.twinIdentities}{' '}
-              duplicate source account(s), and {scope.tombstonedMembers} additional duplicate member
-              record(s). Attributed history touches {scope.historicalMembers} member record(s).
+              This includes {counted(scope.ownIdentities, 'linked account')},{' '}
+              {counted(scope.twinIdentities, 'duplicate source account')} and{' '}
+              {counted(scope.tombstonedMembers, 'more duplicate member record')}. Attributed history
+              touches {counted(scope.historicalMembers, 'member record')}.
             </p>
             {scope.alreadyErased && (
               <p role="status" className="text-base">

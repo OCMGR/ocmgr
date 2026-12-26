@@ -22,6 +22,7 @@ import {
   prepareConnectionUpdate,
   readCredentials,
   setCredentials,
+  type UpdateConnectionInput,
   updateConnection,
 } from '../src/connections.js';
 import { enrichMember, getEnrichmentUsage } from '../src/enrichment.js';
@@ -32,6 +33,7 @@ import {
   startEnrichmentMcpOAuth,
 } from '../src/enrichment-mcp-auth.js';
 import { requestEligibleEnrichment, strongKeys } from '../src/enrichment-state.js';
+import { ConnectionConfigChangedError } from '../src/errors.js';
 import { resolveConnectionCredentials } from '../src/oauth.js';
 import { organisationsForMember, rebuildOrganisations } from '../src/organisations.js';
 import { recomputeProfiles } from '../src/profiles.js';
@@ -737,6 +739,11 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       });
       expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe(s.state.bearer);
       expect(s.state.refreshRequests).toBe(1);
+      const saved = await s.run((tx) => readCredentials(tx, s.connectionId));
+      const [signedIn] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(saved.mcp_server_url).toBe(signedIn?.config.url);
       // The refresh is the same grant, so the connection stays verified.
       const [refreshed] = await s.run((tx) =>
         tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
@@ -922,6 +929,125 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       ),
     ).rejects.toThrow(/changed.*retry/);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  async function setupGrant(grant: 'bound' | 'legacy' | 'expired' = 'legacy') {
+    const s = await setup('oauth2');
+    const connection = () =>
+      s.run(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(schema.connections)
+          .where(eq(schema.connections.id, s.connectionId));
+        if (!row) throw new Error('missing connection');
+        return row;
+      });
+    const credentials = {
+      clientId: 'customer-client',
+      clientSecret: 'fake-client-secret',
+      mcp_public_url: 'https://ocmgr.example',
+      ...(grant === 'bound' ? { mcp_server_url: s.config.url } : {}),
+      mcp_tokens: JSON.stringify({
+        token_type: 'Bearer',
+        access_token: 'first-server-token',
+        refresh_token: 'fake-refresh',
+      }),
+      mcp_expires_at: grant === 'expired' ? '0' : String(Date.now() + 3_600_000),
+    };
+    await s.run((tx) => setCredentials(tx, s.connectionId, credentials));
+    const update = async (
+      config: Record<string, unknown>,
+      options: Pick<UpdateConnectionInput, 'replace' | 'credentials'> = {},
+    ) => {
+      const prepared = await prepareConnectionUpdate(s.run, {
+        connectionId: s.connectionId,
+        connectorFor: () => enrichmentConnector,
+        config,
+        ...options,
+      });
+      return s.run((tx) => updateConnection(tx, prepared));
+    };
+    return { ...s, credentials, connection, update };
+  }
+
+  it.each(['bound', 'legacy', 'expired'] as const)('refuses a moved %s grant', async (grant) => {
+    const s = await setupGrant(grant);
+    if (grant !== 'expired')
+      expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe('first-server-token');
+    const updated = await s.update({ url: `${s.url}/moved` });
+    expect(updated).not.toHaveProperty('credentials');
+    expect(updated).not.toHaveProperty('changedCredentials');
+    const [audit] = await s.run((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'connection.updated')),
+    );
+    expect(audit?.subjects).toEqual({ connectionId: s.connectionId, changed: ['url'] });
+    // A second move must not replace the original binding.
+    if (grant === 'bound') await s.update({ url: `${s.url}/again` });
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual({
+      ...s.credentials,
+      mcp_server_url: s.config.url,
+    });
+    await expect(
+      enrichmentMcpToken(t.db, s.ws, s.connectionId, undefined, true),
+    ).rejects.toMatchObject({ reason: 'invalid_grant' });
+    // A dry run asks without changing anything.
+    expect((await s.connection()).status).toBe('active');
+    const request = vi.fn<typeof fetch>();
+    await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId, request)).rejects.toMatchObject({
+      reason: 'invalid_grant',
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect((await s.connection()).status).toBe('needs_reauth');
+  });
+
+  it('keeps the original server through a switch to Apollo and back to MCP elsewhere', async () => {
+    const s = await setupGrant();
+    const updated = await s.update(
+      { provider: 'apollo' },
+      { replace: true, credentials: { apiKey: 'fake-apollo-key' } },
+    );
+    expect(updated.changedCredentials).toEqual(['apiKey']);
+    expect(updated.credentials).not.toContain('mcp_server_url');
+    await s.update({ ...s.config, provider: 'mcp', url: `${s.url}/other` }, { replace: true });
+    await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId)).rejects.toMatchObject({
+      reason: 'invalid_grant',
+    });
+  });
+
+  it('leaves legacy credentials untouched for an equivalent address or a tool edit', async () => {
+    const s = await setupGrant();
+    const { credentialsEnc } = await s.connection();
+    for (const config of [
+      { url: s.url },
+      { url: s.url.replace('http:', 'HTTP:') },
+      { tool: 'other' },
+    ]) {
+      await s.update(config);
+      expect((await s.connection()).credentialsEnc).toEqual(credentialsEnc);
+      expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe('first-server-token');
+    }
+  });
+
+  it('refuses a grant issued elsewhere between reads even when the config is restored', async () => {
+    const s = await setupGrant('bound');
+    const racedDb = afterRead(loadedConfig, async () => {
+      const url = `${s.url}/other`;
+      await s.update({ url });
+      await s.run((tx) =>
+        setCredentials(tx, s.connectionId, {
+          ...s.credentials,
+          mcp_server_url: url,
+          mcp_tokens: JSON.stringify({ token_type: 'Bearer', access_token: 'other-server-token' }),
+        }),
+      );
+      await s.update({ url: s.url });
+    });
+    await expect(enrichmentMcpToken(racedDb, s.ws, s.connectionId)).rejects.toThrow(
+      ConnectionConfigChangedError,
+    );
   });
 
   it('binds OAuth refresh to its first endpoint and leaves replacement status intact', async () => {

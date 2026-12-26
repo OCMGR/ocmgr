@@ -886,6 +886,7 @@ export const menuRow = `${rowShape} text-ink`;
 export function MenuItem({
   children,
   selected,
+  multiple = false,
   trailing,
   unavailable = false,
   onClick,
@@ -893,6 +894,8 @@ export function MenuItem({
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'role' | 'onClick' | 'className'> & {
   ref?: Ref<HTMLButtonElement>;
   selected?: boolean;
+  /** Each row turns on or off by itself, instead of one replacing another. */
+  multiple?: boolean;
   trailing?: ReactNode;
   /** Off for a reason its tooltip gives, so a keyboard can still reach it. `disabled` skips the row. */
   unavailable?: boolean;
@@ -904,7 +907,10 @@ export function MenuItem({
       type="button"
       {...(selected === undefined
         ? { role: 'menuitem' }
-        : { role: 'menuitemradio', 'aria-checked': selected })}
+        : {
+            role: multiple ? 'menuitemcheckbox' : 'menuitemradio',
+            'aria-checked': selected,
+          })}
       aria-disabled={unavailable || undefined}
       onClick={() => {
         if (!unavailable) onClick();

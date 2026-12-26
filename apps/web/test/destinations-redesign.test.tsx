@@ -193,7 +193,7 @@ it('previews replay, sends bounded batches and stops when no progress is possibl
   );
   const { user } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
-  expect(await screen.findByText('3 events will be sent to 1 destinations.')).toBeVisible();
+  expect(await screen.findByText('3 events will be sent to 1 destination.')).toBeVisible();
   expect(bodies[0]).toEqual({ since: '2026-10-01T12:00:00.000Z', dry_run: true });
   await user.click(screen.getByRole('button', { name: 'Replay 3 events' }));
   expect(await screen.findByText('event-1 · Service unavailable')).toBeVisible();
@@ -388,7 +388,7 @@ it('previews all waiting using occurrence time, including failed-only publicatio
   const { user } = mountAt('/settings?section=destinations');
   // Open while status is still loading: preview must wait for the authoritative cutoff.
   await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
-  expect(screen.getByRole('button', { name: 'Replay — events' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Replay events' })).toBeDisabled();
   expect(bodies).toEqual([]);
   act(() => resolve());
   await waitFor(() =>

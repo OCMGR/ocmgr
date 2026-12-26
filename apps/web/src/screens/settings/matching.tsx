@@ -41,13 +41,12 @@ export function Matching({ isOwner }: { isOwner: boolean }) {
                   {purpose === 'tone' ? 'Thread tone' : 'Matching judgments'}:{' '}
                   {row ? (
                     <>
-                      {row.calls.toLocaleString()} calls this month
+                      {row.calls.toLocaleString()} of {row.cap.toLocaleString()} calls this month
                       <Refunded units={row.refunded} />
                       {previous ? (
                         <>
                           {' '}
-                          · {previous.calls.toLocaleString()} last month /{' '}
-                          {previous.cap.toLocaleString()}
+                          · {previous.calls.toLocaleString()} last month
                           <Refunded units={previous.refunded} />
                         </>
                       ) : null}

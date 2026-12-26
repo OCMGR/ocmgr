@@ -495,7 +495,7 @@ export async function recordLabelsNotCarried(
       subjects: { memberId: split.newMemberId, from: split.from },
       before: null,
       after: carried,
-      reason: 'a split does not divide labels: they stay with the member that kept them (ADR 0023)',
+      reason: 'A split leaves tags, segments and custom fields with the member that kept them.',
       createdAt: now,
     });
     written += 1;

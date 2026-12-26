@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { people } from '../../lib/counted.js';
 import { encodeFilter } from '../../lib/filter-url.js';
 import { memberTableFilter } from '../../lib/member-filter.js';
 import type { SegmentFilter } from '../../lib/segment-filter.js';
@@ -252,7 +253,7 @@ export class SelectAllRefusedError extends Error {
     atLeast = false,
   ) {
     super(
-      `This filter selects ${atLeast ? 'at least ' : ''}${total.toLocaleString('en-GB')} people; a bulk action takes ${SELECT_ALL_LIMIT.toLocaleString('en-GB')} at most. Narrow the filter first.`,
+      `This filter selects ${atLeast ? 'at least ' : ''}${people(total)}; a bulk action takes ${SELECT_ALL_LIMIT.toLocaleString('en-GB')} at most. Narrow the filter first.`,
     );
     this.name = 'SelectAllRefusedError';
   }
@@ -381,7 +382,7 @@ export function useBulkSegment() {
         if (processed === 0) throw error;
         const reason = error instanceof Error ? error.message : String(error);
         throw new Error(
-          `Processed ${processed.toLocaleString('en-GB')} of ${input.memberIds.length.toLocaleString('en-GB')} people and removed ${moved.toLocaleString('en-GB')} manual ${moved === 1 ? 'assignment' : 'assignments'}. ${reason}`,
+          `Processed ${processed.toLocaleString('en-GB')} of ${people(input.memberIds.length)} and removed ${moved.toLocaleString('en-GB')} manual ${moved === 1 ? 'assignment' : 'assignments'}. ${reason}`,
         );
       }
       return { moved, stillMatched, notMember };

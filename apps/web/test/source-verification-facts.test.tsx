@@ -92,3 +92,10 @@ it('presents configuration choices consistently without suppressing required acc
     { key: 'chatIngestionEnabled', label: 'Chat collection', value: 'On' },
   ]);
 });
+
+it('shows none for an empty permission list', () => {
+  render(
+    <VerifyFacts result={{ ok: true, message: 'Checked', details: { missingPermissions: [] } }} />,
+  );
+  expect(screen.getByText('missingPermissions').parentElement).toHaveTextContent('none');
+});

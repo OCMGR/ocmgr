@@ -251,7 +251,7 @@ export function Webhooks() {
                 description={
                   ops
                     ? 'Send shared issues to your ticketing system. Private requests, comments and member details stay in Datum.'
-                    : 'Analyse activity and workflow results in your own tools. You don’t need an outcome plan.'
+                    : 'Analyze activity and workflow results in your own tools. You don’t need an outcome plan.'
                 }
               />
               <Segmented

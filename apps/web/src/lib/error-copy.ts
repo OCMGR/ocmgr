@@ -1,5 +1,11 @@
 import { ApiError, SERVER_ERROR } from '../api/client.js';
-import { isNetworkError, UI_NETWORK_ERROR, uiErrorText, uiHint } from './ui-error-text.js';
+import {
+  isNetworkError,
+  NOT_AN_ID,
+  UI_NETWORK_ERROR,
+  uiErrorText,
+  uiHint,
+} from './ui-error-text.js';
 
 export type ErrorAction =
   | 'fix-input'
@@ -38,6 +44,8 @@ export function errorCopy(
 ): ErrorCopy {
   if (isNetworkError(error)) return { message: UI_NETWORK_ERROR, action: 'retry' };
   const code = error instanceof ApiError ? error.code : 'INTERNAL';
+  if (error instanceof ApiError && error.message === NOT_AN_ID)
+    return { message: NOT_AN_ID, action: 'back-to-list' };
   if (import.meta.env.PROD && code === 'INTERNAL')
     return { message: 'Something went wrong in Datum. Please try again.', action: 'retry' };
   const detail =

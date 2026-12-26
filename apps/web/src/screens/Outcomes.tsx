@@ -45,6 +45,7 @@ import {
   label,
   letter,
   measured,
+  named,
   type Options,
   type Plan,
   rate,
@@ -112,7 +113,8 @@ export function Outcomes() {
   const [editing, edit] = useState<'choose' | Template>();
   const query = useQuery({
     queryKey: ['outcomes', session?.activeWorkspaceId, days],
-    queryFn: async () => unwrap(await api.GET('/v1/outcomes', { params: { query: { days } } })),
+    queryFn: async () =>
+      named(unwrap(await api.GET('/v1/outcomes', { params: { query: { days } } }))),
   });
   const o = query.data;
   const selected = o?.plans.find((p) => p.id === search.plan);
@@ -368,7 +370,7 @@ export function Outcomes() {
               {owner && !o.plans.length && (
                 <Callout
                   className="mx-4 my-6 md:mx-6"
-                  title="Analyse results in your own tools"
+                  title="Analyze results in your own tools"
                   detail="Send changes to a webhook, even without tracking a goal."
                   action={
                     <Link className={textLink} to="/destinations/webhooks">

@@ -19,6 +19,7 @@ import {
   useTags,
 } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { errorCopy } from '../lib/error-copy.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
@@ -509,7 +510,7 @@ export function Organisations() {
                         </span>
                         <span className="truncate text-fine text-muted">
                           {phone ? (
-                            `${grouped(o.members)} members${o.growth12w ? ` · ${grouped(o.growth12w)} new in 12 weeks` : ''}${o.tags.length ? ` · ${o.tags.join(' · ')}` : ''}`
+                            `${counted(o.members, 'member')}${o.growth12w ? ` · ${grouped(o.growth12w)} new in 12 weeks` : ''}${o.tags.length ? ` · ${o.tags.join(' · ')}` : ''}`
                           ) : (
                             <>
                               {o.domain ?? `github.com/${o.githubLogin ?? ''}`}
@@ -595,7 +596,7 @@ export function Organisations() {
                         .map(([kind, n]) => (
                           <Tooltip
                             key={kind}
-                            content={`${n} members on ${sourceName(kind)}.`}
+                            content={`${counted(n, 'member')} on ${sourceName(kind)}.`}
                             mark="none"
                           >
                             <span className="inline-flex items-center gap-1 whitespace-nowrap text-fine text-muted">
@@ -971,7 +972,9 @@ function OrganisationSelectionBar({
             }}
           >
             <TextInput
+              autoFocus
               aria-label="Organization tag name"
+              placeholder="Find or create a tag"
               list="organisation-tags"
               value={tag}
               disabled={!!busy}

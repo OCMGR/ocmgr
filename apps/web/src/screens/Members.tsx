@@ -502,6 +502,7 @@ export function Members() {
                 {MEMBERS_COLUMNS.map((c) => (
                   <MenuItem
                     key={c.key}
+                    multiple
                     selected={columns.shown(c.key)}
                     onClick={() => columns.toggle(c.key)}
                   >
@@ -511,6 +512,7 @@ export function Members() {
                 {(customFields.data?.fields ?? []).map((f) => (
                   <MenuItem
                     key={f.key}
+                    multiple
                     selected={customColumns.shown(f.key)}
                     onClick={() => customColumns.toggle(f.key)}
                   >

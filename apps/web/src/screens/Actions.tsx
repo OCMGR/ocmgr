@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
+import { sourceName } from '../lib/language.js';
 import { byDay, clock, localFormatter, localMidnight, zone } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
 import { DateFilterInput, Select } from '../ui/Field.js';
@@ -364,6 +365,12 @@ export function Actions({
   );
 }
 
+/** A connected source by its brand name, a workflow step by what it reported. */
+function evidenceSource(source: string): string {
+  const name = sourceName(source);
+  return name === source ? wording(source) : name;
+}
+
 export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void }) {
   const session = useSession().data;
   const detail = useQuery({
@@ -393,7 +400,7 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
               <SectionHeading level="card" title="Evidence" className="border-t border-rule pt-4" />
               {detail.data.history.map((e) => (
                 <p key={e.source + e.at}>
-                  {wording(e.source)} · {wording(e.state)} · {at(e.at)}
+                  {evidenceSource(e.source)} · {wording(e.state)} · {at(e.at)}
                 </p>
               ))}
               {detail.data.evidence === 'reported' && (
@@ -506,7 +513,7 @@ export function MemberHistory({
                         </button>
                       </CellAnchor>
                     ) : (
-                      <CellAnchor secondary={`${wording(r.source)} · ${wording(r.kind)}`}>
+                      <CellAnchor secondary={`${evidenceSource(r.source)} · ${wording(r.kind)}`}>
                         {r.title || wording(r.kind)}
                       </CellAnchor>
                     )}

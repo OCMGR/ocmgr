@@ -245,7 +245,7 @@ it('saves and uploads the same complete header across a quoted multiline UTF-8 b
   await choose(content);
   fireEvent.click(screen.getByRole('button', { name: 'Use suggested mapping' }));
   fireEvent.click(screen.getByRole('button', { name: 'Import rows' }));
-  expect(await screen.findByText(/1 rows sent/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 row sent/)).toBeInTheDocument();
   expect(uploaded).toEqual(complete);
   expect(
     recorded.find((r) => r.method === 'POST' && r.path === '/v1/connections')?.body,
@@ -320,7 +320,7 @@ it('validates uploaded rows against an existing source without changing its mapp
     target: { value: 'csv-existing' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Validate rows with saved source mapping' }));
-  expect(await screen.findByText(/1 rows validated. Nothing saved./)).toBeInTheDocument();
+  expect(await screen.findByText(/1 row validated. Nothing saved./)).toBeInTheDocument();
   expect(uploads).toEqual([expect.objectContaining({ dry_run: true })]);
   expect(
     recorded.filter(
@@ -353,7 +353,7 @@ it('retries a failed batch against the source created by the first attempt', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Import rows' }));
   expect(await screen.findByText('Try again')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Import rows' }));
-  expect(await screen.findByText(/1 rows sent/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 row sent/)).toBeInTheDocument();
   expect(recorded.filter((r) => r.method === 'POST' && r.path === '/v1/connections')).toHaveLength(
     1,
   );

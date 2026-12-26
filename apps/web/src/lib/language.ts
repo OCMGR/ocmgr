@@ -667,11 +667,14 @@ export function linkProvenance(link: {
   createdBy: { type: string; id?: string };
   createdAt: string;
   confidence: number;
+  removedAt?: string | undefined;
+  removedBy?: { type: string; id?: string } | undefined;
 }): string {
-  const who =
-    link.createdBy.type === 'operator'
-      ? `${link.createdBy.id ?? 'Operator'} (terminal)`
-      : (ACTOR_NAMES[link.createdBy.type] ?? link.createdBy.type);
+  const actor = (by: { type: string; id?: string }) =>
+    by.type === 'operator'
+      ? `${by.id ?? 'Operator'} (terminal)`
+      : (ACTOR_NAMES[by.type] ?? by.type);
+  const who = actor(link.createdBy);
   const how = link.method.startsWith('deterministic:')
     ? `by the ${link.method.slice('deterministic:'.length).replace(/_/g, ' ')} rule`
     : link.method === 'probabilistic'
@@ -681,7 +684,10 @@ export function linkProvenance(link: {
         : `by ${link.method}`;
   const line = `${who} merged these ${how} on ${dayMonthYear(link.createdAt)}, at ${percent(link.confidence)} confidence`;
   // It is rendered as its own line under the pair, so it is a sentence.
-  return line.charAt(0).toUpperCase() + line.slice(1);
+  const sentence = line.charAt(0).toUpperCase() + line.slice(1);
+  if (link.removedAt === undefined) return sentence;
+  const undoneBy = link.removedBy ? ` by ${actor(link.removedBy)}` : '';
+  return `${sentence}. Undone${undoneBy} on ${dayMonthYear(link.removedAt)}`;
 }
 
 /** Synthetic fixture generation details are not a source's display name. */

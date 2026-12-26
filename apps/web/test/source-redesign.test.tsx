@@ -101,7 +101,7 @@ it.each([
   mountAt('/sources/c1');
   const recent = await screen.findByRole('region', { name: 'Recent runs' });
   expect(await within(recent).findByText(`${label} · succeeded`)).toBeVisible();
-  expect(within(recent).getByText('3 pages · 1 people seen')).toBeVisible();
+  expect(within(recent).getByText('3 pages · 1 person seen')).toBeVisible();
 });
 
 it('says when a run left out activity from accounts it could not read', async () => {

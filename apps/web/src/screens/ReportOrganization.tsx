@@ -248,6 +248,7 @@ export function ReportTagEditor({
           </div>
         )}
         <SearchInput
+          autoFocus
           label="Find or create a tag"
           placeholder="Find or create a tag"
           value={search}

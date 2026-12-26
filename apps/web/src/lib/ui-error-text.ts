@@ -79,6 +79,54 @@ function knownRefusal(text: string): string | undefined {
   return undefined;
 }
 
+/** What a mistyped or cut-off link says instead of "Invalid UUID". */
+export const NOT_AN_ID = 'That link isn’t complete. Check the address and open it again.';
+
+/** "the same value already exists in tags (tags_live_name)" is a table, not an answer. */
+function plainConflict(text: string): string | undefined {
+  const conflict =
+    /^(?:the same value|(\w+) "(.*)") already exists(?: in \w+)?(?: \((\w+)\))?\.?$/s.exec(text);
+  if (!conflict) return undefined;
+  const [, column = '', value, constraint = ''] = conflict;
+  if (/name|label|slug|custom_fields/.test(column || constraint))
+    return `${value ? `“${value}”` : 'That name'} is already in use. Choose another.`;
+  return 'That already exists.';
+}
+
+/** "display_name" and "displayName" as "Display name". */
+function fieldName(path: string): string {
+  const words = path
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/\burl\b/g, 'URL')
+    .replace(/\bid\b/g, 'ID');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * "invalid input: url: Invalid URL" names the request's field for a script.
+ * On a screen the field is a box somebody just filled in. A path into a list
+ * or a saved filter is left as it is: the filter builder reads it to mark the
+ * row it is about.
+ */
+export function plainInput(text: string): string {
+  const conflict = plainConflict(text);
+  if (conflict !== undefined) return conflict;
+  const problems = /^invalid input: (.+)$/s.exec(text)?.[1]?.split('; ');
+  const parts = problems?.map((problem) => /^([A-Za-z_]+|\(root\)): (.+)$/s.exec(problem));
+  if (!parts?.every((part) => part !== null)) return text;
+  return parts
+    .map(([, path = '', message = '']) => {
+      if (path === '(root)') return `${message.replace(/[.!?]+$/, '')}.`;
+      if (path === 'id' && message === 'Invalid UUID') return NOT_AN_ID;
+      if (message === 'Invalid URL')
+        return `${fieldName(path)}: enter the full address, starting with https://.`;
+      return `${fieldName(path)}: ${message.replace(/[.!?]+$/, '')}.`;
+    })
+    .join(' ');
+}
+
 /** A server message (or a test's `reason`) as the browser should show it. */
 export function uiErrorText(text: string): string {
   const known = knownRefusal(text);

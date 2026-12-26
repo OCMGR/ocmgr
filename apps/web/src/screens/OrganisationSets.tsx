@@ -4,7 +4,9 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { dayMonthYear } from '../lib/language.js';
 import {
   type BuilderNode,
   filterIsReady,
@@ -17,7 +19,7 @@ import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { Tooltip } from '../ui/Tooltip.js';
-import { FilterBuilder } from './FilterBuilder.js';
+import { FilterBuilder, problemsOffTheRows } from './FilterBuilder.js';
 
 const fields = ORGANISATION_FIELDS.map((field) => ({
   ...field,
@@ -115,6 +117,7 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
       await cache.invalidateQueries({ queryKey: ['organisation-sets'] });
     },
   });
+  const problem = check.error?.message ?? save.error?.message;
   return (
     <section className="border-b border-rule px-6 py-3" aria-label="Organization sets">
       <Control onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -135,7 +138,7 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
             {list.data?.sets.map((set) => (
               <li key={set.id} className="flex flex-wrap items-center gap-3">
                 <span>
-                  {set.name} · {set.organisationCount} organizations
+                  {set.name} · {counted(set.organisationCount, 'organization')}
                   {set.evaluatedAt ? '' : ' · refresh pending'}
                 </span>
                 <Control
@@ -185,9 +188,9 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
                     {detail.data.organisations.map((org) => (
                       <li key={org.organisationId}>
                         <Link to="/organisations/$key" params={{ key: org.organisationId }}>
-                          {org.organisationId}
+                          {org.name ?? org.key ?? 'Unnamed organization'}
                         </Link>{' '}
-                        · entered {new Date(org.enteredAt).toLocaleDateString()}
+                        · entered {dayMonthYear(org.enteredAt)}
                       </li>
                     ))}
                   </ul>
@@ -231,12 +234,8 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
                   required
                 />
               </Field>
-              <FilterBuilder
-                root={root}
-                fields={fields}
-                onChange={setRoot}
-                error={check.error?.message ?? save.error?.message}
-              />
+              <FilterBuilder root={root} fields={fields} onChange={setRoot} error={problem} />
+              <ErrorLine>{problemsOffTheRows(problem, root)}</ErrorLine>
               <div className="flex gap-2">
                 <Control
                   disabled={!filter || !filterIsReady(filter) || check.isPending}

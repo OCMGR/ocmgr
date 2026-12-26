@@ -47,6 +47,8 @@ export function GenericSourceSettings({
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Beside the control it answers: the mapping form is a screen above the rest.
+  const [saying, setSaying] = useState<'mapping' | 'secret'>('secret');
   const dirty =
     mapping !== mappingText(config.mapping) ||
     dedupeKey !== String(config.dedupeKey ?? '') ||
@@ -87,6 +89,8 @@ export function GenericSourceSettings({
     }
   };
   const saveMapping = () => {
+    setSaying('mapping');
+    setError('');
     setNotice('');
     let parsed: unknown = null;
     const text = mapping.trim();
@@ -94,9 +98,7 @@ export function GenericSourceSettings({
       try {
         parsed = text.startsWith('{') ? JSON.parse(text) : text;
       } catch {
-        setNotice(
-          'The mapping is not valid JSON. Enter a catalogue mapping name or a JSON object.',
-        );
+        setError('The mapping is not valid JSON. Enter a catalogue mapping name or a JSON object.');
         return;
       }
     }
@@ -115,6 +117,7 @@ export function GenericSourceSettings({
     );
   };
   const switchAuthentication = () => {
+    setSaying('secret');
     setNotice('');
     void patch({ config: { signature: { algorithm: secretUrl ? 'hmac-sha256' : 'none' } } }, () => {
       setNotice(
@@ -126,6 +129,7 @@ export function GenericSourceSettings({
     });
   };
   const replaceSecret = () => {
+    setSaying('secret');
     setNotice('');
     void patch({ config: {}, credentials: { secret } }, () => {
       setSecret('');
@@ -138,6 +142,12 @@ export function GenericSourceSettings({
       onUrlChanged();
     });
   };
+  const feedback = (
+    <>
+      <ErrorLine>{error}</ErrorLine>
+      <DoneLine>{notice}</DoneLine>
+    </>
+  );
   return (
     <section aria-label="Webhook source settings" className="flex flex-col gap-4">
       <h3 className="text-title font-semibold text-ink">Webhook source</h3>
@@ -190,6 +200,7 @@ export function GenericSourceSettings({
         <Control type="submit" disabled={!dirty || busy}>
           {busy ? 'Saving…' : 'Save mapping settings'}
         </Control>
+        {saying === 'mapping' && feedback}
       </form>
 
       <div className="flex flex-col items-start gap-2">
@@ -253,8 +264,7 @@ export function GenericSourceSettings({
           </Control>
         </div>
       </form>
-      <ErrorLine>{error}</ErrorLine>
-      <DoneLine>{notice}</DoneLine>
+      {saying === 'secret' && feedback}
     </section>
   );
 }

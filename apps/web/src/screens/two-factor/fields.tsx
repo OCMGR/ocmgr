@@ -132,6 +132,7 @@ export function FactorError({
       {error instanceof AuthError && error.code === 'FRESH_SESSION_REQUIRED' && (
         <>
           <Control
+            className="self-start"
             disabled={sending || sent}
             onClick={async () => {
               setSending(true);

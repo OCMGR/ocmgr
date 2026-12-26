@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpResponse, http, server } from './failing.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { bodyOf, ITEMS, maskItem, recorded, reset } from './server.js';
 
 beforeEach(reset);
@@ -21,10 +21,11 @@ function laneServer({ refuse = false, fail = false } = {}) {
   const decided = new Set<string>();
   const batches: Record<string, unknown>[] = [];
   const undos: Record<string, unknown>[] = [];
+  const arrived: ReturnType<typeof high> = [];
   server.use(
     http.get('/v1/review', ({ request }) => {
       const query = new URL(request.url).searchParams;
-      const items = [...high(), ...ITEMS].filter(
+      const items = [...high(), ...arrived, ...ITEMS].filter(
         (item) =>
           !decided.has(item.id) &&
           item.score >= Number(query.get('min_score') ?? 0) &&
@@ -69,7 +70,11 @@ function laneServer({ refuse = false, fail = false } = {}) {
       return HttpResponse.json({});
     }),
   );
-  return { batches, undos };
+  return {
+    batches,
+    undos,
+    arrive: () => arrived.push({ ...ITEMS[2], id: 'high-2', score: 0.99 }),
+  };
 }
 
 describe('approved review layout', () => {
@@ -101,8 +106,8 @@ describe('approved review layout', () => {
       expect(box).not.toBeChecked();
     await user.click(screen.getByRole('checkbox', { name: 'Select all high-confidence pairs' }));
     await screen.findByRole('button', { name: 'Merge selected (2)' });
-    // A key typed into the checkbox is the checkbox's; X belongs to the queue.
-    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    // The box just ticked still has focus. It takes no typing, so X is the queue's.
+    expect(document.activeElement).toHaveAttribute('type', 'checkbox');
     await user.keyboard('x');
     expect(screen.getByRole('button', { name: 'Merge selected (1)' })).toBeVisible();
     expect(
@@ -140,6 +145,65 @@ describe('approved review layout', () => {
     expect(batches[0]).toMatchObject({ decision: 'merge', reason: 'Checked every pair.' });
   });
 
+  it('selects only the pairs a search shows', async () => {
+    laneServer();
+    const { user } = mountAt('/review');
+    await screen.findByRole('button', { name: 'Merge selected (0)' });
+    await user.click(screen.getByRole('button', { name: 'Find in the loaded pairs' }));
+    const find = await screen.findByLabelText('Find in the loaded pairs');
+    await user.type(find, 'tomwis');
+    await user.click(screen.getByRole('checkbox', { name: 'Select all high-confidence pairs' }));
+    expect(screen.getByRole('button', { name: 'Merge selected (1)' })).toBeVisible();
+    await user.clear(find);
+    expect(await screen.findByRole('button', { name: 'Merge selected (1)' })).toBeVisible();
+    // An empty box that loses focus stays where it is, under the same pointer.
+    await user.click(screen.getByRole('checkbox', { name: /Select Tomasz/ }));
+    expect(screen.getByLabelText('Find in the loaded pairs')).toHaveProperty('tagName', 'INPUT');
+    expect(screen.getByRole('button', { name: 'Merge selected (0)' })).toBeVisible();
+  });
+
+  it.each([
+    ['accepted', 'Decided: the same person'],
+    ['rejected', 'Decided: not the same person'],
+  ])('offers no decision on a pair already %s', async (status, heading) => {
+    const memberId = status === 'accepted' ? 'mem-1' : undefined;
+    server.use(
+      http.get('/v1/review', () => {
+        const item = maskItem(ITEMS[0] as (typeof ITEMS)[number]);
+        return HttpResponse.json({
+          items: [
+            {
+              ...item,
+              status,
+              a: { ...item.a, memberId: memberId ?? 'mem-1' },
+              b: { ...item.b, memberId: memberId ?? 'mem-2' },
+            },
+          ],
+          total: 1,
+        });
+      }),
+    );
+    const { user } = mountAt(`/review?status=${status}`);
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Yes, merge' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+    await user.keyboard('mns');
+    expect(recorded.filter((row) => row.path.includes(':decide'))).toEqual([]);
+  });
+
+  it('leaves pairs that arrive after a batch merge unticked', async () => {
+    const { arrive } = laneServer();
+    const { user } = mountAt('/review');
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
+    );
+    arrive();
+    await user.click(await screen.findByRole('button', { name: 'Merge selected (2)' }));
+    await user.click(screen.getByRole('button', { name: 'Merge 2' }));
+    expect(await screen.findByRole('checkbox', { name: /^Select (?!all)/ })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Merge selected (0)' })).toBeDisabled();
+  });
+
   it('keeps refused pairs checked and shows their reasons', async () => {
     laneServer({ refuse: true });
     const { user } = mountAt('/review');
@@ -148,8 +212,8 @@ describe('approved review layout', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Merge selected (2)' }));
     await user.click(screen.getByRole('button', { name: 'Merge 2' }));
-    expect(await screen.findByText('Merged 1 pairs · 1 could not be merged')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Show 1 refused pairs' }));
+    expect(await screen.findByText('Merged 1 pair · 1 could not be merged')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show 1 refused pair' }));
     expect(await screen.findByText(/A standing not-the-same assertion/)).toBeVisible();
     expect(screen.getByRole('checkbox', { name: /Select Tomasz/ })).toBeChecked();
   });
@@ -509,4 +573,212 @@ it('submits explicitly checked loaded pairs without reading an unchecked page', 
   await waitFor(() => expect(batches).toHaveLength(1));
   expect(batches[0]?.ids).toEqual(['high-0']);
   expect(laterReads).toBe(0);
+});
+
+it('keeps an explicit tick hidden by a search during a merge', async () => {
+  const { batches } = laneServer();
+  const { user } = mountAt('/review');
+  await user.click(await screen.findByRole('checkbox', { name: /Select Priya/ }));
+  await user.click(screen.getByRole('checkbox', { name: /Select Tomasz/ }));
+  await user.click(screen.getByRole('button', { name: 'Find in the loaded pairs' }));
+  const find = await screen.findByLabelText('Find in the loaded pairs');
+  await user.type(find, 'tomwis');
+  await user.click(screen.getByRole('button', { name: 'Merge selected (1)' }));
+  await user.click(screen.getByRole('button', { name: 'Merge 1' }));
+  await screen.findByRole('button', { name: 'Undo batch 1' });
+  expect(batches[0]).toMatchObject({ ids: ['high-1'] });
+  await user.clear(find);
+  expect(await screen.findByRole('checkbox', { name: /Select Priya/ })).toBeChecked();
+});
+
+it('keeps only refused and unsent ticks after a later batch fails', async () => {
+  const pairs = Array.from({ length: 501 }, (_, index) => ({
+    ...ITEMS[0],
+    score: 0.99,
+    id: String(index),
+  }));
+  let calls = 0;
+  server.use(
+    http.get('/v1/review', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      const rows = calls ? [pairs[0], pairs[500], { ...ITEMS[1], id: 'new', score: 0.99 }] : pairs;
+      const more = !calls && !q.has('cursor');
+      return HttpResponse.json({
+        items: q.has('min_score')
+          ? (calls ? rows : more ? pairs.slice(0, 6) : pairs.slice(6)).map(maskItem)
+          : [],
+        total: q.has('max_score') ? 0 : rows.length,
+        ...(more && q.has('min_score') ? { nextCursor: 'more' } : {}),
+      });
+    }),
+    http.post('/v1/review:decide', async ({ request }) => {
+      const { ids } = (await request.json()) as { ids: string[] };
+      if (++calls > 1)
+        return HttpResponse.json(
+          { error: { code: 'DATABASE', message: 'offline' } },
+          { status: 503 },
+        );
+      return HttpResponse.json({
+        groupId: 'first',
+        decided: ids.slice(1).map((reviewItemId) => ({ reviewItemId })),
+        refused: [{ id: ids[0], code: 'CONFLICT', message: 'Refused' }],
+        memberIdsChanged: [],
+        auditIds: [],
+        profilesRebuilt: 0,
+      });
+    }),
+  );
+  const { user } = mountAt('/review');
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Merge selected (501)' }));
+  await user.click(screen.getByRole('button', { name: 'Merge 501' }));
+  await screen.findByText(/The next batch could not be merged/);
+  expect(await screen.findByRole('checkbox', { name: /Select Tomasz/ })).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Merge selected (2)' })).toBeEnabled();
+});
+
+it('keeps the unloaded part of Select all when a search narrows the merge', async () => {
+  const pending = deferredResponse();
+  const sent: string[][] = [];
+  const rows = [...high(), { ...ITEMS[2], id: 'later', score: 0.99 }];
+  server.use(
+    http.get('/v1/review', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      const lane = q.has('min_score');
+      const page = q.has('cursor') ? rows.slice(2) : rows.slice(0, 2);
+      return HttpResponse.json({
+        items: lane ? page.map(maskItem) : [],
+        total: q.has('max_score') ? 0 : rows.length,
+        ...(lane && !q.has('cursor') ? { nextCursor: 'later' } : {}),
+      });
+    }),
+    http.post('/v1/review\\:decide', async ({ request }) => {
+      const { ids } = (await request.json()) as { ids: string[] };
+      sent.push(ids);
+      await pending.promise;
+      return HttpResponse.json({
+        groupId: 'one',
+        decided: ids.map((reviewItemId) => ({ reviewItemId })),
+        refused: [],
+      });
+    }),
+  );
+  const { user } = mountAt('/review');
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Find in the loaded pairs' }));
+  const find = await screen.findByLabelText('Find in the loaded pairs');
+  await user.type(find, 'tomwis');
+  await user.click(screen.getByRole('button', { name: 'Merge selected (1)' }));
+  await user.click(screen.getByRole('button', { name: 'Merge 1' }));
+  try {
+    await waitFor(() => expect(sent).toEqual([['high-1']]));
+    await user.clear(find);
+  } finally {
+    pending.resolve();
+  }
+  await screen.findByRole('button', { name: 'Undo batch 1' });
+  expect(screen.getByRole('checkbox', { name: /Select Priya/ })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: /Select Tomasz/ })).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Merge selected (2)' })).toBeEnabled();
+});
+
+function resizeLane() {
+  const listeners = new Set<() => void>();
+  let phone = false;
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: phone && query === '(max-width: 767px)',
+    media: query,
+    addEventListener: (_: string, listener: () => void) => {
+      if (query === '(max-width: 767px)') listeners.add(listener);
+    },
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }));
+  return async () => {
+    act(() => {
+      phone = true;
+      for (const notify of listeners) notify();
+    });
+    await screen.findByRole('button', { name: /2 near-certain pairs/ });
+    act(() => {
+      phone = false;
+      for (const notify of listeners) notify();
+    });
+  };
+}
+
+it('keeps a remounted lane busy and applies a decision received after resize', async () => {
+  const resize = resizeLane();
+  const pending = deferredResponse();
+  laneServer();
+  server.use(
+    http.post('/v1/review\\:decide', async () => {
+      await pending.promise;
+      return HttpResponse.json({
+        groupId: 'one',
+        decided: [{ reviewItemId: 'high-0' }],
+        refused: [],
+      });
+    }),
+  );
+  try {
+    const { user } = mountAt('/review');
+    await user.click(await screen.findByRole('checkbox', { name: /Select Priya/ }));
+    await user.click(screen.getByRole('button', { name: 'Merge selected (1)' }));
+    await user.click(screen.getByRole('button', { name: 'Merge 1' }));
+    await screen.findByText(/Merging 1/);
+    await resize();
+    const box = await screen.findByRole('checkbox', { name: /Select Priya/ });
+    expect(box).toBeDisabled();
+    pending.resolve();
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+  } finally {
+    pending.resolve();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps the reason if the lane unmounts before the first merge request', async () => {
+  const resize = resizeLane();
+  const pending = deferredResponse();
+  const { batches } = laneServer();
+  server.use(
+    http.get('/v1/review', async ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      if (q.has('cursor')) await pending.promise;
+      return HttpResponse.json({
+        items: q.has('min_score')
+          ? high()
+              .slice(q.has('cursor') ? 1 : 0, q.has('cursor') ? 2 : 1)
+              .map(maskItem)
+          : [],
+        total: q.has('max_score') ? 0 : 2,
+        ...(q.has('min_score') && !q.has('cursor') ? { nextCursor: 'other' } : {}),
+      });
+    }),
+  );
+  try {
+    const { user } = mountAt('/review');
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
+    );
+    await user.keyboard('r');
+    await user.type(await screen.findByRole('textbox', { name: 'Reason' }), 'Checked in person');
+    await user.click(screen.getByRole('button', { name: 'Use this reason' }));
+    await user.click(screen.getByRole('button', { name: 'Merge selected (2)' }));
+    await user.click(screen.getByRole('button', { name: 'Merge 2' }));
+    await screen.findByText(/Merging 2/);
+    await resize();
+    pending.resolve();
+    await user.click(await screen.findByRole('button', { name: 'Merge selected (2)' }));
+    expect(batches).toEqual([]);
+    expect(screen.getByText('Reason: “Checked in person”')).toBeVisible();
+  } finally {
+    pending.resolve();
+    vi.unstubAllGlobals();
+  }
 });

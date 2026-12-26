@@ -8,6 +8,7 @@ import {
 } from '../api/queries/network.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { counted } from '../lib/counted.js';
 import { webHref } from '../lib/href.js';
 import { sourceName as sourceLabel } from '../lib/language.js';
 import { networkLabels, networkLayout } from '../lib/network-layout.js';
@@ -116,7 +117,7 @@ export function Network() {
         <div className="flex min-h-[60px] flex-wrap items-center justify-between gap-2 p-5">
           <h2 className="text-section font-semibold">Community connections</h2>
           <span className="text-fine text-muted">
-            {data.nodes.length} of {data.totalNodes.toLocaleString()} members shown
+            {data.nodes.length} of {counted(data.totalNodes, 'member')} shown
           </span>
         </div>
         <NetworkGraph

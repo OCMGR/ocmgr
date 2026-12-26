@@ -170,7 +170,7 @@ describe('Members', () => {
     const first = mountAt('/members');
     await screen.findByText('Priya Raghunathan');
     await first.user.click(screen.getByRole('button', { name: 'Columns' }));
-    await first.user.click(await screen.findByRole('menuitemradio', { name: 'Labels' }));
+    await first.user.click(await screen.findByRole('menuitemcheckbox', { name: 'Labels' }));
     await waitFor(() => expect(screen.queryByText('champion')).toBeNull());
     first.unmount();
 
@@ -187,7 +187,7 @@ describe('Members', () => {
     expect(tableRequests().at(-1)?.search.get('include')).toContain('activity');
 
     await user.click(screen.getByRole('button', { name: 'Columns' }));
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Activity · 12 weeks' }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Activity · 12 weeks' }));
 
     // The twelve-week histogram is a grouped scan on the server. Hiding the
     // column has to stop it being computed, not just stop it being drawn.

@@ -12,7 +12,7 @@ import { Control, cx, FilterChip, Lane, Menu, MenuItem, Panel } from '../../ui/p
 import { SourceIcon } from '../../ui/SourceIcon.js';
 import { AddActivity } from './manual-activity.js';
 
-export function ActivityTab({ memberId }: { memberId: string }) {
+export function ActivityTab({ memberId, erased }: { memberId: string; erased: boolean }) {
   const [source, setSource] = useState<SourceKind | undefined>();
   const [type, setType] = useState<string | undefined>();
   const [since, setSince] = useState('');
@@ -37,7 +37,7 @@ export function ActivityTab({ memberId }: { memberId: string }) {
         >
           Back to history
         </Link>
-        <AddActivity memberId={memberId} />
+        {!erased && <AddActivity memberId={memberId} />}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {source === undefined ? (

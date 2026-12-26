@@ -1,5 +1,7 @@
 import type { Json200 } from '../api/client.js';
-export type Options = Json200<'list_outcomes'>;
+import { eventVerb } from '../lib/activity-types.js';
+import { sourceName } from '../lib/language.js';
+export type Options = Json200<'list_outcomes'> & { activityNames?: Record<string, string> };
 export type Plan = Options['plans'][number];
 export type Definition = Plan['definition'];
 export type Counts = Options['summary'][number] | Json200<'get_outcome_report'>['counts'];
@@ -22,6 +24,48 @@ export function span(days: number) {
         ? say(Math.round(days / 30.4), 'month')
         : say(Math.round(days / 365), 'year');
 }
+// The picker only knows the latest 5,000 events. Include older saved
+// choices in the collision check without making them selectable again.
+function activityLabels(o: Options) {
+  const ids = new Set(o.activities.map(({ id }) => id));
+  for (const { definition } of o.plans) {
+    if (definition.start === 'activity' && definition.startActivity)
+      ids.add(definition.startActivity);
+    if (definition.goal === 'activity' && definition.goalActivity) ids.add(definition.goalActivity);
+  }
+  const labels = new Map<string, string>();
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const id of ids) {
+    // Native options and ordinary text both collapse runs of whitespace.
+    const name = eventVerb(id).trim().replace(/\s+/g, ' ');
+    labels.set(id, name);
+    if (seen.has(name)) ambiguous.add(name);
+    seen.add(name);
+  }
+  for (const [id, name] of labels) if (ambiguous.has(name)) labels.set(id, `${name} · ${id}`);
+  return labels;
+}
+
+/**
+ * The workspace's own choices, with sources and activities named as the rest of
+ * the app names them. Hand-added records are not a source somebody can pick.
+ */
+export const named = (o: Options): Options => {
+  const labels = activityLabels(o);
+  return {
+    ...o,
+    activityNames: Object.fromEntries(labels),
+    sources: o.sources
+      .filter((v) => v.id !== 'self')
+      .map((v) => ({ ...v, name: sourceName(v.id) })),
+    activities: o.activities.map((v) => ({ ...v, name: labels.get(v.id) ?? v.name })),
+  };
+};
+const activityName = (o: Options, id: string) => {
+  const name = o.activityNames?.[id];
+  return typeof name === 'string' ? name : eventVerb(id);
+};
 export const words = (s: string) => s.replaceAll('_', ' ');
 export const rate = (v?: Counts) =>
   v && v.met + v.missed ? Math.round((100 * v.met) / (v.met + v.missed)) : null;
@@ -52,7 +96,7 @@ export function goal(d: Definition, o: Options) {
     (d.goal === 'segment'
       ? `Enter ${o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment'}`
       : d.goal === 'activity'
-        ? `Record ${d.goalActivity ? `“${words(d.goalActivity)}”` : 'an activity'}`
+        ? `Record ${d.goalActivity ? `“${activityName(o, d.goalActivity)}”` : 'an activity'}`
         : goals[d.goal]) +
     ' within ' +
     duration(d.hours)
@@ -168,7 +212,7 @@ export function startText(d: Definition, o: Options) {
       return d.workflow ? `${label(o.workflows, d.workflow)} starts` : starts.workflow;
     case 'activity':
       return (
-        (d.startActivity ? words(d.startActivity) : starts.activity) +
+        (d.startActivity ? activityName(o, d.startActivity) : starts.activity) +
         (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
       );
   }
@@ -186,7 +230,7 @@ export function startPoint(d: Definition, o: Options) {
       return d.workflow ? `the start of ${label(o.workflows, d.workflow)}` : 'the workflow start';
     case 'activity':
       return (
-        (d.startActivity ? `“${words(d.startActivity)}”` : 'the activity') +
+        (d.startActivity ? `“${activityName(o, d.startActivity)}”` : 'the activity') +
         (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
       );
   }
@@ -198,7 +242,7 @@ export function success(d: Definition, o: Options) {
         ? `Enter ${label(o.segments, d.goalSegment)}`
         : 'Enter a segment'
       : d.goal === 'activity' && d.goalActivity
-        ? words(d.goalActivity)
+        ? activityName(o, d.goalActivity)
         : d.goal === 'contribution' && d.start === 'first'
           ? 'Contribute again'
           : goals[d.goal];
@@ -209,7 +253,8 @@ export function question(d: Definition, o: Options) {
   if (d.goal === 'team_reply') return `Does the team reply in the same thread${when}`;
   const goal =
     d.goal === 'activity' && d.goalActivity
-      ? `record “${words(d.goalActivity)}”` + (d.source ? ` on ${label(o.sources, d.source)}` : '')
+      ? `record “${activityName(o, d.goalActivity)}”` +
+        (d.source ? ` on ${label(o.sources, d.source)}` : '')
       : success(d, o).replace(/^./, (c) => c.toLowerCase());
   if (!d.groups || !isTest(d)) return `Do members ${goal}${when}`;
   const actions = d.groups.filter((g) => g.workflow);

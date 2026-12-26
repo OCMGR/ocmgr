@@ -1,4 +1,5 @@
 /** Local proposal editor. Acceptance produces the same persisted config as the CLI. */
+
 import {
   type ColumnProposal,
   proposalFor,
@@ -14,6 +15,7 @@ import { useConnections } from '../api/queries/connections.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { csvMappings, importCommands } from '../csv-import.js';
+import { counted } from '../lib/counted.js';
 import { csvHeader, csvUploadBatches } from '../lib/csv-upload.js';
 import { CopyButton } from '../ui/Copy.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
@@ -133,7 +135,7 @@ function ImportForm() {
           <>
             <section className="flex min-w-0 flex-col gap-3">
               <h2 className="break-words text-nav font-semibold text-ink">
-                {picked.name} · {picked.headers.length} columns
+                {picked.name} · {counted(picked.headers.length, 'column')}
               </h2>
               <p>
                 {proposal.mapping
@@ -430,8 +432,8 @@ function BrowserImport({
       {done && (
         <p role="status">
           {done.dryRun
-            ? `${done.rows} rows validated. Nothing saved.`
-            : `${done.rows} rows sent. Datum imports them in the background.`}{' '}
+            ? `${counted(done.rows, 'row')} validated. Nothing saved.`
+            : `${counted(done.rows, 'row')} sent. Datum imports them in the background.`}{' '}
           <Link to="/sources/$id" params={{ id: done.id }} className="text-accent-text">
             View the source →
           </Link>

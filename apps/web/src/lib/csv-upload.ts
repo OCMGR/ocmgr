@@ -33,6 +33,10 @@ const csvOptions = {
 
 function checkHeaders(headers: string[] | undefined): string[] {
   if (!headers?.length) throw new Error('That file has no header row.');
+  if (headers.length === 1 && /[;\t|]/.test(headers[0] ?? ''))
+    throw new Error(
+      'That file does not separate its columns with commas. Save it as comma-separated CSV, then choose it again.',
+    );
   if (!CsvUploadHeaders.safeParse(headers).success)
     throw new Error('CSV imports support up to 512 columns and up to 1,000 characters per header.');
   if (new Set(headers).size !== headers.length)

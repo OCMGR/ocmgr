@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useSearch } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type Json200, unwrap } from '../../api/client.js';
 import {
   subscriptionAgent,
@@ -8,6 +8,7 @@ import {
   useEventSubscriptions,
   useSubscriptionKeyName,
 } from '../../api/event-subscriptions.js';
+import { useDestinations } from '../../api/queries/events.js';
 import { useAllTags } from '../../api/queries/tags.js';
 import { useSegments } from '../../api/segments.js';
 import { useConnectors } from '../../api/session.js';
@@ -106,6 +107,14 @@ export function EventSubscriptions({
   const search = useSearch({ strict: false });
   const hash = useLocation({ select: (location) => location.hash });
   const subscriptions = useEventSubscriptions();
+  const destinations = useDestinations();
+  const section = useRef<HTMLElement>(null);
+  // A link here arrives before the lists above have loaded, so the browser cannot scroll to it.
+  const linked = view === 'destinations' && hash === 'agent-subscriptions';
+  const settled = !subscriptions.isPending && !destinations.isPending;
+  useEffect(() => {
+    if (linked && settled) section.current?.scrollIntoView?.({ block: 'start' });
+  }, [linked, settled]);
   const connectors = useConnectors();
   const [cancelling, setCancelling] = useState<string | null>(null);
   const labels = useEventFilterLabels(
@@ -147,6 +156,7 @@ export function EventSubscriptions({
   };
   return (
     <section
+      ref={section}
       id={view === 'destinations' ? 'agent-subscriptions' : undefined}
       aria-label={embedded || view === 'destinations' ? 'Agent subscriptions' : 'Agent rules'}
       className={embedded ? 'flex flex-col' : 'flex flex-col gap-3 border-t border-rule pt-5'}

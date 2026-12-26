@@ -869,3 +869,75 @@ it('filters a reflected failure on Verify now and on both saved result reads', a
   }
   expect(document.body).not.toHaveTextContent('private-value');
 });
+
+it.each(['succeeded', 'failed'])(
+  'counts a push that %s as an import and still offers webhook setup',
+  async (status) => {
+    server.use(
+      http.get('/v1/setup', () =>
+        HttpResponse.json({
+          connections: [
+            {
+              id: 'c-generic',
+              kind: 'generic',
+              auth: { configured: true },
+              missing: [],
+              lastVerify: { ok: true },
+              lastImport: { kind: 'push', status },
+              lastDelivery: null,
+            },
+          ],
+        }),
+      ),
+    );
+    const { user } = mountAt('/sources/c-generic');
+    const checks = within(await screen.findByRole('region', { name: 'Connection checks' }));
+    expect(checks.getByText('Import').parentElement).toHaveTextContent(`Last run ${status}`);
+    expect(checks.getByText('Webhook processing').parentElement).toHaveTextContent(
+      'Not tested yet',
+    );
+    expect(checks.getByRole('button', { name: 'Configure live delivery' })).toBeVisible();
+    expect(checks.queryByRole('button', { name: /^(Retry|Start) import$/ })).toBeNull();
+    if (status === 'failed') {
+      expect(checks.queryByRole('button', { name: 'Review failed import' })).toBeNull();
+      await user.click(checks.getByRole('button', { name: 'Review failed delivery' }));
+      expect(await screen.findByRole('region', { name: 'Intake log' })).toBeVisible();
+    }
+  },
+);
+
+it.each(['generic', 'commonroom-compat'])(
+  'opens the intake log for a failed %s push',
+  async (kind) => {
+    const source = { ...SOURCE_FIXTURES.find((c) => c.id === 'c-generic'), connector: kind };
+    server.use(
+      http.get('/v1/connections', () => HttpResponse.json({ connections: [source] })),
+      http.get('/v1/setup', () =>
+        HttpResponse.json({
+          connections: [
+            {
+              id: source.id,
+              kind,
+              auth: { configured: true },
+              missing: [],
+              lastVerify: { ok: true },
+              lastImport: { kind: 'push', status: 'failed' },
+              lastDelivery: kind === 'generic' ? { kind: 'webhook', status: 'succeeded' } : null,
+            },
+          ],
+        }),
+      ),
+    );
+    const { user } = mountAt('/sources/c-generic');
+    const checks = within(await screen.findByRole('region', { name: 'Connection checks' }));
+    if (kind === 'generic') {
+      expect(checks.getByText('Webhook processing').parentElement).toHaveTextContent(
+        'Last run succeeded',
+      );
+      expect(checks.queryByRole('button', { name: 'Configure live delivery' })).toBeNull();
+    }
+    expect(checks.queryByRole('button', { name: /^(Retry|Start) import$/ })).toBeNull();
+    await user.click(checks.getByRole('button', { name: 'Review failed delivery' }));
+    expect(await screen.findByRole('region', { name: 'Intake log' })).toBeVisible();
+  },
+);
