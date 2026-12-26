@@ -253,6 +253,6 @@ export const ExportOrganisationsOutput = z.object({
   path: z
     .string()
     .optional()
-    .describe('Where it was written instead; a file on the machine running this server.'),
-  truncated: z.boolean().describe('True when it went to a file rather than coming back inline.'),
+    .describe('For local MCP only, the private server file used instead of inline content.'),
+  truncated: z.boolean().describe('True when a local export went to a file instead of inline.'),
 });

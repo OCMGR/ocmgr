@@ -33,17 +33,24 @@ describe.skipIf(databaseUrl() === null)('empty credential patches', () => {
   });
   async function freshConnection() {
     const ws = await seedWorkspace(h.system);
-    const row = await h.db.tenant(ws, (tx) =>
-      createConnection(
-        tx,
-        {
-          kind: 'discourse',
-          config: { baseUrl: 'https://forum.example' },
-        },
-        discourseConnector,
-      ),
-    );
-    return { ws, id: row.id };
+    // With a master key set, creation stores a generated receiver URL secret.
+    // These cases are about a connection that holds no credential at all.
+    delete process.env.OCMGR_MASTER_KEYS;
+    try {
+      const row = await h.db.tenant(ws, (tx) =>
+        createConnection(
+          tx,
+          {
+            kind: 'discourse',
+            config: { baseUrl: 'https://forum.example' },
+          },
+          discourseConnector,
+        ),
+      );
+      return { ws, id: row.id };
+    } finally {
+      process.env.OCMGR_MASTER_KEYS = keys;
+    }
   }
   const patch = (ws: string, id: string, credentials: Record<string, string> = {}) =>
     h.db.tenant(ws, (tx) =>

@@ -1,6 +1,5 @@
 import {
   assertTeamTagAdmin,
-  collectExport,
   exportOrganisationPages,
   getOrganisation,
   listOrganisations,
@@ -26,6 +25,7 @@ import {
 import { TOOL_PRIVACY } from '../tool-privacy.js';
 
 import {
+  collectToolExport,
   DEFAULT_INLINE_EXPORT_BYTES,
   defineTool,
   linkSettingsOf,
@@ -115,7 +115,7 @@ export const export_organisations = defineTool({
   privacy: TOOL_PRIVACY.export_organisations,
   title: 'Export organisations',
   description:
-    'The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.',
+    'The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download.',
   input: ExportOrganisationsInput,
   output: ExportOrganisationsOutput,
   annotations: READ('Export organisations'),
@@ -124,7 +124,8 @@ export const export_organisations = defineTool({
   route: 'GET /v1/export/organisations',
   handler: async (ctx, input) => {
     const format = input.format ?? 'csv';
-    const { rows, ...result } = await collectExport(
+    const { rows, ...result } = await collectToolExport(
+      ctx,
       renderExport(
         exportOrganisationPages(ctx.run, {
           ...organisationListOptions(input.filter ?? {}),

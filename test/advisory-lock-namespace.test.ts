@@ -136,6 +136,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/db/src/billing.ts',
       'packages/db/src/migrate.ts',
       'packages/db/src/system.ts',
+      'packages/db/src/system.ts',
       'packages/db/src/usage.ts',
       'packages/db/src/workspace-lock.ts',
       'packages/db/src/workspace-lock.ts',
@@ -227,6 +228,9 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       // The migration runner's precondition uses the analytics lock.
       '20260916',
       '1868787058',
+      // Its second key: a served process holding environment credentials keeps this
+      // instance at one workspace, and creation tries it.
+      'ENVIRONMENT_CREDENTIALS_LOCK',
       '20260917',
       // Both nonblocking modes use the existing graph namespace.
       '20260906',

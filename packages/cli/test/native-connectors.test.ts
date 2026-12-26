@@ -41,7 +41,13 @@ describe.skipIf(databaseUrl() === null)('native connector CLI lifecycle', () => 
   ] as const)(
     '%s exposes setup and persists validated config through the binary',
     async (kind, config) => {
-      const env = { ...process.env, DATABASE_URL: db.url, OCMGR_WORKSPACE: workspace };
+      const env = {
+        ...process.env,
+        DATABASE_URL: db.url,
+        OCMGR_WORKSPACE: workspace,
+        // Denying private destinations, the default, would make this test depend on DNS.
+        OCMGR_EGRESS_PRIVATE: 'allow',
+      };
       const setup = await execute(
         process.execPath,
         [CLI_BIN, 'connection', 'setup', kind, '--json'],
@@ -92,6 +98,8 @@ describe.skipIf(databaseUrl() === null)('native connector CLI lifecycle', () => 
       const server = await fake();
       const env = {
         ...process.env,
+        // The provider in this test is a loopback server.
+        OCMGR_EGRESS_PRIVATE: 'allow',
         DATABASE_URL: db.url,
         OCMGR_WORKSPACE: workspace,
         [credential]: 'test-credential',

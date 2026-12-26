@@ -15,9 +15,9 @@
 
 import { OAuthClientError, OAuthStateError } from '@ocmgr/connector-oauth';
 import { DatabaseDeadlineError } from '@ocmgr/db';
-import type { ClassifiedError, ErrorCode as EngineErrorCode, ErrorKind } from '@ocmgr/engine';
+import type { ErrorCode as EngineErrorCode, ErrorKind } from '@ocmgr/engine';
 import { IntakeUnavailableError } from '@ocmgr/engine';
-import { publicError, ToolAccessError } from '@ocmgr/mcp';
+import { type PublicError, publicError, ToolAccessError, ToolLimitError } from '@ocmgr/mcp';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { restText } from './rest-text.js';
 
@@ -61,7 +61,7 @@ export interface ErrorBody {
 export class ApiError extends Error {
   constructor(
     readonly code: ApiErrorCode,
-    message: string | ClassifiedError,
+    message: string | PublicError,
     readonly hint?: string,
     readonly details?: unknown,
   ) {
@@ -161,6 +161,7 @@ export function toApiError(err: unknown): ApiError {
       retryAfterSeconds: err.retryAfterSeconds,
     });
   if (err instanceof ToolAccessError) return new ApiError(err.code, err.message);
+  if (err instanceof ToolLimitError) return new ApiError(err.code, err.message);
   if (err instanceof ApiError) return err;
   if (err instanceof OAuthStateError)
     return new ApiError(

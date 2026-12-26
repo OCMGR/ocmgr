@@ -59,7 +59,11 @@ describe.skipIf(databaseUrl() === null)('piece gateway direct transport and act'
         mapping: 'hubspot-contacts',
         slug: 'crm',
         display_name: 'CRM',
-        policy: { fields: ['email', 'first_name', 'last_name'], embed: true },
+        policy: {
+          fields: ['email', 'first_name', 'last_name'],
+          embed: true,
+          tools: ['create_contact'],
+        },
       }),
       token: h.adminToken,
     });
@@ -149,7 +153,13 @@ describe.skipIf(databaseUrl() === null)('piece gateway direct transport and act'
       result: { isError: true },
     });
     await h.request(`/v1/gateway-servers/${server}/policy`, {
-      ...post({ policy: { fields: ['first_name', 'last_name'], embed: true } }),
+      ...post({
+        policy: {
+          fields: ['first_name', 'last_name'],
+          embed: true,
+          tools: ['create_contact'],
+        },
+      }),
       method: 'PUT',
       token: h.adminToken,
     });
@@ -158,7 +168,13 @@ describe.skipIf(databaseUrl() === null)('piece gateway direct transport and act'
     });
     expect(runner).toHaveBeenCalledTimes(count);
     await h.request(`/v1/gateway-servers/${server}/policy`, {
-      ...post({ policy: { fields: ['email', 'first_name', 'last_name'], embed: true } }),
+      ...post({
+        policy: {
+          fields: ['email', 'first_name', 'last_name'],
+          embed: true,
+          tools: ['create_contact'],
+        },
+      }),
       method: 'PUT',
       token: h.adminToken,
     });

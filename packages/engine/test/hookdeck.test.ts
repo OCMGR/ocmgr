@@ -31,6 +31,7 @@ import {
   type WebhookOptions,
   WebhookSetupBusyError,
 } from '../src/hookdeck.js';
+import { urlSecretWarnings } from '../src/url-secret.js';
 
 const customUrl = 'https://hooks.community.test/e/webhook-source';
 /**
@@ -328,6 +329,9 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
                   discourse: 'webhookSecret',
                 } as Record<string, string>
               )[String(row.config.connector)],
+              ...(row.config.connector === 'discourse'
+                ? { webhookUrlSecretKey: 'webhookUrlSecret' }
+                : {}),
             }
           : {}),
       }) as unknown as Connector,
@@ -350,6 +354,39 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
     });
     expect(g.calls).toHaveLength(0);
     expect(await stored(id)).toEqual(before);
+  });
+  it('warns that a Discourse webhook prepared without a URL secret is refused', () => {
+    const connector = {
+      name: 'discourse',
+      handleWebhook: async () => ({}),
+      webhookSecretKey: 'webhookSecret',
+      webhookUrlSecretKey: 'webhookUrlSecret',
+    };
+    const webhookUrlSecret = 'u'.repeat(64);
+    expect(urlSecretWarnings(connector, {}, { webhookSecret: 'signing' })).toEqual([
+      expect.stringContaining('Prepare the webhook again'),
+    ]);
+    // A source that only polls has no webhook to repair.
+    expect(urlSecretWarnings(connector, {}, { apiKey: 'key' })).toEqual([]);
+    expect(
+      urlSecretWarnings(connector, {}, { webhookSecret: 'signing', webhookUrlSecret }),
+    ).toEqual([]);
+  });
+  it('generates an independent Discourse receiver secret for the prepared URL', async () => {
+    const id = await create('discourse');
+    const g = gateway();
+    const { apiKey: _, ...opts } = options(g.fetcher);
+    const result = await prepareConnectionWebhook(t.db, ws, id, opts);
+    const credentials = await stored(id);
+    expect(credentials.webhookUrlSecret).toHaveLength(64);
+    expect(credentials.webhookUrlSecret).not.toBe(credentials.webhookSecret);
+    expect(result).toMatchObject({
+      transport: 'direct',
+      status: 'ready',
+      url: `https://app.community.test/webhooks/discourse/${id}/${credentials.webhookUrlSecret}`,
+      urlContainsSecret: true,
+    });
+    expect(g.calls).toHaveLength(0);
   });
   it.each(['typeform', 'calendly'])(
     'prepares the signed %s piece URL with its URL secret, not its HMAC key',

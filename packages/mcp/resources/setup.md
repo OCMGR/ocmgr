@@ -325,9 +325,10 @@ answer directly with HTTP 200 and JSON containing `"status": "ok"` and
 `env_credentials` warns when connector environment variables will be ignored by
 served requests. Store secrets on the connection with `ocmgr connection create
 --secret`. Only single-tenant instances may opt in with `OCMGR_ENV_CREDENTIALS=1`;
-doctor also warns when this flag is set with more than one workspace. These
-warnings are advisory and do not change the command’s exit status. Local CLI
-commands and stdio MCP retain environment fallback.
+API and worker startup refuse the flag with more than one workspace, and
+workspace creation refuses a second workspace while it remains enabled. Doctor
+also fails for that unsafe combination. Warnings about ignored credentials stay
+advisory. Local CLI commands and stdio MCP retain environment fallback.
 
 `GITHUB_TOKEN` and `SLACK_BOT_TOKEN` are still accepted by the vendor, and
 report what they can see: GitHub without `read:user` reads no profile email

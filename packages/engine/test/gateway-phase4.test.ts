@@ -52,7 +52,7 @@ describe.skipIf(databaseUrl() === null)('Phase 4 ephemeral lifecycle', () => {
           slug: 'vendor',
           display_name: 'Vendor',
           url: 'https://vendor.example/mcp',
-          policy: { fields: ['email', 'phone'], embed: true },
+          policy: { fields: ['email', 'phone'], embed: true, tools: ['send'] },
         },
         userActor,
       );

@@ -50,8 +50,12 @@ describe.skipIf(databaseUrl() === null)('served connection credentials', () => {
         body: '{}',
       });
       expect(result).toMatchObject({ ok: !!credentials.apiKey });
-      if (credentials.apiKey) expect(probe.mock.calls.at(-1)?.[0].credentials).toEqual(credentials);
-      else {
+      if (credentials.apiKey) {
+        // Creating a Discourse connection also generates its receiver URL secret.
+        const { webhookUrlSecret, ...stored } = probe.mock.calls.at(-1)?.[0].credentials ?? {};
+        expect(stored).toEqual(credentials);
+        expect(webhookUrlSecret).toMatch(/^[0-9a-f]{64}$/);
+      } else {
         expect(probe).not.toHaveBeenCalled();
         expect(result).toMatchObject({ details: { missing: ['apiKey', 'apiUsername'] } });
       }

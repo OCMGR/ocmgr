@@ -51,8 +51,8 @@ export { actorFor } from '../principal.js';
  * the web UI's export link sets, and `Accept: text/csv`, which is what a
  * client that wants a spreadsheet says. A browser following a plain link sends
  * `text/html,…`; a script that does not ask also gets the envelope.
- * `download=1` works for `format=json` too, because past the inline cap the
- * envelope names a file on the server, which no caller here can open.
+ * `download=1` works for `format=json` too, because an export past the
+ * inline cap has no envelope at all: it is refused.
  */
 function wantsFile(c: Context<ApiEnv>, parsed: unknown): boolean {
   const values = c.req.queries('download') ?? [];
@@ -223,6 +223,9 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         }
       }
       c.set('dryRun', isDryRunArgs(parsed));
+      const exportFileRequested = Boolean(
+        route.csvFile || (route.csvAttachment && wantsFile(c, parsed)),
+      );
       const createWorkspace = deps.createWorkspace;
       const workflowReportOnly =
         reporting && principal.kind === 'api_key' && principal.scopes.length === 0;
@@ -290,6 +293,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         ...(deps.inlineExportBytes !== undefined
           ? { inlineExportBytes: deps.inlineExportBytes }
           : {}),
+        ...(route.csvFile || route.csvAttachment ? { retainExportFile: exportFileRequested } : {}),
         ...(deps.enqueueInbound === undefined
           ? {}
           : { enqueueInbound: deps.enqueueInbound.bind(undefined, principal.workspaceId) }),
@@ -328,7 +332,6 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             }
           : {}),
       });
-      const attachment = route.csvAttachment !== undefined && wantsFile(c, parsed);
       const result = await invokeTool(route.definition, ctx, parsed);
       if (route.responseFormat) {
         const rendered = result as { data: string; mime_type: string };
@@ -341,7 +344,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : rendered.data,
         );
       }
-      if (route.csvFile || attachment) {
+      if (exportFileRequested) {
         const envelope = result as { content?: unknown; path?: unknown };
         /*
          * A caller that asked for the file gets the file, whatever its size.

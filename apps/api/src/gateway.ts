@@ -21,6 +21,7 @@ import {
   gatewayErrorText,
   gatewayListTools,
   gatewayServerBySlug,
+  parseGatewayPolicy,
   RequestRefusedError,
   requireGatewayConnected,
 } from '@ocmgr/engine';
@@ -160,11 +161,10 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
       );
       server.setRequestHandler(ListToolsRequestSchema, async (req) => {
         try {
+          const allowed = parseGatewayPolicy(row.policy).tools;
+          if (!allowed.length) return { tools: [] };
           const page = await gatewayListTools(deps.db, workspace, row, req.params?.cursor);
-          const allowed = row.policy.tools;
-          return Array.isArray(allowed)
-            ? { ...page, tools: page.tools.filter((t) => allowed.includes(t.name)) }
-            : page;
+          return { ...page, tools: page.tools.filter((t) => allowed.includes(t.name)) };
         } catch (error) {
           throw new McpError(-32603, gatewayErrorText(error));
         }

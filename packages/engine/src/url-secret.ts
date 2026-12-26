@@ -10,6 +10,7 @@
  */
 import {
   authenticatesByUrlSecret,
+  MISSING_URL_SECRET_MESSAGE,
   SHORT_SECRET_URL_SIGNED_MESSAGE,
   SHORT_URL_SECRET_MESSAGE,
   servesSecretUrl,
@@ -20,7 +21,16 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { RequestRefusedError } from './errors.js';
 
-type UrlSecretConnector = { name: string; handleWebhook?: unknown };
+type UrlSecretConnector = {
+  name: string;
+  handleWebhook?: unknown;
+  webhookSecretKey?: string;
+  webhookUrlSecretKey?: string;
+};
+
+function secretKey(connector: UrlSecretConnector): string {
+  return connector.webhookUrlSecretKey ?? 'secret';
+}
 
 /** Refuse storing a URL secret too short to be one. */
 export function assertUrlSecret(
@@ -32,8 +42,8 @@ export function assertUrlSecret(
   if (secret.length < URL_SECRET_MIN_LENGTH)
     throw new RequestRefusedError(
       'USAGE',
-      `secret: a webhook secret in a URL must be at least ${URL_SECRET_MIN_LENGTH} characters`,
-      "Generate one with `openssl rand -hex 32` and store it as the connection's `secret` credential.",
+      `${secretKey(connector)}: a webhook secret in a URL must be at least ${URL_SECRET_MIN_LENGTH} characters`,
+      `Generate one with \`openssl rand -hex 32\` and store it as the connection's \`${secretKey(connector)}\` credential.`,
     );
 }
 
@@ -60,7 +70,20 @@ export function urlSecretWarnings(
   config: Readonly<Record<string, unknown>>,
   credentials: Readonly<Record<string, string>>,
 ): string[] {
-  const message = shortUrlSecretMessage(connector, config, credentials.secret);
+  // A signing secret with no URL secret is a webhook registered before the URL
+  // carried one: its sender is refused, and nothing else would say so.
+  if (
+    connector?.webhookUrlSecretKey !== undefined &&
+    connector.webhookSecretKey !== undefined &&
+    credentials[connector.webhookSecretKey] &&
+    !credentials[connector.webhookUrlSecretKey]
+  )
+    return [MISSING_URL_SECRET_MESSAGE];
+  const message = shortUrlSecretMessage(
+    connector,
+    config,
+    connector ? credentials[secretKey(connector)] : undefined,
+  );
   return message === null ? [] : [message];
 }
 

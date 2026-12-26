@@ -54,7 +54,7 @@ describe.skipIf(databaseUrl() === null)('gateway CLI parity', () => {
     await json(['update', server.id, '--display-name', 'Updated']);
     await json(['policy', server.id, '--policy', '{"fields":["email"]}', '--dry-run']);
     expect(await json(['show', server.id])).toMatchObject({ policy: { fields: [] } });
-    await json(['policy', server.id, '--policy', '{"fields":["email"]}']);
+    await json(['policy', server.id, '--policy', '{"fields":["email"],"tools":["send"]}']);
     expect(await json(['connect', server.id])).toMatchObject({
       human_url: expect.stringContaining('/connect/gateway/start?server='),
     });

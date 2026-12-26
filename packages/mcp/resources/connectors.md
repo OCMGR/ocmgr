@@ -515,12 +515,14 @@ start one explicitly: `ocmgr ingest <slackConnectionId> --cursor '{"stream":"use
 ### Signed native webhooks
 
 `POST /webhooks/github/<connectionId>`,
-`POST /webhooks/slack/<connectionId>` and `POST /webhooks/discourse/<connectionId>` accept only the corresponding vendor's
-signed payloads. Signatures use the connection's own secret; Slack additionally
+`POST /webhooks/slack/<connectionId>` and the private URL returned by Prepare
+webhook for Discourse accept only the corresponding vendor's authenticated
+payloads. Signatures use the connection's own secret; Slack additionally
 checks timestamp freshness and requires a matching pinned workspace for data
 events. Its signed URL verification challenge works before the workspace is pinned.
-Discourse also checks `X-Discourse-Instance` when supplied, retaining that metadata
-for replay after signing-secret rotation. Its profile receipts follow the connection's
+Discourse requires both its body signature and an independently generated
+connection-specific URL secret. It also checks `X-Discourse-Instance` when supplied,
+retaining that metadata for replay after signing-secret rotation. Its profile receipts follow the connection's
 `includeStaged` and `includeSuspended` settings. GitHub repository deliveries follow
 the connection's repository, fork and archive settings. For both providers, an
 excluded delivery leaves an ignored receipt with its payload cleared. Inspecting
@@ -1196,10 +1198,10 @@ saying which is which.
 ### Private-network egress
 
 `OCMGR_EGRESS_PRIVATE=deny` rejects private, loopback, link-local and unresolved
-connection base URLs at create, update and verify. It is the default with
-`OCMGR_HOSTED=1`; self-host defaults to `allow`, including private integrations.
-Set `allow` or `deny` in the operator environment and restart API and workers;
-tenants cannot override it. `ocmgr doctor --json` reports `egress_private`.
+connection base URLs at create, update and verify. It is the default on hosted
+and self-host installations. Set `allow` explicitly for a trusted self-host
+installation that needs private integrations, or set `deny`, then restart API
+and workers; tenants cannot override it. `ocmgr doctor --json` reports `egress_private`.
 Discourse requires an HTTPS forum URL to send its admin key under `deny`.
 Enrichment MCP and piece fetch requests under `deny` pin checked DNS answers and
 reject redirects. Bettermode and Circle use fixed vendor origins; generic intake

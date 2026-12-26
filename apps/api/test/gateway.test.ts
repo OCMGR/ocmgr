@@ -77,11 +77,22 @@ describe.skipIf(databaseUrl() === null)('gateway REST administration', () => {
       token: h.adminToken,
     });
     expect(embed.status).toBe(200);
-    const preview = await h.request(`${path}/preview`, {
-      ...post({ tool: 'send', arguments: {} }),
+    const preview = async () =>
+      (
+        await h.request(`${path}/preview`, {
+          ...post({ tool: 'send', arguments: {} }),
+          token: h.adminToken,
+        })
+      ).json();
+    // No tool is callable until an administrator names it in the policy.
+    expect(await preview()).toMatchObject({ references: [], would_call: false });
+    const approve = await h.request(`${path}/policy`, {
+      ...post({ policy: { fields: [], embed: false, tools: ['send'] } }),
+      method: 'PUT',
       token: h.adminToken,
     });
-    expect(await preview.json()).toMatchObject({ references: [], would_call: true });
+    expect(approve.status).toBe(200);
+    expect(await preview()).toMatchObject({ references: [], would_call: true });
     const connect = await h.request(`${path}/connect`, { ...post({}), token: h.adminToken });
     const step = await connect.json();
     expect(step).toMatchObject({

@@ -666,7 +666,7 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
     expect(envelope.format).toBe('csv');
   });
 
-  it('downloads the whole export when it went to a file, and leaves no copy behind', async () => {
+  it('streams requested exports and refuses remote spill files', async () => {
     const exportDir = mkdtempSync(join(tmpdir(), 'ocmgr-export-'));
     tempDirs.push(exportDir);
     const small = await apiHarness({
@@ -685,10 +685,36 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
         expect((await res.text()).split('\n')[0]).toContain('name');
       }
       expect(readdirSync(exportDir)).toEqual([]);
-      // Without asking for the file, the envelope still names where it is.
-      const envelope = await small.request('/v1/export', { token: small.token });
-      expect(await envelope.json()).toMatchObject({ truncated: true, format: 'csv' });
-      expect(readdirSync(exportDir)).toHaveLength(1);
+      for (const path of ['/v1/export', '/v1/export/organisations']) {
+        const envelope = await small.request(path, { token: small.token });
+        expect(envelope.status).toBe(413);
+        expect(await envelope.json()).toMatchObject({
+          error: { code: 'PAYLOAD_TOO_LARGE' },
+        });
+        expect(readdirSync(exportDir)).toEqual([]);
+      }
+      const mcp = await small.request(`/mcp/${small.workspaceId}`, {
+        method: 'POST',
+        token: small.readToken,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'export_organisations', arguments: {} },
+        }),
+      });
+      expect(mcp.status).toBe(200);
+      expect(await mcp.json()).toMatchObject({
+        result: {
+          isError: true,
+          content: [{ text: expect.stringContaining('PAYLOAD_TOO_LARGE') }],
+        },
+      });
+      expect(readdirSync(exportDir)).toEqual([]);
     } finally {
       await small.close();
     }

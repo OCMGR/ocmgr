@@ -926,9 +926,9 @@ export interface paths {
     };
     /**
      * Export observed event attendance
-     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.
+     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
      *     Needs the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.
      */
@@ -1748,7 +1748,7 @@ export interface paths {
     put?: never;
     /**
      * create gateway server
-     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). Default policy resolves nothing. Credentials remain vaulted.
+     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.
      *
      *     Needs the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.
      */
@@ -1825,7 +1825,7 @@ export interface paths {
     get?: never;
     /**
      * set gateway policy
-     * @description Replace the complete gateway policy. Fields use the closed reference vocabulary; embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.
+     * @description Replace the complete gateway policy. Fields use the closed reference vocabulary; tools default to an empty allowlist, embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.
      *
      *     Needs the `admin` scope. The same capability is `set_gateway_policy` over MCP and `ocmgr gateway policy` at a terminal.
      */
@@ -2405,7 +2405,7 @@ export interface paths {
     };
     /**
      * Export community presence
-     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment; MCP and CLI return a private server file. Requires admin because it exports names. No emails or message text; only observed days.
+     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.
      *
      *     Over REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.
      *
@@ -3831,9 +3831,9 @@ export interface paths {
     };
     /**
      * Export activity
-     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline; larger exports return a server file path.
+     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
      *     Needs the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.
      */
@@ -3855,9 +3855,9 @@ export interface paths {
     };
     /**
      * Export members
-     * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline; anything larger is written to a file on the machine running this server and the path is returned, so a whole community does not land in the conversation. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
+     * @description Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
      *     Needs the `write` scope. The same capability is `export_members` over MCP and `ocmgr export` at a terminal.
      */
@@ -4067,9 +4067,9 @@ export interface paths {
     };
     /**
      * Export organisations
-     * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline; larger ones are written to a file on the machine running this server and the path is returned.
+     * @description The organisations matching a filter as CSV or JSON — the same filters the screen applies, so an export matches what somebody was looking at. Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download.
      *
-     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. The JSON envelope of an export over the inline size limit contains a server file path instead of the content.
+     *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
      *     Needs the `read` scope. The same capability is `export_organisations` over MCP and `ocmgr organisations export` at a terminal.
      */
@@ -4251,7 +4251,7 @@ export interface paths {
     };
     /**
      * Read database query statistics
-     * @description Unavailable on served hosted instances (OCMGR_HOSTED=1); use the operator CLI. Instance-scoped pg_stat_statements report for the current database, ranked by total time, mean time or calls. Admin scope required, like get_ops_status; stdio has no admin scope. Stored normalised SQL can contain inlined literals, so agent channels refuse this tool in masked and pseudonymous modes. No bound parameters are read. statsSince and dealloc are cluster-wide extension metadata.
+     * @description Available only through the instance-operator CLI; served REST and MCP refuse workspace principals, including admins. Instance-scoped pg_stat_statements report for the current database, ranked by total time, mean time or calls. The tool also requires admin scope, which stdio does not hold. Stored normalised SQL can contain inlined literals, so agent channels refuse this tool in masked and pseudonymous modes. No bound parameters are read. statsSince and dealloc are cluster-wide extension metadata.
      *
      *     Needs the `admin` scope. The same capability is `get_db_statements` over MCP and `ocmgr db statements` at a terminal.
      */
@@ -4275,7 +4275,7 @@ export interface paths {
     put?: never;
     /**
      * Reset database query statistics
-     * @description Unavailable on served hosted instances (OCMGR_HOSTED=1); use the operator CLI. Clear query statistics for the current database only; no community data is changed. Requires admin scope and confirm: true. Record the diagnostic report first. Audited in the initiating workspace. Separate from the read tool; stdio has no admin scope.
+     * @description Available only through the instance-operator CLI; served REST and MCP refuse workspace principals, including admins. Clear query statistics for the current database only; no community data is changed. Requires admin scope and confirm: true. Record the diagnostic report first. Audited in the initiating workspace. Separate from the read tool; stdio has no admin scope.
      *
      *     Needs the `admin` scope. The same capability is `reset_db_statements` over MCP and `ocmgr db statements reset` at a terminal.
      */
@@ -9743,6 +9743,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
@@ -13613,7 +13614,8 @@ export interface operations {
                 fields: string[];
                 /** @default false */
                 embed: boolean;
-                tools?: string[];
+                /** @default [] */
+                tools: string[];
                 /** @default 50 */
                 max_members_per_call: number;
                 /** @default false */
@@ -13682,6 +13684,7 @@ export interface operations {
            * @default {
            *       "fields": [],
            *       "embed": false,
+           *       "tools": [],
            *       "max_members_per_call": 50,
            *       "act_only": false,
            *       "require_plan_over": 10
@@ -13702,6 +13705,7 @@ export interface operations {
             fields?: string[];
             /** @default false */
             embed?: boolean;
+            /** @default [] */
             tools?: string[];
             /** @default 50 */
             max_members_per_call?: number;
@@ -13761,7 +13765,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -13849,7 +13854,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -13966,6 +13972,7 @@ export interface operations {
             fields?: string[];
             /** @default false */
             embed?: boolean;
+            /** @default [] */
             tools?: string[];
             /** @default 50 */
             max_members_per_call?: number;
@@ -14021,7 +14028,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -14130,6 +14138,7 @@ export interface operations {
             fields?: string[];
             /** @default false */
             embed?: boolean;
+            /** @default [] */
             tools?: string[];
             /** @default 50 */
             max_members_per_call?: number;
@@ -14185,7 +14194,8 @@ export interface operations {
               fields: string[];
               /** @default false */
               embed: boolean;
-              tools?: string[];
+              /** @default [] */
+              tools: string[];
               /** @default 50 */
               max_members_per_call: number;
               /** @default false */
@@ -24778,7 +24788,7 @@ export interface operations {
                 bytes: number;
                 content?: string;
                 path?: string;
-                /** @description True when the export was written to a file rather than returned inline. */
+                /** @description True when a local export was written to a file rather than returned inline. */
                 truncated: boolean;
                 events: number;
               }
@@ -24897,6 +24907,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
@@ -24995,7 +25006,7 @@ export interface operations {
                 bytes: number;
                 content?: string;
                 path?: string;
-                /** @description True when the export was written to a file rather than returned inline. */
+                /** @description True when a local export was written to a file rather than returned inline. */
                 truncated: boolean;
               }
             | {
@@ -25027,6 +25038,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
@@ -25906,7 +25918,7 @@ export interface operations {
                 bytes: number;
                 content?: string;
                 path?: string;
-                /** @description True when it went to a file rather than coming back inline. */
+                /** @description True when a local export went to a file instead of inline. */
                 truncated: boolean;
               }
             | {
@@ -25979,6 +25991,7 @@ export interface operations {
       404: components['responses']['Error404'];
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];

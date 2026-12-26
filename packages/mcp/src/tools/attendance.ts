@@ -4,10 +4,10 @@ import {
   ListAttendanceInput,
   ListAttendanceOutput,
 } from '@ocmgr/core';
-import { attendanceExportChunks, collectExport, listAttendance } from '@ocmgr/engine';
+import { attendanceExportChunks, listAttendance } from '@ocmgr/engine';
 import { ToolAccessError } from '../context.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { DEFAULT_INLINE_EXPORT_BYTES, defineTool, READ } from './shared.js';
+import { collectToolExport, DEFAULT_INLINE_EXPORT_BYTES, defineTool, READ } from './shared.js';
 
 export const list_event_attendance = defineTool({
   name: 'list_event_attendance',
@@ -29,7 +29,7 @@ export const export_event_attendance = defineTool({
   privacy: TOOL_PRIVACY.export_event_attendance,
   title: 'Export observed event attendance',
   description:
-    'Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. Large complete exports use a private server file.',
+    'Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.',
   input: ExportAttendanceInput,
   output: ExportAttendanceOutput,
   annotations: READ('Export observed event attendance'),
@@ -43,7 +43,8 @@ export const export_event_attendance = defineTool({
         'FORBIDDEN',
         'export_event_attendance needs the admin scope for bulk export. list_event_attendance reads the same records a page at a time at read scope.',
       );
-    const { rows, ...result } = await collectExport(
+    const { rows, ...result } = await collectToolExport(
+      ctx,
       attendanceExportChunks(ctx.run, input, ctx.workspaceId),
       {
         format: input.format,
