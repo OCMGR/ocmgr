@@ -383,6 +383,8 @@ interface PresenceFacts {
 
 interface CompileContext {
   presence?: PresenceFacts | undefined;
+  /** The caller tests a few named members, not everybody (see `segmentPredicate`). */
+  fewMembers: boolean;
   tx: TenantTx;
   /**
    * The workspace's settings, read at most once and only if something asks.
@@ -676,7 +678,7 @@ async function compileCondition(
         value,
       );
     case 'contact.search':
-      return memberSearchSql((value as string).trim());
+      return memberSearchSql((value as string).trim(), { fewMembers: ctx.fewMembers });
     case 'contact.email_domain': {
       const verified = verifiedSightingSql(
         emailTrustOf(await ctx.settings()),
@@ -1096,11 +1098,15 @@ async function compileDefinition(
  * simply `m.status = 'active'` selects *everybody*, so a caller that dropped it
  * into an `or` would turn a segment of three explicit people into a segment of
  * the entire community.
+ *
+ * `fewMembers` is for a caller that tests a page of named members. The answer is
+ * the same; a search then reads those members' companies, not every company.
  */
 export async function segmentPredicate(
   tx: TenantTx,
   definition: SegmentDefinition | null | undefined,
   presence?: PresenceFacts,
+  options: { fewMembers?: boolean } = {},
 ): Promise<SQL | null> {
   // Before anything reads the database: a segment with no filter at all is the
   // common case — every explicit-membership segment, on every write path the
@@ -1113,6 +1119,7 @@ export async function segmentPredicate(
   const ctx: CompileContext = {
     tx,
     presence,
+    fewMembers: options.fewMembers === true,
     settings: async () => {
       settings ??= await getWorkspaceSettings(tx);
       return settings;

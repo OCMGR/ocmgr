@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
 import { DateFilterInput, Select, TextInput } from '../ui/Field.js';
@@ -219,6 +220,7 @@ export function Automations() {
     }
     void navigate({ to: '/automations', search: next, replace: true });
   };
+  usePageTitle(session && !session.workflows ? 'Automations' : null);
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
   if (detail) return <RunDetail id={detail} key={detail} pending={!run} filters={filters} />;
   // Only owners see workspace-wide runs. Actions and deep links are independent.

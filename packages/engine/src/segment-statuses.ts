@@ -11,7 +11,12 @@ export async function compileAutomaticStatuses(
   const branches: SQL[] = [];
   for (const status of statuses) {
     if (status.filter === undefined) continue;
-    const predicate = await segmentPredicate(tx, { filter: parseSegmentFilter(status.filter) });
+    const predicate = await segmentPredicate(
+      tx,
+      { filter: parseSegmentFilter(status.filter) },
+      undefined,
+      { fewMembers: true },
+    );
     branches.push(sql`when ${predicate ?? sql`false`} then ${status.key}`);
   }
   return branches.length ? sql`case ${sql.join(branches, sql` `)} else null::text end` : null;

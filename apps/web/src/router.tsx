@@ -531,7 +531,12 @@ const organisationsRoute = createRoute({
   validateSearch: organisationsSearch,
   beforeLoad: ({ search }) => {
     if (typeof search.open === 'string') {
-      throw redirect({ to: '/organisations/$key', params: { key: search.open } });
+      throw redirect({
+        to: '/organisations/$key',
+        params: { key: search.open },
+        search: search.team ? { team: true as const } : {},
+        replace: true,
+      });
     }
   },
 });
@@ -637,8 +642,12 @@ const linkRoute = createRoute({
 const presenceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/presence',
-  beforeLoad: () => {
-    throw redirect({ to: '/activity', search: { view: 'presence' as const } });
+  beforeLoad: ({ location }) => {
+    throw redirect({
+      to: '/activity',
+      search: { view: 'presence' as const, ...presenceSearch(location.search) },
+      replace: true,
+    });
   },
 });
 /**
@@ -731,6 +740,24 @@ const networkRoute = createRoute({
   path: '/network',
   component: screen(() => import('./screens/Network.js').then((m) => m.Network)),
 });
+/** Presence's member, scope, source and range: a preset, or a custom pair of days. */
+function presenceSearch(search: Record<string, unknown>) {
+  const connection = text(search.connection);
+  const days = decimal(search.days);
+  return {
+    ...uuidParam(search, 'member'),
+    ...(search.team === true ? { team: true as const } : {}),
+    ...(days === 7 || days === 90 ? { days: days as 7 | 90 } : {}),
+    ...(calendarDay(search.from) &&
+    calendarDay(search.to) &&
+    search.from <= search.to &&
+    Date.parse(search.to) - Date.parse(search.from) <= 365 * 86400000
+      ? { from: search.from, to: search.to }
+      : {}),
+    ...(connection !== undefined ? { connection } : {}),
+  };
+}
+
 const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown>) => {
   // Typed text stays text: `?title=404` searches "404" and `?tag=2024` is
   // the tag 2024, though the router read both as numbers.
@@ -741,14 +768,13 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
   const source = text(search.source);
   const type = text(search.type);
   const title = text(search.title);
-  const connection = text(search.connection);
   return {
     ...(isChoice(search.tone, ['positive', 'neutral', 'negative', 'mixed', 'unclear'])
       ? { tone: search.tone as ShownTone }
       : {}),
     // A UUID or nothing, as the routing draft reads it: a malformed id would
     // reach `/v1/activity` and fail, and the draft would drop it.
-    ...uuidParam(search, 'member'),
+    ...presenceSearch(search),
     ...(organisation !== undefined ? { organisation } : {}),
     ...(segment !== undefined ? { segment } : {}),
     ...(actorTag !== undefined ? { actor_tag: actorTag } : {}),
@@ -758,7 +784,6 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
      * `true` is everybody, preserving the meaning of existing links; `only`
      * is the team alone.
      */
-    ...(search.team === true ? { team: true as const } : {}),
     ...(search.team === 'only' ? { team: 'only' as const } : {}),
     ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
     ...(search.first === true ? { first: true as const } : {}),
@@ -780,17 +805,6 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
     ...(isChoice(search.view, ['presence', 'milestones', 'threads', 'reply', 'first', 'all'])
       ? { view: search.view as 'presence' | 'milestones' | 'threads' | 'reply' | 'first' | 'all' }
       : {}),
-    // Presence's range and source: a preset, or a custom pair of days.
-    ...(decimal(search.days) === 7 || decimal(search.days) === 90
-      ? { days: decimal(search.days) as 7 | 90 }
-      : {}),
-    ...(calendarDay(search.from) &&
-    calendarDay(search.to) &&
-    search.from <= search.to &&
-    Date.parse(search.to) - Date.parse(search.from) <= 365 * 86400000
-      ? { from: search.from, to: search.to }
-      : {}),
-    ...(connection !== undefined ? { connection } : {}),
   };
 });
 const activityRoute = createRoute({
@@ -844,9 +858,14 @@ const sourcesRoute = createRoute({
   component: screen(() => import('./screens/Sources.js').then((m) => m.Sources)),
   validateSearch: sourcesSearch,
   // Keep legacy `?open=` links pointing to the source's page.
-  beforeLoad: ({ search }) => {
+  beforeLoad: ({ search, location }) => {
     if (typeof search.open === 'string') {
-      throw redirect({ to: '/sources/$id', params: { id: search.open }, replace: true });
+      throw redirect({
+        to: '/sources/$id',
+        params: { id: search.open },
+        search: connectionTab(location.search),
+        replace: true,
+      });
     }
   },
 });
