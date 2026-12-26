@@ -57,13 +57,115 @@ it('only asks for selected Tightknit outcomes, walks a fixed creation window and
   expect(JSON.stringify(p)).not.toMatch(/private|secret|@example/);
   expect(p.pieceStore).not.toHaveProperty('communityThrough');
   const next = await tk.backfill({ ...tkctx, now: () => '2026-12-19T12:25:00Z' }, p.nextCursor);
-  expect(next.nextCursor).toBeNull();
+  // The log is read. Journey progress follows, from the beginning the first time.
+  expect(next.nextCursor).toEqual({
+    stage: 'milestones',
+    from: 0,
+    until: Date.parse(now),
+    cursor: null,
+  });
   expect(next.pieceStore?.communityThrough).toBe(Date.parse(now));
   const url = new URL(String(request.mock.calls[3]?.[0]));
   expect(url.searchParams.getAll('type')).toEqual(['journey.completed', 'milestone.completed']);
   expect(url.searchParams.get('created_at[lte]')).toBe(now);
   expect(url.searchParams.get('starting_after')).toBe('opaque');
   expect(url.searchParams.has('apiKey')).toBe(false);
+});
+const journey = {
+  id: 'jour_SAMPLE000001',
+  label: 'Onboarding',
+  status: 'active',
+  milestones: [
+    { id: 'mile_SAMPLE000002', label: 'Say hello', sort_order: 2 },
+    { id: 'mile_SAMPLE000001', label: 'Join a group', sort_order: 1 },
+  ],
+};
+const achieved = {
+  id: 'mach_SAMPLE000001',
+  created_at: '2026-12-01T08:00:00Z',
+  milestone_id: 'mile_SAMPLE000001',
+  member_id: member.id,
+  member,
+};
+/** Answer each path from a map, so a test need not follow the request order. */
+function serve(pages: Record<string, unknown[]>) {
+  request.mockImplementation(async (input) => {
+    const path = new URL(String(input)).pathname.replace('/v1/', '');
+    if (path === 'api_key') return Response.json(community);
+    return Response.json(pages[path]?.shift() ?? { data: [] });
+  });
+}
+it('reads who finished which milestone, then who finished the journey, and nothing else about them', async () => {
+  serve({
+    journeys: [{ data: [journey] }, { data: [journey] }, { data: [journey] }],
+    milestone_achievements: [
+      {
+        data: [
+          achieved,
+          { ...achieved, milestone_id: 'mile_DELETED00001' },
+          { ...achieved, member: { ...member, is_deactivated: true } },
+          { ...achieved, member: null },
+        ],
+        next_cursor: 'more',
+      },
+      { data: [] },
+    ],
+    journey_achievements: [
+      { data: [{ ...achieved, id: 'joac_SAMPLE000001', journey_id: journey.id }] },
+    ],
+  });
+  const start = { stage: 'milestones', from: 0, until: Date.parse(now), cursor: null } as const;
+  const first = await tk.backfill(tkctx, start);
+  expect(first.journeys).toEqual([
+    {
+      id: journey.id,
+      name: 'Onboarding',
+      milestones: [
+        { id: 'mile_SAMPLE000001', name: 'Join a group' },
+        { id: 'mile_SAMPLE000002', name: 'Say hello' },
+      ],
+    },
+  ]);
+  expect(first.journeyProgress).toEqual([
+    {
+      journeyId: journey.id,
+      externalId: member.id,
+      milestoneId: 'mile_SAMPLE000001',
+      at: achieved.created_at,
+    },
+  ]);
+  expect(first.fragments).toMatchObject([{ field: 'name', value: 'Ada', verified: false }]);
+  expect(JSON.stringify(first)).not.toMatch(/@example|secret/);
+  expect(first.nextCursor).toEqual({ ...start, cursor: 'more' });
+  expect(first.pieceStore).not.toHaveProperty('journeysThrough');
+
+  const second = await tk.backfill(tkctx, first.nextCursor);
+  expect(second.nextCursor).toEqual({ ...start, stage: 'journeys' });
+  const last = await tk.backfill(tkctx, second.nextCursor);
+  expect(last.journeyProgress).toEqual([
+    { journeyId: journey.id, externalId: member.id, at: achieved.created_at },
+  ]);
+  expect(last.nextCursor).toBeNull();
+  expect(last.pieceStore?.journeysThrough).toBe(Date.parse(now));
+});
+it('continues journey progress where the last sync ended, and refuses a page token that repeats', async () => {
+  serve({ milestone_achievements: [{ data: [], next_cursor: 'same' }] });
+  const through = Date.parse('2026-12-19T11:45:00.000Z');
+  const log = await tk.backfill({ ...tkctx, pieceStore: { journeysThrough: through } }, null);
+  expect(log.nextCursor).toMatchObject({ stage: 'milestones', from: through - 300000 });
+  await expect(
+    tk.backfill(tkctx, { stage: 'milestones', from: 0, until: 1, cursor: 'same' }),
+  ).rejects.toThrow('Unexpected');
+});
+it('checks access to journeys when the source follows them', async () => {
+  serve({});
+  expect(await tk.verify(tkctx)).toMatchObject({ ok: true });
+  const paths = () =>
+    request.mock.calls.map(([input]) => new URL(String(input)).pathname.replace('/v1/', ''));
+  expect(paths()).toEqual(expect.arrayContaining(['journeys', 'milestone_achievements']));
+  request.mockClear();
+  await tk.verify({ ...tkctx, config: { ...tkctx.config, selection: 'awards' } });
+  expect(paths()).toEqual(['api_key', 'activity_logs']);
 });
 it('selects award recipients, skips legacy duplicate badges and only uses email by permission', async () => {
   const recipient = { ...member, id: 'prof_SAMPLE000002' };
@@ -81,6 +183,7 @@ it('selects award recipients, skips legacy duplicate badges and only uses email 
     null,
   );
   expect(p.outcomes).toMatchObject([{ kind: 'award_given', externalId: recipient.id }]);
+  expect(p.nextCursor).toBeNull();
   expect(p.fragments).toContainEqual(expect.objectContaining({ field: 'email', verified: false }));
 });
 it('rejects a key for a different community before reading logs', async () => {

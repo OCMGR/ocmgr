@@ -371,6 +371,44 @@ function evidenceSource(source: string): string {
   return name === source ? wording(source) : name;
 }
 
+type Journey = NonNullable<Json200<'get_community_action'>['journey']>;
+const journeyStates = { running: 'In progress', stalled: 'Stalled', completed: 'Completed' };
+function JourneyMilestones({ journey }: { journey: Journey }) {
+  const { milestones, state } = journey;
+  const done = milestones.filter((m) => m.completed_at).length;
+  return (
+    <>
+      <SectionHeading
+        level="card"
+        title={
+          state === 'completed' ? 'Milestones' : `Milestones · ${done} of ${milestones.length}`
+        }
+        className="border-t border-rule pt-4"
+      />
+      {state === 'stalled' && (
+        <p>
+          No milestone reached lately. Tightknit doesn’t report stalled journeys, so Datum marks one
+          after the number of days in this source’s settings.
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {milestones.map((m) => (
+          <li key={m.id} className="flex items-baseline justify-between gap-4">
+            <span className="min-w-0 break-words">{m.name}</span>
+            <span className="shrink-0 text-fine text-muted">
+              {m.completed_at ? (
+                <time dateTime={m.completed_at}>{at(m.completed_at)}</time>
+              ) : (
+                'Not reached yet'
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void }) {
   const session = useSession().data;
   const detail = useQuery({
@@ -379,14 +417,23 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
     queryFn: async () =>
       unwrap(await api.GET('/v1/community-actions/{id}', { params: { path: { id } } })),
   });
+  const journey = detail.data?.journey;
   return (
     <>
       {id && (
-        <Overlay title="Action details" mobile="fullscreen" side onClose={() => setId('')}>
+        <Overlay
+          title={journey ? 'Journey details' : 'Action details'}
+          side
+          onClose={() => setId('')}
+        >
           {detail.data ? (
             <div className={panelStack}>
               <SectionHeading
-                title={`${wording(detail.data.kind)} · ${resultLabel(detail.data.kind, detail.data.state)}`}
+                title={
+                  journey
+                    ? `${journey.name} · ${journeyStates[journey.state]}`
+                    : `${wording(detail.data.kind)} · ${resultLabel(detail.data.kind, detail.data.state)}`
+                }
               />
               {detail.data.kind === 'slack_workflow' && detail.data.state === 'attempted' && (
                 <p>Slack reported activity for this run. We haven’t received a final result yet.</p>
@@ -397,12 +444,22 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
                 </Link>
               )}
               <p className="text-muted">Recorded by {detail.data.actor}</p>
-              <SectionHeading level="card" title="Evidence" className="border-t border-rule pt-4" />
-              {detail.data.history.map((e) => (
-                <p key={e.source + e.at}>
-                  {evidenceSource(e.source)} · {wording(e.state)} · {at(e.at)}
-                </p>
-              ))}
+              {journey ? (
+                <JourneyMilestones journey={journey} />
+              ) : (
+                <>
+                  <SectionHeading
+                    level="card"
+                    title="Evidence"
+                    className="border-t border-rule pt-4"
+                  />
+                  {detail.data.history.map((e) => (
+                    <p key={e.source + e.at}>
+                      {evidenceSource(e.source)} · {wording(e.state)} · {at(e.at)}
+                    </p>
+                  ))}
+                </>
+              )}
               {detail.data.evidence === 'reported' && (
                 <p className="text-muted">
                   The reporter supplied this outcome. Datum hasn’t independently verified it.

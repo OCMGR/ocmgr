@@ -347,7 +347,7 @@ export const list_automations = defineTool({
   name: 'list_automations',
   title: 'List automation runs and pending reports',
   description:
-    'List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.',
+    'List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum. A Tightknit journey is one run per member, and stalled means no milestone for the days set on its source.',
   input: automationQuery,
   output: automationPage,
   annotations: READ('List automation runs and pending reports'),
@@ -391,7 +391,7 @@ export const get_community_action = defineTool({
   name: 'get_community_action',
   title: 'Inspect action evidence and outcome',
   description:
-    'Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts.',
+    'Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts. For a Tightknit journey, also lists its milestones, reached or not.',
   input: idInput,
   output: actionDetail,
   annotations: READ('Inspect action evidence and outcome'),

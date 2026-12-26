@@ -80,6 +80,19 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
     'access-token': 'Account-settings access token',
     'api-key': 'Operator-provisioned API key',
   },
+  'tightknit.selection': {
+    journeys: 'Journeys and milestones',
+    awards: 'Awards',
+    registrations: 'Event registrations',
+    all: 'All of these',
+  },
+  'tightknit.stalledAfterDays': {
+    '7': '7 days',
+    '14': '14 days',
+    '30': '30 days',
+    '60': '60 days',
+    '90': '90 days',
+  },
 };
 
 // Stable starting order for the grid. Additional registry entries follow in

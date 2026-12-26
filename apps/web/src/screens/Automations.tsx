@@ -47,8 +47,9 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
         ? { run: r.id }
         : { item: r.id };
   const at = new Date(r.at);
-  const note =
-    r.reason === 'connection'
+  const note = r.progress
+    ? [`${r.progress.done} of ${r.progress.total} milestones`, r.step].filter(Boolean).join(' · ')
+    : r.reason === 'connection'
       ? (r.step ? wording(r.step) + ' · ' : '') + 'Connection problem'
       : r.state === 'waiting' && r.reason === 'approval_required'
         ? 'Review request'
@@ -83,7 +84,11 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
                   {subject && ` · ${subject}`}
                 </span>
                 <span className="block truncate">
-                  {r.origin === 'slack' ? 'No linked delivery' : 'Triggered by Datum'}
+                  {r.origin === 'datum'
+                    ? 'Triggered by Datum'
+                    : r.progress
+                      ? note
+                      : 'No linked delivery'}
                 </span>
               </>
             ) : undefined
@@ -321,6 +326,7 @@ export function Automations() {
                 <option value="">All origins</option>
                 <option value="datum">Triggered by Datum</option>
                 <option value="slack">Independent Slack runs</option>
+                <option value="tightknit">Tightknit journeys</option>
               </Select>
               <Select
                 label="Run status"
@@ -331,6 +337,7 @@ export function Automations() {
                 <option value="">All statuses</option>
                 {[
                   'running',
+                  'stalled',
                   'waiting',
                   'failed',
                   'completed',

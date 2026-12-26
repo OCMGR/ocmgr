@@ -4,6 +4,8 @@ import {
   ConnectorRateLimitError,
   connectorRetryAfterMs,
   type IdentityFragment,
+  JourneyDefinition,
+  JourneyProgress,
   ProviderOutcome,
 } from '@ocmgr/core';
 import { fetchForKind, readJsonBounded } from '@ocmgr/egress';
@@ -14,6 +16,7 @@ const tkConfig = z.strictObject({
   communityName: z.string().trim().min(1).max(160),
   selection: z.enum(['journeys', 'awards', 'registrations', 'all']).default('journeys'),
   matchEmail: z.boolean().default(false),
+  stalledAfterDays: z.enum(['7', '14', '30', '60', '90']).default('14'),
 });
 const slackConfig = z.strictObject({
   enabled: z.boolean().default(true),
@@ -28,6 +31,19 @@ const cursorSchema = z.strictObject({
   cursor: pageToken,
 });
 type Cursor = z.infer<typeof cursorSchema>;
+// The activity log comes first. Journey progress then has its own two lists,
+// each starting without a page token.
+const tkCursorSchema = z.union([
+  z.strictObject({
+    stage: z.enum(['milestones', 'journeys']),
+    from: z.int().nonnegative(),
+    until: z.int().positive(),
+    cursor: pageToken.nullable(),
+  }),
+  cursorSchema,
+]);
+type TKCursor = z.infer<typeof tkCursorSchema>;
+type JourneyCursor = Extract<TKCursor, { stage: string }>;
 type TK = z.infer<typeof tkConfig>;
 type Slack = z.infer<typeof slackConfig>;
 const polling = { intervalMinutes: 15, defaultEnabled: true, walk: 'incremental' } as const;
@@ -112,14 +128,161 @@ async function request(
   }
 }
 
-async function tightPage(ctx: ConnectorContext<TK>, c: Cursor | null, probe = false) {
-  const w = windowFor(ctx, c, 30);
-  const get = (url: URL) => request('tightknit', url, ctx.credentials.apiKey, ctx.signal);
-  const key = await get(new URL('https://api.tightknit.ai/v1/api_key'));
+const tkGet = (ctx: ConnectorContext<TK>, path: string, query: [string, string][] = []) => {
+  const url = new URL(`https://api.tightknit.ai/v1/${path}`);
+  for (const [name, value] of query) url.searchParams.append(name, value);
+  return request('tightknit', url, ctx.credentials.apiKey, ctx.signal);
+};
+async function checkCommunity(ctx: ConnectorContext<TK>) {
+  const key = await tkGet(ctx, 'api_key');
   if (key.community_name !== ctx.config.communityName)
     throw new Error(
       'The Tightknit key belongs to a different community. Check the community name.',
     );
+}
+function profileFragments(ctx: ConnectorContext<TK>, member: Record<string, unknown>, id: string) {
+  const fields: IdentityFragment[] = [];
+  for (const field of ['name', 'email'] as const) {
+    const value =
+      field === 'email'
+        ? ctx.config.matchEmail
+          ? member.email
+          : null
+        : member.display_name || member.name;
+    if (typeof value !== 'string' || !value.trim() || value.length > 320) continue;
+    fields.push({
+      source: 'generic',
+      externalId: id,
+      field,
+      value: value.trim(),
+      verified: false,
+      observedAt: ctx.now(),
+      connectionId: ctx.connectionId,
+      ingestRunId: ctx.ingestRunId,
+    });
+  }
+  return fields;
+}
+const tracksJourneys = (c: TK) => c.selection === 'journeys' || c.selection === 'all';
+
+const tkList = (max: number) =>
+  z.object({ data: z.array(record).max(max), next_cursor: pageToken.nullish() });
+async function readJourneys(ctx: ConnectorContext<TK>, probe = false) {
+  const journeys: JourneyDefinition[] = [];
+  let after: string | null | undefined;
+  let requests = 0;
+  do {
+    const page = tkList(100).safeParse(
+      await tkGet(ctx, 'journeys', [
+        ['limit', probe ? '1' : '100'],
+        ['expand', 'milestones'],
+        ...(after ? [['starting_after', after] as [string, string]] : []),
+      ]),
+    );
+    requests++;
+    if (!page.success || (page.data.next_cursor && page.data.next_cursor === after)) throw bad();
+    for (const row of page.data.data) {
+      const milestones = z.array(record).safeParse(row.milestones ?? []);
+      const parsed = JourneyDefinition.safeParse({
+        id: row.id,
+        name: label(row.label, 'Tightknit journey'),
+        milestones: (milestones.data ?? [])
+          .sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0))
+          .map((m) => ({ id: m.id, name: label(m.label, 'Milestone') })),
+      });
+      if (!milestones.success || !parsed.success) throw bad();
+      journeys.push(parsed.data);
+    }
+    after = page.data.next_cursor;
+    // Plans allow a handful of journeys. Stop rather than read without end.
+    if (requests === 5 && after) throw bad();
+  } while (after && !probe);
+  return { journeys, requests };
+}
+const label = (value: unknown, fallback: string) =>
+  (typeof value === 'string' && value.trim().slice(0, 256).trim()) || fallback;
+
+/**
+ * Who finished which milestone or journey. The activity log says that somebody
+ * finished one without naming it, so progress comes from the achievements. The
+ * first read covers all of them: progress through a journey is wrong if its
+ * earlier milestones are missing.
+ */
+async function journeyPage(ctx: ConnectorContext<TK>, c: JourneyCursor, probe = false) {
+  const whole = c.stage === 'journeys';
+  const result = tkList(50).safeParse(
+    await tkGet(ctx, whole ? 'journey_achievements' : 'milestone_achievements', [
+      ['limit', probe ? '1' : '50'],
+      ['created_at[gte]', new Date(c.from).toISOString()],
+      ['created_at[lte]', new Date(c.until).toISOString()],
+      ['expand', 'member'],
+      ...(c.cursor ? [['starting_after', c.cursor] as [string, string]] : []),
+    ]),
+  );
+  if (!result.success) throw bad();
+  const next = result.data.next_cursor;
+  if (next && next === c.cursor) throw bad();
+  // Read after the achievements, so a journey made in between is known.
+  const { journeys, requests } = await readJourneys(ctx, probe);
+  const journeyOf = new Map(journeys.flatMap((j) => j.milestones.map((m) => [m.id, j.id])));
+  const progress: JourneyProgress[] = [];
+  const profiles = new Map<string, IdentityFragment[]>();
+  for (const row of probe ? [] : result.data.data) {
+    const member = record.safeParse(row.member);
+    const id = row.member_id;
+    if (
+      typeof id !== 'string' ||
+      !member.success ||
+      member.data.id !== id ||
+      member.data.is_deactivated === true
+    )
+      continue;
+    const journey = whole ? row.journey_id : journeyOf.get(String(row.milestone_id));
+    // A journey or milestone deleted since has nothing left to follow.
+    if (!journey || !journeys.some((j) => j.id === journey)) continue;
+    const parsed = JourneyProgress.safeParse({
+      journeyId: journey,
+      externalId: id,
+      ...(whole ? {} : { milestoneId: row.milestone_id }),
+      at: row.created_at,
+    });
+    if (!parsed.success) throw bad();
+    profiles.set(id, profileFragments(ctx, member.data, id));
+    progress.push(parsed.data);
+  }
+  const nextCursor: JourneyCursor | null = next
+    ? { ...c, cursor: next }
+    : whole
+      ? null
+      : { ...c, stage: 'journeys', cursor: null };
+  return {
+    fragments: [...profiles.values()].flat(),
+    activities: [],
+    journeys,
+    journeyProgress: progress,
+    stats: { requests: requests + 2 },
+    nextCursor,
+    pieceStore: {
+      ...ctx.pieceStore,
+      ...(nextCursor ? {} : { journeysThrough: c.until }),
+    },
+  };
+}
+function journeyStart(ctx: ConnectorContext<TK>, until: number): JourneyCursor {
+  const high = ctx.pieceStore?.journeysThrough;
+  return {
+    stage: 'milestones',
+    from: typeof high === 'number' ? Math.max(0, high - 300000) : 0,
+    until,
+    cursor: null,
+  };
+}
+
+async function tightPage(ctx: ConnectorContext<TK>, c: TKCursor | null, probe = false) {
+  await checkCommunity(ctx);
+  if (c && 'stage' in c) return journeyPage(ctx, c);
+  const w = windowFor(ctx, c, 30);
+  const get = (url: URL) => request('tightknit', url, ctx.credentials.apiKey, ctx.signal);
   const url = new URL('https://api.tightknit.ai/v1/activity_logs');
   const q = url.searchParams;
   q.set('limit', probe ? '1' : '50');
@@ -169,40 +332,24 @@ async function tightPage(ctx: ConnectorContext<TK>, c: Cursor | null, probe = fa
     const created = Date.parse(String(log.created_at));
     if (!Number.isFinite(created)) throw bad();
     if (created < w.from || created > w.until) continue;
-    const fields: IdentityFragment[] = [];
-    for (const field of ['name', 'email'] as const) {
-      const value =
-        field === 'email'
-          ? ctx.config.matchEmail
-            ? member.data.email
-            : null
-          : member.data.display_name || member.data.name;
-      if (typeof value !== 'string' || !value.trim() || value.length > 320) continue;
-      fields.push({
-        source: 'generic',
-        externalId: id,
-        field,
-        value: value.trim(),
-        verified: false,
-        observedAt: ctx.now(),
-        connectionId: ctx.connectionId,
-        ingestRunId: ctx.ingestRunId,
-      });
-    }
+    const fields = profileFragments(ctx, member.data, id);
     if (fields.length) profiles.set(id, fields);
     outcomes.push(parsed.data);
   }
+  const done = finish(ctx, c, w, result.data.next_cursor);
   return {
     fragments: [...profiles.values()].flat(),
     activities: [],
     outcomes,
     stats: { requests: 2 },
-    ...finish(ctx, c, w, result.data.next_cursor),
+    ...done,
+    nextCursor: done.nextCursor ?? (tracksJourneys(ctx.config) ? journeyStart(ctx, w.until) : null),
   };
 }
 
-export const tightknitConnector: Connector<TK, Cursor> = {
+export const tightknitConnector: Connector<TK, TKCursor> = {
   ...base,
+  cursorSchema: tkCursorSchema,
   name: 'tightknit',
   configSchema: tkConfig,
   identityScopeKeys: ['communityName'],
@@ -224,7 +371,16 @@ export const tightknitConnector: Connector<TK, Cursor> = {
         required: false,
         options: ['journeys', 'awards', 'registrations', 'all'],
         description:
-          'Journeys includes milestones. All includes these three categories only. First sync covers 30 days.',
+          'Journeys includes milestones, and shows each member’s progress in Automations. All includes these three categories only. First sync covers 30 days of activity and all journey progress.',
+      },
+      {
+        name: 'stalledAfterDays',
+        label: 'Days without progress before a journey is stalled',
+        kind: 'string',
+        required: false,
+        options: ['7', '14', '30', '60', '90'],
+        description:
+          'Tightknit doesn’t report stalled journeys. Datum works this out. Default: 14.',
       },
       {
         name: 'matchEmail',
@@ -238,7 +394,7 @@ export const tightknitConnector: Connector<TK, Cursor> = {
       {
         human_url: 'https://docs.tightknit.ai/v1/api-reference/activity-logs/list-activity-logs',
         what_to_say:
-          'Create a read-only key for community activity and member details. Name this connection for your community. Slack is optional.',
+          'Create a read-only key for community activity, journeys and member details. Name this connection for your community. Slack is optional.',
       },
     ],
     verify: { description: 'Check community name and read access to the selected activity log.' },
@@ -246,12 +402,18 @@ export const tightknitConnector: Connector<TK, Cursor> = {
   async verify(ctx) {
     try {
       await tightPage(ctx, null, true);
+      if (tracksJourneys(ctx.config)) {
+        const start = journeyStart(ctx, Date.parse(ctx.now()));
+        await journeyPage(ctx, start, true);
+        await journeyPage(ctx, { ...start, stage: 'journeys' }, true);
+      }
       return { ok: true, details: {}, message: 'Tightknit activity log connected.' };
     } catch {
       return {
         ok: false,
         details: {},
-        message: 'Check the Tightknit community name and v1 activity log permissions.',
+        message:
+          'Check the Tightknit community name and the key’s access to the activity log and journeys.',
       };
     }
   },

@@ -5,6 +5,7 @@ import { connectionRequestCounter } from './connection-request-counter.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
+import { writeJourneyProgress } from './journey-progress.js';
 import { writeProviderOutcomes } from './provider-outcomes.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
@@ -797,6 +798,8 @@ export async function runBackfill(
           );
           if (final && page.outcomes?.length)
             await writeProviderOutcomes(tx, connectionId, connector.name, page.outcomes);
+          if (final && (page.journeys?.length || page.journeyProgress?.length))
+            await writeJourneyProgress(tx, connectionId, connector.name, page);
           if (final && pieceState && page.pieceStore) {
             await writePieceStore(tx, connectionId, pieceState.revision, page.pieceStore);
             // Final evidence, readiness and the corrected materialisation commit

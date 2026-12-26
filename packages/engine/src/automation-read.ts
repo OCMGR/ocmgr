@@ -9,13 +9,16 @@ import {
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { attentionVisibility } from './attention.js';
+import { subjectHolders } from './community-action-holders.js';
 import { parseInstantBound } from './instant.js';
+import { JOURNEY_KIND, journeyState } from './journey-progress.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { checkOperations, type OperationsAccess, pageInput } from './operations-access.js';
 
 const type = z.enum(['run', 'pending_dispatch', 'provider_execution']);
 const status = z.enum([
   'running',
+  'stalled',
   'waiting',
   'failed',
   'completed',
@@ -23,7 +26,7 @@ const status = z.enum([
   'unknown',
   'no_update',
 ]);
-const origin = z.enum(['datum', 'slack']);
+const origin = z.enum(['datum', 'slack', 'tightknit']);
 export const automationQuery = z.strictObject({
   limit: pageInput.limit,
   id: z.uuid().optional(),
@@ -51,6 +54,10 @@ const row = z.object({
   evidence: z.enum(['agent_report', 'delivery', 'provider']),
   revision: z.number().nullable(),
   step: z.string().nullable(),
+  progress: z
+    .object({ done: z.int(), total: z.int() })
+    .nullable()
+    .describe('Milestones finished out of those the journey has now. Tightknit journeys only.'),
   subject: z.string().nullable(),
   trigger: z.string().nullable(),
   delivery: z.string().nullable(),
@@ -105,7 +112,7 @@ export async function listAutomations(
       sql`(select *,${t}::text as type from (${source}) x where ${sql.join(checks, sql` and `)} order by stamp desc,id desc limit ${take})`,
     );
   }
-  if (q.origin !== 'slack') {
+  if (!q.origin || q.origin === 'datum') {
     const allowed =
       a.owner || a.operator
         ? sql`true`
@@ -133,7 +140,7 @@ export async function listAutomations(
  and not exists(select 1 from workflow_runs r where r.dispatch_id=d.id)`,
       );
   }
-  if (q.origin !== 'datum')
+  if (!q.origin || q.origin === 'slack')
     add(
       'provider_execution',
       sql`select a.id,a.occurred_at stamp,
@@ -143,6 +150,21 @@ export async function listAutomations(
  from community_actions a join community_action_subjects s on s.action_id=a.id and s.role='execution'
  ${a.human ? sql`left join connections c on c.id::text=a.client_id` : sql.empty()}
  where a.principal='workspace' and a.kind='slack_workflow'`,
+    );
+  // Only a completed journey has a final state. The rest are worked out as read.
+  const journeys = {
+    running: sql`and a.state='attempted'`,
+    stalled: sql`and a.state='attempted'`,
+    completed: sql`and a.state='succeeded'`,
+  } as Partial<Record<string, SQL>>;
+  if ((!q.origin || q.origin === 'tightknit') && (!q.state || journeys[q.state]))
+    add(
+      'provider_execution',
+      sql`select a.id,a.occurred_at stamp,${journeyState} state,'tightknit'::text origin,encode(sha256(convert_to(a.workspace_id::text||':tightknit:'||w.id::text,'UTF8')),'hex') workflow_id,
+ left(w.name,128) name,'Tightknit'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,s.member_id direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
+ from community_actions a join community_action_subjects s on s.action_id=a.id and s.member_id is not null
+ join provider_workflows w on w.id=a.provider_workflow_id join connections c on c.id=w.connection_id
+ where a.principal='workspace' and a.kind=${JOURNEY_KIND} ${(q.state && journeys[q.state]) ?? sql.empty()}`,
     );
   // Both the trigger and the optional profile use the same send. Join
   // once on the bounded page, keeping the subscription check. The send
@@ -168,18 +190,32 @@ export async function listAutomations(
      ? sql`coalesce(p.direct,
  (select (e.payload->>'member_id')::uuid from outbound_events e where e.id=p.event_uuid and e.redacted_at is null and e.payload->>'member_id' ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'),
  ms.member_id)`
-     : sql`null::uuid`
+     : a.human
+       ? sql`case when p.type='provider_execution' then p.direct end`
+       : sql`null::uuid`
 } as "storedMember",
  (select jsonb_build_object('id',id,'kind',kind) from attention_items where ${attentionVisibility(a)} and closed_at is null and id in (select item_id from issue_occurrences o where o.dispatch_id=p.dispatch and o.run_id=p.id and o.state='open') order by created_at desc limit 1) attention,
  (select s.detail->'steps'->-1->>'reason' from workflow_steps s where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) reason,
  case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
- case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n','Discourse') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) end step
+ case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n','Discourse') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1)
+ when p.origin='tightknit' then (select left(x->>'name',256) from community_action_evidence e join community_actions r on r.id=e.action_id join provider_workflows w on w.id=r.provider_workflow_id cross join lateral jsonb_array_elements(w.steps) x
+ where e.action_id=p.id and e.source='milestone_completed' and x->>'id'=e.evidence_key order by e.created_at desc,e.id desc limit 1) end step,
+ case when p.origin='tightknit' then (select jsonb_build_object('done',count(*) filter (where exists(select 1 from community_action_evidence e where e.action_id=p.id and e.source='milestone_completed' and e.evidence_key=x->>'id')),'total',count(*))
+ from community_actions r join provider_workflows w on w.id=r.provider_workflow_id cross join lateral jsonb_array_elements(w.steps) x where r.id=p.id) end progress
  from page p
  left join agent_member_sends ms on ms.id=p.event_uuid and ms.subscription_id=p.destination_id
  order by p.stamp desc,p.type desc,p.id desc`)
   ).rows;
   const runs = rows.slice(0, limit);
-  if (showNames)
+  // A run read from a platform keeps the member id it was recorded against.
+  const observed = runs.flatMap((r) =>
+    r.origin === 'tightknit' && r.storedMember ? [{ action: r.id, stored: r.storedMember }] : [],
+  );
+  const holders = await subjectHolders(tx, observed);
+  for (const r of runs)
+    if (r.origin === 'tightknit' && r.storedMember)
+      r.storedMember = holders.get(`${r.id}:${r.storedMember}`) ?? null;
+  if (a.human)
     await fillDeliveryMemberNames(tx, tx.workspaceId, runs, (ids) =>
       resolveMemberIds(tx, ids, 'omit'),
     );
