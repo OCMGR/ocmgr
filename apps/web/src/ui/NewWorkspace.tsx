@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { ApiError } from '../api/client.js';
-import { useCreateWorkspace, useStats, useWorkspaceSettings } from '../api/queries/workspace.js';
+import { useCreateWorkspace, useWorkspaceSettings } from '../api/queries/workspace.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession, useSwitchWorkspace } from '../api/session.js';
 import { Field, inputClass } from './Field.js';
@@ -10,7 +10,6 @@ import { Control } from './primitives.js';
 export function NewWorkspace({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const settings = useWorkspaceSettings();
-  const stats = useStats();
   const create = useCreateWorkspace();
   const switching = useSwitchWorkspace();
   const currentScreen = useScreenScope();
@@ -18,9 +17,6 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<Error>();
   const errorId = useId();
   const current = activeWorkspace(session.data);
-  const billing = stats.data?.billing;
-  const parent =
-    settings.data?.billingWorkspace?.name ?? billing?.billingWorkspace?.name ?? current?.name;
   const limit = settings.data?.workspaceLimit;
   const busy = create.isPending || switching.isPending;
 
@@ -75,39 +71,20 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
             </p>
           )}
         </div>
-        {billing?.mode === 'polar' && (
+        {limit && (
           <div className="px-6 pt-5">
             <dl
-              aria-label="Shared plan"
+              aria-label="Workspaces on this instance"
               className="flex flex-col gap-2.5 rounded-panel bg-panel px-3.5 py-3"
             >
               <div className="flex gap-3">
-                <dt className="w-[88px] shrink-0 text-fine text-muted">Plan</dt>
-                <dd className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-cell text-ink">
-                    Shares {parent}'s{' '}
-                    {billing.tier === 'pro'
-                      ? 'Pro'
-                      : billing.tier === 'starter'
-                        ? 'Starter'
-                        : 'current'}{' '}
-                    plan
-                  </span>
-                  <span className="text-fine text-muted">
-                    Events here count toward its allowance.
-                  </span>
+                <dt className="w-[88px] shrink-0 text-fine text-muted">Workspaces</dt>
+                <dd className="text-cell text-ink">
+                  {create.data
+                    ? `${limit.used} of ${limit.max}`
+                    : `${limit.used + 1} of ${limit.max} after this one`}
                 </dd>
               </div>
-              {limit && (
-                <div className="flex gap-3">
-                  <dt className="w-[88px] shrink-0 text-fine text-muted">Workspaces</dt>
-                  <dd className="text-cell text-ink">
-                    {create.data
-                      ? `${limit.used} of ${limit.max}`
-                      : `${limit.used + 1} of ${limit.max} after this one`}
-                  </dd>
-                </div>
-              )}
             </dl>
           </div>
         )}

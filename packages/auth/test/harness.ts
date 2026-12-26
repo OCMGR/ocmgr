@@ -8,7 +8,13 @@
  * `ocmgr admin user create` uses to print one at a terminal.
  */
 import { randomUUID } from 'node:crypto';
-import { joinDemoWorkspace, needsWorkspaceFactor, readPlan, schema } from '@ocmgr/db';
+import {
+  hostingAccess,
+  joinDemoWorkspace,
+  needsWorkspaceFactor,
+  readHostingState,
+  schema,
+} from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
 import {
@@ -88,8 +94,11 @@ export async function authHarness(
     pool,
     ssoTestTrustedOrigin: options.ssoTestTrustedOrigin,
     needsWorkspaceFactor: needsWorkspaceFactor.bind(null, t.db),
-    ...(options.workspaceEnv?.OCMGR_BILLING === 'polar'
-      ? { workspaceCreationPlan: (id: string) => t.db.tenant(id, readPlan) }
+    ...(options.workspaceEnv?.OCMGR_HOSTED === '1'
+      ? {
+          hostingAccess: (id: string) =>
+            t.db.tenant(id, async (tx) => hostingAccess(await readHostingState(tx))),
+        }
       : {}),
     ssoDefaultRole: (workspaceId) =>
       t.db.tenant(workspaceId, async (tx) => {

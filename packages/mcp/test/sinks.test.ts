@@ -26,7 +26,9 @@ import { amplitudeConnector } from '../../connectors/registry/src/amplitude.js';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { directContext } from '../src/context.js';
@@ -47,7 +49,7 @@ describe.skipIf(databaseUrl() === null)('sink writes name who made them', () => 
     await t?.close();
   });
 
-  it('passes the hosted billing mode to synchronous sink tests', async () => {
+  it('refuses a synchronous sink test while the hosted subscription is paused', async () => {
     const ws = await seedWorkspace(t.system);
     const connection = await t.db.tenant(ws, (tx) =>
       createConnection(
@@ -61,7 +63,7 @@ describe.skipIf(databaseUrl() === null)('sink writes name who made them', () => 
       workspaceId: ws,
       writeEnabled: true,
       adminEnabled: true,
-      billingMode: 'polar',
+      managed: true,
     });
     const sink = (await tool('create_sink').handler(ctx, {
       name: 'Hosted S3',
@@ -69,13 +71,11 @@ describe.skipIf(databaseUrl() === null)('sink writes name who made them', () => 
       connection_id: connection.id,
     })) as { id: string };
     await tool('verify_sink').handler(ctx, { sink: sink.id });
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
+    await pauseHosting(t);
     await expect(
       tool('send_sink_test').handler(ctx, { sink: sink.id, member_id: crypto.randomUUID() }),
-    ).rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('usage cap') });
+    ).rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('subscription') });
+    await setHosting(t, null);
   });
 
   it('attributes a backfill to the caller the binding names', async () => {

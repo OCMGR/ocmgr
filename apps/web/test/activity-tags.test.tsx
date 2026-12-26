@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { recorded, reset, server } from './server.js';
+import { recorded, reset, server, setAuth } from './server.js';
 
 beforeEach(() => reset());
 
@@ -35,12 +35,16 @@ describe('activity labels and audiences', () => {
     expect(screen.queryByText('seg-1')).toBeNull();
   });
 
-  // `/v1/presence` takes no segment, so offering it on a segment's tab would
-  // show the whole community's presence under the segment's name.
-  it('offers no Presence view on a segment’s Activity tab', async () => {
+  // Neither presence nor milestone queries can be scoped to one segment.
+  it('only offers views that support a segment on its Activity tab', async () => {
+    setAuth({ workflows: true });
+    server.use(
+      http.get('/v1/activity/tone-summary', () => new HttpResponse(null, { status: 503 })),
+    );
     mountAt('/segments?open=seg-1&tab=activity');
     expect(await screen.findByRole('button', { name: 'Busiest threads' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Presence' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Milestones & events' })).toBeNull();
   });
 
   it('anchors row tags right and bulk tags left, tagging each selected event', async () => {

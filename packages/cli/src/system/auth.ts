@@ -23,9 +23,10 @@ import {
   AUTH_ROLE,
   createDb,
   endWorkspaceMembership,
+  hostingAccess,
   joinDemoWorkspace,
   needsWorkspaceFactor,
-  readPlan,
+  readHostingState,
   setRole,
   type TenantDb,
 } from '@ocmgr/db';
@@ -35,6 +36,7 @@ import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
 import { CliError } from '../errors.js';
+import { isHosted } from '../runtime-env.js';
 
 export const AdminEmail = z.string().trim().toLowerCase().pipe(z.email());
 export const AdminRole = WorkspaceRole;
@@ -550,8 +552,11 @@ export function openServerAuth(
     publicUrl,
     assertionRefusalLog: options.log,
     needsWorkspaceFactor: needsWorkspaceFactor.bind(null, tenantDb),
-    ...(env.OCMGR_BILLING === 'polar'
-      ? { workspaceCreationPlan: (id: string) => tenantDb.tenant(id, readPlan) }
+    ...(isHosted(env)
+      ? {
+          hostingAccess: (id: string) =>
+            tenantDb.tenant(id, async (tx) => hostingAccess(await readHostingState(tx))),
+        }
       : {}),
     // SCIM requests already hold an auth connection while projecting membership.
     ssoDefaultRole: (workspaceId) =>

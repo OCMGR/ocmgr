@@ -3,11 +3,11 @@ import { erasedGuard, processInbound, recordInbound } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedConnection, seedIdentity, seedWorkspace } from '../../../packages/db/test/harness.js';
-import { exemptFromGate } from '../src/billing-gate.js';
+import { exemptFromGate } from '../src/hosting-gate.js';
 import { exemptToolCall } from '../src/mcp.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
 
-it('keeps native erasure available when billing pauses ordinary writes', () => {
+it('keeps native erasure available when a hosted instance is read-only', () => {
   expect(exemptFromGate('POST', '/v1/members/member-id/erase')).toBe(true);
   expect(exemptToolCall({ method: 'tools/call', params: { name: 'redact_member' } })).toBe(true);
   expect(exemptFromGate('POST', '/v1/members/member-id/merge')).toBe(false);

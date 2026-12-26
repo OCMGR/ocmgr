@@ -225,14 +225,8 @@ export async function startStdioServer(options: StdioOptions = {}): Promise<Runn
     writeEnabled,
     ...(writeEnabled ? { apiKeyIssuer: {} } : {}),
     actor: { type: 'api', id: 'mcp' },
-    /*
-     * `off`, always, and not read from the environment (ADR 0018). Nothing in a
-     * stdio server enforces a plan — it is a process somebody started at their
-     * own terminal against their own DATABASE_URL, and there is no request to
-     * refuse. `workspace_stats.billing` says so rather than reporting a gate
-     * that is not there.
-     */
-    billingMode: 'off',
+    // Nothing at somebody's own terminal enforces a subscription.
+    managed: false,
     ...(env.OCMGR_EXPORT_DIR !== undefined ? { exportDir: env.OCMGR_EXPORT_DIR } : {}),
     ...(relabelSink !== undefined
       ? {

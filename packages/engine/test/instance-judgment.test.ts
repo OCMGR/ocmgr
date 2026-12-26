@@ -110,6 +110,5 @@ describe.skipIf(databaseUrl() === null)('instance judgment provider', () => {
     const usage = await t.db.tenant(ws, (tx) => getUsage(tx));
     expect(usage.judgment.calls).toBe(1);
     expect(usage.tone.calls).toBe(1);
-    expect(usage.months[0]?.estimated_billable_events).toBeNull();
   });
 });

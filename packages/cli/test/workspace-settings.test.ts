@@ -48,21 +48,6 @@ describe.skipIf(databaseUrl() === null)('workspace settings', () => {
     ).toMatchObject(expected);
     expect(await set('--sso-default-role', 'viewer')).toMatchObject(expected);
   });
-  it('refuses a blank usage cap without confusing it with an explicit zero', async () => {
-    const ws = await seedWorkspace(t.system);
-    const set = (cap: string) =>
-      settings(ws, ['--usage-cap-events', cap], {
-        OCMGR_BILLING: 'polar',
-        POLAR_ACCESS_TOKEN: 'test',
-        POLAR_WEBHOOK_SECRET: 'test',
-        POLAR_PRODUCT_STARTER: 'starter',
-        POLAR_PRODUCT_PRO: 'pro',
-        POLAR_SERVER: 'sandbox',
-      });
-    await expect(set('  ')).rejects.toMatchObject({ stderr: expect.stringContaining('USAGE') });
-    expect(await set('0')).toHaveProperty('usageCapEvents', 0);
-    expect(await set('null')).toHaveProperty('usageCapEvents', null);
-  });
   it('returns the selected workspace name, id and canonical MCP URL', async () => {
     const first = await seedWorkspace(t.system, 'first', 'First community');
     const second = await seedWorkspace(t.system, 'second', 'Second community');

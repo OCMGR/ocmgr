@@ -468,7 +468,7 @@ export function routineFailureReason(code: string | null, provider = 'claude_rou
     return 'Datum could not confirm the outcome. Check Claude for a run before retrying.';
   if (code === 'redacted') return 'Event was erased before delivery.';
   if (code === 'backlog_expired')
-    return 'Still queued for 24 hours outside an observed usage-cap hold: Claude accepts 30 fires an hour per routine. Narrow the topics or filters.';
+    return 'Still queued for 24 hours outside a paused subscription: Claude accepts 30 fires an hour per routine. Narrow the topics or filters.';
   return `Routine delivery: ${code}.`;
 }
 function automationFailureReason(code: string, provider: AutomationProvider) {
@@ -499,7 +499,7 @@ function automationFailureReason(code: string, provider: AutomationProvider) {
     return `Datum could not confirm the outcome. Check ${name} for a run before retrying.`;
   if (code === 'redacted') return 'Event was erased before delivery.';
   if (code === 'backlog_expired')
-    return 'Still queued after 24 hours outside an observed usage-cap hold. Narrow the topics or filters.';
+    return 'Still queued after 24 hours outside a paused subscription. Narrow the topics or filters.';
   return `Delivery to ${name}: ${code}.`;
 }
 async function providersOf(tx: TenantTx, rows: { destinationId: string }[]) {

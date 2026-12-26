@@ -1,5 +1,6 @@
 /** Lazy actions keep command implementations out of the help/flag parsing graph. */
 import { Command, Option, type ParseOptions } from 'commander';
+import { CliError } from './cli-error.js';
 import { collectOption } from './option-parsers.js';
 
 export type Register = (program: Command) => void;
@@ -61,6 +62,37 @@ export interface CommandSpec {
   registration?: string;
 }
 
+// Commander takes the token after a required value option even when it's
+// another flag. Check the original tokens before dispatch: --actor --dry-run
+// must never turn a preview into a write, even if --actor is repeated later.
+function checkOptionValues(argv: readonly string[], command: Command): void {
+  const flags = new Set(['--help', '-h', '--']);
+  const requiresValue = new Set<string>();
+  for (let current: Command | null = command; current; current = current.parent) {
+    for (const option of current.options) {
+      for (const flag of [option.long, option.short]) {
+        if (!flag) continue;
+        flags.add(flag);
+        if (option.required) requiresValue.add(flag);
+      }
+    }
+  }
+  for (const [index, flag] of argv.entries()) {
+    if (flag === '--') break;
+    if (!requiresValue.has(flag)) continue;
+    const next = argv[index + 1]?.split('=', 1)[0];
+    // A misspelled flag (`--actor --dryrun`) isn't known to any command, and it
+    // is just as dangerous to swallow. Text such as an SQL comment has a space.
+    if (next && (flags.has(next) || /^--[a-z][a-z-]*$/.test(next))) {
+      throw new CliError(
+        'USAGE',
+        `${flag} needs a value before the next option.`,
+        `Use ${flag}=VALUE for a literal value that looks like an option.`,
+      );
+    }
+  }
+}
+
 /**
  * Parse help and usage against metadata. On an action, load just its registrar
  * and let Commander parse the original invocation against the real command.
@@ -97,15 +129,25 @@ export class LazyCommand extends Command {
    * `--help`, an unknown flag, a usage error.
    */
   private actionStarted = false;
+  private tokens: readonly string[] = [];
 
   constructor(
     private readonly root: () => Command,
     private readonly registrations: Registrations,
   ) {
     super('ocmgr');
+    this.hook('preAction', (_root, command) => checkOptionValues(this.tokens, command));
   }
 
-  private invocation(argv: readonly string[] | undefined, options: ParseOptions | undefined): void {
+  // Commander has removed the executable and script name at this point. Replay
+  // the same arguments we validate, even if the caller reuses its argv array
+  // or changes process.argv while an async loader is running.
+  override parseOptions(argv: string[]) {
+    this.tokens = argv.slice();
+    return super.parseOptions(argv);
+  }
+
+  private invocation(): void {
     if (this.parsing) {
       throw new Error(
         'A parse of this program is already in flight; argv is per-parse state. Build one program per parse (buildProgram()).',
@@ -116,6 +158,7 @@ export class LazyCommand extends Command {
     const parse = Symbol('parse');
     this.current = parse;
     this.invoke = (name) => {
+      const tokens = this.tokens;
       this.actionStarted = true;
       /*
        * The release is inside the action's own promise rather than attached to
@@ -130,7 +173,7 @@ export class LazyCommand extends Command {
           const register = await load();
           const real = this.root().configureOutput(this.configureOutput());
           register(real);
-          await real.parseAsync(argv, options);
+          await real.parseAsync(tokens, { from: 'user' });
         } finally {
           if (this.current === parse) this.parsing = false;
         }
@@ -144,7 +187,7 @@ export class LazyCommand extends Command {
   }
 
   override parse(argv?: readonly string[], options?: ParseOptions): this {
-    this.invocation(argv, options);
+    this.invocation();
     try {
       return super.parse(argv, options);
     } finally {
@@ -153,7 +196,7 @@ export class LazyCommand extends Command {
   }
 
   override async parseAsync(argv?: readonly string[], options?: ParseOptions): Promise<this> {
-    this.invocation(argv, options);
+    this.invocation();
     try {
       return await super.parseAsync(argv, options);
     } finally {

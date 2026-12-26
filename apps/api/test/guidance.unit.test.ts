@@ -18,7 +18,7 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { cliText } from '../../../packages/cli/src/cli-text.js';
 import { toCliError } from '../../../packages/cli/src/errors.js';
-import { EVENTS_CAPPED_HINT } from '../../../packages/events/src/recovery.js';
+import { EVENTS_PAUSED_HINT } from '../../../packages/events/src/recovery.js';
 import { toApiError } from '../src/errors.js';
 import { restGuidance, restText } from '../src/rest-text.js';
 
@@ -111,19 +111,16 @@ it('publishes the base event id for a Common Room delivery', () => {
 
 it('renders only the top-level publication hint', () => {
   const errors = [{ message: 'ocmgr events list', hint: 'set_workspace_settings' }];
-  const result = restGuidance('publish_events', { capped: true, hint: EVENTS_CAPPED_HINT, errors });
+  const result = restGuidance('publish_events', { paused: true, hint: EVENTS_PAUSED_HINT, errors });
   expect(result).toEqual({
-    capped: true,
-    hint: expect.stringContaining('PATCH /v1/settings'),
+    paused: true,
+    hint: EVENTS_PAUSED_HINT,
     errors,
-  });
-  expect(result).toMatchObject({
-    hint: expect.not.stringMatching(/--|ocmgr |set_workspace_settings/),
   });
 });
 
 it('keeps the preview arguments when delivery has not started', async () => {
-  const replies = [[], 0, { pending: 0 }, null];
+  const replies = [[], false, 0, { pending: 0 }, null];
   const preview = await publishRecordedEvents(
     async <T>() => replies.shift() as T,
     'workspace',

@@ -39,7 +39,7 @@ import {
   verifyConnection,
 } from '@ocmgr/engine';
 import { createVault, rotateMaster, rotateWorkspace } from '@ocmgr/vault';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -52,6 +52,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { writeJourneyProgress } from '../../engine/src/journey-progress.js';
 import { backupAndRecord, DECISION_TABLES } from '../src/commands/backup.js';
 import { pgRestore, resolveDump } from '../src/commands/restore.js';
 import {
@@ -433,6 +434,65 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     const { rows } = await target.pool.query('select name, al_rank from tags where id = $1', [tag]);
     expect(rows).toEqual([{ name: 'After', al_rank: 9 }]);
   }, 60_000);
+
+  it('moves journey runs with the accounts a restored unmerge separates', async () => {
+    const s = await stage();
+    const pair = await s.source.db.tenant(s.ws, async (tx) => {
+      const connection = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"tightknit"}' where id=${connection}`,
+      );
+      const a = await seedIdentity(tx, connection, { externalId: 'prof_SAMPLE000001' });
+      const b = await seedIdentity(tx, connection, { externalId: 'prof_SAMPLE000002' });
+      const { linkId } = await mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: b.memberId,
+      });
+      const at = '2026-12-01T08:00:00Z';
+      const journeyId = 'jour_SAMPLE000001';
+      await writeJourneyProgress(tx, connection, 'tightknit', {
+        journeys: [{ id: journeyId, name: 'Onboarding', milestones: [] }],
+        journeyProgress: ['prof_SAMPLE000001', 'prof_SAMPLE000002'].map((externalId) => ({
+          journeyId,
+          externalId,
+          at,
+        })),
+        journeysThrough: at,
+      });
+      return { a: a.id, b: b.id, linkId: linkId as string };
+    });
+    const nightly = await s.nightly();
+    await s.source.db.tenant(s.ws, (tx) =>
+      unmergeLink(tx, pair.linkId, {
+        by: { type: 'user', id: 'reviewer' },
+        allowPinned: true,
+        reason: 'Different people',
+      }),
+    );
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    const holders = async () =>
+      (
+        await target.pool.query<{ member_id: string }>(
+          'select distinct member_id from community_action_subjects',
+        )
+      ).rows.map((r) => r.member_id);
+    expect(await holders()).toHaveLength(1);
+    await s.overlay(target.url, hourly);
+    const members = await target.db.tenant(s.ws, async (tx) => [
+      await memberOf(tx, pair.a),
+      await memberOf(tx, pair.b),
+    ]);
+    expect(new Set(members).size).toBe(2);
+    expect(new Set(await holders())).toEqual(new Set(members));
+
+    // A database from before journeys were stored has none to move.
+    const older = await s.restore(nightly);
+    await older.pool.query('drop table provider_workflows');
+    expect((await s.overlay(older.url, hourly)).membership).toEqual([
+      expect.objectContaining({ repointed: 1 }),
+    ]);
+  }, 300_000);
 
   it('rebuilds member assignments on a re-run after a rebuild that failed once (M3)', async () => {
     const s = await stage();

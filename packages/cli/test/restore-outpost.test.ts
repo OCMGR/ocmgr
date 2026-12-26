@@ -36,7 +36,9 @@ describe.skipIf(databaseUrl() === null || !backupTools().all)(
       dir = await mkdtemp(join(tmpdir(), 'ocmgr-outpost-backup-'));
       source = new URL(databaseUrl() as string);
       source.pathname = `/${t.name}`;
+      // Hosted databases have pg_stat_statements, whose views everybody may read.
       await t.superuser.query(`
+      create extension if not exists pg_stat_statements;
       create role ${custom} nologin;
       create role ${group} nologin;
       grant usage, create on schema outpost to ${custom};

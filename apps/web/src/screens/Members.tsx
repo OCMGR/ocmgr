@@ -54,7 +54,7 @@ import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { ViewChips } from '../ui/ViewChips.js';
 import { WriteAccess } from '../ui/WriteAccess.js';
-import { FilterBuilder } from './FilterBuilder.js';
+import { FilterBuilder, InvalidFilterNotice } from './FilterBuilder.js';
 import { MembersBulk } from './members/bulk.js';
 import { MEMBERS_COLUMNS, MembersTable, membersInclude } from './members/table.js';
 
@@ -544,6 +544,7 @@ export function Members() {
         </div>
       </div>
 
+      {raw.filter && !tree && <InvalidFilterNotice onRemove={() => set({ filter: undefined })} />}
       {building && (
         <FilterPanel
           initial={tree}

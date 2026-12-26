@@ -9,7 +9,6 @@ interface Binding {
   userId?: string;
   channel?: BroadcastChannel;
   changed: boolean;
-  destination?: 'billing';
 }
 
 let active: Binding | undefined;
@@ -18,14 +17,9 @@ const bindings = new WeakMap<QueryClient, Binding>();
 /** Installed once per document, before any tenant UI can mount. */
 export function installBrowserSession(
   client: QueryClient,
-  reload = (destination?: 'billing') =>
+  reload = () =>
     globalThis.location.replace(
-      new URL(
-        destination === 'billing'
-          ? `${import.meta.env?.BASE_URL ?? '/'}settings?section=billing`
-          : (import.meta.env?.BASE_URL ?? '/'),
-        globalThis.location.href,
-      ).toString(),
+      new URL(import.meta.env?.BASE_URL ?? '/', globalThis.location.href).toString(),
     ),
 ) {
   const defaults = client.getDefaultOptions();
@@ -72,7 +66,7 @@ export function installBrowserSession(
       // Reload destroys those workflows as well as every cached query/draft.
       binding.changed = true;
       clearSessionData(client);
-      reload(binding.destination);
+      reload();
     }
   });
   return () => {
@@ -95,12 +89,6 @@ export function workspaceStorageKey(client: QueryClient, key: string): string | 
   const binding = bindings.get(client);
   if (!binding?.userId || !binding.workspace || binding.changed) return undefined;
   return `${key}.${JSON.stringify([binding.userId, binding.workspace])}`;
-}
-
-/** A fixed destination on the fresh document; never render another tenant in this one. */
-export function setWorkspaceDestination(client: QueryClient, destination: 'billing' | undefined) {
-  const binding = bindings.get(client);
-  if (binding && destination) binding.destination = destination;
 }
 
 /** Other open documents can still have a fresh cache for the cookie that changed. */

@@ -642,8 +642,6 @@ export interface LinkSettings {
    * pool domains are their own, and those hosted controls do not apply.
    */
   hosted: boolean;
-  /** Plans are real here, so "a paid plan" is a question with an answer. */
-  billing: boolean;
   /** Where the root of a pool host redirects; `null` keeps its plain page. */
   poolRootUrl: string | null;
 }
@@ -688,8 +686,7 @@ export function linkSettingsFrom(env: Record<string, string | undefined>): LinkS
       ON.has(values.OCMGR_SNIPPET ?? 'off'),
     dailyCap: values.OCMGR_LINK_DAILY_CAP ?? 500,
     dailyMintCap: values.OCMGR_LINK_DAILY_MINT_CAP ?? 100_000,
-    hosted: env.OCMGR_HOSTED === '1' || env.OCMGR_BILLING === 'polar',
-    billing: env.OCMGR_BILLING === 'polar',
+    hosted: env.OCMGR_HOSTED === '1',
     poolRootUrl: poolRootUrlFrom(env.OCMGR_LINK_POOL_ROOT_URL),
   };
 }

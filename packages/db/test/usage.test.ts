@@ -334,40 +334,6 @@ describe.skipIf(databaseUrl() === null)('derived usage meter', () => {
     ).toEqual([expect.objectContaining({ event_id: eventIds[0] })]);
   });
 
-  it('freezes one submission page in one update without changing earlier retry quantities', async () => {
-    const workspace = await seedWorkspace(t.system);
-    await t.superuser.query(
-      `insert into usage_days(workspace_id,day,metric,count,submitted_count,rolled_up_at)
-      select $1, '2024-01-01'::date + i, 'events_in', 10, case when i = 0 then 7 end, '2026-09-17T00:00:00Z'::timestamptz
-      from generate_series(0,500) i`,
-      [workspace],
-    );
-    const writer = createUsageWriter(t.pool);
-    const query = vi.spyOn(pg.Client.prototype, 'query');
-    let updates: number;
-    let prepared: Awaited<ReturnType<typeof writer.prepareSubmission>>;
-    try {
-      prepared = await writer.prepareSubmission(workspace, new Date('2026-09-17T12:00Z'));
-      updates = query.mock.calls.filter(([config]) =>
-        /update usage_days set submitted_count/.test(
-          typeof config === 'string' ? config : (config as { text: string }).text,
-        ),
-      ).length;
-    } finally {
-      query.mockRestore();
-    }
-    expect(prepared).toHaveLength(500);
-    expect(prepared[0]?.count).toBe(7);
-    const frozen = await t.db.tenant(workspace, (tx) =>
-      tx.select().from(schema.usageDays).orderBy(schema.usageDays.day),
-    );
-    expect(frozen.slice(0, 500).every((r, i) => r.submittedCount === (i === 0 ? 7 : 10))).toBe(
-      true,
-    );
-    expect(frozen[500]?.submittedCount).toBeNull();
-    expect(updates).toBe(1);
-  });
-
   it('never bills observations the avatar hasher derived here, only what a source sent', async () => {
     const before = await counts();
     await t.db.tenant(ws, async (tx) => {

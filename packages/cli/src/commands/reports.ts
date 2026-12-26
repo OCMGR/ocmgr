@@ -18,22 +18,18 @@ import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
 import { analyticsParams } from './analytics.js';
 import { writePrivateFile } from './private-file.js';
-import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
+import { type GlobalOptions, withOutput } from './shared.js';
+import { read, write } from './tenant.js';
 
-async function transaction<T>(
+async function transaction<T extends object>(
   opts: GlobalOptions,
-  write: boolean,
+  mutation: boolean,
   fn: (tx: TenantTx) => Promise<T>,
 ) {
-  const h = openHandles();
+  const ws = requireWorkspace(opts.workspace);
   try {
-    return await h.db.tenant(requireWorkspace(opts.workspace), async (tx) => {
-      const r = await fn(tx);
-      if (write && opts.dryRun) throw new DryRunRollback(r);
-      return r;
-    });
+    return await (mutation ? write(ws, opts.dryRun === true, fn) : read(ws, fn));
   } catch (e) {
-    if (isDryRunRollback<T>(e)) return e.result;
     if (e instanceof Error && /^Missing parameter (\d+)/.test(e.message)) {
       const key = /^Missing parameter (\d+)/.exec(e.message)?.[1];
       throw new CliError(
@@ -43,8 +39,6 @@ async function transaction<T>(
       );
     }
     throw e;
-  } finally {
-    await h.close();
   }
 }
 async function jsonInput(value: string, flag: string): Promise<unknown> {

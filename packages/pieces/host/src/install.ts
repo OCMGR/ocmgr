@@ -47,7 +47,7 @@ export const pieceDirectory = (root: string, m: PieceMapping) =>
 export const dataPiecesDir = (env: NodeJS.ProcessEnv = process.env) =>
   join(env.OCMGR_DATA_DIR ?? '/data', 'pieces');
 export function pieceRoots(env: NodeJS.ProcessEnv = process.env): string[] {
-  return env.OCMGR_PIECES_IMAGE_ONLY === '1' || env.POLAR_ACCESS_TOKEN
+  return env.OCMGR_PIECES_IMAGE_ONLY === '1' || env.OCMGR_HOSTED === '1'
     ? ['/app/pieces']
     : [dataPiecesDir(env), '/app/pieces'];
 }

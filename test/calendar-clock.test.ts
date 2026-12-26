@@ -32,13 +32,6 @@ const ALLOWED: Record<string, string> = {
   'packages/db/test/connection-last-event.test.ts':
     'The repair tests pin days already past and compare them with each other; the clamp test ' +
     'reads the wall only for a future claim and its upper bound, so no pinned day can cross it.',
-  'packages/auth/test/billing.test.ts':
-    'The pinned days are webhook payload fields compared only with each other or with the ' +
-    'gate policy’s frozen `now` (fixtures aged from it); every Date.now() value is round-tripped ' +
-    'through a signed webhook and compared with itself.',
-  'packages/db/test/billing.test.ts':
-    'The overtaken-delivery test orders two pinned `modified_at` values against each other; ' +
-    'Date.now() only names workspaces and sets a trial end that is read back, never compared.',
   'packages/engine/test/member-card.test.ts':
     'Every test has a fresh workspace (beforeEach); the cooldown tests that pin a day take all ' +
     'their clocks from it, the wall-clock ones never meet a pinned date, and the pinned seed ' +

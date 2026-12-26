@@ -108,7 +108,7 @@ describe.skipIf(databaseUrl() === null)('first delivery sweep uses one database 
           client,
           {},
           undefined,
-          'off',
+          false,
           () => ensureInstanceEventsDeliverySince(isolated.db),
         );
       } finally {
@@ -142,7 +142,7 @@ describe.skipIf(databaseUrl() === null)('first delivery sweep uses one database 
         } as unknown as EventsClient,
         { dry_run: true },
         undefined,
-        'off',
+        false,
         () => ensureInstanceEventsDeliverySince(isolated.db),
       );
       expect(

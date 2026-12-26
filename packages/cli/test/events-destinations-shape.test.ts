@@ -20,7 +20,6 @@ it.skipIf(databaseUrl() === null)(
     const workspaceId = await seedWorkspace(t.system);
     vi.stubEnv('DATABASE_URL', t.url);
     vi.stubEnv('OUTPOST_URL', '');
-    vi.stubEnv('OCMGR_BILLING', '');
     vi.stubEnv('OCMGR_HOSTED', '');
     const program = commandRoot();
     registerEvents(program);

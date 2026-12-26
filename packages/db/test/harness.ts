@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { inject } from 'vitest';
 import { type LinkMeta, link } from '../src/cluster.js';
+import { createHostingWriter, type HostingState } from '../src/hosting.js';
 import { MIGRATIONS_FOLDER, runMigrations } from '../src/migrate.js';
 import * as schema from '../src/schema/index.js';
 import {
@@ -318,8 +319,29 @@ export function seedAdditionalWorkspace(
   return createAdditionalWorkspace(createSystemDb(pool), input, undefined, env);
 }
 
+/** Replace this instance's hosted state, as the control plane would. `null` clears it. */
+export async function setHosting(
+  t: Pick<TestDatabase, 'pool' | 'superuser'>,
+  state: Partial<HostingState> | null,
+): Promise<void> {
+  await t.superuser.query('delete from ops.hosting_state');
+  if (state !== null)
+    await createHostingWriter(t.pool).write({
+      status: 'active',
+      readOnlyAt: null,
+      pausedAt: null,
+      manageUrl: null,
+      sentAt: new Date(),
+      ...state,
+    });
+}
+
+/** An instance whose subscription ended long enough ago that ingest and jobs stop too. */
+export const pauseHosting = (t: Pick<TestDatabase, 'pool' | 'superuser'>): Promise<void> =>
+  setHosting(t, { status: 'canceled', readOnlyAt: new Date(0), pausedAt: new Date(0) });
+
 /** Attach a fixture to a root without broadening any runtime write surface. */
-export async function seedBillingChild(t: TestDatabase, parentId: string, name = next('child')) {
+export async function seedChildWorkspace(t: TestDatabase, parentId: string, name = next('child')) {
   const id = await seedWorkspace(t.system, next('billing-child'), name);
   await t.system.transaction(async (tx) => {
     await tx.execute(sql`select set_config('app.workspace_id', ${id}, true)`);

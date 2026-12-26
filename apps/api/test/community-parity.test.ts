@@ -211,6 +211,38 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
       await expect(tool('search_members', { filter: bad })).rejects.toThrow(/all\[1\]\.op/);
     });
 
+    it('accepts a padded base64url tree and rejects incomplete padding', async () => {
+      const encoded = Buffer.from(JSON.stringify(COMMUNITY)).toString('base64url');
+      expect((await h.request(`/v1/members?filter=${encoded}==`)).status).toBe(200);
+      expect((await h.request(`/v1/members?filter=${encoded}=`)).status).toBe(400);
+    });
+
+    it('refuses a trailing base64url digit that the decoder would silently discard', async () => {
+      // Complete the last three-byte group with JSON whitespace.
+      const json = JSON.stringify(COMMUNITY);
+      const encoded = Buffer.from(json.padEnd(Math.ceil(json.length / 3) * 3)).toString(
+        'base64url',
+      );
+      const res = await h.request(`/v1/export?filter=${encoded}A`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: { code: 'USAGE', message: expect.stringContaining('filter') },
+      });
+    });
+
+    it('refuses a base64url tree with invalid UTF-8 instead of silently changing the filter', async () => {
+      const filter = Buffer.concat([
+        Buffer.from('{"field":"contact.name","op":"contains","value":"'),
+        Buffer.of(0xff),
+        Buffer.from('"}'),
+      ]).toString('base64url');
+      const res = await h.request(`/v1/members?filter=${filter}`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: { code: 'USAGE', message: expect.stringContaining('filter') },
+      });
+    });
+
     it('refuses a parameter that is not a tree at all, naming it', async () => {
       const res = await h.request('/v1/members?filter=not%20json');
       expect(res.status).toBe(400);
@@ -369,6 +401,25 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
       },
     );
 
+    it('rejects invalid UTF-8 before storing a silently changed tag name', async () => {
+      const tags = () =>
+        h.t.db.tenant(h.workspaceId, (tx) =>
+          tx.select({ id: schema.tags.id }).from(schema.tags).orderBy(schema.tags.id),
+        );
+      const before = await tags();
+      const body = Buffer.concat([
+        Buffer.from('{"name":"bad-name-'),
+        Buffer.from([0xff]),
+        Buffer.from('"}'),
+      ]);
+      const res = await h.request('/v1/tags', { method: 'POST', body });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: { code: 'USAGE', message: expect.stringContaining('UTF-8') },
+      });
+      expect(await tags()).toEqual(before);
+    });
+
     it('refuses a discarded preview in a DELETE body and preserves the tag', async () => {
       const tag = await h.json<{ id: string }>('/v1/tags', post({ name: 'preview-delete' }));
       const path = `/v1/tags/${tag.id}`;
@@ -450,6 +501,19 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
       expect(mcp.events).toEqual([]);
     });
 
+    it.each([
+      ['/v1/export', 'member_ids'],
+      ['/v1/export/organisations', 'organisation_ids'],
+    ])('rejects an empty selection instead of exporting every row from %s', async (path, field) => {
+      for (const query of [`${field}=`, `${field}=%20,%20&${field}=,&download=1`]) {
+        const response = await h.request(`${path}?format=json&${query}`);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          error: { code: 'USAGE', message: expect.stringContaining(field) },
+        });
+      }
+    });
+
     it('export_members takes an explicit selection', async () => {
       const all = await h.json<MembersBody>('/v1/members?limit=2');
       const ids = all.members.map((m) => m.memberId);
@@ -457,6 +521,9 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
         `/v1/export?format=json&member_ids=${ids.join(',')}`,
       );
       expect(body.members).toBe(2);
+      const repeated = new URLSearchParams({ format: 'json' });
+      for (const id of ids) repeated.append('member_ids', id);
+      expect(await h.json(`/v1/export?${repeated}`)).toMatchObject({ members: 2 });
     });
   });
   describe('statuses, segment routing, custom fields and tags (decisions 6, 9, 10)', () => {

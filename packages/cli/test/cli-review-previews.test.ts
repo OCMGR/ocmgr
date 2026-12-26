@@ -12,6 +12,8 @@ const sink = {
   lastTestAt: null as Date | null,
   filter: {},
 };
+// What the control plane sent, or nothing: a self-hosted instance has no row.
+let hosting: object[] = [];
 const tx = {
   insert: () => ({
     values: (values: object) => ({
@@ -20,10 +22,10 @@ const tx = {
   }),
   select: () => ({
     from: (table: unknown) => ({
+      limit: () => hosting,
       where: () => (table === schema.sinks ? { limit: () => [sink] } : [{ id, status: 'active' }]),
     }),
   }),
-  execute: () => ({ rows: [{ included: 0, cap: 0, used: '0' }] }),
 };
 
 vi.mock('../src/workspace-selection.js', () => ({ validateSelectedWorkspace: async () => {} }));
@@ -47,10 +49,10 @@ vi.mock('@ocmgr/engine', async (original) => ({
 beforeEach(() => {
   vi.stubEnv('OCMGR_WORKSPACE', id);
   vi.stubEnv('DATABASE_URL', 'postgres://nobody@127.0.0.1:1/nothing');
-  vi.stubEnv('OCMGR_BILLING', 'off');
 });
 afterEach(() => {
   sink.lastTestAt = null;
+  hosting = [];
   process.exitCode = undefined;
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -122,10 +124,19 @@ it('shows the stored feedback without an id or timestamp', async () => {
   expect(JSON.stringify(result.data)).not.toContain('ada@example.com');
 });
 
-it('refuses a sink test at the workspace cap', async () => {
-  vi.stubEnv('OCMGR_BILLING', 'polar');
+it('refuses a sink test while the hosted subscription is paused', async () => {
+  vi.stubEnv('OCMGR_HOSTED', '1');
+  hosting = [
+    {
+      status: 'canceled',
+      readOnlyAt: new Date(0),
+      pausedAt: new Date(0),
+      manageUrl: null,
+      sentAt: new Date(0),
+    },
+  ];
   const result = await preview('sink', 'test', id, id);
-  expect(result.err).toContain('workspace usage cap');
+  expect(result.err).toContain('subscription');
 });
 
 it('refuses a sink test during its cooldown', async () => {

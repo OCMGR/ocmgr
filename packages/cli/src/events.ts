@@ -25,6 +25,7 @@
  * outage. `ocmgr events publish` remains the manual path, for an instance
  * running no worker at all and for "send it now".
  */
+
 import type { TenantDb } from '@ocmgr/db';
 import { failureSummary } from '@ocmgr/engine';
 import {
@@ -41,6 +42,7 @@ import {
   sweepDeliveryBoundary,
 } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
+import { isHosted } from './runtime-env.js';
 
 /** Cached per environment object, so `serve` and the worker share one client. */
 const clients = new WeakMap<NodeJS.ProcessEnv, EventsClient | null>();
@@ -85,7 +87,7 @@ export function eventsClientFromEnv(env: NodeJS.ProcessEnv = process.env): Event
 export function eventsJobsFromEnv(env: NodeJS.ProcessEnv = process.env, db?: TenantDb) {
   let heldAfterWorkspace: string | undefined;
   return eventsJobs({
-    billingMode: env.OCMGR_BILLING === 'polar' ? 'polar' : 'off',
+    hosted: isHosted(env),
     client: () => eventsClientFromEnv(env),
     publicUrl: () => {
       const url = env.OCMGR_PUBLIC_URL;

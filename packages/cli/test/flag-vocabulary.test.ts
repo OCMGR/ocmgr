@@ -23,7 +23,6 @@ afterEach(() => {
 async function invoke(...args: string[]) {
   process.exitCode = undefined;
   vi.stubEnv('DATABASE_URL', 'postgres://nobody@127.0.0.1:1/none');
-  vi.stubEnv('OCMGR_BILLING', '');
   const program = commandRoot();
   registerLabels(program);
   registerLinks(program);
@@ -194,13 +193,6 @@ it('refuses a custom-field subject or type outside the vocabulary', async () => 
     expect(r.error.code, args.join(' ')).toBe('USAGE');
     expect(r.exit).toBe(2);
   }
-});
-
-it('refuses usage limits on an instance with billing off as USAGE, not INTERNAL', async () => {
-  const r = await run('workspace', 'settings', 'set', '--usage-cap-events', '5');
-  expect(r.error.code).toBe('USAGE');
-  expect(r.error.message).toMatch(/billing is off/);
-  expect(r.exit).toBe(2);
 });
 
 // The CLI accepts a bare audience tree; MCP wraps it in SinkFilter.filter.

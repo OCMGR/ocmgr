@@ -661,8 +661,8 @@ export async function getEventRows(tx: TenantTx, ids: string[], lockForDelivery 
  *
  * `erasuresFirst` puts every pending `member.redacted` ahead of the rest, as
  * a separate pass (so each pass keeps the `created_at` index order). Explicit
- * publication asks for it: over the hosted cap it defers every non-erasure
- * row it selects, and a batch of `limit` capped rows in front of an erasure
+ * publication asks for it: while the hosted subscription is paused it defers every non-erasure
+ * row it selects, and a batch of `limit` deferred rows in front of an erasure
  * would otherwise be the same batch on every call, so the erasure owed to the
  * person downstream would never be reached. An earlier event
  * about that member is redacted in place by the erasure, so sending the
@@ -758,7 +758,7 @@ export const automaticClaimable = sql`outbound_publications.published_at is null
  * about this function.
  *
  * Oldest first, and only before a job claims it. Once a job owns the event,
- * pg-boss owns its cap deferrals, retries and backoff; sweeping it again would
+ * pg-boss owns its pause deferrals, retries and backoff; sweeping it again would
  * enqueue a fresh job while that retry is waiting. Explicit publishing remains the
  * recovery path for exhausted or cancelled jobs.
  */
@@ -926,7 +926,7 @@ export async function claimAutomaticPublish(tx: TenantTx, id: string, ownerJobId
   await lockPublicationBodies(tx, [id]);
   const [row] = await tx
     .update(outboundPublications)
-    // Every run of the owner — first, cap deferral, retry — refreshes the
+    // Every run of the owner — first, pause deferral, retry — refreshes the
     // claim, which is what tells a live owner from a dead one.
     .set({ publishJobId: ownerJobId, publishClaimedAt: sql`now()` })
     .where(
@@ -1042,7 +1042,7 @@ export async function releasePublishOwner(tx: TenantTx, id: string, ownerJobId: 
 /**
  * How long an owner may go without claiming its row before it is presumed
  * dead. Every run of the owning publish or batch job refreshes the claim: its
- * cap deferrals come back within fifteen minutes, and its retries within the
+ * pause deferrals come back within fifteen minutes, and its retries within the
  * backoff https://ocmgr.com/docs/events/operations quotes — 42–85 minutes for all eight together, the
  * longest single wait under 45. Three hours is safely beyond any of them.
  */

@@ -80,7 +80,22 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
     'access-token': 'Account-settings access token',
     'api-key': 'Operator-provisioned API key',
   },
+  'tightknit.selection': {
+    journeys: 'Journeys and milestones',
+    awards: 'Awards',
+    registrations: 'Event registrations',
+    all: 'All of these',
+  },
+  'tightknit.stalledAfterDays': {
+    '7': '7 days',
+    '14': '14 days',
+    '30': '30 days',
+    '60': '60 days',
+    '90': '90 days',
+  },
 };
+export const optionLabel = (kind: string, name: string, option: string) =>
+  OPTION_LABELS[`${kind}.${name}`]?.[option] ?? option;
 
 // Stable starting order for the grid. Additional registry entries follow in
 // their original order, including connectors in newly introduced categories.
@@ -952,7 +967,7 @@ function SetupForm({
           <option value="">Choose…</option>
           {input.options.map((option) => (
             <option key={option} value={option}>
-              {OPTION_LABELS[`${setup.kind}.${input.name}`]?.[option] ?? option}
+              {optionLabel(setup.kind, input.name, option)}
             </option>
           ))}
         </Select>

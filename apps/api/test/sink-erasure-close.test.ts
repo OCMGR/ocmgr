@@ -3,13 +3,14 @@ import { schema } from '@ocmgr/db';
 import { SINK_REFUSED_ERASURE_CREDENTIALS_ERROR } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
+import { pauseHosting, seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
 
 describe.skipIf(databaseUrl() === null)('closing a held erasure over REST', () => {
   let h: ApiHarness;
   beforeAll(async () => {
-    h = await apiHarness();
+    h = await apiHarness({ hosted: true });
+    await pauseHosting(h.t);
   });
   afterAll(async () => {
     await h?.close();
@@ -47,6 +48,57 @@ describe.skipIf(databaseUrl() === null)('closing a held erasure over REST', () =
         tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
       )
     )[0];
+
+  it('allows only stored cleanup retries and erasure resolution on REST and MCP', async () => {
+    const mcp = (name: string, delivery_id: string) =>
+      h.request(`/mcp/${h.workspaceId}`, {
+        ...post(
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: { delivery_id } },
+          },
+          h.adminToken,
+        ),
+        headers: { accept: 'application/json, text/event-stream' },
+      });
+    const held = await fixture();
+    const preview = await mcp('close_sink_erasure', held);
+    expect(preview.status).toBe(200);
+    expect(await preview.json()).toMatchObject({ result: { content: expect.any(Array) } });
+    const sample = await row(held);
+    if (!sample) throw new Error('Missing sink');
+    for (const action of ['redact', 'dissolve', 'upsert', 'merge']) {
+      for (const transport of ['rest', 'mcp']) {
+        const [delivery] = await h.t.db.tenant(h.workspaceId, (tx) =>
+          tx
+            .insert(schema.sinkDeliveries)
+            .values({
+              sinkId: sample.sinkId,
+              eventId: randomUUID(),
+              action,
+              status: 'failed',
+              attempts: 6,
+              ...(action === 'dissolve'
+                ? { subjectKind: 'organisation', organisationId: randomUUID() }
+                : { memberId: sample.memberId }),
+            })
+            .returning(),
+        );
+        if (!delivery) throw new Error('Missing delivery');
+        const retry = `/v1/sink-deliveries/${delivery.id}/retry`;
+        expect((await h.request(retry, post({}, h.token))).status).toBe(403);
+        const response =
+          transport === 'rest'
+            ? await h.request(retry, post({}, h.adminToken))
+            : await mcp('retry_sink_delivery', delivery.id);
+        const cleanup = action === 'redact' || action === 'dissolve';
+        expect(response.status, await response.clone().text()).toBe(cleanup ? 200 : 402);
+        expect((await row(delivery.id))?.status).toBe(cleanup ? 'pending' : 'failed');
+      }
+    }
+  });
 
   it('counts and pages requested erasures before newer successes can hide them', async () => {
     const held = await row(await fixture('awaiting_admin_confirmation'));

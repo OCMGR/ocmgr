@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { expect, it, vi } from 'vitest';
-import { readBodyBytes } from '../src/body.js';
+import { readBodyBytes, readJson } from '../src/body.js';
 import { ApiError } from '../src/errors.js';
 
 function appWithLimit(limit: number, timeoutMs?: number) {
@@ -20,6 +20,22 @@ function request(body: ReadableStream<Uint8Array>) {
     duplex: 'half',
   } as RequestInit);
 }
+
+it('decodes JSON only after joining UTF-8 sequences split across chunks', async () => {
+  const name = 'André 🦊';
+  const encoded = Buffer.from(JSON.stringify({ name }));
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of encoded) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    },
+  });
+  const app = new Hono();
+  app.post('/', async (c) => c.json(await readJson(c, encoded.length)));
+  const response = await app.fetch(request(stream));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ name });
+});
 
 it('reads a full budget of one-byte chunks across buffer growth without retaining chunks', async () => {
   const size = 65_537;

@@ -8,8 +8,6 @@ import {
   PulseSummary,
   RevealSurface,
   StatsOptions,
-  UsageAlertFraction,
-  UsageCapEvents,
 } from '@ocmgr/engine';
 
 import { z } from 'zod';
@@ -180,39 +178,32 @@ export const WorkspaceStatsOutput = z.object({
     open: z.int().describe('Pairs waiting for a person.'),
     byStatus: z.record(z.string(), z.int()).describe('Every review item by status.'),
   }),
-  /**
-   * Billing (ADR 0018). The read half, and the only half an agent gets: paying
-   * is a card form in a browser.
-   */
-  billing: z
+  /** The hosted read-only switch. Paying and cancelling are on another site, for a person. */
+  hosting: z
     .object({
-      billingWorkspace: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
-      tier: z.enum(['none', 'starter', 'pro']).optional(),
-      mode: z
-        .enum(['off', 'polar'])
-        .describe(
-          'Defaults to off on self-hosted instances: no billing gates or charges; remaining fields are inert.',
-        ),
+      hosted: z
+        .boolean()
+        .describe('False on a self-hosted instance, where nothing is ever stopped.'),
       status: z
-        .enum(['none', 'trialing', 'active', 'past_due', 'canceled'])
-        .describe('What this workspace is paying for. `none` means it has never checked out.'),
-      endsAt: z
-        .string()
+        .enum(['active', 'past_due', 'canceled'])
         .nullable()
-        .describe('When the status stops being true: the end of the trial, or of the paid period.'),
+        .describe('The hosted subscription. Null when self-hosted, or before a state has arrived.'),
       state: z
-        .enum(['open', 'grace', 'locked'])
+        .enum(['open', 'grace', 'read_only'])
         .describe(
-          'open: unrestricted. grace: failed payment or pending cancellation; unrestricted until the deadline. locked: writes return 402; reads, search and export continue. Always open when billing is off.',
+          'open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.',
         ),
       writes: z
         .boolean()
         .describe(
-          'Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; data, reads and exports remain available. Payment restores writes.',
+          'Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; nothing is deleted, and paying restores writes.',
         ),
+      readOnlyAt: z.string().nullable().describe('When writes stop, or stopped.'),
+      message: z.string().nullable().describe('Why, in one sentence. Null when open.'),
+      manageUrl: z.string().nullable().describe('Where a person manages payment.'),
     })
     .describe(
-      'Check before diagnosing a failed write: 402 means lapsed billing. A person must resolve it in Settings → Billing; retrying will not help.',
+      'Check before diagnosing a failed write: 402 means the hosted subscription has ended. A person must resolve it at manageUrl; retrying will not help.',
     ),
   trackedLinks: z
     .object({
@@ -370,12 +361,6 @@ export const GetOpsStatusOutput = z.object({
   ),
   usage: z.object({
     lastRollupAt: z.string().nullable(),
-    lastSyncAt: z.string().nullable(),
-    allowance: z
-      .enum(['known', 'unknown', 'not_applicable'])
-      .describe(
-        'Whether this workspace’s usage cap can be evaluated. `unknown` means it has a cap and the plan allowance has not been read back from Polar — our reconcile, not the customer’s spend. Nothing is paused for it.',
-      ),
   }),
   queue: QueueStatusView.nullable().describe(
     'The instance’s queue. Null on hosted surfaces and when this process has no queue handle.',
@@ -553,8 +538,6 @@ export const WorkspaceSettingsView = z.object({
       'Allow instance judgment and thread tone for this workspace. Default true; false sends nothing.',
     ),
   toneEvaluatedAt: z.string().nullable(),
-  usageCapEvents: UsageCapEvents.optional(),
-  usageAlertFraction: UsageAlertFraction.optional(),
   enrichmentCaps: EnrichmentCaps,
   teamDomains: z
     .array(z.string())
@@ -579,7 +562,6 @@ export const WorkspaceSettingsView = z.object({
 });
 
 export const GetWorkspaceSettingsOutput = WorkspaceSettingsView.extend({
-  billingWorkspace: z.object({ id: z.string(), name: z.string() }).nullable(),
   workspaceLimit: z
     .object({ used: z.number().int(), max: z.number().int().positive() })
     .nullable()
@@ -606,8 +588,6 @@ const LegacyWorkspaceSettingsInput = z.strictObject({
     .describe(
       'Owner opt-out for both judgment and tone. Audited; default enabled when the instance has a key.',
     ),
-  usage_cap_events: UsageCapEvents.optional(),
-  usage_alert_fraction: UsageAlertFraction.optional(),
   enrichment_caps: EnrichmentCaps.optional(),
   team_domains: z
     .array(z.string())
@@ -634,8 +614,6 @@ const LegacyWorkspaceSettingsInput = z.strictObject({
 export const WORKSPACE_SETTING_ALIASES = {
   teamDomains: 'team_domains',
   replySlaHours: 'reply_sla_hours',
-  usageCapEvents: 'usage_cap_events',
-  usageAlertFraction: 'usage_alert_fraction',
   enrichmentCaps: 'enrichment_caps',
   eventsIncludePersonalData: 'events_include_personal_data',
 } as const;
@@ -643,8 +621,6 @@ export const WORKSPACE_SETTING_ALIASES = {
 export const SetWorkspaceSettingsInput = LegacyWorkspaceSettingsInput.extend({
   teamDomains: LegacyWorkspaceSettingsInput.shape.team_domains,
   replySlaHours: LegacyWorkspaceSettingsInput.shape.reply_sla_hours,
-  usageCapEvents: LegacyWorkspaceSettingsInput.shape.usage_cap_events,
-  usageAlertFraction: LegacyWorkspaceSettingsInput.shape.usage_alert_fraction,
   enrichmentCaps: LegacyWorkspaceSettingsInput.shape.enrichment_caps,
   eventsIncludePersonalData: LegacyWorkspaceSettingsInput.shape.events_include_personal_data,
   judgmentEnabled: WorkspaceSettingsView.shape.judgmentEnabled.optional(),

@@ -7,6 +7,8 @@ const actions = schema.communityActions,
 export function visibleAction(a: OperationsAccess) {
   return and(
     sql`(${subjects.memberId} is not null or (${actions.principal}='workspace' and ${actions.kind}='slack_workflow' and ${subjects.role}='execution'))`,
+    // A journey run found by a walk that is still going has no final start date.
+    sql`(${actions.kind}<>'tightknit_journey' or ${actions.progressedAt} is not null)`,
     a.owner || a.operator
       ? undefined
       : sql`(${actions.principal}='workspace' or (${actions.principal}=${a.principal} and (${a.human} or ${actions.clientId}=${a.client})

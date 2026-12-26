@@ -5,7 +5,13 @@ import { egressFetch } from '@ocmgr/egress';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  pauseHosting,
+  setHosting,
+  type TestDatabase,
+} from '../../db/test/harness.js';
 import { routineVolume } from '../src/claude-routine.js';
 import { recordEvent } from '../src/log.js';
 import type { TenantRunner } from '../src/publish.js';
@@ -731,7 +737,7 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
       "update routine_deliveries set check_after=now()-interval '1 second' where id=$1",
       [row.id],
     );
-    const jobs = routineJobs('off', async () => undefined);
+    const jobs = routineJobs(false, async () => undefined);
     const enqueue = vi.fn(async () => randomUUID());
     try {
       await jobs.sweep.run(
@@ -757,7 +763,7 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     expect(check).toBeGreaterThan(send);
     expect(calls[check]?.[2]).toEqual({ singletonKey: `poll:${row.id}`, priority: -1 });
   });
-  it('holds hosted event sends at the cap, lets erasure and tests through, and resumes once', async () => {
+  it('holds event sends on a paused hosted instance, lets erasure and tests through, and resumes once', async () => {
     const workspaceId = await seedDeliveryWorkspace(t);
     const tenant: TenantRunner = (fn) => t.db.tenant(workspaceId, fn);
     const { destination } = await tenant((tx) =>
@@ -785,22 +791,19 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
       }),
     );
     const test = await tenant((tx) => testRoutine(tx, destination.id, actor));
-    await tenant((tx) => sweepRoutines(tx, new Date(), 'polar'));
+    await tenant((tx) => sweepRoutines(tx, new Date(), true));
     const deliveries = await tenant((tx) => tx.select().from(schema.routineDeliveries));
     const deliveryId = (eventId: string) =>
       required(deliveries.find((r) => r.eventId === eventId)).id;
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [workspaceId],
-    );
-    const due = () => tenant((tx) => sweepRoutines(tx, new Date(), 'polar'));
+    await pauseHosting(t);
+    const due = () => tenant((tx) => sweepRoutines(tx, new Date(), true));
     expect((await due()).map((r) => r.id).sort()).toEqual(
       [deliveryId(erasure.id), deliveryId(test.eventId)].sort(),
     );
     const send = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     const deliver = (eventId: string) =>
-      deliverRoutine(tenant, deliveryId(eventId), { billing: 'polar', fetch: send });
-    // The regular delivery was already queued when the limit changed.
+      deliverRoutine(tenant, deliveryId(eventId), { hosted: true, fetch: send });
+    // The regular delivery was already queued when the subscription was paused.
     await deliver(ordinary.id);
     expect(send).not.toHaveBeenCalled();
     expect(
@@ -809,7 +812,7 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     await deliver(erasure.id);
     await deliver(test.eventId);
     expect(send).toHaveBeenCalledTimes(2);
-    await tenant((tx) => tx.update(schema.workspaceSettings).set({ usageCapEvents: null }));
+    await setHosting(t, null);
     expect(await due()).toEqual([{ id: deliveryId(ordinary.id) }]);
     await deliver(ordinary.id);
     await deliver(ordinary.id);

@@ -9,7 +9,13 @@
 
 import { randomUUID } from 'node:crypto';
 import { createAuth, createAuthPool, type MagicLink, type OcmgrAuth } from '@ocmgr/auth';
-import { type ApiScope, createApiKey, needsWorkspaceFactor, schema } from '@ocmgr/db';
+import {
+  type ApiScope,
+  createApiKey,
+  createHostingWriter,
+  needsWorkspaceFactor,
+  schema,
+} from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
 import {
@@ -20,7 +26,6 @@ import {
   type TestDatabase,
 } from '../../../packages/db/test/harness.js';
 import { createApp } from '../src/app.js';
-import type { BillingDeps } from '../src/billing.js';
 import { RateLimiter, type RateLimitPolicy } from '../src/rate-limit.js';
 import type { TrustPolicy } from '../src/trusted-proxy.js';
 import type { ServerDeps } from '../src/types.js';
@@ -103,16 +108,14 @@ export interface HarnessOptions {
    */
   trustProxy?: TrustPolicy;
   /**
-   * Polar (ADR 0018). Absent by default, which is what every other suite wants:
-   * the app an install with `OCMGR_BILLING=off` runs, with no gate and no
-   * webhook route. `billing.test.ts` is the only caller, and it passes a client
-   * that answers from memory — nothing in this repository's tests ever holds a
-   * Polar token.
-   *
-   * A function of the database rather than a value, because the writer needs
-   * the owner-role pool this harness has only just created.
+   * A hosted instance: the read-only gate, the pause and the control plane's
+   * `POST /webhooks/control/hosting`. Absent by default, as on a self-hosted
+   * install. The gate asks the database on every request here, so a test sees a
+   * new state at once.
    */
-  billing?: (t: TestDatabase) => BillingDeps;
+  hosted?: boolean;
+  /** The secret that signs control plane messages. */
+  controlSecret?: string;
   /**
    * The inline cap on an export, and where an explicitly downloaded export is
    * spooled before the response unlinks it. Both are `ocmgr serve` options.
@@ -176,7 +179,10 @@ export async function apiHarness(options: HarnessOptions = {}): Promise<ApiHarne
     ...(options.requestLog !== undefined ? { requestLog: options.requestLog } : {}),
     ...(options.webRoot !== undefined ? { webRoot: options.webRoot } : {}),
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
-    ...(options.billing !== undefined ? { billing: options.billing(t) } : {}),
+    ...(options.hosted === true
+      ? { hosted: true, hostingWriter: createHostingWriter(t.pool), hostingCacheMs: 0 }
+      : {}),
+    ...(options.controlSecret !== undefined ? { controlSecret: options.controlSecret } : {}),
     ...(options.enqueueInbound ? { enqueueInbound: options.enqueueInbound } : {}),
     ...(options.enqueueLinkIcons ? { enqueueLinkIcons: options.enqueueLinkIcons } : {}),
     ...(options.enqueueSegmentRefresh

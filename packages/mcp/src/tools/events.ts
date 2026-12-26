@@ -247,7 +247,7 @@ export const publish_events = defineTool({
   privacy: TOOL_PRIVACY.publish_events,
   title: 'Publish pending events',
   description:
-    'Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it honours a hosted usage cap (only member.redacted is sent; capped says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.',
+    'Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.',
   input: PublishEventsInput,
   output: PublishEventsOutput,
   // A write in the sense that it changes `published_at` and causes somebody
@@ -270,7 +270,7 @@ export const publish_events = defineTool({
       ctx.eventsClient?.() ?? null,
       input,
       ctx.publicUrl ?? (process.env.OCMGR_PUBLIC_URL || undefined),
-      ctx.billingMode ?? 'off',
+      ctx.managed,
       ctx.eventsAvailableSince,
     );
   },
@@ -816,7 +816,7 @@ export const list_destinations = defineTool({
   route: 'GET /v1/destinations',
   handler: async (ctx, input) => {
     const client = ctx.eventsClient?.() ?? null;
-    const hosted = isHostedDelivery(ctx.billingMode);
+    const hosted = isHostedDelivery(ctx.managed);
     const routines = (await ctx.run(listRoutineDestinations)).map((routine) => ({
       ...routine,
       deliveryStats: null,
@@ -853,7 +853,7 @@ export const create_destinations_portal = defineTool({
   route: 'POST /v1/destinations/portal',
   handler: async (ctx, input) => {
     requireDestinationsAdmin(ctx, 'create_destinations_portal');
-    if (isHostedDelivery(ctx.billingMode))
+    if (isHostedDelivery(ctx.managed))
       throw new ToolAccessError(
         'FORBIDDEN',
         'The operator portal is self-host only. Use the native destination commands or Destinations.',

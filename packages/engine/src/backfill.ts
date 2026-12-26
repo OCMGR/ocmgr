@@ -5,6 +5,7 @@ import { connectionRequestCounter } from './connection-request-counter.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
+import { writeJourneyProgress } from './journey-progress.js';
 import { writeProviderOutcomes } from './provider-outcomes.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
@@ -699,6 +700,13 @@ export async function runBackfill(
       for (const [index, rows] of batches.entries()) {
         const final = index === batches.length - 1;
         const batch = final ? { ...page, ...rows } : rows;
+        // A profile without a name can still finish things, so it still needs an account.
+        const achievers = final
+          ? [...(page.journeyProgress ?? []), ...(page.outcomes ?? [])].flatMap((row) =>
+              'externalId' in row ? [row.externalId] : [],
+            )
+          : [];
+        const accounts = achievers.length ? { identityExternalIds: achievers } : {};
         const committed = await runPage(db, workspaceId, dryRun, async (tx, mode, attempt) => {
           let toneEvents: ToneEvent[] = [];
           if (
@@ -718,10 +726,15 @@ export async function runBackfill(
           );
           const lockedMembers = new Set(
             (
-              await lockIngestMembers(tx, connectionId, batch, {
-                noWait: mode === 'shared' && !attempt.lastBusyAttempt,
-                ...(mode === 'shared' && attempt.lastBusyAttempt ? { timeoutMs: 2000 } : {}),
-              })
+              await lockIngestMembers(
+                tx,
+                connectionId,
+                { ...batch, ...accounts },
+                {
+                  noWait: mode === 'shared' && !attempt.lastBusyAttempt,
+                  ...(mode === 'shared' && attempt.lastBusyAttempt ? { timeoutMs: 2000 } : {}),
+                },
+              )
             ).values(),
           );
           {
@@ -770,6 +783,7 @@ export async function runBackfill(
               deferDerived,
               fragments: batch.fragments,
               activities: batch.activities,
+              ...accounts,
               ...(final && earlier.length && page.labels?.length
                 ? { previousPageIdentityIds: earlier.flatMap((batch) => batch.touchedIdentityIds) }
                 : {}),
@@ -797,6 +811,8 @@ export async function runBackfill(
           );
           if (final && page.outcomes?.length)
             await writeProviderOutcomes(tx, connectionId, connector.name, page.outcomes);
+          if (final && (page.journeys?.length || page.journeyProgress || page.journeysThrough))
+            await writeJourneyProgress(tx, connectionId, connector.name, page);
           if (final && pieceState && page.pieceStore) {
             await writePieceStore(tx, connectionId, pieceState.revision, page.pieceStore);
             // Final evidence, readiness and the corrected materialisation commit

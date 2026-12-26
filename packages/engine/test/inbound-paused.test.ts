@@ -11,6 +11,7 @@ import { z } from 'zod';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedWorkspace,
   type TestDatabase,
@@ -334,16 +335,11 @@ describe.skipIf(databaseUrl() === null)('automatic inbound processing respects p
     expect((await f.detail()).dispatchedAt).not.toBeNull();
   });
 
-  it('persists cap backoff and keeps the same singleton key for each deferral', async () => {
+  it('persists the hosting pause backoff and keeps the same singleton key for each deferral', async () => {
     const f = await fixture();
-    await t.superuser.query(
-      `insert into workspace_settings
-      (workspace_id, plan_included_events, usage_cap_events) values ($1, 0, 0)
-      on conflict (workspace_id) do update set plan_included_events = 0, usage_cap_events = 0`,
-      [f.ws],
-    );
+    await pauseHosting(t);
     const enqueue = vi.fn(async (_job: unknown, _payload: unknown, _options?: unknown) => 'queued');
-    const jobs = inboundJobs({ prepare: f.prepare, dispatch: f.dispatch, billingMode: 'polar' });
+    const jobs = inboundJobs({ prepare: f.prepare, dispatch: f.dispatch, hosted: true });
     const ctx = { db: t.db, now: f.now, log: () => {}, enqueue } as never;
     const payload = { workspaceId: f.ws, id: f.receipt.inbound_event_id };
     await jobs.process.run(payload, ctx);

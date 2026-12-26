@@ -196,7 +196,6 @@ it.skipIf(databaseUrl() === null)(
         // Denying private destinations, the default, would make this test depend on DNS.
         OCMGR_EGRESS_PRIVATE: 'allow',
         OCMGR_HOSTED: '0',
-        OCMGR_BILLING: 'off',
       };
       const run = async <T>(args: string[]): Promise<T> =>
         JSON.parse(

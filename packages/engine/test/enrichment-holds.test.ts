@@ -1,11 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import {
-  createBillingWriter,
-  lockWorkspace,
-  schema,
-  type TenantDb,
-  type TenantTx,
-} from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import type { EnrichmentAdapter } from '@ocmgr/enrichment-core';
 import type { JobContext } from '@ocmgr/jobs';
 import { eq, sql } from 'drizzle-orm';
@@ -14,10 +8,12 @@ import { enrichmentConnector } from '../../connectors/registry/src/enrichment.js
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedIngestRun,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { connectionActivated } from '../src/connection-activation.js';
@@ -61,7 +57,7 @@ describe.skipIf(databaseUrl() === null)('durable enrichment holds', () => {
     else process.env.OCMGR_MASTER_KEYS = oldKey;
   });
 
-  async function setup(billingMode: 'off' | 'polar' = 'off') {
+  async function setup(hosted = false) {
     const ws = await seedWorkspace(t.system);
     const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
     const addProvider = async (provider: 'pdl' | 'apollo') => {
@@ -111,7 +107,7 @@ describe.skipIf(databaseUrl() === null)('durable enrichment holds', () => {
       lookup,
       verify: async () => true,
     });
-    const jobs = enrichmentJobs([adapter('pdl'), adapter('apollo')], billingMode);
+    const jobs = enrichmentJobs([adapter('pdl'), adapter('apollo')], hosted);
     const ctx = (db = t.db): JobContext => ({
       db,
       jobId: 'enrichment-hold-test',
@@ -146,13 +142,9 @@ describe.skipIf(databaseUrl() === null)('durable enrichment holds', () => {
     };
   }
 
-  it('keeps enrichment pending without a provider call after plan lapse and resumes on payment', async () => {
-    const s = await setup('polar');
-    const billing = createBillingWriter(t.pool);
-    await billing.writePlan(s.ws, {
-      status: 'canceled',
-      endsAt: new Date(Date.now() - 31 * 86400000),
-    });
+  it('keeps enrichment pending without a provider call while hosting is paused and resumes on payment', async () => {
+    const s = await setup(true);
+    await pauseHosting(t);
     const before = await s.request();
     await s.process();
     expect(s.lookup).not.toHaveBeenCalled();
@@ -162,7 +154,7 @@ describe.skipIf(databaseUrl() === null)('durable enrichment holds', () => {
       checkedAt: before?.checkedAt,
     });
     expect((await s.request())?.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
-    await billing.writePlan(s.ws, { status: 'active', endsAt: new Date(Date.now() + 86400000) });
+    await setHosting(t, null);
     await s.run((tx) => tx.update(schema.enrichmentRequests).set({ nextAttemptAt: new Date(0) }));
     await s.process();
     expect(s.lookup).toHaveBeenCalled();

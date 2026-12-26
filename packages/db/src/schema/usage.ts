@@ -26,9 +26,8 @@ export const usageDays = pgTable(
     day: date('day').notNull(),
     metric: text('metric').$type<(typeof USAGE_METRICS)[number]>().notNull(),
     count: bigint('count', { mode: 'number' }).notNull(),
+    // Unused since event charging ended; a later release drops both.
     billedAt: timestamptz('billed_at'),
-    // Freeze the exact submitted quantity before network I/O; retries must not
-    // reuse an external id with a different count after a concurrent rollup.
     submittedCount: bigint('submitted_count', { mode: 'number' }),
     rolledUpAt: timestamptz('rolled_up_at').notNull().defaultNow(),
   },

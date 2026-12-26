@@ -115,18 +115,11 @@ $COMPOSE exec -T app ocmgr jobs ls --queue usage.rollup --json
 ```
 
 **Check**: this month and last have all four movement metrics and a recent
-rollup. Backfill and presence are free. Self-host says `billing: off` and has no
-cap or sync. Hosted installations also inspect `jobs ls --queue usage.sync`;
-`usage.lastSyncAt` is the last acknowledgement. Failed meter validation needs
-Polar configuration corrected, never guessed prices or allowances.
+rollup. Backfill is counted separately and presence is not counted. Nothing is
+charged, capped or paused from these numbers.
 
-Only when the owner requests a limit change, use
-`ocmgr workspace settings set --usage-cap-events <events|null> --usage-alert-fraction <fraction> --json`,
-then check `ocmgr usage --json`. Null removes the cap; the default alert fraction
-is 0.8. Do not raise a cap as a diagnostic shortcut. A cap pauses movement and
-keeps intake; reads and exports continue. Raising/clearing it resumes queued
-work on the next tick. Retained intake can also be replayed with
-`ocmgr inbound replay <id> --json`, then checked with `ocmgr inbound show <id> --json`.
+Replay retained intake with `ocmgr inbound replay <id> --json`, then check it with
+`ocmgr inbound show <id> --json`.
 
 ## Enrichment usage
 
@@ -519,7 +512,7 @@ use bounded JSON batches, not multipart archive uploads.
 | `doctor` says `backup_target` skipped | No second copy exists. **Back up**, above — it is six variables, not a cron. |
 | `doctor` says `outpost` failed | The `events` profile, below. The `hint` names which of the four questions failed: the role it connects as, the URL, the key, or the tenant. |
 | Events are recorded but nothing is delivered | Expected with no `events` profile — `GET /v1/events` is the log and polling it is supported. `ocmgr events destinations --json` says `configured: false` when Outpost is not there. |
-| A write returns 402 | Billing (ADR 0018), which is **off** unless `OCMGR_BILLING=polar`. On a self-hosted instance a 402 means somebody set that variable; unset it. Billing never gates reads, search or export; member exports over REST/MCP still require write scope. |
+| A write returns 402 | The instance is hosted (`OCMGR_HOSTED=1`) and its subscription has ended. `ocmgr stats --json` shows it under `hosting`, with the page where a person pays. A self-hosted instance never returns 402; if yours does, unset `OCMGR_HOSTED`. Reads, search and export keep working; member exports over REST/MCP still require write scope. |
 | The CRM or warehouse has gone stale | Check `ocmgr sink deliveries --status skipped --json` for skipped writes and `ocmgr sink deliveries --held-erasures --json` for rejected cleanup. Rejected erasures stay pending without spending attempts. `ocmgr jobs status --json` carries a `sinks` block — a growing `pending` with a stale canary is an instance with no `pieces` worker. The `connect-sinks` skill has the rest. |
 | Two members are one person and the matcher never proposed them | `ocmgr members merge <memberId> <otherMemberId> --json` writes one pinned manual link (ADR 0036). `--reason` is optional; explicit merges have no account cap. `CONFLICT` naming an assertion group means somebody said they are not the same — ask the user before re-running with `--override-assertion`. Undo is `ocmgr merge undo <linkId> --force --reason "…" --json`. |
 | Slack bots count as community members | Run `ocmgr members classify-non-persons --dry-run --json`. If `connectionsWithoutEvidence` names a connection, ask the user to upload that export ZIP again, or run `ocmgr ingest <connectionId> --cursor null` for the Web API connection, then dry-run again. Show the user `excludedMembers`, `mixedMembers` and `organisationDissolves` before running it without `--dry-run`, and check `mixedMemberIds` by hand: those members are not changed. `organisationDissolves` counts company records it would dissolve in the user's CRM or warehouse, so get their yes on that number first. Nothing is deleted here, and `ocmgr members clear-non-person <memberId> --reason "…" --json` puts one back. |

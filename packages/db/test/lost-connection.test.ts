@@ -212,7 +212,7 @@ describe.skipIf(databaseUrl() === null)('a lost database session', () => {
   });
 
   it('returns the client of a system transaction whose begin met an ended session', async () => {
-    // The billing writer's transactions run on `serve`'s shared pool, and
+    // The hosting writer's transactions run on `serve`'s shared pool, and
     // web sign-up's workspace creation on Better Auth's: drizzle's own pool
     // transaction would leak a slot of either on every failed `begin`.
     const pool = new pg.Pool({ connectionString: t.url, max: 1 });
@@ -254,7 +254,7 @@ describe.skipIf(databaseUrl() === null)('a lost database session', () => {
     }
   });
 
-  it('guards the owner-role pools the billing and usage writers hold', async () => {
+  it('guards the owner-role pools the hosting and usage writers hold', async () => {
     const pool = new pg.Pool({ connectionString: t.url, max: 1 });
     const system = createSystemDb(pool);
     try {

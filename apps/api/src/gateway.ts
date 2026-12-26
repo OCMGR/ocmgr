@@ -27,7 +27,7 @@ import {
 } from '@ocmgr/engine';
 import { hostedProtocolRequest, hostedProtocolResponse } from '@ocmgr/mcp';
 import { Hono } from 'hono';
-import { DEFAULT_MAX_BODY_BYTES, readBody } from './body.js';
+import { DEFAULT_MAX_BODY_BYTES, parseJsonBytes, readBodyBytes } from './body.js';
 import { ApiError } from './errors.js';
 import {
   canonicalWorkspace,
@@ -97,7 +97,7 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
     };
     let body: unknown;
     try {
-      body = JSON.parse(await readBody(c, deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES));
+      body = parseJsonBytes(await readBodyBytes(c, deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES));
     } catch (error) {
       return (
         charge(anonymous) ??
@@ -143,10 +143,13 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
           { headers: { 'content-type': 'application/json' } },
         );
       }
-      if (needed === 'write' && deps.planGate) {
-        const access = await deps.planGate.access(workspace);
+      if (needed === 'write' && deps.hostingGate) {
+        const access = await deps.hostingGate.access(workspace);
         if (!access.writes)
-          return jsonRpc(402, 'Workspace writing is paused; check billing in Settings.');
+          return jsonRpc(
+            402,
+            'Writing is paused because the hosted subscription has ended. Check Settings → Usage.',
+          );
       }
       const server = new Server(
         { name: `Datum gateway: ${row.displayName}`, version: '1.0.0' },

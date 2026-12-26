@@ -1,5 +1,5 @@
 import { type Actor, preciseIsoTimestamp } from '@ocmgr/core';
-import { inSet, readUsageLimit, type TenantTx, type Tx } from '@ocmgr/db';
+import { inSet, movementPaused, type TenantTx, type Tx } from '@ocmgr/db';
 
 import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
@@ -398,7 +398,7 @@ export async function recoverSinkDeliveries(
   tx: TenantTx,
   limit = 200,
   now: Date = new Date(),
-  billing: 'off' | 'polar' = 'off',
+  hosted = false,
 ): Promise<{ id: string; sinkId: string; subjectId: string | null; memberId: string | null }[]> {
   // Recover legacy local CONFIG failures, including a config break after a
   // transient vendor attempt, and skipped erasures whose refusal is repairable:
@@ -469,10 +469,10 @@ export async function recoverSinkDeliveries(
         sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${now.toISOString()}::timestamptz)`,
       ),
     );
-  // Cap deferrals wait in pg-boss and do not move the row's due time. Exclude
+  // Pause deferrals wait in pg-boss and do not move the row's due time. Exclude
   // paused writes before the limit so they cannot hide a later cleanup whose
   // enqueue was lost, or one committed by a graph writer without a queue.
-  const capped = (await readUsageLimit(tx, billing, now))?.state === 'capped';
+  const paused = await movementPaused(tx, hosted, now);
   // An activity walk waits for its committed page to drain before streaming
   // resumes. Recover the page and any erasures first. Older live rows can
   // otherwise fill every retry page while waiting for that same walk.
@@ -498,7 +498,7 @@ export async function recoverSinkDeliveries(
         and(
           eq(sinkDeliveries.status, 'pending'),
           held ? timedHold : sql`${timedHold} is not true`,
-          capped
+          paused
             ? inArray(sinkDeliveries.action, ['redact', 'dissolve'])
             : sql`(${sinkDeliveries.usageBackfill} is true
               or ${sinkDeliveries.action} in ('redact', 'dissolve')

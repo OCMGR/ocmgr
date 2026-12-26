@@ -745,6 +745,7 @@ describe.skipIf(databaseUrl() === null)('migrations', () => {
     expect(rows.map((r) => r.relname)).toEqual([
       'backup_runs',
       'events_delivery_state',
+      'hosting_state',
       'link_day_salts',
       'outbound_publications_backfill',
       'pieces_installed',
@@ -758,7 +759,12 @@ describe.skipIf(databaseUrl() === null)('migrations', () => {
           privilege,
         ])
       ).rows[0]?.ok;
-    for (const table of ['backup_runs', 'pieces_installed', 'outbound_publications_backfill']) {
+    for (const table of [
+      'backup_runs',
+      'hosting_state',
+      'pieces_installed',
+      'outbound_publications_backfill',
+    ]) {
       expect(await priv(table, 'SELECT'), `${table} SELECT`).toBe(true);
       for (const p of ['INSERT', 'UPDATE', 'DELETE']) {
         expect(await priv(table, p), `${table} ${p}`).toBe(false);

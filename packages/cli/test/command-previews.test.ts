@@ -61,7 +61,7 @@ describe.skipIf(databaseUrl() === null)('command previews and refusals', () => {
       ],
       {
         encoding: 'utf8',
-        env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+        env: { ...process.env, LC_ALL: 'C', DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
       },
     );
     expect(piped.stderr.trim()).toBe('exit 0');

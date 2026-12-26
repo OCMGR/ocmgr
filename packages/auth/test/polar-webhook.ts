@@ -16,11 +16,6 @@
  * verifier that agreed with it and nothing else.
  */
 import { createHmac, randomUUID } from 'node:crypto';
-import { EventsIngest$outboundSchema } from '@polar-sh/sdk/models/components/eventsingest.js';
-import { EventsIngestResponse$inboundSchema } from '@polar-sh/sdk/models/components/eventsingestresponse.js';
-import { Meter$inboundSchema } from '@polar-sh/sdk/models/components/meter.js';
-import { Product$inboundSchema } from '@polar-sh/sdk/models/components/product.js';
-import { Subscription$inboundSchema } from '@polar-sh/sdk/models/components/subscription.js';
 
 export interface SignedWebhook {
   body: string;
@@ -124,28 +119,6 @@ export function subscriptionEvent(options: {
       pending_update: null,
     },
   };
-}
-
-/**
- * What `subscriptions.list` hands back: the wire payload above, put through the
- * SDK's own parser.
- *
- * Hand-writing the camel-cased object could test `reconcileBilling` against
- * a shape Polar cannot send. Parsing the same payload the webhook tests sign
- * lets the SDK define a `Subscription`, so a version bump that adds or renames
- * a required field fails here rather than in production.
- */
-export function subscriptionObject(options: {
-  workspaceId: string | null;
-  status?: string;
-  subscriptionId?: string;
-  customerId?: string;
-  currentPeriodEnd?: Date;
-  modifiedAt?: Date;
-  productId?: string;
-}): Record<string, unknown> {
-  const { data } = subscriptionEvent(options) as { data: unknown };
-  return Subscription$inboundSchema.parse(data) as unknown as Record<string, unknown>;
 }
 
 export function customerEvent(options: {
@@ -328,90 +301,3 @@ function product(id: string): Record<string, unknown> {
 function addDays(from: Date, days: number): Date {
   return new Date(from.getTime() + days * 24 * 60 * 60 * 1000);
 }
-
-export function usageProduct(id: string, units = 100) {
-  return Product$inboundSchema.parse({
-    ...product(id),
-    prices: [
-      {
-        id: 'price_test',
-        created_at: new Date().toISOString(),
-        modified_at: null,
-        source: 'catalog',
-        amount_type: 'metered_unit',
-        price_currency: 'usd',
-        tax_behavior: null,
-        is_archived: false,
-        product_id: id,
-        unit_amount: '0.001',
-        cap_amount: null,
-        meter_id: 'meter_in',
-        meter: {
-          id: 'meter_in',
-          name: 'events_in',
-          unit: 'scalar',
-          custom_label: null,
-          custom_multiplier: null,
-        },
-      },
-    ],
-    benefits: [
-      {
-        id: 'benefit_test',
-        created_at: new Date().toISOString(),
-        modified_at: null,
-        type: 'meter_credit',
-        is_deleted: false,
-        metadata: {},
-        visibility: 'public',
-        visibility_configurable: true,
-        description: 'Included test events',
-        selectable: true,
-        deletable: true,
-        organization_id: 'org_test',
-        properties: { units, rollover: false, meter_id: 'meter_in' },
-      },
-    ],
-  });
-}
-
-export function usageMeter(id: string) {
-  return Meter$inboundSchema.parse({
-    id,
-    name: id === 'meter_in' ? 'events_in' : 'events_out',
-    created_at: new Date().toISOString(),
-    modified_at: null,
-    metadata: {},
-    unit: 'scalar',
-    organization_id: 'org_test',
-    archived_at: null,
-    filter: {
-      conjunction: 'and',
-      clauses: [
-        { property: 'name', operator: 'eq', value: id === 'meter_in' ? 'events_in' : 'events_out' },
-      ],
-    },
-    aggregation: { func: 'sum', property: 'count' },
-  });
-}
-export function usageMeteredProduct(id: string) {
-  const p = usageProduct(id);
-  const price = p.prices[0];
-  const benefit = p.benefits[0];
-  if (price?.amountType !== 'metered_unit' || benefit?.type !== 'meter_credit')
-    throw new Error('Bad fixture');
-  p.prices.push({
-    ...price,
-    id: 'price_out',
-    meterId: 'meter_out',
-    meter: { ...price.meter, id: 'meter_out', name: 'events_out' },
-  });
-  p.benefits.push({
-    ...benefit,
-    id: 'benefit_out',
-    properties: { ...benefit.properties, meterId: 'meter_out' },
-  });
-  return p;
-}
-export const usageRequest = EventsIngest$outboundSchema;
-export const usageResponse = EventsIngestResponse$inboundSchema;

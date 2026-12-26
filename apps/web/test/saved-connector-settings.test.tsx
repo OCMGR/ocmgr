@@ -105,6 +105,49 @@ it('shows only reviewed collection fields, hides advanced limits, and patches ch
   expect(screen.getByRole('button', { name: 'Save collection settings' })).toBeDisabled();
 });
 
+it('changes the days until a Tightknit journey is stalled, with nothing about Circle', async () => {
+  const requests: unknown[] = [];
+  server.use(
+    http.patch('/v1/connections/circle-test', async ({ request }) => {
+      requests.push(await request.json());
+      return HttpResponse.json({ id: 'circle-test' });
+    }),
+  );
+  const { user } = mount(
+    { communityName: 'Ours', stalledAfterDays: '30' },
+    {
+      ...setup,
+      kind: 'tightknit',
+      inputs: [
+        { name: 'communityName', label: 'Community name', kind: 'string', required: true },
+        {
+          name: 'stalledAfterDays',
+          label: 'Days without progress',
+          kind: 'string',
+          required: false,
+          options: ['7', '14', '30'],
+          description: 'Default: 14.',
+        },
+      ],
+    },
+  );
+  const days = screen.getByRole('combobox', { name: 'Days without progress' });
+  expect(days).toHaveValue('30');
+  expect(screen.queryByLabelText('Community name')).toBeNull();
+  expect(screen.queryByText(/reconciliation|Circle|Advanced/)).toBeNull();
+  await user.selectOptions(days, '7 days');
+  await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Settings saved.');
+  await user.selectOptions(days, 'Use connector default');
+  await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
+  await waitFor(() =>
+    expect(requests).toEqual([
+      { config: { stalledAfterDays: '7' } },
+      { config: { stalledAfterDays: null } },
+    ]),
+  );
+});
+
 it('uses the server schema for invalid bounds and preserves the draft for correction', async () => {
   const requests: unknown[] = [];
   server.use(

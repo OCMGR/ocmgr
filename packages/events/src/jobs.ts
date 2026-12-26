@@ -45,13 +45,13 @@
  * Spending the retry window proving that the same bytes are still the wrong shape is
  * how a real outage gets buried under a configuration mistake.
  */
-import { isDatabaseFailoverError } from '@ocmgr/db';
+import { isDatabaseFailoverError, movementPaused } from '@ocmgr/db';
 import {
-  capDeferralsField,
-  deferForUsageCap,
+  deferWhilePaused,
   defineSystemJob,
   enqueueBatch,
   type JobContext,
+  pauseDeferralsField,
   type SystemJobDefinition,
 } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
@@ -75,7 +75,7 @@ import { publishBatchJob, publishRetryOptions } from './publish-batch.js';
 export const EventsPublishPayload = z.object({
   workspaceId: z.uuid(),
   eventId: z.uuid(),
-  /** A spending-cap deferral changes queue rows but keeps the publish owner. */
+  /** A pause deferral changes queue rows but keeps the publish owner. */
   ownerJobId: z.uuid().optional(),
   /** Transfer a batch claim to this queue row before attempting. */
   adoptOwner: z.boolean().optional(),
@@ -86,7 +86,7 @@ export const EventsPublishPayload = z.object({
     .min(1)
     .max(EVENT_PUBLISH_MAX_ATTEMPTS - 1)
     .optional(),
-  ...capDeferralsField,
+  ...pauseDeferralsField,
 });
 export type EventsPublishPayload = z.infer<typeof EventsPublishPayload>;
 
@@ -129,7 +129,7 @@ export const EVENTS_SWEEP_BATCH = 1000;
  * The row stays unpublished, which is true, and `GET /v1/events` still answers.
  */
 export interface EventsRuntime {
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   client(): EventsClient | null;
   /** Probe availability, freeze workspace cutoffs and relabel a bounded historical batch. */
   prepare?(): Promise<boolean>;
@@ -185,6 +185,35 @@ const BOUNDARY_LOGGED = 20;
  */
 export const BOUNDARY_SLICE_MS = 30_000;
 
+// One seek in the pending index skips a workspace's entire ordinary backlog.
+async function nextMcpWorkspace(ctx: JobContext, after?: string) {
+  return ctx.db.sweeper(async (tx) => {
+    const result = await tx.execute<{ id: string }>(sql`
+      select workspace_id as id from mcp_event_deliveries
+      where published_at is null and failed_at is null
+        ${after ? sql`and workspace_id > ${after}::uuid` : sql``}
+      order by workspace_id limit 1`);
+    return result.rows[0]?.id;
+  });
+}
+
+// Seek erasures by topic, then deliveries by (workspace_id, event_id, principal).
+// A principal beyond the page in any one event cannot make the combined page.
+export function pausedMcpDeliveriesQuery(now: Date, afterPrincipal: string, limit: number) {
+  return sql`
+    select principal, event_id, attempts, n::int from (
+      select d.*, dense_rank() over (order by principal) as group_number,
+        row_number() over (partition by principal order by last_attempt_at nulls first, event_id) as n
+      from outbound_events e cross join lateral (
+        select event_id, principal, attempts, last_attempt_at from mcp_event_deliveries
+        where workspace_id = e.workspace_id and event_id = e.id and principal > ${afterPrincipal}
+          and published_at is null and failed_at is null and ${mcpRetryDue(now)}
+        order by principal limit ${limit}
+      ) d
+      where e.topic = 'member.redacted'
+    ) ranked where group_number <= ${limit} and n <= 10 order by principal, n`;
+}
+
 export function eventsJobs(runtime: EventsRuntime) {
   const publicationsBackfill = publicationsBackfillJob();
   /** Whether this process has completed one walk of the delivery boundary. */
@@ -218,7 +247,7 @@ export function eventsJobs(runtime: EventsRuntime) {
       ...(payload.retryOffset === undefined ? {} : publishRetryOptions(payload.retryOffset)),
     }),
     run: async (payload, ctx: JobContext) => {
-      // The owner survives cap deferrals, which enqueue a different queue row.
+      // The owner survives pause deferrals, which enqueue a different queue row.
       // A late duplicate sweep cannot claim an event already owned by a retry.
       const ownerJobId = payload.adoptOwner
         ? (payload.childOwnerJobId ?? ctx.jobId)
@@ -248,7 +277,7 @@ export function eventsJobs(runtime: EventsRuntime) {
         claimAutomaticPublish(tx, payload.eventId, ownerJobId),
       );
       if (claimed === undefined) return;
-      // Remove cap waits from the global sweep before deferring: a capped
+      // Remove pause waits from the global sweep before deferring: a paused
       // tenant must not occupy the oldest page forever and starve other tenants.
       const deferralContext: JobContext = {
         ...ctx,
@@ -257,13 +286,13 @@ export function eventsJobs(runtime: EventsRuntime) {
           // A late sweep duplicate can occupy the short queue's waiting slot.
           // It will reject our ownership; keep this owner retryable until a
           // deferred child carrying its ownerJobId has actually been enqueued.
-          if (id === null) throw new Error('event cap deferral was coalesced; retry its owner');
+          if (id === null) throw new Error('event pause deferral was coalesced; retry its owner');
           return id;
         },
       };
       if (
         claimed.topic !== 'member.redacted' &&
-        (await deferForUsageCap(
+        (await deferWhilePaused(
           deferralContext,
           publish,
           {
@@ -274,7 +303,7 @@ export function eventsJobs(runtime: EventsRuntime) {
               ? { retryOffset: claimed.attempts }
               : {}),
           },
-          runtime.billingMode,
+          runtime.hosted,
         ))
       )
         return;
@@ -339,7 +368,7 @@ export function eventsJobs(runtime: EventsRuntime) {
           p.holdId,
           ctx.now,
           runtime.publicUrl?.(),
-          { signal: ctx.signal, billingMode: runtime.billingMode, sliceExpired },
+          { signal: ctx.signal, hosted: runtime.hosted, sliceExpired },
         );
         pages++;
       } while (more && !ctx.signal?.aborted && !sliceExpired());
@@ -532,10 +561,49 @@ export function eventsJobs(runtime: EventsRuntime) {
         client,
         runtime.publicUrl?.() ?? 'http://localhost:3000',
         ctx.now(),
-        runtime.billingMode ?? 'off',
+        runtime.hosted,
       );
     },
   });
+  async function sweepPausedMcp(ctx: JobContext, first: string, afterPrincipal = '') {
+    const pending = [];
+    let remaining = 100;
+    let full = false;
+    let id: string | undefined = first;
+    for (let i = 0; id && i < 100; i++) {
+      const workspaceId = id;
+      const rows = await ctx.db.tenant(workspaceId, async (tx) => {
+        const result = await tx.execute<{
+          principal: string;
+          event_id: string;
+          attempts: number;
+          n: number;
+        }>(pausedMcpDeliveriesQuery(ctx.now(), afterPrincipal, remaining));
+        for (const row of result.rows)
+          if (row.attempts >= 9) await closeMcpFailures(tx, row.principal, ctx.now(), row.event_id);
+        return result.rows;
+      });
+      for (const row of rows) {
+        if (row.n === 1) remaining--;
+        full ||= row.n === 10;
+        if (row.attempts < 9)
+          pending.push({ workspaceId, principal: row.principal, eventId: row.event_id });
+      }
+      if (!remaining) {
+        afterPrincipal = rows.at(-1)?.principal ?? '';
+        break;
+      }
+      afterPrincipal = '';
+      id = await nextMcpWorkspace(ctx, workspaceId);
+    }
+    await enqueueBatch(ctx, mcpPublish, pending);
+    await ctx.enqueue(mcpReconcile, {});
+    // Continue an ordinary-only workspace page at the normal sweep cadence.
+    if (id || full)
+      await ctx.enqueue(mcpSweep, id ? { afterWorkspace: id, afterPrincipal } : {}, {
+        startAfter: pending.length ? 5 : 60,
+      });
+  }
   const mcpSweep: SystemJobDefinition<{
     afterWorkspace?: string | undefined;
     afterPrincipal?: string | undefined;
@@ -558,6 +626,11 @@ export function eventsJobs(runtime: EventsRuntime) {
           where coalesce(published_at, failed_at) < now() - interval '30 days'
           order by coalesce(published_at, failed_at) limit 1000)`),
       );
+      if (runtime.hosted) {
+        const first = payload.afterWorkspace ?? (await nextMcpWorkspace(ctx));
+        if (first && (await ctx.db.tenant(first, (tx) => movementPaused(tx, true, ctx.now()))))
+          return sweepPausedMcp(ctx, first, payload.afterPrincipal);
+      }
       // Keyset rotation across principal/workspace pairs, at most ten events each.
       // The cursor travels with the job, so a different worker continues the walk.
       const groups = await ctx.db.sweeper(
@@ -626,6 +699,7 @@ export function eventsJobs(runtime: EventsRuntime) {
         payload.after,
         (workspaceId) => ctx.log('events: MCP subscription cleanup will retry', { workspaceId }),
         runtime.publicUrl?.() ?? 'http://localhost:3000',
+        runtime.hosted,
       );
       if (after) await ctx.enqueue(mcpReconcile, { after }, { startAfter: 5 });
     },

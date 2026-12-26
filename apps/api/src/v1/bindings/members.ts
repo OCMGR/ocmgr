@@ -63,8 +63,8 @@ export const binding30 = bindTool(TOOL_DEFINITIONS.search_members, {
       segment: str(c, 'segment'),
       segment_status: str(c, 'segment_status'),
       show_snoozed: bool(c, 'show_snoozed'),
+      filter: filterTree(c),
     }),
-    ...(filterTree(c) !== undefined ? { filter: filterTree(c) } : {}),
     ...(int(c, 'limit') !== undefined ? { limit: int(c, 'limit') } : {}),
     ...(list(c, 'include') !== undefined ? { include: list(c, 'include') } : {}),
     ...nested('filters', memberFilters(c)),
@@ -151,11 +151,11 @@ export const binding67 = bindTool(TOOL_DEFINITIONS.export_members, {
         segment: str(c, 'segment'),
         segment_status: str(c, 'segment_status'),
         show_snoozed: bool(c, 'show_snoozed'),
+        filter: filterTree(c),
+        // "Export selected": `member_ids=<id>,<id>` or the parameter repeated.
+        member_ids: list(c, 'member_ids', { preserveEmpty: true }),
       }),
       ...memberFilters(c),
-      ...(filterTree(c) !== undefined ? { filter: filterTree(c) } : {}),
-      // "Export selected": `member_ids=<id>,<id>` or the parameter repeated.
-      ...(list(c, 'member_ids') !== undefined ? { member_ids: list(c, 'member_ids') } : {}),
     }),
   }),
 });

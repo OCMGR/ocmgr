@@ -6,7 +6,6 @@ import type { TenantDb } from '@ocmgr/db';
 import type { BackfillRequest, BackfillSubmission } from '@ocmgr/engine';
 import type { EventsClient } from '@ocmgr/events';
 import type { ToolContext } from '@ocmgr/mcp';
-import type { BillingDeps } from './billing.js';
 import type { RateLimitPolicy } from './rate-limit.js';
 import type { TrustPolicy } from './trusted-proxy.js';
 
@@ -61,16 +60,15 @@ export interface ServerDeps {
    */
   auth?: OcmgrAuth | undefined;
   /**
-   * Polar, when this instance sells itself (ADR 0018).
-   *
-   * Absent is the default and is what every self-host install is
-   * (`OCMGR_BILLING=off`): no `/webhooks/polar`, no `/v1/billing/*`, no
-   * gate on any write, and a Settings screen with no Billing section — not a
-   * disabled one, an absent one. Present only when the environment named a
-   * product, a token and a webhook secret, which `billingFromEnv` checks and
-   * `doctor` reports on.
+   * A hosted instance: one customer, run by the OCMGR control plane, which owns
+   * the subscription. Absent or false on every self-hosted install, and then
+   * nothing here can refuse a write.
    */
-  billing?: BillingDeps | undefined;
+  hosted?: boolean | undefined;
+  /** Stores the control plane's state; with `controlSecret`, mounts `POST /webhooks/control/hosting`. */
+  hostingWriter?: import('@ocmgr/db').HostingWriter | undefined;
+  /** How long the gate reuses an answer. Tests set 0. */
+  hostingCacheMs?: number | undefined;
   /**
    * The per-cell secret the hosted directory signs with (`OCMGR_POLAR_FORWARD_SECRET`).
    * Present on a hosted cell: mounts `POST /webhooks/control/sign-in`, which

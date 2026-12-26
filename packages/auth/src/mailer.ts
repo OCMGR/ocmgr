@@ -66,15 +66,6 @@ export interface Mailer {
     submissionId: string;
     replyTo?: string | undefined;
   }): Promise<{ emailed: boolean }>;
-  sendUsageAlert(input: {
-    email: string;
-    workspaceId: string;
-    month: string;
-    threshold: string;
-    overage: number;
-    cap: number;
-    /** False: the plan's included allowance is not known, so quote no overage. */
-  }): Promise<void>;
   sendMagicLink(link: MagicLink): Promise<void>;
   sendSsoLink(link: MagicLink & { domain: string; label: string }): Promise<void>;
   /**
@@ -161,20 +152,6 @@ export function createMailer(options: MailerOptions): Mailer {
 
   return {
     smtp: transport !== null,
-    async sendUsageAlert(input) {
-      // A cap the instance cannot evaluate — no allowance read back from Polar —
-      // pauses nothing and emails nobody; it writes an audit row for the operator.
-      const measured = `${input.overage} overage events against a cap of ${input.cap}`;
-      const text = `Workspace ${input.workspaceId} reached its ${input.threshold === 'cap' ? 'usage cap' : 'usage warning threshold'} for ${input.month}: ${measured}. Counts refresh twice daily. Reads and exports remain available. Manage the cap at ${options.publicUrl.replace(/\/$/, '')}/settings?section=billing`;
-      await send(input.email, 'Datum usage alert', text, () =>
-        log('ocmgr usage alert', {
-          workspace_id: input.workspaceId,
-          month: input.month,
-          threshold: input.threshold,
-          message: text,
-        }),
-      );
-    },
     async sendAgentFeedback(input) {
       let emailed = true;
       await send(

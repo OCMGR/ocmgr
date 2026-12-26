@@ -28,7 +28,6 @@ import { and, eq, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import type { Pool } from 'pg';
-import { copyWorkspacePlan } from './billing.js';
 import { setRole } from './plan-recovery.js';
 import { type ClientTx, inTransaction } from './pool-transaction.js';
 import * as schema from './schema/index.js';
@@ -67,13 +66,13 @@ export type SystemDb = NodePgDatabase<typeof schema>;
 export const ENVIRONMENT_CREDENTIALS_LOCK = [1868787058, 2] as const;
 
 export function createSystemDb(pool: Pool): SystemDb {
-  // The billing and usage writers hold theirs for a job's length (`createDb`).
+  // The usage writer holds its own for a job's length (`createDb`).
   const db = drizzle(tolerateLostConnections(pool), { schema });
   /*
    * Transactions through the same checkout the tenant handle uses, not
    * drizzle's pool transaction, which leaks its client when `begin` fails on
    * a connection the server already ended. The pool here is not always the
-   * handle's own: `serve` builds the billing writer on its shared pool and
+   * handle's own: `serve` builds the hosting writer on its shared pool and
    * the sign-up path's workspace creation on Better Auth's, so every leaked
    * slot would leave one less for every request.
    */
@@ -294,9 +293,6 @@ export async function createAdditionalWorkspace(
           userId: input.creatorUserId,
           role: 'owner',
         });
-      }
-      if (env.OCMGR_BILLING === 'polar' && billingWorkspaceId) {
-        await copyWorkspacePlan(tx, billingWorkspaceId, id);
       }
       const source = input.fromWorkspaceId ?? id;
       const actor =

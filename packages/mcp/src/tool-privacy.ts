@@ -59,7 +59,10 @@ export const TOOL_PRIVACY = {
     freeText: ['runs[].name', 'runs[].executor', 'runs[].step', 'runs[].subject'],
   },
   list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
-  get_community_action: { members: [{ path: '', id: 'member_id' }] },
+  get_community_action: {
+    freeText: ['journey.name', 'journey.milestones[].name'],
+    members: [{ path: '', id: 'member_id' }],
+  },
   report_community_action: { members: [{ path: '', id: 'member_id' }] },
   list_attention_items: {
     none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
@@ -80,7 +83,7 @@ export const TOOL_PRIVACY = {
     none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
   },
   create_workspace: {
-    none: 'Workspace configuration and billing linkage, not community member data.',
+    none: 'Workspace configuration, not community member data.',
   },
   list_enterprise_clients: {
     none: 'Owner-only client configuration and operator IDs, no community data or credentials.',

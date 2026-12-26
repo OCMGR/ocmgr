@@ -78,6 +78,18 @@ describe.skipIf(databaseUrl() === null)('members terminal parity', () => {
     });
     expect(await call('notes', 'delete', note.id)).toMatchObject({ deleted: true });
   });
+  it('refuses a missing actor instead of consuming --dry-run and writing bulk tags', async () => {
+    const before = await t.db.tenant(ws, (tx) => tx.select().from(schema.memberTags));
+    expect(
+      await call('tags', 'bulk', 'preview-only', '--all', '--actor=--dry-run', '--dry-run'),
+    ).toMatchObject({ dryRun: true });
+    const result = call('tags', 'bulk', 'preview-only', '--all', '--actor', '--dry-run');
+    await expect.soft(result).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining('--actor'),
+    });
+    expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.memberTags))).toEqual(before);
+  });
   it('refuses a blank bulk selector instead of implicitly selecting all members', async () => {
     await expect(call('tags', 'bulk', 'champion', '--query', '   ')).rejects.toMatchObject({
       code: 2,

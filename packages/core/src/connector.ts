@@ -613,9 +613,36 @@ export const ProviderOutcome = z.discriminatedUnion('provider', [
 ]);
 export type ProviderOutcome = z.infer<typeof ProviderOutcome>;
 
+const journeyId = z.string().regex(/^jour_[A-Za-z0-9]{12}$/);
+const milestoneId = z.string().regex(/^mile_[A-Za-z0-9]{12}$/);
+const providerLabel = z.string().trim().min(1).max(256);
+/** A Tightknit journey as its community set it up: names only, no member data. */
+export const JourneyDefinition = z.strictObject({
+  id: journeyId,
+  name: providerLabel,
+  milestones: z.array(z.strictObject({ id: milestoneId, name: providerLabel })).max(100),
+});
+export type JourneyDefinition = z.infer<typeof JourneyDefinition>;
+/**
+ * One thing a member finished in a journey: a milestone, or the whole journey
+ * when `milestoneId` is absent. A member earns each at most once, so the
+ * journey and the member together name one run.
+ */
+export const JourneyProgress = z.strictObject({
+  journeyId,
+  externalId: z.string().regex(/^prof_[A-Za-z0-9]{12}$/),
+  milestoneId: milestoneId.optional(),
+  at: z.iso.datetime({ offset: true }),
+});
+export type JourneyProgress = z.infer<typeof JourneyProgress>;
+
 /** One bounded page of a backfill. `nextCursor === null` means the backfill is complete. */
 export const BackfillPage = z.object({
   outcomes: z.array(ProviderOutcome).max(100).optional(),
+  journeys: z.array(JourneyDefinition).max(500).optional(),
+  journeyProgress: z.array(JourneyProgress).max(100).optional(),
+  /** On the page that completes a journey walk only: everything up to here has been read. */
+  journeysThrough: z.iso.datetime().optional(),
   /** Durable connector state snapshot committed atomically with this page. */
   pieceStore: z.record(z.string(), z.unknown()).optional(),
   fragments: z.array(IdentityFragment),

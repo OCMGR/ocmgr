@@ -30,12 +30,12 @@ it('coalesces only identical continuation subsets for one owner', async () => {
   const { eventsJobs } = await import('../src/jobs.js');
   const batch = eventsJobs({ client: () => null }).publishBatch;
   const base = { workspaceId: 'workspace', ownerJobId: 'owner' };
-  const cap = batch.sendOptions?.({ ...base, eventIds: ['a', 'b'], capDeferrals: 1 });
+  const paused = batch.sendOptions?.({ ...base, eventIds: ['a', 'b'], capDeferrals: 1 });
   const slice = batch.sendOptions?.({ ...base, eventIds: ['c', 'd'] });
-  expect(cap?.singletonKey).not.toBe(slice?.singletonKey);
+  expect(paused?.singletonKey).not.toBe(slice?.singletonKey);
   expect(
     batch.sendOptions?.({ ...base, eventIds: ['b', 'a'], capDeferrals: 2 })?.singletonKey,
-  ).toBe(cap?.singletonKey);
+  ).toBe(paused?.singletonKey);
 });
 
 it('accepts two complete chunks and refuses a page above 32 events', () => {

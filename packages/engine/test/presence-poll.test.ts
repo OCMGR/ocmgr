@@ -1,16 +1,18 @@
 import { createDiscourseConnector } from '@ocmgr/connector-discourse';
 import { OAuthClientError } from '@ocmgr/connector-oauth';
 import { type Connector, ConnectorRateLimitError } from '@ocmgr/core';
-import { createBillingWriter, schema } from '@ocmgr/db';
+import { schema } from '@ocmgr/db';
 import { lockWorkspace } from '@ocmgr/vault';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { updateConnection } from '../src/connections.js';
@@ -81,17 +83,13 @@ describe.skipIf(databaseUrl() === null)('presence snapshot checkpoints', () => {
     ...(createDiscourseConnector() as Connector),
     backfill,
   });
-  it('pauses presence only for a lapsed hosted plan and resumes after payment', async () => {
+  it('pauses presence only while hosting is paused, and resumes after payment', async () => {
     const { ws, id } = await source();
     const backfill = vi.fn(async () => page());
     const connector = stubConnector(backfill);
-    const billing = createBillingWriter(t.pool);
     const now = new Date();
-    await billing.writePlan(ws, {
-      status: 'canceled',
-      endsAt: new Date(now.getTime() - 31 * 86400000),
-    });
-    const hosted = presenceJobs({ connectorFor: () => connector, billingMode: 'polar' });
+    await pauseHosting(t);
+    const hosted = presenceJobs({ connectorFor: () => connector, hosted: true });
     const payload = { workspaceId: ws, connectionId: id };
     await hosted.poll.run(payload, context());
     expect(backfill).not.toHaveBeenCalled();
@@ -105,18 +103,12 @@ describe.skipIf(databaseUrl() === null)('presence snapshot checkpoints', () => {
           .where(eq(schema.presenceSources.connectionId, id)),
       );
     await due();
-    await presenceJobs({ connectorFor: () => connector, billingMode: 'off' }).poll.run(
+    await presenceJobs({ connectorFor: () => connector, hosted: false }).poll.run(
       payload,
       context(),
     );
     expect(backfill).toHaveBeenCalledTimes(1);
-    await billing.writePlan(ws, {
-      status: 'active',
-      endsAt: new Date(now.getTime() + 86400000),
-      includedEvents: 0,
-    });
-    // Free presence also continues at a monetary cap after the plan resumes.
-    await t.db.tenant(ws, (tx) => tx.update(schema.workspaceSettings).set({ usageCapEvents: 0 }));
+    await setHosting(t, null);
     await due();
     await hosted.poll.run(payload, context());
     expect(backfill).toHaveBeenCalledTimes(2);

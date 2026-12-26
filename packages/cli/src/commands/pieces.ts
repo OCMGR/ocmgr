@@ -47,7 +47,7 @@ export function registerPieces(program: Command) {
           });
           return;
         }
-        if (process.env.POLAR_ACCESS_TOKEN || process.env.OCMGR_PIECES_IMAGE_ONLY === '1')
+        if (process.env.OCMGR_HOSTED === '1' || process.env.OCMGR_PIECES_IMAGE_ONLY === '1')
           throw new CliError('CONFIG', 'Hosted instances use only image-shipped pieces.');
         const h = openHandles();
         try {

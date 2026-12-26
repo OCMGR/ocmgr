@@ -13,6 +13,7 @@ const labels: Record<string, string> = {
   gateway_rotation_overdue: 'Credential rotation overdue',
   verify_failed: 'Source verification failed',
   slack_workflow: 'Slack workflow',
+  tightknit_journey: 'Tightknit journey',
   journey_completed: 'Journey completed',
   milestone_completed: 'Milestone reached',
   award_given: 'Award received',

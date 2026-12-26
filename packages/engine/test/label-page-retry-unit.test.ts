@@ -2,7 +2,7 @@ import type { BackfillPage } from '@ocmgr/core';
 import {
   lockWorkspace,
   MembersBusyError,
-  readUsageLimit,
+  movementPaused,
   schema,
   type TenantDb,
   TenantPostCommitError,
@@ -10,7 +10,7 @@ import {
 } from '@ocmgr/db';
 import { pieceConfigSchema, pieceMapping, runRecipe } from '@ocmgr/pieces-host';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { processInbound, recordInbound } from '../src/inbound.js';
+import { processInbound } from '../src/inbound.js';
 import { ingest } from '../src/ingest.js';
 import { lockIngestMembers } from '../src/ingest-page-locks.js';
 import { ingestTransaction, SegmentDefinitionWrite } from '../src/ingest-transaction.js';
@@ -22,7 +22,7 @@ import { runTonePass } from '../src/tone.js';
 vi.mock('@ocmgr/db', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/db')>()),
   lockWorkspace: vi.fn(),
-  readUsageLimit: vi.fn(),
+  movementPaused: vi.fn(),
 }));
 vi.mock('@ocmgr/pieces-host', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/pieces-host')>()),
@@ -164,9 +164,8 @@ function fixture(piece: boolean) {
         ...(graphMode ? { graphMode } : {}),
       },
     );
-  const poll = (billingMode: 'off' | 'polar' = 'off') =>
+  const poll = () =>
     pollPiece(db, ws, connectionId, {
-      billingMode,
       connectorFor: () => undefined,
       dispatch: vi.fn(),
       mappingFor: () => mapping,
@@ -179,7 +178,7 @@ beforeEach(() => {
   vi.mocked(ingest).mockResolvedValue(applied);
   vi.mocked(lockIngestMembers).mockImplementation(async () => new Map([['identity', memberId]]));
   vi.mocked(resolveConnectionCredentials).mockResolvedValue({});
-  vi.mocked(readUsageLimit).mockResolvedValue(null);
+  vi.mocked(movementPaused).mockResolvedValue(false);
 });
 
 it.each(['inbound', 'poll'] as const)('keeps existing labels shared through %s', async (path) => {
@@ -265,42 +264,6 @@ it.each(['paidInbound', 'poll'] as const)(
     expect(path === 'poll' ? runRecipe : f.prepare).toHaveBeenCalledTimes(1);
   },
 );
-
-it('retains labels with the deferred PostHog page when the usage cap holds back its identities', async () => {
-  const f = fixture(true);
-  const deferred = {
-    ...page,
-    fragments: [
-      {
-        connectionId,
-        ingestRunId: receiptId,
-        source: 'generic' as const,
-        externalId: 'known',
-        field: 'name' as const,
-        value: 'Ada',
-        verified: false,
-        observedAt: new Date().toISOString(),
-      },
-    ],
-  };
-  vi.mocked(runRecipe).mockResolvedValue({ page: deferred, store: {}, cursor: null });
-  vi.mocked(readUsageLimit).mockResolvedValue({ state: 'capped' } as NonNullable<
-    Awaited<ReturnType<typeof readUsageLimit>>
-  >);
-  await f.poll('polar');
-  const raw = vi.mocked(recordInbound).mock.lastCall?.[1].raw;
-  expect(raw).toBeDefined();
-  expect(JSON.parse(raw?.toString() ?? '{}')).toEqual({
-    fragments: deferred.fragments,
-    activities: [],
-    labels: page.labels,
-  });
-  expect(vi.mocked(ingest).mock.lastCall?.[1]).toMatchObject({
-    fragments: [],
-    activities: [],
-    labels: [],
-  });
-});
 
 it.each(['inbound', 'poll'] as const)(
   '%s discards tone state from a rolled-back page when the exclusive retry sees a pause',

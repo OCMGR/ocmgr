@@ -7,7 +7,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { Actor } from '@ocmgr/core';
-import { lockWorkspace, readBillingWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { INCLUDE_PERSONAL_DATA_KEY, setEventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, sql } from 'drizzle-orm';
 import { type AgentPrivacyMode, setAgentPrivacyMode } from './agent-privacy.js';
@@ -23,7 +23,6 @@ import {
   normaliseTeamDomain,
   type WorkspaceSettingsView,
 } from './team-state.js';
-import { UsageAlertFraction, UsageCapEvents } from './usage-state.js';
 
 export * from './team-state.js';
 
@@ -34,8 +33,6 @@ export interface SetWorkspaceSettingsInput {
   ssoDefaultRole?: 'member' | 'viewer';
   agentPrivacy?: AgentPrivacyMode;
   agentChannel?: boolean;
-  usageCapEvents?: number | null;
-  usageAlertFraction?: number;
   /** Who is changing it, for the audit row each changed setting writes. */
   actor?: Actor;
   /** Replaces the list. Absent leaves it alone; `[]` clears it. */
@@ -58,7 +55,6 @@ export interface SetWorkspaceSettingsInput {
 export async function setWorkspaceSettings(
   tx: TenantTx,
   input: SetWorkspaceSettingsInput,
-  billing: 'off' | 'polar' = 'off',
 ): Promise<WorkspaceSettingsView> {
   /*
    * Who every settings audit row below names. With no actor passed this is
@@ -99,31 +95,6 @@ export async function setWorkspaceSettings(
       action: 'settings.sso_default_role',
       subjects: { setting: 'sso_default_role' },
       after: { role: input.ssoDefaultRole },
-    });
-  }
-  if (input.usageCapEvents !== undefined || input.usageAlertFraction !== undefined) {
-    if (billing === 'off')
-      throw new RequestRefusedError(
-        'CONFLICT',
-        'Usage limits cannot be changed because billing is off on this instance.',
-      );
-    const parent = await readBillingWorkspace(tx);
-    if (parent)
-      throw new RequestRefusedError(
-        'CONFLICT',
-        `Usage limits are set on ${parent.name}.`,
-        `Open ${parent.name}'s billing to change the usage cap or alert fraction.`,
-      );
-    if (input.usageCapEvents !== undefined)
-      patch.usageCapEvents = UsageCapEvents.parse(input.usageCapEvents);
-    if (input.usageAlertFraction !== undefined)
-      patch.usageAlertFraction = UsageAlertFraction.parse(input.usageAlertFraction);
-    await tx.insert(auditEvents).values({
-      actorType: actor.type,
-      actorId: actor.id ?? null,
-      action: 'settings.usage_limit',
-      subjects: { setting: 'usage_limit' },
-      after: { ...patch },
     });
   }
   if (input.enrichmentCaps !== undefined) {
@@ -282,7 +253,7 @@ export async function setWorkspaceSettings(
     await markOrganisationSetsStale(tx);
   }
   if (segmentsChanged) await markSegmentsStale(tx, { by: 'settings.update' });
-  return getWorkspaceSettings(tx, billing);
+  return getWorkspaceSettings(tx);
 }
 
 export { TEAM_TAG } from './constants.js';

@@ -133,7 +133,6 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/db/migrations/0316_analytics_live_rollups.sql',
       'packages/db/migrations/0321_analytics_contribution_rollups.sql',
       'packages/db/migrations/0321_analytics_contribution_rollups.sql',
-      'packages/db/src/billing.ts',
       'packages/db/src/migrate.ts',
       'packages/db/src/system.ts',
       'packages/db/src/system.ts',
@@ -158,7 +157,6 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/engine/src/sinks/delivery.ts',
       'packages/engine/src/sinks/organisation-cleanup.ts',
       'packages/engine/src/sinks/selection.ts',
-      'packages/engine/src/usage-alerts.ts',
       'packages/engine/src/workflow.ts',
       'packages/engine/src/workflow.ts',
       'packages/events/src/held.ts',
@@ -222,9 +220,6 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       // folds their dirty keys, take the same analytics lock.
       '20260916',
       '20260916',
-      // Workspace creation and the billing writer's plan mirror share one lock,
-      // so a new child either copies the plan or is there when it is mirrored.
-      '1868787058',
       // The migration runner's precondition uses the analytics lock.
       '20260916',
       '1868787058',
@@ -264,7 +259,6 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       // Team cleanup and event selection intentionally serialize the same live-copy guard.
       'SINK_SWEEP_LOCK_CLASS',
       'SINK_SWEEP_LOCK_CLASS',
-      '20260918',
       // Serialise workflow revisions for a single subscription.
       '20261219',
       // Two owners' first decisions on one agent address, which has no row to lock yet.

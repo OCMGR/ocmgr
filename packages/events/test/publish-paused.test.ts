@@ -3,7 +3,13 @@ import { schema } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  pauseHosting,
+  setHosting,
+  type TestDatabase,
+} from '../../db/test/harness.js';
 import { EVENTS_SWEEP_BATCH, type EventsPublishPayload, eventsJobs } from '../src/jobs.js';
 import {
   claimAutomaticPublish,
@@ -25,7 +31,7 @@ import type { EventsPublishBatchPayload } from '../src/publish-batch.js';
 import { publishRecordedEvents } from '../src/recovery.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
-describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', () => {
+describe.skipIf(databaseUrl() === null)('event ownership while the subscription is paused', () => {
   let t: TestDatabase;
   const now = () => new Date('2026-09-25T00:00:00Z');
   const merged = {
@@ -54,12 +60,9 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     (ws: string) =>
     <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) =>
       t.db.tenant(ws, fn);
-  async function cappedWorkspace() {
+  async function pausedWorkspace() {
     const ws = await seedDeliveryWorkspace(t);
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
+    await pauseHosting(t);
     return ws;
   }
   function context(jobId: string = randomUUID()) {
@@ -85,17 +88,17 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     return { ctx, sent };
   }
 
-  it('advances past a full capped page to another tenant and a later erasure', async () => {
-    const capped = await cappedWorkspace();
+  it('advances past full paused pages in two workspaces to a later erasure', async () => {
+    const paused = await pausedWorkspace();
     const other = await seedDeliveryWorkspace(t);
-    const backlog = await t.db.tenant(capped, (tx) =>
+    const backlog = await t.db.tenant(paused, (tx) =>
       recordEvents(
         tx,
         Array.from({ length: EVENTS_SWEEP_BATCH }, () => merged),
       ),
     );
     const later = await record(other);
-    const erasure = await t.db.tenant(capped, (tx) =>
+    const erasure = await t.db.tenant(paused, (tx) =>
       recordEvent(tx, {
         topic: 'member.redacted',
         data: { member_id: randomUUID(), identity_ids: [] },
@@ -103,7 +106,7 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     );
     const publish = vi.fn(async () => {});
     const jobs = eventsJobs({
-      billingMode: 'polar',
+      hosted: true,
       client: () => ({ publish }) as unknown as EventsClient,
       pending: () => t.db.eventSweep(pendingEventWorkspaces),
     });
@@ -117,7 +120,7 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     expect(first.sent.some((job) => job.name === jobs.sweep.name)).toBe(false);
     const continued = [...queued];
     const deferrals: EventsPublishBatchPayload[] = [];
-    // Follow lane continuations only; capped explicit-ID continuations stay parked.
+    // Follow lane continuations only; paused explicit-ID continuations stay parked.
     for (let i = 0; i < continued.length; i++) {
       if (i > 200) throw Error('drain did not finish');
       const queuedJob = continued[i];
@@ -131,18 +134,19 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
       }
     }
     expect(deferrals.flatMap((p) => p.eventIds ?? []).sort()).toEqual(
-      backlog.map((e) => e.id).sort(),
+      [...backlog.map((e) => e.id), later.id].sort(),
     );
     expect(deferrals.every((p) => (p.eventIds?.length ?? 0) <= 25)).toBe(true);
     expect(deferrals.every((p) => p.capDeferrals === 1 && p.ownerJobId)).toBe(true);
-    expect(await row(capped, backlog[0]?.id as string)).toMatchObject({ attempts: 0 });
-    expect((await row(other, later.id))?.publishedAt).not.toBeNull();
-    expect(publish).toHaveBeenCalledTimes(2);
-    expect(await row(capped, erasure.id)).toMatchObject({ attempts: 1, publishedAt: now() });
+    expect(await row(paused, backlog[0]?.id as string)).toMatchObject({ attempts: 0 });
+    // The pause is the instance's, so the other workspace waits as well.
+    expect(await row(other, later.id)).toMatchObject({ attempts: 0, publishedAt: null });
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(await row(paused, erasure.id)).toMatchObject({ attempts: 1, publishedAt: now() });
   });
 
-  it('queues both capped and interrupted work without coalescing their continuations', async () => {
-    const ws = await cappedWorkspace();
+  it('queues both paused and interrupted work without coalescing their continuations', async () => {
+    const ws = await pausedWorkspace();
     const erasure = await t.db.tenant(ws, (tx) =>
       recordEvent(tx, {
         topic: 'member.redacted',
@@ -150,7 +154,7 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
       }),
     );
     const ordinary = [];
-    // Capped ordinary rows in the first chunk; four erasures in the second
+    // Paused ordinary rows in the first chunk; four erasures in the second
     // chunk wait on slots and must become an immediate abort continuation.
     for (let i = 0; i < PUBLICATION_CHUNK - 1; i++) ordinary.push(await record(ws));
     const interrupted = [];
@@ -172,7 +176,7 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
       held = false;
     });
     const jobs = eventsJobs({
-      billingMode: 'polar',
+      hosted: true,
       client: () => ({ publish }) as unknown as EventsClient,
     });
     const owner = context();
@@ -208,9 +212,9 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     expect(publish).toHaveBeenCalledTimes(1);
     expect(owner.sent).toHaveLength(2);
     expect(owner.sent[0]?.options).toMatchObject({ startAfter: expect.any(Number) });
-    const capped = owner.sent[0];
-    if (!capped) throw Error('missing capped continuation');
-    expect((capped.options as { startAfter: number }).startAfter).toBeGreaterThan(0);
+    const paused = owner.sent[0];
+    if (!paused) throw Error('missing paused continuation');
+    expect((paused.options as { startAfter: number }).startAfter).toBeGreaterThan(0);
     expect(owner.sent[1]?.options).toEqual({ startAfter: 0 });
     const continuations = owner.sent.map(
       (job) => job.payload as unknown as EventsPublishBatchPayload,
@@ -222,18 +226,18 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     expect(continuations.every((p) => p.ownerJobId === owner.ctx.jobId)).toBe(true);
   });
 
-  it('retries a refused cap enqueue, rejects duplicates and carries ownership through deferrals', async () => {
-    const ws = await cappedWorkspace();
+  it('retries a refused pause enqueue, rejects duplicates and carries ownership through deferrals', async () => {
+    const ws = await pausedWorkspace();
     const event = await record(ws);
     const publish = vi.fn(async () => {});
     const job = eventsJobs({
-      billingMode: 'polar',
+      hosted: true,
       client: () => ({ publish }) as unknown as EventsClient,
     }).publish;
     const owner = context();
     await expect(
       job.run({ workspaceId: ws, eventId: event.id }, { ...owner.ctx, enqueue: async () => null }),
-    ).rejects.toThrow('cap deferral was coalesced');
+    ).rejects.toThrow('pause deferral was coalesced');
     expect(await row(ws, event.id)).toMatchObject({ publishJobId: owner.ctx.jobId, attempts: 0 });
     const stale = context();
     await job.run({ workspaceId: ws, eventId: event.id }, stale.ctx);
@@ -244,9 +248,7 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     const child = context(first?.jobId);
     await job.run(first?.payload as EventsPublishPayload, child.ctx);
     expect(child.sent[0]?.payload).toMatchObject({ ownerJobId: owner.ctx.jobId, capDeferrals: 2 });
-    await t.db.tenant(ws, (tx) =>
-      tx.update(schema.workspaceSettings).set({ usageCapEvents: null }),
-    );
+    await setHosting(t, null);
     const resumed = child.sent[0];
     await job.run(resumed?.payload as EventsPublishPayload, context(resumed?.jobId).ctx);
     expect(publish).toHaveBeenCalledTimes(1);
@@ -255,29 +257,26 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps an adopted child owner and its attempt budget through cap deferral', async () => {
+  it('keeps an adopted child owner and its attempt budget through a pause', async () => {
     const ws = await seedDeliveryWorkspace(t);
     const event = await record(ws);
     const publish = vi.fn(async (): Promise<void> => {
       throw new OutpostPublishError('offline', true);
     });
     const jobs = eventsJobs({
-      billingMode: 'polar',
+      hosted: true,
       client: () => ({ publish }) as unknown as EventsClient,
     });
     const batch = context();
     await jobs.publishBatch.run({ workspaceId: ws, eventIds: [event.id] }, batch.ctx);
     const child = batch.sent[0];
     if (!child) throw Error('missing child');
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
-    const capped = context(child.jobId);
-    await jobs.publish.run(child.payload, capped.ctx);
+    await pauseHosting(t);
+    const paused = context(child.jobId);
+    await jobs.publish.run(child.payload, paused.ctx);
     expect(await row(ws, event.id)).toMatchObject({ publishJobId: child.jobId, attempts: 1 });
     expect(publish).toHaveBeenCalledTimes(1);
-    const deferred = capped.sent[0];
+    const deferred = paused.sent[0];
     if (!deferred) throw Error('missing deferred child');
     expect(deferred.payload).toMatchObject({
       ownerJobId: child.jobId,
@@ -288,13 +287,10 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
       retryLimit: 7,
       retryDelay: 20,
     });
-    // A batch-origin duplicate cannot take the claim from the adopted, capped child.
+    // A batch-origin duplicate cannot take the claim from the adopted, paused child.
     await jobs.publish.run(child.payload, context().ctx);
     expect(publish).toHaveBeenCalledTimes(1);
-    await t.superuser.query(
-      'update workspace_settings set usage_cap_events = null where workspace_id = $1',
-      [ws],
-    );
+    await setHosting(t, null);
     publish.mockResolvedValueOnce(undefined);
     await jobs.publish.run(deferred.payload, context(deferred.jobId).ctx);
     expect(publish).toHaveBeenCalledTimes(2);
@@ -303,9 +299,9 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
   });
 
   it('releases ownership when delivery is turned off, and only an unattempted event is swept again', async () => {
-    const ws = await cappedWorkspace();
+    const ws = await pausedWorkspace();
     const event = await record(ws);
-    const job = eventsJobs({ billingMode: 'polar', client: () => ({}) as EventsClient }).publish;
+    const job = eventsJobs({ hosted: true, client: () => ({}) as EventsClient }).publish;
     const owner = context();
     await job.run({ workspaceId: ws, eventId: event.id }, owner.ctx);
     const offline = eventsJobs({ client: () => null }).publish;
@@ -332,11 +328,11 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     ).toMatchObject({ ownedByJob: 0, published: 1 });
     expect(publish.mock.calls.map(([e]) => e.id)).toEqual([event.id]);
   });
-  // Explicit recovery honours the cap and the automatic owner.
+  // Explicit recovery honours the pause and the automatic owner.
 
-  it('explicit publish --since honours the hosted usage cap, still sends erasures, and is unchanged with billing off', async () => {
-    const ws = await cappedWorkspace();
-    const capped = await record(ws);
+  it('explicit publish --since waits while the subscription is paused, still sends erasures, and is unchanged on self-host', async () => {
+    const ws = await pausedWorkspace();
+    const waiting = await record(ws);
     const erasure = await t.db.tenant(ws, (tx) =>
       recordEvent(tx, {
         topic: 'member.redacted',
@@ -354,26 +350,26 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
       client,
       { since, dry_run: true },
       undefined,
-      'polar',
+      true,
     );
-    expect(preview).toMatchObject({ matched: 2, deferredByCap: 1, capped: true, touched: 0 });
+    expect(preview).toMatchObject({ matched: 2, deferredByPause: 1, paused: true, touched: 0 });
     expect(publish).not.toHaveBeenCalled();
 
-    const hosted = await publishRecordedEvents(run, ws, client, { since }, undefined, 'polar');
-    expect(hosted).toMatchObject({ matched: 2, deferredByCap: 1, published: 1, capped: true });
-    expect(hosted.hint).toContain('--usage-cap-events');
+    const hosted = await publishRecordedEvents(run, ws, client, { since }, undefined, true);
+    expect(hosted).toMatchObject({ matched: 2, deferredByPause: 1, published: 1, paused: true });
+    expect(hosted.hint).toContain('subscription');
     expect(publish.mock.calls.map(([e]) => e.id)).toEqual([erasure.id]);
-    expect(await row(ws, capped.id)).toMatchObject({ attempts: 0, publishedAt: null });
+    expect(await row(ws, waiting.id)).toMatchObject({ attempts: 0, publishedAt: null });
 
-    // Self-host: billing off reads no cap and sends as before.
+    // Self-host reads no hosting state and sends as before.
     const selfHost = await publishRecordedEvents(run, ws, client, { since });
-    expect(selfHost).toMatchObject({ published: 1, deferredByCap: 0, capped: false });
+    expect(selfHost).toMatchObject({ published: 1, deferredByPause: 0, paused: false });
     expect(selfHost).not.toHaveProperty('hint');
-    expect(publish.mock.calls.map(([e]) => e.id)).toContain(capped.id);
+    expect(publish.mock.calls.map(([e]) => e.id)).toContain(waiting.id);
   });
 
-  it('explicit publish reaches an erasure behind a full batch of capped rows', async () => {
-    const ws = await cappedWorkspace();
+  it('explicit publish reaches an erasure behind a full batch of paused rows', async () => {
+    const ws = await pausedWorkspace();
     const limit = 3;
     const backlog = await t.db.tenant(ws, (tx) =>
       recordEvents(
@@ -390,20 +386,20 @@ describe.skipIf(databaseUrl() === null)('event ownership before cap deferral', (
     const publish = vi.fn(async (_e: { id: string }) => {});
     const client = { publish, health: async () => ({ ok: true }) } as unknown as EventsClient;
     const since = '2000-01-01T00:00:00Z';
-    // Oldest first, the batch would be the three capped rows on every call.
+    // Oldest first, the batch would be the three paused rows on every call.
     const result = await publishRecordedEvents(
       runIn(ws),
       ws,
       client,
       { since, limit },
       undefined,
-      'polar',
+      true,
     );
-    expect(result).toMatchObject({ matched: limit, published: 1, deferredByCap: limit - 1 });
+    expect(result).toMatchObject({ matched: limit, published: 1, deferredByPause: limit - 1 });
     expect(publish.mock.calls.map(([e]) => e.id)).toEqual([erasure.id]);
     expect(await row(ws, erasure.id)).toMatchObject({ attempts: 1 });
-    for (const capped of backlog)
-      expect(await row(ws, capped.id)).toMatchObject({ attempts: 0, publishedAt: null });
+    for (const waiting of backlog)
+      expect(await row(ws, waiting.id)).toMatchObject({ attempts: 0, publishedAt: null });
   });
 
   it('explicit publish leaves a row a live automatic job owns to that job, and recovers it once the owner is dead', async () => {
