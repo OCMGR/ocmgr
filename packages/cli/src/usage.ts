@@ -1,18 +1,4 @@
-import {
-  type BillingConfig,
-  createUsageNotifier,
-  ingestUsageEvent,
-  type PolarUsageLike,
-  validateUsageMeters,
-} from '@ocmgr/auth';
-import {
-  createUsageWriter,
-  readBillingWorkspace,
-  schema,
-  type TenantDb,
-  usageWorkspaces,
-} from '@ocmgr/db';
-import { notifyUsageThresholds } from '@ocmgr/engine';
+import { createUsageWriter, schema, type TenantDb, usageWorkspaces } from '@ocmgr/db';
 import { type EventsClient, mcpTenantId } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
 import pg from 'pg';
@@ -92,15 +78,6 @@ export function usageRollupJob(options: {
         max: 2,
         connectionTimeoutMillis: 5_000,
       });
-      const notifier =
-        options.env.OCMGR_BILLING === 'polar'
-          ? createUsageNotifier(options.connectionString, {
-              publicUrl: options.env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000',
-              smtpUrl: options.env.SMTP_URL,
-              from: options.env.OCMGR_MAIL_FROM,
-              log: ctx.log,
-            })
-          : null;
       try {
         const writer = createUsageWriter(pool);
         const client = eventsClientFromEnv(options.env);
@@ -138,132 +115,9 @@ export function usageRollupJob(options: {
             });
           }
         }
-        // Evaluate after every family's rollups have settled, not halfway through it.
-        let notificationFailures = 0;
-        let notificationFamilies = 0;
-        if (notifier)
-          for (const workspaceId of workspaces) {
-            // Every root is in the instance list. Notify it once, after all
-            // rollups, rather than retrying the same family for each child.
-            let counted = false;
-            try {
-              const parent = await options.db.tenant(workspaceId, readBillingWorkspace);
-              if (parent) continue;
-              notificationFamilies += 1;
-              counted = true;
-              await notifyUsageThresholds(options.db, workspaceId, 'polar', notifier.notify, now);
-            } catch (error) {
-              // A failed discovery is also a failed notification attempt.
-              if (!counted) notificationFamilies += 1;
-              notificationFailures += 1;
-              ctx.log('usage notification failed for one family', {
-                workspace_id: workspaceId,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            }
-          }
-        ctx.log('usage rolled up', {
-          workspaces: workspaces.length,
-          failed,
-          notificationFamilies,
-          notificationFailures,
-        });
-        if (notificationFailures > 0 && notificationFailures === notificationFamilies)
-          throw new Error('Usage notifications failed for every family');
+        ctx.log('usage rolled up', { workspaces: workspaces.length, failed });
         if (failed === workspaces.length && failed > 0)
           throw new Error('Usage rollup failed for every workspace');
-      } finally {
-        await notifier?.close();
-        await pool.end();
-      }
-    },
-  });
-}
-
-export const USAGE_SYNC_CRON = '50 0 * * *';
-export async function syncUsage(options: {
-  db: TenantDb;
-  writer: ReturnType<typeof createUsageWriter>;
-  client: PolarUsageLike;
-  config: BillingConfig;
-  now?: Date;
-  log?: (message: string, fields?: Record<string, unknown>) => void;
-}) {
-  if (options.config.mode === 'off') return 0;
-  await validateUsageMeters(options.client, options.config);
-  const now = options.now ?? new Date();
-  let submitted = 0;
-  let failed = 0;
-  for (const workspaceId of await usageWorkspaces(options.db)) {
-    let stage = 'prepare';
-    try {
-      // Read the billing parent only once there is something to submit, so a
-      // workspace with nothing to send costs no extra tenant transaction.
-      let billingWorkspaceId: string | undefined;
-      for (;;) {
-        stage = 'prepare';
-        const rows = await options.writer.prepareSubmission(workspaceId, now);
-        if (!rows.length) break;
-        billingWorkspaceId ??=
-          (await options.db.tenant(workspaceId, readBillingWorkspace))?.id ?? workspaceId;
-        let acknowledged = 0;
-        for (const row of rows) {
-          stage = 'submit';
-          await ingestUsageEvent(options.client, { workspaceId, billingWorkspaceId, ...row });
-          stage = 'acknowledge';
-          if (await options.writer.acknowledgeSubmission(workspaceId, row, now)) acknowledged += 1;
-          submitted++;
-        }
-        /*
-         * A batch that marked nothing billed is the same five hundred rows
-         * `prepareSubmission` will hand back on the next turn of this loop, and
-         * every one of them has already been ingested at Polar. Left to run, it
-         * would re-send them until `expireInSeconds` kills the job an hour later.
-         * This run cannot make progress. Say so once and leave the rows for
-         * tomorrow's; they are still pending, and nothing is lost.
-         */
-        if (acknowledged === 0) {
-          options.log?.('usage sync acknowledged nothing; leaving the batch for the next run', {
-            workspace_id: workspaceId,
-            rows: rows.length,
-          });
-          break;
-        }
-      }
-    } catch {
-      failed++;
-      options.log?.('usage sync failed for one workspace', { workspace_id: workspaceId, stage });
-    }
-  }
-  if (failed)
-    throw new Error(`Usage sync failed for ${failed} workspace${failed === 1 ? '' : 's'}`);
-  return submitted;
-}
-export function usageSyncJob(options: {
-  db: TenantDb;
-  connectionString: string;
-  client: PolarUsageLike;
-  config: BillingConfig;
-}) {
-  return defineSystemJob({
-    name: 'usage.sync',
-    schema: z.object({}),
-    queue: { policy: 'singleton', retryLimit: 3, retryDelay: 300, expireInSeconds: 3600 },
-    work: { localConcurrency: 1 },
-    run: async (_payload, ctx) => {
-      if (options.config.mode === 'off') return;
-      const pool = new pg.Pool({
-        connectionString: options.connectionString,
-        max: 2,
-        connectionTimeoutMillis: 5_000,
-      });
-      try {
-        const submitted = await syncUsage({
-          ...options,
-          writer: createUsageWriter(pool),
-          log: ctx.log,
-        });
-        ctx.log('usage submitted', { submitted });
       } finally {
         await pool.end();
       }

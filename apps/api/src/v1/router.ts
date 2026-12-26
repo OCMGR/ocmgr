@@ -28,6 +28,7 @@ import { type Context, Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readJson } from '../body.js';
 import { badRequest, forbidden } from '../errors.js';
 import { exploreAccess } from '../explore-access.js';
+import type { HostingGate } from '../hosting-gate.js';
 import { imageResponse } from '../image-response.js';
 import type { ApiEnv } from '../principal.js';
 import { actorFor, crossSiteWrite, requireScope } from '../principal.js';
@@ -73,7 +74,9 @@ function wantsFile(c: Context<ApiEnv>, parsed: unknown): boolean {
   });
 }
 
-export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiEnv> {
+export function v1Router(
+  deps: ServerDeps & { limiter: RateLimiter; gate?: HostingGate | undefined },
+): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
   /*
    * ADR 0047 for the two portraits. A face is as identifying as a name, so an
@@ -203,6 +206,10 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         );
         raw = queryInput(c, route, body);
       }
+      if (deps.gate) {
+        const error = await deps.gate.variantError(principal.workspaceId, route.tool, raw);
+        if (error) throw error;
+      }
       // The tool's schema is the validator. A REST client and an agent get the
       // same "you sent the wrong thing" for the same mistake, because it is the
       // same schema saying so.
@@ -285,9 +292,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         actor: actorFor(principal),
         ...(principal.kind === 'session' ? { cardSenderName: principal.name } : {}),
         surface: principal.kind === 'session' ? 'web' : 'rest',
-        // So `workspace_stats.billing` can say whether anything is enforcing
-        // the plan it reports, rather than only what the plan says (ADR 0018).
-        billingMode: deps.billing === undefined ? 'off' : 'polar',
+        managed: deps.hosted === true,
         ...(deps.importRoot !== undefined ? { importRoot: deps.importRoot } : {}),
         ...(deps.exportDir !== undefined ? { exportDir: deps.exportDir } : {}),
         ...(deps.inlineExportBytes !== undefined

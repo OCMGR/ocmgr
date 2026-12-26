@@ -198,8 +198,6 @@ it('settings accept GET spellings, retain aliases, and reject conflicts', () => 
       replySlaHours: 8,
       judgmentEnabled: false,
       eventsIncludePersonalData: true,
-      usageCapEvents: 100,
-      usageAlertFraction: 0.5,
       enrichmentCaps: {},
     }),
   ).toMatchObject({
@@ -207,8 +205,6 @@ it('settings accept GET spellings, retain aliases, and reject conflicts', () => 
     reply_sla_hours: 8,
     judgment: { enabled: false },
     events_include_personal_data: true,
-    usage_cap_events: 100,
-    usage_alert_fraction: 0.5,
     enrichment_caps: {},
   });
   expect(input.parse({ team_domains: [], judgment: { enabled: true } })).toMatchObject({

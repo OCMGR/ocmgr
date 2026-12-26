@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
+  HOSTING_HINT,
   lockWorkspace as lockGraph,
-  readUsageLimit,
+  movementPaused,
   schema,
   type TenantDb,
   type TenantTx,
@@ -691,16 +692,15 @@ function requireVerified(sink: { verifiedAt: Date | null }): void {
   );
 }
 
-const testCapRefusal = () =>
+const testPausedRefusal = () =>
   new RequestRefusedError(
     'CONFLICT',
-    'The workspace usage cap is holding this sink test.',
-    'Retry the same request after the cap lifts.',
+    'The subscription on this instance has ended, so sink tests are paused.',
+    HOSTING_HINT,
   );
 
-async function testCapped(tx: TenantTx, runtime: Pick<SinkRuntime, 'billingMode' | 'now'>) {
-  const limit = await readUsageLimit(tx, runtime.billingMode ?? 'off', runtime.now?.());
-  return limit?.state === 'capped';
+function testPaused(tx: TenantTx, runtime: Pick<SinkRuntime, 'hosted' | 'now'>) {
+  return movementPaused(tx, runtime.hosted, runtime.now?.());
 }
 
 /** The latest previous test that no longer holds back a new one. */
@@ -725,10 +725,10 @@ export async function previewSinkTest(
   tx: TenantTx,
   sinkRef: string,
   subjectRef: string,
-  runtime: Pick<SinkRuntime, 'billingMode' | 'now'> = {},
+  runtime: Pick<SinkRuntime, 'hosted' | 'now'> = {},
 ) {
   const sink = await sinkRow(tx, sinkRef);
-  if (await testCapped(tx, runtime)) throw testCapRefusal();
+  if (await testPaused(tx, runtime)) throw testPausedRefusal();
   requireVerified(sink);
   if (sink.lastTestAt !== null && sink.lastTestAt > cooldownCutoff(runtime.now?.() ?? new Date()))
     throw new SinkTestCooldownError(SINK_TEST_COOLDOWN_SECONDS);
@@ -799,7 +799,7 @@ async function sendSinkTestOnce(
   sinkId = await db.tenant(workspaceId, (tx) => resolveSinkRef(tx, sinkId));
   const prepared = await db.tenant(workspaceId, async (tx) => {
     const sink = await sinkRow(tx, sinkId);
-    const capped = await testCapped(tx, runtime);
+    const paused = await testPaused(tx, runtime);
     if (previous) {
       const subjectId = previous.organisationId ?? previous.memberId;
       if (!subjectId) throw new Error('The pending sink test has no subject');
@@ -808,10 +808,10 @@ async function sendSinkTestOnce(
         subjectId,
         deliveryId: previous.deliveryId,
         mapping: sink.mapping,
-        capped,
+        paused,
       };
     }
-    if (capped) throw testCapRefusal();
+    if (paused) throw testPausedRefusal();
     requireVerified(sink);
     const claimed = await tx
       .update(sinks)
@@ -851,10 +851,10 @@ async function sendSinkTestOnce(
       })
       .returning({ id: sinkDeliveries.id });
     if (delivery === undefined) throw new Error('the test delivery was not created');
-    return { subjectKind, subjectId, deliveryId: delivery.id, mapping: loaded.mapping.id, capped };
+    return { subjectKind, subjectId, deliveryId: delivery.id, mapping: loaded.mapping.id, paused };
   });
   let properties: Record<string, unknown> = {};
-  let outcome = prepared.capped
+  let outcome = prepared.paused
     ? undefined
     : await deliverSink(db, workspaceId, prepared.deliveryId, runtime, {
         test: true,
@@ -881,7 +881,7 @@ async function sendSinkTestOnce(
   } else if (delivery?.status === 'skipped' || delivery?.status === 'failed') {
     outcome = { status: delivery.status, reason: delivery.reason ?? 'delivery is final' };
   }
-  if (!outcome) throw testCapRefusal();
+  if (!outcome) throw testPausedRefusal();
   await recordSinkAudit(
     db,
     workspaceId,

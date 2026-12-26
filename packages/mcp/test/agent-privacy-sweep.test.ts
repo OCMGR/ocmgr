@@ -30,7 +30,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
-  seedBillingChild,
+  seedChildWorkspace,
   seedConnection,
   seedIdentity,
   seedIngestRun,
@@ -588,14 +588,14 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     if (!tool) throw new Error(name);
     return invokeTool(
       tool,
-      { ...context(ws, agent), ...(name === 'get_usage' ? { billingMode: 'polar' as const } : {}) },
+      { ...context(ws, agent), ...(name === 'get_usage' ? { managed: true } : {}) },
       tool.input.parse(args),
     );
   }
 
   async function fixture(mode: AgentPrivacyMode): Promise<{ ws: string; ids: Ids }> {
     const ws = await seedWorkspace(t.system);
-    const sibling = await seedBillingChild(t, ws, 'Sweep sibling');
+    const sibling = await seedChildWorkspace(t, ws, 'Sweep sibling');
     await t.db.tenant(sibling, async (tx) => {
       const connection = await seedConnection(tx);
       await seedIdentity(tx, connection, { externalId: EXTERNAL });
@@ -961,7 +961,7 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
           tool,
           {
             ...context(ws, true),
-            ...(tool.name === 'get_usage' ? { billingMode: 'polar' as const } : {}),
+            ...(tool.name === 'get_usage' ? { managed: true } : {}),
           },
           args,
         );

@@ -32,11 +32,7 @@ import {
   type Workspace,
   type WorkspaceMember,
 } from './auth.js';
-import {
-  browserSessionChanged,
-  notifySessionChange,
-  setWorkspaceDestination,
-} from './browser-session.js';
+import { browserSessionChanged, notifySessionChange } from './browser-session.js';
 import { api, unwrap } from './client.js';
 import { useSecretRequest } from './secret-request.js';
 import { clearSessionData, SESSION_KEY } from './session-cache.js';
@@ -87,12 +83,11 @@ export function useSignOut() {
  * data while it refetches, which here means one community's members under
  * another community's name.
  */
-export function useSwitchWorkspace(destination?: 'billing') {
+export function useSwitchWorkspace() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (workspaceId: string) => setActiveWorkspace(workspaceId),
     async onSuccess() {
-      setWorkspaceDestination(client, destination);
       clearSessionData(client);
       notifySessionChange(client);
       // The cookie has already switched. Drop the previous context and its

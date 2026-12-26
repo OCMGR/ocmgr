@@ -127,7 +127,7 @@ const isReplay = (row: Pick<InboundRow, 'replayedFrom' | 'providerEventId'>) =>
  *
  * A receipt the source sent of its own accord (a signed webhook, a piece
  * webhook, a live push, which is processed exactly as a source's delivery is,
- * or a PostHog page the usage cap held back) waits while its connection is
+ * or a PostHog page an earlier release held back) waits while its connection is
  * paused, disconnected or needs reauthorization: it stays `received`, with
  * {@link STOPPED_DELIVERY} as its error, held until the connection is active
  * again (`connection-activation.ts`), when every path that activates it
@@ -204,7 +204,10 @@ export const PushSourceData = z.strictObject({
     ),
 });
 export const InboundReceipt = z.strictObject({
-  usage_state: z.literal('capped').optional(),
+  paused: z
+    .literal(true)
+    .optional()
+    .describe('Received and held: the subscription on this hosted instance has ended.'),
   inbound_event_id: z.uuid(),
   duplicate: z.boolean(),
   live: z
@@ -386,7 +389,7 @@ function view(
  * routing reads to tell live from history (ADR 0037's amendments) and usage
  * reads to bill it (ADR 0034). A push that did not say it was live, and every
  * Common Room compatibility push, is a `push` run. A PostHog
- * poll page held back by the usage cap (`usage-deferred`) is the `poll` run it
+ * poll page an earlier release held back (`usage-deferred`) is the `poll` run it
  * would have been undeferred. Source deliveries, live pushes and manual
  * activity are `webhook` runs.
  */
@@ -2591,8 +2594,8 @@ async function processInboundOnce(
        * A push that did not say it was live, and every Common Room
        * compatibility push, is a `push` run: history for tag routing, movement
        * for usage. Source deliveries, live pushes and manual
-       * activity are `webhook` runs. A PostHog poll page held back by the
-       * usage cap (`usage-deferred`) is the `poll` run it would have been
+       * activity are `webhook` runs. A PostHog poll page held back by
+       * an earlier release (`usage-deferred`) is the `poll` run it would have been
        * undeferred, for usage as for routing: a webhook run is movement from
        * the first event, a poll is free until the first complete ingest.
        */

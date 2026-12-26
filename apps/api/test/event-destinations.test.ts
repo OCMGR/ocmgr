@@ -10,7 +10,7 @@ import {
 import { TOOLS_BY_NAME, type ToolContext } from '@ocmgr/mcp';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeDeliveryServer } from '../../../packages/events/test/fake-server.js';
-import { exemptFromGate } from '../src/billing-gate.js';
+import { exemptFromGate } from '../src/hosting-gate.js';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 
 const mutations = [
@@ -56,7 +56,7 @@ it('requires admin in MCP before any network call, and refuses hosted portals', 
   }
   await expect(
     TOOLS_BY_NAME.get('create_destinations_portal')?.handler(
-      { ...context, adminEnabled: true, billingMode: 'polar' },
+      { ...context, adminEnabled: true, managed: true },
       {},
     ),
   ).rejects.toMatchObject({ code: 'FORBIDDEN' });
@@ -78,9 +78,9 @@ async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Pr
     apply(saved);
   }
 }
-it('follows OCMGR_QUEUE_DESTINATIONS, not billing mode, for webhooksOnly', async () => {
+it('follows OCMGR_QUEUE_DESTINATIONS, not the hosted flag, for webhooksOnly', async () => {
   const context = {
-    billingMode: 'polar',
+    managed: true,
     eventsClient: () => ({ destinationTypes: async () => [] }),
   } as unknown as ToolContext;
   const tool = TOOLS_BY_NAME.get('list_destination_types');
@@ -91,7 +91,7 @@ it('follows OCMGR_QUEUE_DESTINATIONS, not billing mode, for webhooksOnly', async
     [{ OCMGR_EGRESS_PRIVATE: 'allow', OCMGR_QUEUE_DESTINATIONS: undefined }, false],
     [{ OCMGR_EGRESS_PRIVATE: 'allow', OCMGR_QUEUE_DESTINATIONS: 'deny' }, true],
   ] as const)
-    await withEnv({ OCMGR_HOSTED: undefined, OCMGR_BILLING: undefined, ...vars }, async () =>
+    await withEnv({ OCMGR_HOSTED: undefined, ...vars }, async () =>
       expect(await tool?.handler(context, {}), JSON.stringify(vars)).toMatchObject({
         webhooksOnly,
       }),

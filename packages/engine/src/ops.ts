@@ -154,16 +154,6 @@ export interface WorkspaceOps {
   publicationsBackfill: z.infer<typeof PublicationsBackfillStatus>;
   usage: {
     lastRollupAt: string | null;
-    lastSyncAt: string | null;
-    /**
-     * Whether this workspace's cap can be evaluated at all.
-     *
-     * `unknown` means it has a cap and no `plan_included_events`, which is a
-     * reconcile of ours that has not run or has failed. Nothing is paused for
-     * it — which is exactly why an operator has to be able to
-     * see it here, since the customer will not notice anything at all.
-     */
-    allowance: 'known' | 'unknown' | 'not_applicable';
   };
   connections: OpsConnection[];
   routing: OpsRouting;
@@ -260,13 +250,8 @@ export async function workspaceOps(tx: TenantTx): Promise<WorkspaceOps> {
   ).rows;
 
   const usage = (
-    await tx.execute<{ rollup: Date | null; sync: Date | null }>(
-      sql`select max(rolled_up_at) as rollup, max(billed_at) as sync from usage_days`,
-    )
-  ).rows[0];
-  const plan = (
-    await tx.execute<{ included: number | null; cap: number | null }>(
-      sql`select plan_included_events as included, usage_cap_events as cap from workspace_settings limit 1`,
+    await tx.execute<{ rollup: Date | null }>(
+      sql`select max(rolled_up_at) as rollup from usage_days`,
     )
   ).rows[0];
   const judgment = await getJudgmentUsage(tx);
@@ -305,13 +290,6 @@ export async function workspaceOps(tx: TenantTx): Promise<WorkspaceOps> {
     keys,
     usage: {
       lastRollupAt: iso(usage?.rollup ?? null),
-      lastSyncAt: iso(usage?.sync ?? null),
-      allowance:
-        plan?.cap == null
-          ? ('not_applicable' as const)
-          : plan.included == null
-            ? ('unknown' as const)
-            : ('known' as const),
     },
     connections: connections.map((c) => ({
       id: c.id,

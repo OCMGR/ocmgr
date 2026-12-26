@@ -3,14 +3,6 @@
  * The system (no-RLS) handle is deliberately not re-exported; see `./system.ts`.
  */
 export * from './api-keys.js';
-/**
- * Billing (ADR 0018). The reads take a tenant transaction like everything else;
- * `createBillingWriter` takes a pool and keeps the owner-role handle inside
- * this package, so no caller has to import the system module to record a
- * payment. See `./billing.ts`.
- */
-export * from './billing.js';
-export { readBillingFamily, readBillingWorkspace, readWorkspaceFacts } from './billing-family.js';
 export * from './cluster.js';
 export { afterTransactionCommit } from './commit-hooks.js';
 export {
@@ -21,6 +13,7 @@ export {
 export * from './erasure-labels.js';
 export * from './erasure-subjects.js';
 export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fence-telemetry.js';
+export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
 export * from './job-attempt.js';
 export * from './labels.js';
@@ -59,6 +52,7 @@ export {
   recordWorkspaceUserChange,
   type SessionFactorEvidence,
 } from './workspace-access.js';
+export { readFamilyUsage, readWorkspaceFacts } from './workspace-family.js';
 export {
   FenceUpgradeError,
   type GraphFenceMode,

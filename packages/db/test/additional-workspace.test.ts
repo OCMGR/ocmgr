@@ -3,7 +3,6 @@ import { RequestRefusedError } from '@ocmgr/core';
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createBillingWriter, planAccess, readPlan } from '../src/billing.js';
 import {
   createAdditionalWorkspace,
   createSystemDb,
@@ -44,7 +43,7 @@ describe.skipIf(databaseUrl() === null)('additional workspace creation', () => {
   const count = async () =>
     Number((await t.superuser.query('select count(*) from workspaces')).rows[0].count);
 
-  it('creates the organisation and owner, and keeps the family flat even with billing off', async () => {
+  it('creates the organisation and owner, and keeps the family flat', async () => {
     const child = await create('Child');
     const grandchild = await create('Grandchild', child.id);
     expect(child.billingWorkspaceId).toBe(parent);
@@ -80,77 +79,20 @@ describe.skipIf(databaseUrl() === null)('additional workspace creation', () => {
     expect(settings?.planStatus).toBe('none');
   });
 
-  it('copies every plan column from the root without Polar identities or ordinary settings', async () => {
-    const endsAt = new Date('2099-01-01T00:00:00Z');
-    const syncedAt = new Date('2026-12-01T00:00:00Z');
-    await createBillingWriter(t.pool).writePlan(parent, {
-      tier: 'pro',
-      status: 'active',
-      includedEvents: 12345,
-      endsAt,
-      syncedAt,
-      customerId: 'cus_parent',
-      subscriptionId: 'sub_parent',
-    });
+  it('starts a child with ordinary default settings, not the root’s', async () => {
     await t.db.tenant(parent, (tx) =>
       tx.update(schema.workspaceSettings).set({ replySlaHours: 23, teamDomains: ['example.com'] }),
     );
-    const child = await create('Paid child', parent, { OCMGR_BILLING: 'polar' });
+    const child = await create('Defaults child', parent);
     const settings = await t.db.tenant(
       child.id,
       async (tx) => (await tx.select().from(schema.workspaceSettings))[0],
     );
     expect(settings).toMatchObject({
       billingWorkspaceId: parent,
-      planTier: 'pro',
-      planStatus: 'active',
-      planIncludedEvents: 12345,
-      planEndsAt: endsAt,
-      planSyncedAt: syncedAt,
-      polarCustomerId: null,
-      polarSubscriptionId: null,
       replySlaHours: 4,
       teamDomains: [],
     });
-    expect(planAccess(await t.db.tenant(child.id, readPlan))).toMatchObject({
-      writes: true,
-      state: 'open',
-    });
-    // The root is authoritative even if the immediate parent's mirror is stale.
-    await createBillingWriter(t.pool).writePlan(child.id, { status: 'none', tier: 'none' });
-    const grandchild = await create('Paid grandchild', child.id, { OCMGR_BILLING: 'polar' });
-    expect(planAccess(await t.db.tenant(grandchild.id, readPlan))).toMatchObject({
-      writes: true,
-      state: 'open',
-    });
-    const selfHosted = await create('Unbilled child');
-    expect(selfHosted.billingWorkspaceId).toBe(parent);
-    expect(await t.db.tenant(selfHosted.id, readPlan)).toMatchObject({
-      status: 'none',
-      tier: 'none',
-      includedEvents: null,
-    });
-  });
-
-  it.each(['member', 'viewer'] as const)('refuses a %s in the shared path', async (role) => {
-    const user = randomUUID();
-    await t.system
-      .insert(schema.authUser)
-      .values({ id: user, name: role, email: `${role}@example.com` });
-    await t.system
-      .insert(schema.authMember)
-      .values({ id: randomUUID(), organizationId: parent, userId: user, role });
-    const before = await count();
-    await expect(
-      createAdditionalWorkspace(t.system, {
-        origin: 'served',
-        name: role,
-        creatorUserId: user,
-        fromWorkspaceId: parent,
-        addOwnerMember: true,
-      }),
-    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(await count()).toBe(before);
   });
 
   it('allows M-1 and refuses at M, including terminal roots', async () => {

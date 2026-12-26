@@ -7,7 +7,7 @@ import { drainSignals } from './signal-webhooks.js';
 
 // Bound each tick, rotating where we start to avoid starving a workspace
 // behind a slower destination. Neither queue can block source health alerts.
-export function trackingJob(getClient: () => EventsClient | null) {
+export function trackingJob(getClient: () => EventsClient | null, hosted = false) {
   return defineSystemJob({
     name: 'events.outcomes',
     schema: z.object({}),
@@ -15,13 +15,14 @@ export function trackingJob(getClient: () => EventsClient | null) {
     sendOptions: () => ({ singletonKey: 'events.outcomes' }),
     work: { localConcurrency: 1 },
     run: async (_payload, ctx) => {
-      await processTracking(ctx.db, getClient, ctx.signal);
+      await processTracking(ctx.db, getClient, hosted, ctx.signal);
     },
   });
 }
 async function processTracking(
   db: TenantDb,
   getClient: () => EventsClient | null,
+  hosted: boolean,
   signal?: AbortSignal,
 ) {
   const workspaces = await usageWorkspaces(db);
@@ -51,7 +52,7 @@ async function processTracking(
       }
       if (client && send.has(ws) && Date.now() < stop) {
         try {
-          if ((await drainSignals(db, ws, client, 100)) < 100) send.delete(ws);
+          if ((await drainSignals(db, ws, client, 100, hosted)) < 100) send.delete(ws);
         } catch {
           failures++;
           send.delete(ws);

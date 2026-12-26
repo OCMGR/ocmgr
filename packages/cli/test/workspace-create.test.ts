@@ -40,7 +40,6 @@ describe.skipIf(databaseUrl() === null)('workspace create terminal parity', () =
         ...process.env,
         DATABASE_URL: t.url,
         OCMGR_WORKSPACE: undefined,
-        OCMGR_BILLING: 'off',
         OCMGR_MAX_WORKSPACES: cap,
       },
     });

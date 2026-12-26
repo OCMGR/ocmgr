@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -364,6 +364,7 @@ export async function reconcileMcpSubscriptions(
   now = new Date(),
   publicUrl = 'http://localhost:3000',
   dispatchSettledReplay = false,
+  hosted = false,
 ) {
   const rows = await run((tx) => tx.select().from(t).orderBy(asc(t.id)));
   // Remove legacy agent destinations in the workspace tenant only.
@@ -395,12 +396,14 @@ export async function reconcileMcpSubscriptions(
   }
   // Once per principal per sweep, independent of event volume. Never read attempts
   // for revoked/cancelled subscriptions, and never let one grant block another.
-  const active = await run(async (tx) => {
+  const { active, dispatch } = await run(async (tx) => {
+    // Reconcile acknowledgements before they expire, even when replay is paused.
+    const dispatch = dispatchSettledReplay && !(await movementPaused(tx, hosted, now));
     const candidates = await tx.select().from(t);
     const allowed = [];
     for (const row of candidates)
       if (row.expiresAt > now && (await mcpSubscriptionAuthorized(tx, row.id))) allowed.push(row);
-    return allowed;
+    return { active: allowed, dispatch };
   });
   for (const principal of new Set(active.map((s) => s.principal))) {
     try {
@@ -424,7 +427,7 @@ export async function reconcileMcpSubscriptions(
           undefined,
           now,
           acknowledgements,
-          dispatchSettledReplay ? 'settled-replay' : false,
+          dispatch ? 'settled-replay' : false,
         );
     } catch (error) {
       failed ??= error;
@@ -460,6 +463,7 @@ export async function sweepMcpSubscriptions(
   after?: string,
   onFailure?: (workspaceId: string) => void,
   publicUrl = 'http://localhost:3000',
+  hosted = false,
 ) {
   const deadline = Date.now() + 20_000;
   const rows = await db.sweeper(
@@ -482,6 +486,7 @@ export async function sweepMcpSubscriptions(
         new Date(),
         publicUrl,
         true,
+        hosted,
       );
     } catch {
       onFailure?.(row.id);

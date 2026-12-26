@@ -2020,7 +2020,7 @@
   },
   {
     "name": "usage",
-    "description": "This month and last: daily data movement and hosted usage limits",
+    "description": "This month and last: events in and out for each day",
     "registration": "registerUsage"
   },
   {
@@ -2378,7 +2378,7 @@
           },
           {
             "flags": "--from <workspace>",
-            "description": "Parent workspace id or slug (shares its billing plan)"
+            "description": "Parent workspace id or slug; usage is reported for the family"
           },
           {
             "flags": "--owner-email <email>",
@@ -2435,14 +2435,6 @@
               {
                 "flags": "--no-judgment-enabled",
                 "description": "Opt out of judgment and tone; sends nothing to TypeSafe"
-              },
-              {
-                "flags": "--usage-cap-events <n>",
-                "description": "Monthly overage event limit; null clears it"
-              },
-              {
-                "flags": "--usage-alert-fraction <n>",
-                "description": "Alert fraction, greater than zero and at most one"
               },
               {
                 "flags": "--reply-sla-hours <n>",
@@ -7384,17 +7376,6 @@
           }
         ],
         "registration": "registerJobs"
-      }
-    ]
-  },
-  {
-    "name": "billing",
-    "description": "What this workspace is paying for, and until when (hosted only)",
-    "commands": [
-      {
-        "name": "status",
-        "description": "Plan status, trial or renewal date, and whether writes are gated",
-        "registration": "registerBilling"
       }
     ]
   },

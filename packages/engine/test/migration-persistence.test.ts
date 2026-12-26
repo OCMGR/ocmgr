@@ -1,14 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createBillingWriter, schema, type TenantDb } from '@ocmgr/db';
+import { schema, type TenantDb } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
 import { and, eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { ingest } from '../src/ingest.js';
@@ -267,9 +269,9 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
     expect(unrelated?.data).not.toBeNull();
     expect(unrelated?.redactedAt).toBeNull();
   });
-  it.each(['polar', 'off'] as const)(
-    'holds staged migration ingest only on a lapsed hosted plan (%s)',
-    async (mode) => {
+  it.each([true, false])(
+    'holds staged migration ingest only while hosting is paused (hosted: %s)',
+    async (hosted) => {
       const { ws, run } = await setup(['contacts']);
       await t.db.tenant(ws, (tx) =>
         stageMigrationPage(tx, {
@@ -279,12 +281,8 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
           page: page([contact()]),
         }),
       );
-      const billing = createBillingWriter(t.pool);
-      await billing.writePlan(ws, {
-        status: 'canceled',
-        endsAt: new Date(Date.now() - 31 * 86400000),
-      });
-      const job = migrationJobs('http://localhost:3000', mode).process;
+      await pauseHosting(t);
+      const job = migrationJobs('http://localhost:3000', hosted).process;
       const ctx: JobContext = {
         db: t.db,
         now: () => new Date(),
@@ -295,12 +293,12 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
       };
       const records = () => t.db.tenant(ws, (tx) => tx.select().from(schema.migrationRecords));
       await job.run({ workspaceId: ws, id: run.id }, ctx);
-      expect(await records()).toHaveLength(mode === 'polar' ? 0 : 1);
-      if (mode === 'polar') {
+      expect(await records()).toHaveLength(hosted ? 0 : 1);
+      if (hosted) {
         const [held] = await t.db.tenant(ws, (tx) => tx.select().from(schema.migrationPages));
         expect(held?.appliedAt).toBeNull();
         expect(held?.payload).not.toBeNull();
-        await billing.writePlan(ws, { status: 'active', endsAt: new Date(Date.now() + 86400000) });
+        await setHosting(t, null);
         await t.db.tenant(ws, (tx) =>
           tx.update(schema.migrationRuns).set({ nextAttemptAt: new Date(0) }),
         );

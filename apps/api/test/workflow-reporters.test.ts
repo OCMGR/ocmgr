@@ -9,7 +9,12 @@ import {
 } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
+import {
+  pauseHosting,
+  seedConnection,
+  seedIdentity,
+  setHosting,
+} from '../../../packages/db/test/harness.js';
 import {
   recordOutboxReceipts,
   reserveWebhooks,
@@ -19,7 +24,7 @@ import { apiHarness, databaseUrl, post } from './harness.js';
 describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
   it('permits only the paired reporting key to verify a native automation without Outpost', async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `test:${Buffer.alloc(32, 7).toString('base64')}`);
-    const h = await apiHarness({ auth: true, eventsClient: () => null });
+    const h = await apiHarness({ auth: true, hosted: true, eventsClient: () => null });
     try {
       const cookies = await h.signIn?.('owner@automation.example', {
         workspaceId: h.workspaceId,
@@ -57,6 +62,7 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
           token,
           ...post({ action: 'verify', subscription: reply.destination.id }),
         });
+      await pauseHosting(h.t);
       const res = await verify(key.token);
       expect(res.status, await res.clone().text()).toBe(200);
       expect(await res.json()).toEqual({ ok: true, steps: ['step_1'] });
@@ -71,7 +77,7 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
     'attributes a %s action to the claimed delivery without granting general write',
     async (provider) => {
       vi.stubEnv('OCMGR_MASTER_KEYS', `test:${Buffer.alloc(32, 7).toString('base64')}`);
-      const h = await apiHarness({ auth: true, eventsClient: () => null });
+      const h = await apiHarness({ auth: true, hosted: true, eventsClient: () => null });
       try {
         const cookies = await h.signIn?.('owner@automation.example', {
           workspaceId: h.workspaceId,
@@ -159,6 +165,7 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
           delivery: delivery.id,
           ...(n8n ? { workflow_id: '71', execution_id: '42' } : {}),
         };
+        await pauseHosting(h.t);
         const claim = await callback({ ...ref, action: 'claim' });
         expect(claim.proceed).toBe(true);
         const { run_id } = await callback({
@@ -171,6 +178,7 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
         });
         expect(run_id).toBeTruthy();
         if (n8n) expect(claim.run_id).toBe(run_id);
+        await setHosting(h.t, null);
         const path = '/v1/community-actions';
         const send = (body: unknown, token = key.token) =>
           h.request(path, { token, ...post(body) });

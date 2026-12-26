@@ -41,23 +41,19 @@ it('admits exactly the OUTPOST_URL origin for the events client, and nothing wit
     );
 });
 
-it('reads the operator host map, and refuses one on the hosted production instance', () => {
+it('reads the operator host map, and refuses a malformed one', () => {
   const OCMGR_EGRESS_HOSTS = 'slack.com=fdaa:0:1::2,api.typeform.com=203.0.113.9|fdaa::3';
   expect(resolveEgressConfig({ OCMGR_HOSTED: '1', OCMGR_EGRESS_HOSTS }).hosts).toEqual({
     'slack.com': ['fdaa:0:1::2'],
     'api.typeform.com': ['203.0.113.9', 'fdaa::3'],
   });
-  expect(() => resolveEgressConfig({ OCMGR_BILLING: 'polar', OCMGR_EGRESS_HOSTS })).toThrow(
-    'refused with OCMGR_BILLING=polar',
-  );
-  // Blank is no map, which billing does not mind.
-  expect(resolveEgressConfig({ OCMGR_BILLING: 'polar', OCMGR_EGRESS_HOSTS: '' }).hosts).toEqual({});
+  expect(resolveEgressConfig({ OCMGR_HOSTED: '1', OCMGR_EGRESS_HOSTS: '' }).hosts).toEqual({});
   expect(() => resolveEgressConfig({ OCMGR_EGRESS_HOSTS: 'slack.com=mock.internal' })).toThrow(
     'OCMGR_EGRESS_HOSTS entry "slack.com=mock.internal"',
   );
 });
 
-it('limits host maps in the production image to Fly load-test cells with billing off', () => {
+it('limits host maps in the production image to Fly load-test cells', () => {
   const env = { NODE_ENV: 'production', OCMGR_EGRESS_HOSTS: 'slack.com=127.0.0.1' };
   for (const name of [undefined, 'ocmgr-app', 'ocmgr-loadtesting']) {
     expect(() => resolveEgressConfig({ ...env, FLY_APP_NAME: name })).toThrow(
@@ -67,9 +63,6 @@ it('limits host maps in the production image to Fly load-test cells with billing
   for (const name of ['ocmgr-loadtest', 'ocmgr-loadtest-a-worker', 'ocmgr-loadtest-a-pieces']) {
     const cell = { ...env, FLY_APP_NAME: name };
     expect(resolveEgressConfig(cell).hosts).toEqual({ 'slack.com': ['127.0.0.1'] });
-    expect(() => resolveEgressConfig({ ...cell, OCMGR_BILLING: 'polar' })).toThrow(
-      'refused with OCMGR_BILLING=polar',
-    );
   }
   expect(resolveEgressConfig({ NODE_ENV: 'production' }).hosts).toEqual({});
 });

@@ -1,6 +1,6 @@
 /** One explicit recovery implementation for CLI, REST and MCP. */
 import { compareInstants } from '@ocmgr/core';
-import { readUsageLimit } from '@ocmgr/db';
+import { movementPaused } from '@ocmgr/db';
 import {
   eventsDeliverySince,
   markBeforeDeliveryUnpublished,
@@ -16,16 +16,16 @@ import {
 import type { EventsClient } from './outpost.js';
 import { publishEvent, type TenantRunner } from './publish.js';
 
-/** Why a capped call sent only erasures, and what lifts it. */
-export const EVENTS_CAPPED_HINT =
-  'This workspace is over its monthly usage cap, so recorded events wait as automatic publication does; member.redacted is still sent. Raise or clear the cap with set_workspace_settings `usage_cap_events` (CLI: `ocmgr workspace settings set --usage-cap-events <n>`) or wait for the month to turn, then publish again.';
+/** Why a paused call sent only erasures, and what lifts it. */
+export const EVENTS_PAUSED_HINT =
+  'The subscription on this hosted instance has ended, so recorded events wait as automatic publication does; member.redacted is still sent. Pay or renew, then publish again.';
 
 /**
  * Explicit recovery honours what automatic publication honours:
- * on a hosted workspace over its usage cap only `member.redacted` goes out,
+ * on a hosted instance whose subscription has ended only `member.redacted` goes out,
  * because erasure is owed to a third party; and a row an automatic
  * `events.publish` job still owns is left to that job, so the two cannot both
- * attempt it. `billingMode` `off` — every self-hosted install — reads no cap.
+ * attempt it. A self-hosted instance is never paused.
  */
 export async function publishRecordedEvents(
   run: TenantRunner,
@@ -38,7 +38,7 @@ export async function publishRecordedEvents(
     dry_run?: boolean | undefined;
   },
   publicUrl?: string,
-  billingMode: 'off' | 'polar' = 'off',
+  hosted = false,
   availableSince?: () => Promise<Date | string | undefined>,
 ) {
   // Explicit recovery also works without a worker. A dry run never probes or writes.
@@ -67,16 +67,13 @@ export async function publishRecordedEvents(
     unpublished: 0,
     pendingRemaining: 0,
     ownedByJob: 0,
-    deferredByCap: 0,
-    capped: false,
+    deferredByPause: 0,
+    paused: false,
     configured: client !== null,
     dryRun: input.dry_run ?? false,
     errors: [] as { eventId: string; error: string }[],
   };
-  // Usage is a rollup written twice a day, so one read holds for the whole call.
-  result.capped =
-    billingMode !== 'off' &&
-    (await run((tx) => readUsageLimit(tx, billingMode, new Date())))?.state === 'capped';
+  result.paused = await run((tx) => movementPaused(tx, hosted, new Date()));
   for (const eventId of ids) {
     const row = await run((tx) => getEvent(tx, eventId));
     if (row === undefined) continue;
@@ -88,8 +85,8 @@ export async function publishRecordedEvents(
       result.alreadyPublished += 1;
       continue;
     }
-    if (result.capped && row.topic !== 'member.redacted') {
-      result.deferredByCap += 1;
+    if (result.paused && row.topic !== 'member.redacted') {
+      result.deferredByPause += 1;
       continue;
     }
     if (await run((tx) => isOwnedByLivePublishJob(tx, eventId))) {
@@ -117,8 +114,8 @@ export async function publishRecordedEvents(
       ? result.matched
       : await run((tx) => countPendingEvents(tx, input.since));
   result.pendingRemaining = (await run(eventCounts)).pending;
-  const out: typeof result & { hint?: string } = result.capped
-    ? { ...result, hint: EVENTS_CAPPED_HINT }
+  const out: typeof result & { hint?: string } = result.paused
+    ? { ...result, hint: EVENTS_PAUSED_HINT }
     : result.matched === 0 && input.since === undefined && (await run(eventsDeliverySince)) === null
       ? {
           ...result,

@@ -5,6 +5,11 @@ import { z } from 'zod';
 // Migration commands hold an advisory-lock connection while running SQL on another.
 export const DbPoolSize = z.coerce.number().int().min(2);
 
+/** An instance the OCMGR control plane runs for one customer. Self-hosted instances leave it unset. */
+export function isHosted(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OCMGR_HOSTED === '1';
+}
+
 export const PrivateEgressPolicy = z.enum(['allow', 'deny']).optional();
 
 /**
@@ -20,15 +25,11 @@ export function resolveEgressPolicy(env: NodeJS.ProcessEnv = process.env): 'allo
  * `OCMGR_EGRESS_HOSTS`, the load-test cells' host map (see `parseEgressHosts`).
  *
  * Fly load-test cells use the production image. Recognise their reserved
- * app names (the load-test harness lives in ocmgr-internal). Billing-enabled instances always refuse a map.
+ * app names (the load-test harness lives in ocmgr-internal).
  */
 export function resolveEgressHosts(env: NodeJS.ProcessEnv = process.env): Record<string, string[]> {
   const hosts = parseEgressHosts(env.OCMGR_EGRESS_HOSTS);
   if (Object.keys(hosts).length === 0) return hosts;
-  if (env.OCMGR_BILLING === 'polar')
-    throw new Error(
-      'OCMGR_EGRESS_HOSTS is for load-test cells and is refused with OCMGR_BILLING=polar; unset it',
-    );
   if (
     env.NODE_ENV === 'production' &&
     !/^ocmgr-loadtest(?:-[a-z0-9]+)*$/.test(env.FLY_APP_NAME ?? '')

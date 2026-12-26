@@ -51,7 +51,7 @@ describe.skipIf(databaseUrl() === null)('instance judgment usage', () => {
       match: { calls: 10, refunded: 5 },
       tone: { calls: 5, refunded: 1 },
     });
-    const usage = await t.db.tenant(a, (tx) => getUsage(tx, 'off', now));
+    const usage = await t.db.tenant(a, (tx) => getUsage(tx, false, now));
     expect(usage.judgment).toMatchObject({ calls: 3, refunded: 2, cap: 20000 });
     expect(usage.tone).toMatchObject({ calls: 5, refunded: 1, cap: 20000 });
     expect(usage.months[1]?.tone).toMatchObject({

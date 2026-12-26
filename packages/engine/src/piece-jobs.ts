@@ -13,17 +13,16 @@ import {
   type GraphFenceMode,
   lockWorkspace,
   MembersBusyError,
-  readUsageLimit,
   schema,
   type TenantDb,
   type TenantTx,
 } from '@ocmgr/db';
 import {
-  CAP_DEFER_MAX_SECONDS,
-  capDeferralsField,
   defineSystemJob,
   type JobContext,
-  usageCapped,
+  PAUSE_DEFER_MAX_SECONDS,
+  pauseDeferralsField,
+  workspacePaused,
 } from '@ocmgr/jobs';
 import {
   callPiece,
@@ -50,7 +49,6 @@ import { z } from 'zod';
 import { storedConnectorSettings } from './connector-config.js';
 import { BackfillJobError, failureIdentity } from './errors.js';
 import { preparedPieceWebhookUrl } from './hookdeck.js';
-import { recordInbound } from './inbound.js';
 import { ingest } from './ingest.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
@@ -109,7 +107,7 @@ function sourceFailing(loaded: {
 }
 export interface PieceJobRuntime extends PieceRuntime {
   onToneEvents?(ctx: JobContext, workspaceId: string, ids: readonly string[]): Promise<void>;
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   /** Native community sources share the durable poll clock and page queue. */
   nativeBackfill?: import('@ocmgr/jobs').JobDefinition<
     import('./backfill-jobs.js').BackfillPagePayload
@@ -499,7 +497,6 @@ export async function pollPiece(
   ) => {
     // A source can stop between attempts, before ingest replaces these events.
     toneEvents = [];
-    let ingestPage = page;
     if (
       page.presence ||
       page.crmAssertions ||
@@ -544,51 +541,24 @@ export async function pollPiece(
     // A trigger's poll is incremental: a live path for tag-filtered routing.
     // Usage counts it the same way as `backfill`.
     await tx.insert(schema.ingestRuns).values({ id: runId, connectionId, kind: 'poll' });
-    if (
-      mapping.id === 'posthog' &&
-      (await readUsageLimit(tx, runtime.billingMode ?? 'off', now))?.state === 'capped' &&
-      (page.fragments.length || page.activities.length)
-    ) {
-      // A mixed PostHog page must keep presence moving without discarding the
-      // activity half when its poll cursor advances. Replay this durable copy
-      // after the cap lifts through the ordinary inbound recovery sweep.
-      await recordInbound(tx, {
-        connectionId,
-        providerEventId: `usage-deferred:${runId}`,
-        verified: true,
-        adapter: 'usage-deferred',
-        now,
-        // A durable copy the source never sent: it carries no transient body
-        // (ADR 0038), so a deferred page is replayed unjudged rather than
-        // leaving message words in the transport log beyond ADR 0021's copy.
-        raw: Buffer.from(
-          JSON.stringify({
-            fragments: page.fragments,
-            activities: page.activities.map(({ body: _words, ...metadata }) => metadata),
-            ...(page.labels ? { labels: page.labels } : {}),
-          }),
-        ),
-      });
-      ingestPage = { ...page, fragments: [], activities: [], labels: [] };
-    }
     const applied = await ingest(
       tx,
       {
         connectionId,
         ingestRunId: runId,
         deferDerived: true,
-        fragments: ingestPage.fragments,
-        activities: ingestPage.activities,
-        labels: ingestPage.labels ?? [],
+        fragments: page.fragments,
+        activities: page.activities,
+        labels: page.labels ?? [],
         onToneEvents: (events) => {
           toneEvents = events;
         },
-        crmAssertions: ingestPage.crmAssertions,
-        ...(ingestPage.presence ? { presence: ingestPage.presence } : {}),
-        ...(ingestPage.gamification ? { gamification: ingestPage.gamification } : {}),
-        ...(ingestPage.quizResults ? { quizResults: ingestPage.quizResults } : {}),
-        ...(ingestPage.attendance ? { attendance: ingestPage.attendance } : {}),
-        ...(ingestPage.events ? { events: ingestPage.events } : {}),
+        crmAssertions: page.crmAssertions,
+        ...(page.presence ? { presence: page.presence } : {}),
+        ...(page.gamification ? { gamification: page.gamification } : {}),
+        ...(page.quizResults ? { quizResults: page.quizResults } : {}),
+        ...(page.attendance ? { attendance: page.attendance } : {}),
+        ...(page.events ? { events: page.events } : {}),
       },
       lockedMembers,
     );
@@ -689,7 +659,7 @@ export function pieceJobs(runtime: PieceJobRuntime) {
     schema: z.strictObject({
       workspaceId: z.uuid(),
       connectionId: z.uuid(),
-      ...capDeferralsField,
+      ...pauseDeferralsField,
     }),
     queue: {
       policy: 'singleton',
@@ -704,37 +674,21 @@ export function pieceJobs(runtime: PieceJobRuntime) {
       group: { id: `${p.workspaceId}:${p.connectionId}` },
     }),
     run: async (p, ctx) => {
-      const collectingPresence =
-        runtime.billingMode === 'polar' &&
-        (await ctx.db.tenant(p.workspaceId, async (tx) => {
-          const config = (
-            await tx
-              .select({ config: schema.connections.config })
-              .from(schema.connections)
-              .where(eq(schema.connections.id, p.connectionId))
-          )[0]?.config;
-          return (
-            config?.connector === 'piece:posthog' &&
-            config.presenceEnabled === true &&
-            (await readUsageLimit(tx, 'polar', ctx.now()))?.pausedBy !== 'plan_lapsed'
-          );
-        }));
-      // The sweep sends a poll whenever the source is due, so a capped poll
+      // The sweep sends a poll whenever the source is due, so a paused poll
       // parks the source rather than queueing a copy of itself: a copy per
-      // sweep would each re-send themselves for the life of the cap.
+      // sweep would each re-send themselves for the life of the pause.
       if (
-        !collectingPresence &&
-        (await usageCapped(ctx, p.workspaceId, runtime.billingMode, (tx) =>
+        await workspacePaused(ctx, p.workspaceId, runtime.hosted, (tx) =>
           tx
             .update(schema.pieceStates)
-            .set({ nextPollAt: new Date(ctx.now().getTime() + CAP_DEFER_MAX_SECONDS * 1000) })
+            .set({ nextPollAt: new Date(ctx.now().getTime() + PAUSE_DEFER_MAX_SECONDS * 1000) })
             .where(
               and(
                 eq(schema.pieceStates.connectionId, p.connectionId),
                 lte(schema.pieceStates.nextPollAt, ctx.now()),
               ),
             ),
-        ))
+        )
       )
         return;
       let pollClock: string | undefined;

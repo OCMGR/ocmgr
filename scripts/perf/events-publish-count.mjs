@@ -192,7 +192,7 @@ async function main() {
     };
     const definitions = eventsJobs({
       client: () => client,
-      billingMode: 'off',
+      hosted: false,
       // Support both the page sweep and workspace scan APIs across checkouts.
       pending: pendingEventWorkspaces
         ? () => db.eventSweep(pendingEventWorkspaces)

@@ -15,15 +15,14 @@ export function familyUsage(currentId: string | null, workspaces = EXTRA_WORKSPA
     .map((workspace, index) => ({
       id: workspace.id,
       name: workspace.name,
-      holdsPlan: workspace.id === 'ws-1',
       current: workspace.id === currentId,
       eventsIn: counts[index]?.[0] ?? 0,
       eventsOut: counts[index]?.[1] ?? 0,
     }))
-    .sort((a, b) => Number(b.holdsPlan) - Number(a.holdsPlan) || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) => Number(b.id === 'ws-1') - Number(a.id === 'ws-1') || a.name.localeCompare(b.name),
+    );
   return {
-    billingWorkspaceId: 'ws-1',
-    billingWorkspaceName: 'Lattice Community',
     workspaces: rows,
     eventsIn: rows.reduce((sum, workspace) => sum + workspace.eventsIn, 0),
     eventsOut: rows.reduce((sum, workspace) => sum + workspace.eventsOut, 0),

@@ -2,7 +2,6 @@ import { configureEgress } from '@ocmgr/engine';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   agentAuthCheck,
-  billingPolarCheck,
   cookieSecurityCheck,
   githubTokenCheck,
   outpostCheck,
@@ -157,24 +156,17 @@ it('keeps bearer probes at their configured service and credentials out of trans
   const reports = await Promise.all([
     githubTokenCheck({ GITHUB_TOKEN: marker }),
     slackTokenCheck({ SLACK_BOT_TOKEN: marker }),
-    billingPolarCheck({
-      OCMGR_BILLING: 'polar',
-      POLAR_ACCESS_TOKEN: marker,
-      POLAR_PRODUCT_STARTER: 'starter',
-      POLAR_PRODUCT_PRO: 'pro',
-      POLAR_WEBHOOK_SECRET: 'fixture',
-    }),
     outpostCheck({
       OUTPOST_URL: 'http://127.0.0.1/prefix',
       OUTPOST_API_KEY: marker,
       OCMGR_WORKSPACE: 'workspace',
     }),
   ]);
-  expect(calls).toHaveLength(5);
+  expect(calls).toHaveLength(4);
   expect(calls.every((init) => init.redirect === 'error')).toBe(true);
   expect(
     calls.filter((init) => new Headers(init.headers).get('authorization') === `Bearer ${marker}`),
-  ).toHaveLength(4);
+  ).toHaveLength(3);
   expect(reports.every((report) => report.status === 'failed')).toBe(true);
   expect(JSON.stringify(reports)).not.toContain(marker);
 });
@@ -214,24 +206,4 @@ it('omits a credential reflected in a service label or error field', async () =>
   expect(github.detail).toContain('[redacted]');
   expect(slack.detail).toContain('[redacted]');
   expect(JSON.stringify([github, slack])).not.toContain(marker);
-});
-
-it('requires a successful read at each billing scope probe', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn<typeof globalThis.fetch>(async (input) =>
-      String(input).includes('/subscriptions/')
-        ? new Response(null, { status: 503 })
-        : Response.json({ is_recurring: true }),
-    ),
-  );
-  const result = await billingPolarCheck({
-    OCMGR_BILLING: 'polar',
-    POLAR_ACCESS_TOKEN: 'fixture-key',
-    POLAR_WEBHOOK_SECRET: 'fixture-secret',
-    POLAR_PRODUCT_STARTER: 'starter',
-    POLAR_PRODUCT_PRO: 'pro',
-  });
-  expect(result.status).toBe('failed');
-  expect(result.detail).toContain('read access');
 });

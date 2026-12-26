@@ -3,10 +3,9 @@ import type { TenantDb } from '@ocmgr/db';
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import { mountAuth } from '../src/auth-mount.js';
-import { type BillingDeps, billingRouter } from '../src/billing.js';
 import { mountConsent } from '../src/consent.js';
 import { ApiError } from '../src/errors.js';
-import type { ApiEnv, SessionPrincipalContext } from '../src/principal.js';
+import type { ApiEnv } from '../src/principal.js';
 import { RateLimiter } from '../src/rate-limit.js';
 
 function harness(authFields: Record<string, unknown> = {}) {
@@ -275,69 +274,5 @@ describe('authentication ingress body ceiling', () => {
     const over = await post(limit + 1);
     expect(over.status).toBe(413);
     expect(over.verify).not.toHaveBeenCalled();
-  });
-
-  it('reads checkout JSON of exactly the limit before deciding anything', async () => {
-    const { app } = harness();
-    // Past the body: the next thing checkout does is read the workspace.
-    const tenant = vi.fn(async () => {
-      throw new ApiError('CONFLICT', 'stop after the body was read');
-    });
-    app.use('/billing/*', async (c, next) => {
-      c.set('principal', {
-        kind: 'session',
-        scopes: ['admin'],
-        role: 'owner',
-        workspaceId: 'workspace',
-        email: 'owner@example.com',
-      } as SessionPrincipalContext);
-      await next();
-    });
-    app.route(
-      '/',
-      billingRouter({
-        db: { tenant } as unknown as TenantDb,
-        billing: {} as BillingDeps,
-        maxBodyBytes: 128,
-      }),
-    );
-    // Valid JSON padded with whitespace to exactly 128 bytes.
-    const body = '{"tier":"starter"}'.padEnd(128, ' ');
-    const response = await app.request('/billing/checkout', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': '128' },
-      body,
-    });
-    expect(response.status).toBe(409);
-    expect(tenant).toHaveBeenCalled();
-  });
-
-  it('bounds checkout JSON before contacting the billing provider', async () => {
-    const { app } = harness();
-    const tenant = vi.fn();
-    app.use('/billing/*', async (c, next) => {
-      c.set('principal', {
-        kind: 'session',
-        scopes: ['admin'],
-        role: 'owner',
-        workspaceId: 'workspace',
-      } as SessionPrincipalContext);
-      await next();
-    });
-    app.route(
-      '/',
-      billingRouter({
-        db: { tenant } as unknown as TenantDb,
-        billing: {} as BillingDeps,
-        maxBodyBytes: 128,
-      }),
-    );
-    const response = await app.request('/billing/checkout', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ tier: 'starter', padding: 'x'.repeat(128) }),
-    });
-    expect(response.status).toBe(413);
-    expect(tenant).not.toHaveBeenCalled();
   });
 });

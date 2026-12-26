@@ -14,7 +14,6 @@ import { classifyError } from '../src/errors.js';
 import { refreshSegment } from '../src/segment-membership.js';
 import { createSegment } from '../src/segments.js';
 import { setWorkspaceSettings } from '../src/team.js';
-import { getWorkspaceSettings } from '../src/team-state.js';
 import { listAudit } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('workspace settings invalidate segments', () => {
@@ -26,16 +25,9 @@ describe.skipIf(databaseUrl() === null)('workspace settings invalidate segments'
     await t?.close();
   });
 
-  it('returns cap defaults with billing off and shows setting snapshots through audit reads', async () => {
+  it('shows setting snapshots through audit reads', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
-      expect(await getWorkspaceSettings(tx)).toMatchObject({
-        usageCapEvents: null,
-        usageAlertFraction: 0.8,
-      });
-      await expect(setWorkspaceSettings(tx, { usageCapEvents: 10000 })).rejects.toThrow(
-        'billing is off on this instance',
-      );
       await setWorkspaceSettings(tx, { replySlaHours: 7, judgmentEnabled: false });
       const rows = (await listAudit(tx)).events;
       expect(rows).toEqual(
@@ -123,11 +115,8 @@ describe.skipIf(databaseUrl() === null)('workspace settings invalidate segments'
     });
   });
 
-  it('distinguishes billing state conflicts from invalid reply windows', async () => {
-    /*
-     * Billing being off is an instance-state conflict; an invalid reply window
-     * is a usage error. A bare TypeError would classify as INTERNAL / 500.
-     */
+  it('refuses an invalid reply window as a usage error', async () => {
+    // A bare TypeError would classify as INTERNAL / 500.
     const ws = await seedWorkspace(t.system);
     const refusal = (input: Parameters<typeof setWorkspaceSettings>[1]) =>
       t.db
@@ -136,10 +125,6 @@ describe.skipIf(databaseUrl() === null)('workspace settings invalidate segments'
           () => undefined,
           (err: unknown) => err,
         );
-    expect(classifyError(await refusal({ usageCapEvents: 1000 }))).toMatchObject({
-      code: 'CONFLICT',
-      message: 'Usage limits cannot be changed because billing is off on this instance.',
-    });
     expect(classifyError(await refusal({ replySlaHours: 0 })).code).toBe('USAGE');
     expect(classifyError(await refusal({ replySlaHours: 1.5 })).code).toBe('USAGE');
     // A year is the longest allowed window.

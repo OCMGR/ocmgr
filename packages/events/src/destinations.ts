@@ -422,12 +422,12 @@ export function destinationPreview(input: unknown): unknown {
   );
 }
 
-/** Explicit billing context takes precedence over the process environment. */
+/** A caller that already knows wins over the process environment. */
 export function isHostedDelivery(
-  billingMode: string | undefined = undefined,
-  env: Partial<Pick<NodeJS.ProcessEnv, 'OCMGR_HOSTED' | 'OCMGR_BILLING'>> = process.env,
+  hosted: boolean | undefined = undefined,
+  env: Partial<Pick<NodeJS.ProcessEnv, 'OCMGR_HOSTED'>> = process.env,
 ): boolean {
-  return env.OCMGR_HOSTED === '1' || (billingMode ?? env.OCMGR_BILLING) === 'polar';
+  return hosted === true || env.OCMGR_HOSTED === '1';
 }
 
 /** The same precedence as the destination cards: archive/off override old attempts. */

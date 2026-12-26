@@ -718,7 +718,10 @@ SELECT EXISTS (
          or exists (select from protected_schemas s where has_schema_privilege(p.oid, s.oid, 'CREATE'))
          or exists (
            select from pg_class c join protected_schemas s on s.oid = c.relnamespace
-           where case
+           where not exists (
+             select from pg_depend d
+             where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e'
+           ) and case
              when c.relkind = 'S' then has_sequence_privilege(p.oid, c.oid, 'USAGE,SELECT,UPDATE')
              when c.relkind in ('r','p','v','m','f') then
                has_table_privilege(p.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

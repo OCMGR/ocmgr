@@ -999,7 +999,7 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
         );
         expect(link.host).toBe('goto.community');
         const bar = await t.db.tenant(ws, (tx) => poolHostBar(tx, on.settings));
-        expect(bar).toEqual({ pool: true, customSlugs: true });
+        expect(bar).toBe(true);
       });
 
       it('refuses a workspace with no verified owner, on the pool and the app’s own host', async () => {
@@ -1019,40 +1019,13 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
         }
       });
 
-      it('opens the pool to a verified owner, and custom slugs only where plans allow', async () => {
+      it('opens the pool and custom slugs to a verified owner', async () => {
         const ws = await withOwner(true);
         const free = hosted();
         expect((await createTrackedLink(t.db, ws, target, user, free)).host).toBe('goto.community');
         expect(
-          (await createTrackedLink(t.db, ws, { ...target, slug: 'no-plans-needed' }, user, free))
-            .slug,
-        ).toBe('no-plans-needed');
-
-        const billed = hosted({ OCMGR_BILLING: 'polar' });
-        const link = await createTrackedLink(t.db, ws, target, user, billed);
-        expect(link.host).toBe('goto.community');
-        expect(
-          (
-            await refusal(
-              createTrackedLink(t.db, ws, { ...target, slug: 'needs-a-plan' }, user, billed),
-            )
-          ).code,
-        ).toBe('FORBIDDEN');
-        expect(
-          (
-            await refusal(
-              updateTrackedLink(t.db, ws, { id: link.id, slug: 'needs-a-plan' }, user, billed),
-            )
-          ).code,
-        ).toBe('FORBIDDEN');
-        await t.superuser.query(
-          `update workspace_settings set plan_status = 'active' where workspace_id = $1`,
-          [ws],
-        );
-        expect(
-          (await updateTrackedLink(t.db, ws, { id: link.id, slug: 'has-a-plan' }, user, billed))
-            .slug,
-        ).toBe('has-a-plan');
+          (await createTrackedLink(t.db, ws, { ...target, slug: 'chosen-slug' }, user, free)).slug,
+        ).toBe('chosen-slug');
       });
     });
 

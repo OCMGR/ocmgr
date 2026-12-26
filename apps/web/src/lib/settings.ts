@@ -6,7 +6,7 @@ export const settingsSections = [
   { id: 'agents', label: 'Agents & privacy', group: 'Workspace' },
   { id: 'matching', label: 'Matching', group: 'Workspace' },
   { id: 'enrichment', label: 'Enrichment', group: 'Workspace' },
-  { id: 'billing', label: 'Billing', group: 'Workspace' },
+  { id: 'usage', label: 'Usage', group: 'Workspace' },
   { id: 'routing', label: 'Routing', group: 'Delivery' },
 ] as const;
 

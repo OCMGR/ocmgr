@@ -12,6 +12,7 @@ import {
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { pauseHosting, setHosting } from '../../../packages/db/test/harness.js';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 
 vi.mock('../../../packages/events/src/mcp-callback.js', async (original) => ({
@@ -58,7 +59,7 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
   let h: ApiHarness;
   const requestLog = vi.fn();
   beforeAll(async () => {
-    h = await apiHarness({ eventsClient: () => client, requestLog });
+    h = await apiHarness({ hosted: true, eventsClient: () => client, requestLog });
   });
   afterAll(async () => {
     await h?.close();
@@ -824,6 +825,22 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
     expect((await rpc('events/unsubscribe', params, h.readToken)).body.result).toEqual({
       resultType: 'complete',
     });
+  });
+  it('gates creation and refresh with read scope while allowing list and unsubscribe', async () => {
+    const first = await modern('events/subscribe', params);
+    expect(destinations.has(first.body.result.id)).toBe(true);
+    await pauseHosting(h.t);
+    try {
+      expect((await modern('events/subscribe', params)).status).toBe(402);
+      expect((await modern('events/list')).body.result.events.length).toBeGreaterThan(0);
+      expect((await rpc('events/unsubscribe', params, h.readToken)).body.result).toEqual({
+        resultType: 'complete',
+      });
+      expect((await rpc('events/subscribe', params, h.readToken)).status).toBe(402);
+      expect(destinations.has(first.body.result.id)).toBe(false);
+    } finally {
+      await setHosting(h.t, null);
+    }
   });
   it('removes destinations immediately when their API key is revoked through REST', async () => {
     const key = await h.t.db.tenant(h.workspaceId, (tx) =>

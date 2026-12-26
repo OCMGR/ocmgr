@@ -20,7 +20,7 @@ import {
   type MessagePostResult,
   type MessageRef,
 } from '@ocmgr/core';
-import { createBillingWriter, schema } from '@ocmgr/db';
+import { schema } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,9 +28,11 @@ import { z } from 'zod';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIngestRun,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { connectionActivated } from '../src/connection-activation.js';
@@ -2021,18 +2023,14 @@ describe.skipIf(!hasDb)('routing', () => {
       });
     });
 
-    it('defers Slack card edits after plan lapse and resumes after payment', async () => {
+    it('defers Slack card edits while hosting is paused and resumes after payment', async () => {
       await seedRule();
       const deliveryId = await deliveryAt();
       const slack = new RecordedSlack();
       await deliver(dbx.db, ws, deliveryId, { connectionId: destination, poster: slack });
-      const billing = createBillingWriter(dbx.pool);
-      await billing.writePlan(ws, {
-        status: 'canceled',
-        endsAt: new Date(Date.now() - 31 * 86400000),
-      });
+      await pauseHosting(dbx);
       const posterFor = vi.fn(async () => ({ poster: slack }));
-      const jobs = routingJobs({ billingMode: 'polar', posterFor, pacer: fakePacer().pacer });
+      const jobs = routingJobs({ hosted: true, posterFor, pacer: fakePacer().pacer });
       const enqueue = vi.fn(async () => 'retry');
       const ctx = { db: dbx.db, now: () => new Date(), log: vi.fn(), enqueue } as never;
       const payload = { workspaceId: ws, memberId };
@@ -2040,7 +2038,7 @@ describe.skipIf(!hasDb)('routing', () => {
       expect(posterFor).not.toHaveBeenCalled();
       expect(enqueue).toHaveBeenCalledWith(jobs.relabel, payload, { startAfter: 900 });
       expect(slack.updates).toHaveLength(0);
-      await billing.writePlan(ws, { status: 'active', endsAt: new Date(Date.now() + 86400000) });
+      await setHosting(dbx, null);
       await jobs.relabel.run(payload, ctx);
       expect(slack.updates).toHaveLength(1);
     });

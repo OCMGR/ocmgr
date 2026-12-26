@@ -1,23 +1,21 @@
 /**
- * What a job does while a workspace is over its usage cap (ADR 0018).
+ * What a job does while a hosted instance's subscription is paused.
  *
- * A cap is not a blip. It is cleared when somebody raises the limit or when
- * the calendar month turns over — minutes away at best, weeks away at worst —
- * so re-sending every deferred job once a minute for the life of the cap would
- * cost a tenant transaction and a `readUsageLimit` per minute per deferred job
- * for days. The wait grows, and the payload it grows on is carried through
- * untouched, because a deferred backfill page that lost its cursor would
- * re-read the source from the beginning.
+ * A pause ends when somebody pays, so it can last weeks. Re-sending every
+ * deferred job once a minute would cost a tenant transaction per minute per job.
+ * The wait grows, and the payload it grows on is carried through untouched: a
+ * deferred backfill page that lost its cursor would re-read the source from the
+ * beginning.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineSystemJob, type JobContext, type JobDefinition } from '../src/define.js';
 
-const readUsageLimit = vi.hoisted(() => vi.fn());
-vi.mock('@ocmgr/db', () => ({ readUsageLimit }));
+const movementPaused = vi.hoisted(() => vi.fn());
+vi.mock('@ocmgr/db', () => ({ movementPaused }));
 
-const { CAP_DEFER_MAX_SECONDS, capDeferralDelay, deferForUsageCap } = await import(
-  '../src/usage.js'
+const { PAUSE_DEFER_MAX_SECONDS, pauseDeferralDelay, deferWhilePaused } = await import(
+  '../src/pause.js'
 );
 
 const Payload = z.object({
@@ -52,50 +50,50 @@ function context(): { ctx: JobContext; sent: { payload: Payload; startAfter: unk
   return { ctx, sent };
 }
 
-describe('the cap deferral schedule', () => {
+describe('the pause deferral schedule', () => {
   it('doubles from a minute to a fifteen-minute ceiling and stays there', () => {
-    expect([0, 1, 2, 3, 4, 5, 20].map(capDeferralDelay)).toEqual([
+    expect([0, 1, 2, 3, 4, 5, 20].map(pauseDeferralDelay)).toEqual([
       60,
       120,
       240,
       480,
-      CAP_DEFER_MAX_SECONDS,
-      CAP_DEFER_MAX_SECONDS,
-      CAP_DEFER_MAX_SECONDS,
+      PAUSE_DEFER_MAX_SECONDS,
+      PAUSE_DEFER_MAX_SECONDS,
+      PAUSE_DEFER_MAX_SECONDS,
     ]);
   });
 
   it('treats a missing or nonsense counter as the first deferral', () => {
-    expect(capDeferralDelay(Number.NaN)).toBe(60);
-    expect(capDeferralDelay(-3)).toBe(60);
+    expect(pauseDeferralDelay(Number.NaN)).toBe(60);
+    expect(pauseDeferralDelay(-3)).toBe(60);
   });
 });
 
-describe('deferForUsageCap', () => {
-  it('does nothing at all with billing off, whatever the limit says', async () => {
-    readUsageLimit.mockResolvedValue({ state: 'capped' });
+describe('deferWhilePaused', () => {
+  it('does nothing on a self-hosted instance', async () => {
+    movementPaused.mockResolvedValue(true);
     const { ctx, sent } = context();
     expect(
-      await deferForUsageCap(ctx, job, { workspaceId: WORKSPACE, cursor: 'page-2' }, 'off'),
+      await deferWhilePaused(ctx, job, { workspaceId: WORKSPACE, cursor: 'page-2' }, false),
     ).toBe(false);
     expect(sent).toEqual([]);
   });
 
-  it('lets the job run when the workspace is inside its limit', async () => {
-    readUsageLimit.mockResolvedValue({ state: 'ok' });
+  it('lets the job run while the subscription is in good standing', async () => {
+    movementPaused.mockResolvedValue(false);
     const { ctx, sent } = context();
     expect(
-      await deferForUsageCap(ctx, job, { workspaceId: WORKSPACE, cursor: 'page-2' }, 'polar'),
+      await deferWhilePaused(ctx, job, { workspaceId: WORKSPACE, cursor: 'page-2' }, true),
     ).toBe(false);
     expect(sent).toEqual([]);
   });
 
   it('re-sends with a growing wait, the payload intact, and a counter the schema accepts', async () => {
-    readUsageLimit.mockResolvedValue({ state: 'capped' });
+    movementPaused.mockResolvedValue(true);
     const { ctx, sent } = context();
     let payload: Payload = { workspaceId: WORKSPACE, cursor: 'page-2' };
     for (let i = 0; i < 6; i += 1) {
-      expect(await deferForUsageCap(ctx, job, payload, 'polar')).toBe(true);
+      expect(await deferWhilePaused(ctx, job, payload, true)).toBe(true);
       // The next attempt reads the payload back through the job's own schema,
       // which must preserve the counter so the wait keeps growing.
       payload = job.schema.parse(sent.at(-1)?.payload);

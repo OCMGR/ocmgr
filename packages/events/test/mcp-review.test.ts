@@ -1,15 +1,17 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createApiKey, createBillingWriter, lockWorkspace, schema } from '@ocmgr/db';
+import { createApiKey, lockWorkspace, schema } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { CATALOGUE } from '../src/catalogue.js';
@@ -33,6 +35,7 @@ import {
   sweepMcpSubscriptions,
   withEventActor,
 } from '../src/index.js';
+import { pausedMcpDeliveriesQuery } from '../src/jobs.js';
 import { mcpEventVolume, mcpWorkspaceVolumesQuery } from '../src/mcp-catalogue.js';
 import { closeMcpFailures } from '../src/mcp-once.js';
 import { replayMcpEvents } from '../src/mcp-replay.js';
@@ -158,7 +161,115 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
       );
     return { ws, run, principal, client, publish, attempts, acks, verify, upsert, service, record };
   }
-  it('holds independent MCP sends after plan lapse without spending attempts, but delivers erasure', async () => {
+  it('reconciles acknowledgements while paused but stops at the first undelivered creation until payment', async () => {
+    const s = await setup();
+    await s.record();
+    const first = (await s.run((tx) => listEvents(tx, { limit: 1 }))).events[0];
+    const member = await s.run(async (tx) => seedIdentity(tx, await seedConnection(tx)));
+    const event = await s.run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: member.memberId, sources: ['github'] },
+      }),
+    );
+    await s.record();
+    const sub = await s.service().subscribe({ ...input, cursor: '0' });
+    // Only the middle creation is waiting for matching when replay starts.
+    expect(s.publish).toHaveBeenCalledTimes(2);
+    await s.run((tx) =>
+      tx
+        .update(schema.identities)
+        .set({ initialMatchedAt: new Date() })
+        .where(eq(schema.identities.id, member.id)),
+    );
+    const remove = vi.fn(async () => {});
+    const client = {
+      ...s.client,
+      deleteMcpDestination: remove,
+      mcpDestinationIds: async () => ['orphan'],
+    };
+    const jobs = eventsJobs({ hosted: true, client: () => client });
+    const ctx = { db: db.db, log: vi.fn(), enqueue: vi.fn() };
+    await pauseHosting(db);
+    try {
+      for (const [sent] of s.publish.mock.calls)
+        s.acks.push({ eventId: sent.id, destinationId: sub.id, status: 'success' });
+      s.publish.mockClear();
+      await jobs.mcpReconcile.run({}, ctx as never);
+      expect(remove).toHaveBeenCalledWith(s.ws, 'orphan');
+      expect(s.publish).not.toHaveBeenCalled();
+      expect(ctx.log).not.toHaveBeenCalled();
+      const [row] = await s.run((tx) =>
+        tx.select().from(schema.mcpSubscriptions).where(eq(schema.mcpSubscriptions.id, sub.id)),
+      );
+      expect(row).toMatchObject({ replayCursor: first?.position });
+    } finally {
+      await setHosting(db, null);
+    }
+    await jobs.mcpReconcile.run({}, ctx as never);
+    expect(s.publish).toHaveBeenCalledTimes(1);
+    expect(s.publish.mock.calls[0]?.[0].id).toContain(event.id);
+    await s.service().unsubscribe(input);
+  });
+
+  it('pages only eligible erasures across principals and within one principal while paused', async () => {
+    const s = await setup();
+    const ordinary = await s.record();
+    const erased = await s.run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.redacted',
+        data: { member_id: randomUUID(), identity_ids: [] },
+      }),
+    );
+    await s.run(async (tx) => {
+      await tx.insert(schema.mcpEventDeliveries).values(
+        Array.from({ length: 101 }, (_, i) => ({
+          eventId: ordinary.id,
+          principal: `api:00000000-${i}`,
+        })),
+      );
+      for (let i = 0; i < 10; i++) {
+        const event = await recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'] },
+        });
+        await tx
+          .insert(schema.mcpEventDeliveries)
+          .values({ eventId: event.id, principal: s.principal });
+      }
+      await tx.insert(schema.mcpEventDeliveries).values({
+        eventId: erased.id,
+        principal: s.principal,
+        attempts: 1,
+        lastAttemptAt: new Date(0),
+      });
+    });
+    const jobs = eventsJobs({ hosted: true, client: () => s.client });
+    const ctx = { db: db.db, now: () => new Date(), log: vi.fn(), enqueue: vi.fn() };
+    await pauseHosting(db);
+    try {
+      await jobs.mcpSweep.run({}, ctx as never);
+      expect(ctx.enqueue.mock.calls).toEqual([
+        [jobs.mcpPublish, { workspaceId: s.ws, principal: s.principal, eventId: erased.id }],
+        [jobs.mcpReconcile, {}],
+      ]);
+      await s.run((tx) =>
+        tx
+          .update(schema.mcpEventDeliveries)
+          .set({ lastAttemptAt: new Date() })
+          .where(eq(schema.mcpEventDeliveries.eventId, erased.id)),
+      );
+      ctx.enqueue.mockClear();
+      await jobs.mcpSweep.run({}, ctx as never);
+      expect(ctx.enqueue.mock.calls).toEqual([[jobs.mcpReconcile, {}]]);
+    } finally {
+      await setHosting(db, null);
+      // Later sweeps in this suite share the instance.
+      await s.run((tx) => tx.update(schema.mcpEventDeliveries).set({ publishedAt: new Date() }));
+    }
+  });
+
+  it('holds independent MCP sends while the subscription is paused without spending attempts, but delivers erasure', async () => {
     const s = await setup();
     await s.service().subscribe(input);
     await s.service().subscribe({ ...input, name: 'member.redacted' });
@@ -171,12 +282,8 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     );
     await publishEvent(s.run, s.ws, event.id, s.client);
     await publishEvent(s.run, s.ws, erased.id, s.client);
-    const billing = createBillingWriter(db.pool);
-    await billing.writePlan(s.ws, {
-      status: 'canceled',
-      endsAt: new Date(Date.now() - 31 * 86400000),
-    });
-    const jobs = eventsJobs({ billingMode: 'polar', client: () => s.client });
+    await pauseHosting(db);
+    const jobs = eventsJobs({ hosted: true, client: () => s.client });
     const ctx = { db: db.db, now: () => new Date(), log: () => {}, enqueue: vi.fn() };
     const payload = { workspaceId: s.ws, eventId: event.id, principal: s.principal };
     s.publish.mockClear();
@@ -191,7 +298,7 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     expect(held).toMatchObject({ attempts: 0, lastAttemptAt: null, publishedAt: null });
     await jobs.mcpPublish.run({ ...payload, eventId: erased.id }, ctx as never);
     expect(s.publish).toHaveBeenCalledTimes(1);
-    await billing.writePlan(s.ws, { status: 'active', endsAt: new Date(Date.now() + 86400000) });
+    await setHosting(db, null);
     await jobs.mcpPublish.run(payload, ctx as never);
     expect(s.publish).toHaveBeenCalledTimes(2);
   });
@@ -1154,12 +1261,13 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     );
     expect(JSON.stringify(prune.rows)).toContain('mcp_event_deliveries_retention_idx');
   });
-  it('answers seven-day volume through a covering index', async () => {
+  it('uses the topic index for seven-day volume and paused erasure discovery', async () => {
     const s = await setup();
     await s.run((tx) =>
       tx.execute(sql`
         insert into outbound_events (topic, payload, occurred_at)
-        select case when n % 2 = 0 then 'member.created' else 'member.updated' end,
+        select case when n = 1 then 'member.redacted'
+          when n % 2 = 0 then 'member.created' else 'member.updated' end,
           '{}'::jsonb, now() - case when n <= 200 then interval '1 hour' else interval '8 days' end
         from generate_series(1, 20000) n`),
     );
@@ -1172,6 +1280,17 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     // access is valid, but the count must seek through the topic index.
     expect(encoded).toContain('outbound_events_topic_idx');
     expect(encoded).not.toContain('Seq Scan');
+
+    await s.run((tx) =>
+      tx.execute(sql`insert into mcp_event_deliveries (event_id, principal)
+        select id, 'api:pending' from outbound_events order by occurred_at desc limit 2000`),
+    );
+    await db.superuser.query('analyze mcp_event_deliveries');
+    const paused = await s.run((tx) =>
+      tx.execute(sql`explain (format json) ${pausedMcpDeliveriesQuery(new Date(), '', 100)}`),
+    );
+    expect(JSON.stringify(paused.rows)).toContain('outbound_events_topic_idx');
+    expect(JSON.stringify(paused.rows)).not.toContain('Seq Scan');
   });
   it('matches grouped seven-day counts for catalogue topics, excluding legacy topics', async () => {
     const s = await setup();

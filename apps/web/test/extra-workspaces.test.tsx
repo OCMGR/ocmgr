@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferredResponse, mountAt } from './render.js';
-import { recorded, reset, SETTINGS, server, setAuth, setBilling, WORKSPACES } from './server.js';
+import { recorded, reset, SETTINGS, server, setAuth, setHosting, WORKSPACES } from './server.js';
 import { EXTRA_WORKSPACES, familyUsage } from './workspace-fixtures.js';
 
 beforeEach(reset);
@@ -49,11 +49,11 @@ describe('extra workspace switcher and creation', () => {
     );
   });
 
-  it.each(['polar', 'off'])(
+  it.each(['hosted', 'self-hosted'])(
     'keeps the capped row focusable with the %s explanation',
     async (mode) => {
       SETTINGS.workspaceLimit = { used: 3, max: 3 };
-      setBilling({ mode });
+      if (mode === 'hosted') setHosting();
       const { user } = await openMenu();
       const row = await screen.findByRole('menuitem', { name: /New workspace/ });
       await waitFor(() => expect(row).toHaveAttribute('aria-disabled', 'true'));
@@ -62,10 +62,10 @@ describe('extra workspace switcher and creation', () => {
       await user.hover(row);
       const tooltip = await screen.findByRole('tooltip');
       expect(tooltip).toHaveTextContent(
-        mode === 'polar' ? 'Your plan includes 3 workspaces' : 'This instance allows 3 workspaces',
+        mode === 'hosted' ? 'Your plan includes 3 workspaces' : 'This instance allows 3 workspaces',
       );
       expect(tooltip).toHaveTextContent(
-        mode === 'polar'
+        mode === 'hosted'
           ? 'Ask OCMGR support for more.'
           : 'Raise OCMGR_MAX_WORKSPACES to add more.',
       );
@@ -79,7 +79,7 @@ describe('extra workspace switcher and creation', () => {
       act(() => row.focus());
       expect(row).toHaveFocus();
       expect(await screen.findByRole('tooltip')).toHaveTextContent(
-        mode === 'polar' ? 'Your plan includes 3 workspaces' : 'This instance allows 3 workspaces',
+        mode === 'hosted' ? 'Your plan includes 3 workspaces' : 'This instance allows 3 workspaces',
       );
       expect(row).toHaveAttribute('aria-describedby', tooltip.id);
       await user.keyboard('{Enter}');
@@ -93,8 +93,7 @@ describe('extra workspace switcher and creation', () => {
     const name = screen.getByRole('textbox', { name: 'Name' });
     expect(name).toHaveFocus();
     expect(screen.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
-    expect(screen.queryByRole('definition', { name: 'Shared plan' })).toBeNull();
-    expect(screen.queryByText('Plan', { exact: true })).toBeNull();
+    expect(screen.queryByText('Workspaces', { exact: true })).toBeNull();
     await user.type(name, '  New community  {Enter}');
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(
@@ -141,23 +140,10 @@ describe('extra workspace switcher and creation', () => {
     expect(screen.getByRole('button', { name: /Lattice Community/ })).toHaveFocus();
   });
 
-  it('shows the actual billing parent and tier, and the count after creation', async () => {
-    setBilling({
-      mode: 'polar',
-      tier: 'pro',
-      billingWorkspace: { id: 'parent', name: 'Parent Community' },
-    });
+  it('shows the count after creation when the instance has a limit', async () => {
     SETTINGS.workspaceLimit = { used: 2, max: 3 };
     await openDialog();
-    expect(screen.getByText("Shares Parent Community's Pro plan")).toBeVisible();
     expect(screen.getByText('3 of 3 after this one')).toBeVisible();
-  });
-
-  it('omits the plan band count without a cap', async () => {
-    setBilling({ mode: 'polar', tier: 'starter' });
-    await openDialog();
-    expect(screen.getByText("Shares Lattice Community's Starter plan")).toBeVisible();
-    expect(screen.queryByText(/after this one/)).toBeNull();
   });
 
   it('keeps a CONFLICT message and hint inline, and does not switch', async () => {
@@ -216,90 +202,45 @@ describe('extra workspace switcher and creation', () => {
   });
 });
 
-function sharedBilling(child = true, capped = true) {
-  const parent = { id: 'ws-1', name: 'Lattice Community' };
-  setAuth({ workspaces: EXTRA_WORKSPACES, activeWorkspaceId: child ? 'ws-2' : 'ws-1' });
-  setBilling({
-    mode: 'polar',
-    status: 'active',
-    tier: 'pro',
-    billingWorkspace: child ? parent : null,
-  });
-  SETTINGS.billingWorkspace = child ? parent : null;
-  SETTINGS.workspaceLimit = capped ? { used: 3, max: 3 } : null;
+function sharedInstance(activeWorkspaceId = 'ws-2') {
+  setAuth({ workspaces: EXTRA_WORKSPACES, activeWorkspaceId });
+  setHosting();
   server.use(
     http.get('/v1/usage', () =>
       HttpResponse.json({
-        billing: 'polar',
-        family: familyUsage(child ? 'ws-2' : 'ws-1'),
-        included_events: 250_000,
-        months: [{ month: '2026-12', totals: { events_in: 1, events_out: 2 } }],
+        family: familyUsage(activeWorkspaceId),
+        months: [
+          {
+            month: '2026-12',
+            totals: { events_in: 1, events_out: 2, events_in_backfill: 0, events_out_backfill: 0 },
+            tone: { calls: 0, cap: 100, refunded: 0 },
+            judgment: { calls: 0, cap: 100, refunded: 0 },
+          },
+        ],
         days: [],
+        refreshed_at: null,
       }),
     ),
   );
 }
 
-describe('billing family', () => {
-  it('shows child plan facts and ordered family usage with no checkout or portal', async () => {
-    sharedBilling();
-    mountAt('/settings?section=billing');
-    expect(
-      await screen.findByText('Orbit Refugees is billed with Lattice Community.'),
-    ).toBeVisible();
+describe('usage across the workspaces of one instance', () => {
+  it('lists each workspace’s month in order and marks the current one', async () => {
+    sharedInstance();
+    mountAt('/settings?section=usage');
     const table = await screen.findByRole('table', { name: 'Usage by workspace' });
     expect(screen.getByText('December')).toBeVisible();
-    expect(screen.getByText('183,514')).toBeVisible();
-    expect(await screen.findByRole('region', { name: 'Daily data movement' })).toBeVisible();
-    expect(screen.queryByRole('spinbutton', { name: 'Monthly overage event cap' })).toBeNull();
-    expect(screen.getByText('of 250,000')).toBeVisible();
-    expect(screen.getByText('of 3')).toBeVisible();
-    expect(screen.getByText('Pro')).toBeVisible();
     const rows = within(table).getAllByRole('row');
-    expect(rows[1]).toHaveTextContent('Lattice CommunityHolds the plan');
+    expect(rows[1]).toHaveTextContent('Lattice Community');
+    expect(rows[1]).toHaveTextContent('120,000');
     expect(rows[2]).toHaveTextContent('Developer Community');
     expect(rows[3]).toHaveTextContent('Orbit RefugeesThis workspace');
-    expect(rows[1]).toHaveTextContent('120,000');
-    for (const label of [/Manage subscription/, /Invoices/, /trial/, /Subscribe again/])
-      expect(screen.queryByRole('button', { name: label })).toBeNull();
+    expect(within(table).getAllByText('This workspace')).toHaveLength(1);
   });
 
-  it('opens the parent Billing page on a fresh tenant document', async () => {
-    sharedBilling();
-    const { user, reload } = mountAt('/settings?section=billing');
-    await user.click(await screen.findByRole('button', { name: 'Open Lattice Community billing' }));
-    await waitFor(() => expect(reload).toHaveBeenCalledWith('billing'));
-    expect(
-      recorded.find((request) => request.path === '/auth/organization/set-active')?.body,
-    ).toEqual({ organizationId: 'ws-1' });
-    expect(screen.getByRole('status')).toHaveTextContent('Your session changed');
-  });
-
-  it('explains an inaccessible parent and omits the cap note when uncapped', async () => {
-    sharedBilling(true, false);
-    setAuth({ workspaces: EXTRA_WORKSPACES.filter((workspace) => workspace.id !== 'ws-1') });
-    const { user } = mountAt('/settings?section=billing');
-    const open = await screen.findByRole('button', { name: 'Open Lattice Community billing' });
-    expect(open).toBeDisabled();
-    await user.hover(open.parentElement as HTMLElement);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'You are not a member of Lattice Community',
-    );
-    expect(screen.queryByText('of 3')).toBeNull();
-  });
-
-  it('keeps parent billing controls and adds the family table', async () => {
-    sharedBilling(false);
-    mountAt('/settings?section=billing');
-    expect(await screen.findByRole('button', { name: 'Manage subscription' })).toBeVisible();
-    const table = await screen.findByRole('table', { name: 'Usage by workspace' });
-    expect(table).toHaveTextContent('Holds the plan');
-    expect(table).not.toHaveTextContent('This workspace');
-  });
-
-  it('has no family table on a standalone parent', async () => {
-    setBilling({ mode: 'polar', status: 'active' });
-    mountAt('/settings?section=billing');
+  it('has no table for a workspace on its own', async () => {
+    setHosting();
+    mountAt('/settings?section=usage');
     await screen.findByRole('region', { name: 'Daily data movement' });
     expect(screen.queryByRole('table', { name: 'Usage by workspace' })).toBeNull();
   });

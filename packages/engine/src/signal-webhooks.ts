@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { type EventsClient, SIGNAL_TOPICS } from '@ocmgr/events';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -249,17 +249,26 @@ export function signalSubject(hook: string, member: string) {
 }
 // Claim a short lease, release the transaction, then check the permission
 // again at the point of publication. Outpost owns downstream retries.
-export async function drainSignals(db: TenantDb, ws: string, client: EventsClient, limit = 25) {
+export async function drainSignals(
+  db: TenantDb,
+  ws: string,
+  client: EventsClient,
+  limit = 25,
+  hosted = false,
+) {
   const run: Run = (fn) => db.tenant(ws, fn);
-  const jobs = await run((tx) =>
-    tx
+  const jobs = await run(async (tx) => {
+    const paused = await movementPaused(tx, hosted);
+    return tx
       .update(deliveries)
       .set({ nextTry: sql`now()+interval '5 minutes'`, attempts: sql`attempts+1` })
       .where(
-        sql`id in(select id from signal_deliveries where workspace_id=${ws} and next_try<=now() and created_at>now()-interval '14 days' order by next_try,id limit ${limit} for update skip locked)`,
+        sql`id in(select id from signal_deliveries where workspace_id=${ws} and next_try<=now() and created_at>now()-interval '14 days'
+          ${paused ? sql`and topic='subject.erased'` : sql``}
+          order by next_try,id limit ${limit} for update skip locked)`,
       )
-      .returning(),
-  );
+      .returning();
+  });
   async function deliver(job: (typeof jobs)[number]) {
     const read = () =>
       run(async (tx) => {

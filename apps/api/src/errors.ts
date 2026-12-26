@@ -41,7 +41,7 @@ export const STATUS: Record<ApiErrorCode, ContentfulStatusCode> = {
   REQUEST_TIMEOUT: 408,
   CONFLICT: 409,
   PAYLOAD_TOO_LARGE: 413,
-  // The billing gate, and nothing else (ADR 0018). 402 is the only status that
+  // The hosting gate, and nothing else. 402 is the only status that
   // means "this is about money": a 403 would send a customer to look for a
   // permission they do not lack, and a 429 would make their client retry.
   PAYMENT_REQUIRED: 402,

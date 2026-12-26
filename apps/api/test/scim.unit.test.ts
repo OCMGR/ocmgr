@@ -1,10 +1,10 @@
 import { TOOLS } from '@ocmgr/mcp';
 import { expect, it } from 'vitest';
-import { exemptFromGate } from '../src/billing-gate.js';
+import { exemptFromGate } from '../src/hosting-gate.js';
 import { RateLimiter } from '../src/rate-limit.js';
 import { boundRoutes } from '../src/v1/bindings.js';
 
-it('keeps all SCIM protocol and management operations available when billing lapses', () => {
+it('keeps all SCIM protocol and management operations available when a hosted subscription lapses', () => {
   for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
     for (const path of [
       '/auth/scim/v2/Users',

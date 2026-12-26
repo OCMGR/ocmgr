@@ -1157,7 +1157,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         count += batch.published;
         setSent(count);
         setResult(batch);
-        if (!batch.configured || batch.capped || batch.matched === 0 || batch.published === 0)
+        if (!batch.configured || batch.paused || batch.matched === 0 || batch.published === 0)
           break;
       }
       toast({ message: `Replayed ${counted(count, 'event')}` });
@@ -1243,16 +1243,16 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
       {result && !result.configured && (
         <ErrorLine>Delivery isn't configured; nothing was sent.</ErrorLine>
       )}
-      {result?.capped && (
+      {result?.paused && (
         <ErrorLine as="div" className="flex items-center gap-3">
           <Tooltip
-            content="Raise the usage cap to resume delivery. Waiting events remain available to replay."
+            content="Delivery resumes when the subscription is renewed. Waiting events remain available to replay."
             docsHref={docsUrl('reports/usage')}
           >
-            Usage cap reached
+            Delivery is paused
           </Tooltip>
-          <Link to="/settings" search={{ section: 'billing' }} className="text-accent-text">
-            Usage cap settings
+          <Link to="/settings" search={{ section: 'usage' }} className="text-accent-text">
+            See subscription
           </Link>
         </ErrorLine>
       )}
@@ -1273,7 +1273,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
             preview.isFetching ||
             preview.isError ||
             !total ||
-            result?.capped ||
+            result?.paused ||
             result?.configured === false
           }
           onClick={() => void send()}

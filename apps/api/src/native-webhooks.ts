@@ -22,7 +22,7 @@ import {
 } from '@ocmgr/connector-slack';
 import { connectorForConnection, credentialsFor, lookupConnector } from '@ocmgr/connectors';
 import { WebhookResult } from '@ocmgr/core';
-import { readUsageLimit, schema, type TenantDb } from '@ocmgr/db';
+import { movementPaused, schema, type TenantDb } from '@ocmgr/db';
 import {
   connectionRequestCounter,
   findInstanceAppTenant,
@@ -356,23 +356,20 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
               now,
               ...(response ? { status: 'ignored' as const } : {}),
             });
-            const capped =
-              !response &&
-              (await readUsageLimit(tx, deps.billing ? 'polar' : 'off', deps.now?.()))?.state ===
-                'capped';
+            const paused = !response && (await movementPaused(tx, deps.hosted, deps.now?.()));
             const [hint] =
-              !response && !capped ? await inboundJobGroups(tx, [receipt.inbound_event_id]) : [];
-            return { receipt, response, capped, group: hint?.groupId ?? null };
+              !response && !paused ? await inboundJobGroups(tx, [receipt.inbound_event_id]) : [];
+            return { receipt, response, paused, group: hint?.groupId ?? null };
           }),
         );
         committedWebhook(c);
-        const { receipt, capped, group } = committed;
+        const { receipt, paused, group } = committed;
         if (response)
           return new Response(response.body, {
             status: response.status,
             headers: { 'content-type': response.contentType },
           });
-        if (capped) return c.json({ ...receipt, usage_state: 'capped' }, 202);
+        if (paused) return c.json({ ...receipt, paused: true }, 202);
         await enqueueWebhook(deps, target.workspaceId, receipt.inbound_event_id, group);
         return c.json({ ok: true, ...receipt }, 202);
       },
@@ -708,19 +705,17 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
             verified: true,
             now,
           });
-          const capped =
-            (await readUsageLimit(tx, deps.billing ? 'polar' : 'off', deps.now?.()))?.state ===
-            'capped';
-          const [hint] = capped ? [] : await inboundJobGroups(tx, [receipt.inbound_event_id]);
-          return { receipt, capped, group: hint?.groupId ?? null };
+          const paused = await movementPaused(tx, deps.hosted, deps.now?.());
+          const [hint] = paused ? [] : await inboundJobGroups(tx, [receipt.inbound_event_id]);
+          return { receipt, paused, group: hint?.groupId ?? null };
         }),
       );
       if (!acceptedReceipt) {
         ignored += events.length;
         continue;
       }
-      const { receipt, capped, group } = acceptedReceipt;
-      if (capped) accepted.push({ ...receipt, usage_state: 'capped' });
+      const { receipt, paused, group } = acceptedReceipt;
+      if (paused) accepted.push({ ...receipt, paused: true });
       else {
         notifications.push({
           workspaceId: target.workspaceId,

@@ -1,4 +1,4 @@
-import { lockWorkspace, readUsageLimit, schema } from '@ocmgr/db';
+import { lockWorkspace, movementPaused, schema } from '@ocmgr/db';
 import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { eventPosition, getEvent, positionAfter } from './log.js';
 import { mcpEventEnvelope, mcpEventMatches } from './mcp-catalogue.js';
@@ -31,7 +31,7 @@ export async function publishMcpEvent(
   client: EventsClient,
   publicUrl: string,
   now = new Date(),
-  billingMode: 'off' | 'polar' = 'off',
+  hosted = false,
 ) {
   const d = schema.mcpEventDeliveries;
   const key = and(eq(d.eventId, eventId), eq(d.principal, principal));
@@ -40,7 +40,7 @@ export async function publishMcpEvent(
     // Native acceptance may predate the lapse: the independent MCP fan-out
     // is still a new send. Keep its retry budget intact until the plan resumes.
     if (
-      (await readUsageLimit(tx, billingMode, now))?.pausedBy === 'plan_lapsed' &&
+      (await movementPaused(tx, hosted, now)) &&
       (await getEvent(tx, eventId))?.topic !== 'member.redacted'
     )
       return undefined;

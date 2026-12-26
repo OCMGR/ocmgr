@@ -15,7 +15,7 @@ import {
 } from '@ocmgr/connector-oauth';
 import { connectorForConnection } from '@ocmgr/connectors';
 import { PieceCredentialError, URL_SECRET_MIN_LENGTH } from '@ocmgr/core';
-import { readUsageLimit, schema } from '@ocmgr/db';
+import { movementPaused, schema } from '@ocmgr/db';
 import {
   gatewayCalendlyClock,
   INBOUND_MAX_BYTES,
@@ -101,7 +101,7 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
       },
       async ({ target, loaded }) => {
         let shortSecretMessage: string | undefined;
-        const { receipt, challenge, capped, group } = await (async () => {
+        const { receipt, challenge, paused, group } = await (async () => {
           const secret = loaded.stored.secret ?? '';
           const pathSecret = c.req.param('secret');
           const pathVerified = constantTimeSecret(pathSecret, secret);
@@ -320,15 +320,13 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
                 ...(deps.now ? { now: deps.now() } : {}),
                 ...(challenge === undefined ? {} : { status: 'ignored' as const }),
               });
-              const capped =
-                challenge === undefined &&
-                (await readUsageLimit(tx, deps.billing ? 'polar' : 'off', deps.now?.()))?.state ===
-                  'capped';
+              const paused =
+                challenge === undefined && (await movementPaused(tx, deps.hosted, deps.now?.()));
               const [hint] =
-                challenge === undefined && !capped
+                challenge === undefined && !paused
                   ? await inboundJobGroups(tx, [receipt.inbound_event_id])
                   : [];
-              return { receipt, challenge, capped, group: hint?.groupId ?? null };
+              return { receipt, challenge, paused, group: hint?.groupId ?? null };
             }),
           );
         })().catch((error: unknown) => {
@@ -354,8 +352,7 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
         });
         committedWebhook(c);
         if (challenge !== undefined) return c.text(String(challenge), 200);
-        if (capped)
-          return waitlist ? c.body(null, 202) : c.json({ ...receipt, usage_state: 'capped' }, 202);
+        if (paused) return waitlist ? c.body(null, 202) : c.json({ ...receipt, paused: true }, 202);
         await enqueueWebhook(deps, target.workspaceId, receipt.inbound_event_id, group);
         return waitlist ? c.body(null, 202) : c.json(receipt, 202);
       },

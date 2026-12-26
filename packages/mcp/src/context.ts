@@ -298,18 +298,10 @@ export interface ToolContext extends ApiKeyCapabilities {
   /** Register/read instance availability after a successful probe; exposes only a timestamp. */
   eventsAvailableSince?(): Promise<Date | string | undefined>;
   /**
-   * Whether this instance sells itself (ADR 0018).
-   *
-   * `off` on every self-hosted install and the default, and it is what
-   * `workspace_stats.billing` reports beside the columns — because a `canceled`
-   * status on an instance where nothing enforces it is not the same fact as a
-   * `canceled` status on one where it locks writes, and an agent told only the
-   * first would go looking for a payment problem nobody has.
-   *
-   * Injected for the same reason `queueOps` is: it is a property of the
-   * process, and `packages/mcp` reads no environment.
+   * A hosted instance, whose subscription can stop writes. `workspace_stats.hosting`
+   * reports it. Injected because `packages/mcp` reads no environment.
    */
-  billingMode?: 'off' | 'polar';
+  managed?: boolean;
   /** Where `export_members` writes an export too large to return inline. */
   exportDir?: string;
   /** Remote connector paths must stay beneath this directory; local operators leave it unset. */
@@ -358,7 +350,7 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
   adminEnabled?: boolean;
   actor?: Actor;
   surface?: RevealSurface;
-  billingMode?: 'off' | 'polar';
+  managed?: boolean;
   exportDir?: string;
   /** Remote connector paths must stay beneath this directory; local operators leave it unset. */
   importRoot?: string;
@@ -451,7 +443,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
     sinkTest: (sinkId, subjectRef, idempotencyKey, eventId) =>
       sendSinkTest(options.db, options.workspaceId, sinkId, subjectRef, {
         ...sinkRuntime,
-        billingMode: options.billingMode ?? 'off',
+        hosted: options.managed ?? false,
         ...(eventId === undefined ? {} : { event_id: eventId }),
         ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
       }),
@@ -538,7 +530,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
     ...(options.instanceOperator === true
       ? { instanceJudgmentUsage: () => instanceJudgmentUsage(options.db) }
       : {}),
-    ...(options.billingMode !== undefined ? { billingMode: options.billingMode } : {}),
+    ...(options.managed !== undefined ? { managed: options.managed } : {}),
     ...(options.importRoot !== undefined ? { importRoot: options.importRoot } : {}),
     ...(options.exportDir !== undefined ? { exportDir: options.exportDir } : {}),
     ...(options.inlineExportBytes !== undefined

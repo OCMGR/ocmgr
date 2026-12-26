@@ -263,9 +263,8 @@ const viewDefinitions: Partial<Record<(typeof ANALYTICS_VIEWS)[number], Record<s
     day: 'UTC day of the usage metric.',
     metric: 'Incoming or outgoing events, with separate metrics for backfills.',
     count: 'Number of events for this usage metric on this UTC day.',
-    billed_at: 'When billing submission completed. Null until recorded.',
-    submitted_count:
-      'Quantity reserved for billing submission and retries. Null before submission starts.',
+    billed_at: 'Unused. A later release removes it.',
+    submitted_count: 'Unused. A later release removes it.',
     rolled_up_at: 'When Datum last calculated this daily usage count.',
   },
 };

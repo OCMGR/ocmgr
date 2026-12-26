@@ -498,7 +498,6 @@ function badPath(node: unknown, path: string): string | null {
 
 export function reset(): void {
   recorded.length = 0;
-  SETTINGS.billingWorkspace = null;
   SETTINGS.workspaceLimit = null;
   NOTES.length = 0;
   MERGE.assertedApart = false;
@@ -507,8 +506,7 @@ export function reset(): void {
   TAGS.splice(0, TAGS.length, ...TAG_FIXTURE());
   decided.clear();
   auth = { ...DEFAULT_AUTH };
-  STATS.billing = { ...DEFAULT_BILLING };
-  billingUrls = { ...DEFAULT_BILLING_URLS };
+  STATS.hosting = { ...DEFAULT_HOSTING };
 }
 
 const record = async (request: Request): Promise<void> => {
@@ -664,39 +662,31 @@ export const STATS = {
   links: { open: 9, byMethod: { probabilistic: 9 } },
   review: { open: 143, byStatus: { open: 143 } },
   /*
-   * Billing (ADR 0018). `off` is the default because it is what every
-   * self-hosted install runs and what every other test should be looking at: on
-   * `off` the Settings section and the shell banner render nothing at all.
-   * `setBilling` is how the one suite that cares asks a different question.
+   * A self-hosted instance by default, where the subscription panel and the
+   * shell banner render nothing at all. `setHosting` makes it a hosted one.
    */
-  billing: {
-    mode: 'off',
-    tier: 'none',
-    billingWorkspace: null as { id: string; name: string } | null,
-    status: 'none',
-    endsAt: null as string | null,
+  hosting: {
+    hosted: false,
+    status: null as string | null,
     state: 'open',
     writes: true,
+    readOnlyAt: null as string | null,
+    message: null as string | null,
+    manageUrl: null as string | null,
   },
 };
 
-export type BillingState = (typeof STATS)['billing'];
+const DEFAULT_HOSTING = { ...STATS.hosting };
 
-const DEFAULT_BILLING_URLS = {
-  checkout: 'https://polar.sh/checkout/abc123',
-  portal: 'https://polar.sh/portal/abc123',
-};
-
-export let billingUrls = { ...DEFAULT_BILLING_URLS };
-
-export function setBillingUrls(patch: Partial<typeof DEFAULT_BILLING_URLS>): void {
-  billingUrls = { ...billingUrls, ...patch };
-}
-
-const DEFAULT_BILLING: BillingState = { ...STATS.billing };
-
-export function setBilling(patch: Partial<BillingState>): void {
-  STATS.billing = { ...STATS.billing, ...patch };
+/** A hosted instance on a healthy subscription, unless the patch says otherwise. */
+export function setHosting(patch: Partial<typeof DEFAULT_HOSTING> = {}): void {
+  STATS.hosting = {
+    ...DEFAULT_HOSTING,
+    hosted: true,
+    status: 'active',
+    manageUrl: 'https://polar.sh/ocmgr/portal',
+    ...patch,
+  };
 }
 
 export const LINKS = [
@@ -880,7 +870,6 @@ export const SETTINGS = {
   teamDomains: ['lattice.dev'],
   replySlaHours: 4,
   teamTag: 'team',
-  billingWorkspace: null as { id: string; name: string } | null,
   workspaceLimit: null as { used: number; max: number } | null,
 };
 
@@ -1516,14 +1505,14 @@ export const handlers = [
   http.get('/v1/usage', async ({ request }) => {
     await record(request);
     return HttpResponse.json({
-      billing: STATS.billing.mode,
       family: null,
       days: [],
       months: [
         {
           month: '2026-09',
           totals: { events_in: 0, events_out: 0, events_in_backfill: 0, events_out_backfill: 0 },
-          estimated_billable_events: null,
+          tone: { calls: 0, cap: 100, refunded: 0 },
+          judgment: { calls: 0, cap: 100, refunded: 0 },
         },
       ],
       refreshed_at: null,
@@ -1532,19 +1521,6 @@ export const handlers = [
   http.get('/v1/stats', async ({ request }) => {
     await record(request);
     return HttpResponse.json(STATS);
-  }),
-  /*
-   * The two redirects. They return a Polar URL, which is the one string this
-   * app turns into a *navigation*; `billingUrls` is how a test hands back a
-   * hostile one.
-   */
-  http.post('/v1/billing/checkout', async ({ request }) => {
-    await record(request);
-    return HttpResponse.json({ url: billingUrls.checkout });
-  }),
-  http.post('/v1/billing/portal', async ({ request }) => {
-    await record(request);
-    return HttpResponse.json({ url: billingUrls.portal });
   }),
   http.get('/v1/setup', () => HttpResponse.json({ connections: [] })),
   http.get('/v1/connectors', async ({ request }) => {

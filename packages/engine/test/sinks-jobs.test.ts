@@ -188,6 +188,44 @@ describe('sync.sweep', () => {
 });
 
 describe('sync.backfill_page', () => {
+  it.each(['member', 'organisation', 'activity'])(
+    'leaves an unfinished %s walk to the sweep only while paused',
+    async (subject) => {
+      const payload = { workspaceId: 'ws', sinkId: 'sink' };
+      const page = {
+        subject,
+        done: false,
+        run: 'run',
+        cursor: 'cursor',
+        deliveries: [],
+        subjects: 0,
+        enqueued: 0,
+      };
+      for (const hosted of [true, false]) {
+        const jobs = sinkJobs({ hosted, connectorFor: () => undefined });
+        const tenant = vi.fn().mockResolvedValueOnce(page).mockResolvedValue(true);
+        const ctx: JobContext = {
+          db: { tenant } as unknown as TenantDb,
+          now: () => new Date(),
+          log: vi.fn(),
+          jobId: 'test',
+          jobName: jobs.backfillPage.name,
+          enqueue: vi.fn(),
+        };
+        await jobs.backfillPage.run(payload, ctx);
+        if (hosted) expect(ctx.enqueue).not.toHaveBeenCalled();
+        else {
+          expect(tenant).toHaveBeenCalledTimes(1);
+          expect(ctx.enqueue).toHaveBeenCalledWith(
+            jobs.backfillPage,
+            { ...payload, cursor: page.cursor, run: page.run },
+            {},
+          );
+        }
+      }
+    },
+  );
+
   it('is one walk per sink however many people ask for one', () => {
     const options = jobs.backfillPage.sendOptions?.({
       workspaceId: '018f0000-0000-7000-8000-000000000001',

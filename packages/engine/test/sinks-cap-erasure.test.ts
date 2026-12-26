@@ -8,15 +8,17 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedWorkspace,
   seedWorkspaceWithPersonalData,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
 import { createSink, deliverSink, type SinkRuntime } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
 
-describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped', () => {
+describe.skipIf(databaseUrl() === null)('sink erasure while hosting is paused', () => {
   let t: TestDatabase;
   const now = () => new Date('2026-09-25T00:00:00Z');
   const connectorFor = () =>
@@ -53,7 +55,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
     );
     const sink = await t.db.tenant(ws, (tx) =>
       createSink(tx, {
-        name: 'Capped sink',
+        name: 'Paused sink',
         mapping: kind === 'member' ? 'hubspot' : 'hubspot-companies',
         connectionId: connection.id,
       }),
@@ -93,11 +95,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
       if (!row) throw new Error('Missing delivery');
       return row;
     };
-    const cap = () =>
-      t.superuser.query(
-        'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-        [ws],
-      );
+    const pause = () => pauseHosting(t);
     const read = async (id: string) =>
       t.db.tenant(
         ws,
@@ -126,7 +124,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
       sinkId: sink.id,
       connectionId: connection.id,
       insert,
-      cap,
+      pause,
       read,
       payload,
       ctx,
@@ -135,7 +133,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
   }
 
   it.each(['member', 'organisation'] as const)(
-    '%s cleanup supersedes capped pending changes without sending or charging them',
+    '%s cleanup supersedes paused pending changes without sending them',
     async (kind) => {
       const f = await fixture(kind);
       await f.insert('upsert', { status: 'sent', attempts: 1, sentAt: now() });
@@ -165,8 +163,8 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
       const cleanup = await f.insert(kind === 'member' ? 'redact' : 'dissolve');
       const later = await f.insert('upsert');
       const invoke = vi.fn(async () => ok());
-      const job = sinkJobs({ connectorFor, invoke, billingMode: 'polar', now }).deliver;
-      await f.cap();
+      const job = sinkJobs({ connectorFor, invoke, hosted: true, now }).deliver;
+      await f.pause();
       await job.run(f.payload(pending.id), f.ctx);
       expect(invoke).not.toHaveBeenCalled();
       expect(f.enqueue).toHaveBeenCalledTimes(1);
@@ -190,20 +188,18 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
 
       await job.run(f.payload(pending.id), f.ctx);
       expect(f.enqueue).not.toHaveBeenCalled();
-      // Ordinary work is still capped, including work after a dissolution.
+      // Ordinary work is still paused, including work after a dissolution.
       await job.run(f.payload(later.id), f.ctx);
       expect(invoke).toHaveBeenCalledTimes(1);
       expect(await f.read(later.id)).toMatchObject({ status: 'pending', attempts: 0 });
-      await t.db.tenant(f.ws, (tx) =>
-        tx.update(schema.workspaceSettings).set({ usageCapEvents: null }),
-      );
+      await setHosting(t, null);
       await job.run(f.payload(pending.id), f.ctx);
       expect(invoke).toHaveBeenCalledTimes(1);
     },
   );
 
   it.each(['member', 'organisation'] as const)(
-    'recovers a %s cleanup behind a full page of capped writes',
+    'recovers a %s cleanup behind a full page of paused writes',
     async (kind) => {
       const f = await fixture(kind);
       const backlogTime = new Date(now().getTime() - 120_000);
@@ -238,9 +234,9 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
         createdAt: new Date(now().getTime() - 60_000),
       });
       const invoke = vi.fn(async () => ok());
-      const jobs = sinkJobs({ connectorFor, invoke, billingMode: 'polar', now });
+      const jobs = sinkJobs({ connectorFor, invoke, hosted: true, now });
       const retry = () => jobs.retry.run({ workspaceId: f.ws }, f.ctx);
-      await f.cap();
+      await f.pause();
       await retry();
       expect(f.enqueue).toHaveBeenCalledTimes(1);
       expect(f.enqueue).toHaveBeenCalledWith(
@@ -254,9 +250,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
       f.enqueue.mockClear();
       await retry();
       expect(f.enqueue).not.toHaveBeenCalled();
-      await t.db.tenant(f.ws, (tx) =>
-        tx.update(schema.workspaceSettings).set({ usageCapEvents: null }),
-      );
+      await setHosting(t, null);
       await retry();
       // Only the first of the 201 writes for this subject is a recovery head.
       expect(f.enqueue).toHaveBeenCalledTimes(1);
@@ -271,8 +265,8 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
       const earlier = await f.insert(action, { nextAttemptAt: new Date(now().getTime() + 60000) });
       const cleanup = await f.insert(action);
       const invoke = vi.fn(async () => ok());
-      await f.cap();
-      await sinkJobs({ connectorFor, invoke, billingMode: 'polar', now }).deliver.run(
+      await f.pause();
+      await sinkJobs({ connectorFor, invoke, hosted: true, now }).deliver.run(
         f.payload(cleanup.id),
         f.ctx,
       );
@@ -303,7 +297,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
         await held;
         return ok();
       });
-      const runtime: SinkRuntime = { connectorFor, invoke, billingMode: 'polar', now };
+      const runtime: SinkRuntime = { connectorFor, invoke, hosted: true, now };
       const active = deliverSink(t.db, f.ws, pending.id, runtime);
       let cleanup: Awaited<ReturnType<typeof f.insert>> | undefined;
       try {
@@ -315,7 +309,7 @@ describe.skipIf(databaseUrl() === null)('sink erasure while movement is capped',
         ]);
         const claimed = await f.read(pending.id);
         cleanup = await f.insert(kind === 'member' ? 'redact' : 'dissolve');
-        await f.cap();
+        await f.pause();
         await sinkJobs(runtime).deliver.run(f.payload(cleanup.id), f.ctx);
         expect(await f.read(pending.id)).toEqual(claimed);
         expect(await f.read(cleanup.id)).toMatchObject({ status: 'pending', attempts: 0 });

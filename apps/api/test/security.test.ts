@@ -503,7 +503,7 @@ describe.skipIf(databaseUrl() === null)('the workspace settings need admin', () 
     expect(await res.json()).toMatchObject({ teamDomains: ['acme.io'], replySlaHours: 6 });
   });
 
-  it('refuses addresses as team domains and explains disabled billing (A-admin-1, A-admin-4)', async () => {
+  it('refuses addresses as team domains (A-admin-1)', async () => {
     const invalid = await h.request('/v1/settings', {
       method: 'PATCH',
       token: h.adminToken,
@@ -512,13 +512,6 @@ describe.skipIf(databaseUrl() === null)('the workspace settings need admin', () 
     expect(invalid.status).toBe(400);
     expect(await invalid.text()).toContain('not a domain');
     expect(await h.json('/v1/settings')).toMatchObject({ teamDomains: ['acme.io'] });
-    const cap = await h.request('/v1/settings', {
-      method: 'PATCH',
-      token: h.adminToken,
-      body: JSON.stringify({ usage_cap_events: 100 }),
-    });
-    expect(cap.status).toBe(409);
-    expect(await cap.text()).toContain('billing is off on this instance');
   });
 
   it('refuses a reply window longer than a year as USAGE, and accepts a year', async () => {
