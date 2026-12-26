@@ -97,6 +97,18 @@ describe('Settings sections', () => {
     expect(await screen.findByRole('heading', { name: 'Workspace', level: 2 })).toBeVisible();
   });
 
+  it.each(['section=billing', 'billing=done', 'billing=cancel'])(
+    'opens Usage for the old billing link ?%s',
+    async (search) => {
+      mountAt(`/settings?${search}`);
+      expect(await screen.findByTestId('usage')).toBeVisible();
+      expect(navigation().getByRole('link', { name: 'Usage' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    },
+  );
+
   it('falls back to General for an unknown section', async () => {
     mountAt('/settings?section=unknown');
     expect(await screen.findByRole('heading', { name: 'Workspace', level: 2 })).toBeVisible();

@@ -153,6 +153,22 @@ describe('the commands it runs', () => {
     ]);
   });
 
+  it('uses the same hosted switch for the API and every worker', () => {
+    const hosted = group?.envVars.find((entry) => entry.key === 'OCMGR_HOSTED');
+    expect(hosted?.value).toBe('1');
+    for (const service of services) {
+      const env = (service.envVars ?? []).flatMap((entry) =>
+        entry.fromGroup
+          ? (blueprint.envVarGroups?.find((g) => g.name === entry.fromGroup)?.envVars ?? [])
+          : [entry],
+      );
+      expect(
+        env.filter((entry) => entry.key === 'OCMGR_HOSTED'),
+        service.name,
+      ).toEqual([hosted]);
+    }
+  });
+
   it('gives the pieces worker only its required environment, not the shared secret group', () => {
     const pieces = services.find(
       (service) => service.dockerCommand === `${launcher} worker --queues pieces`,
@@ -163,6 +179,7 @@ describe('the commands it runs', () => {
     expect(env.map((entry) => entry.key).sort()).toEqual([
       'DATABASE_URL',
       'OCMGR_EGRESS_PRIVATE',
+      'OCMGR_HOSTED',
       'OCMGR_MASTER_KEYS',
       'OCMGR_PIECES_IMAGE_ONLY',
       'OCMGR_PUBLIC_URL',

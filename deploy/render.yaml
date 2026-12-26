@@ -137,7 +137,7 @@ services:
     maxShutdownDelaySeconds: 45
     autoDeployTrigger: "off"
     # pg-boss serialises its own work. This worker consumes only core queues;
-    # the pieces worker below consumes the disjoint piece.* partition.
+    # the pieces worker below consumes piece.* and sync.*.
     # Scale after reading `https://ocmgr.com/docs/routing/rules` on exactly-once delivery.
     numInstances: 1
     envVars:
@@ -164,8 +164,7 @@ services:
           property: connectionString
 
   # ADR 0028: third-party pieces never consume work in the core worker.
-  # Do not attach the ocmgr env group: it includes routing, billing and backup
-  # credentials. Reference only the shared vault keys and public URL.
+  # Keep the shared group's routing and backup credentials off this worker.
   - type: worker
     name: ocmgr-pieces-worker
     runtime: docker
@@ -195,7 +194,9 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: OCMGR_PIECES_IMAGE_ONLY
         value: "1"
-      # The isolated pieces worker does not inherit OCMGR_HOSTED.
+      # Share the pause switch with the API and core worker without importing their credentials.
+      - key: OCMGR_HOSTED
+        value: &hosted "1"
       - key: OCMGR_EGRESS_PRIVATE
         value: deny
 
@@ -245,9 +246,9 @@ envVarGroups:
     envVars:
       - key: OCMGR_INBOUND_MERGE
         value: "on"
-      # Hosted destination UI policy and refusal of the operator portal.
+      # Hosted subscription, destination UI policy and refusal of the operator portal.
       - key: OCMGR_HOSTED
-        value: "1"
+        value: *hosted
       - key: OCMGR_EGRESS_PRIVATE
         value: deny
       # --- who is calling (ADR 0024) ----------------------------------------

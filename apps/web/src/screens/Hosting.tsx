@@ -11,6 +11,7 @@ import { useStats } from '../api/queries/workspace.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { dayMonthYear } from '../lib/language.js';
 import { manageHref } from '../lib/redirect.js';
+import { LoadError } from '../ui/LoadError.js';
 import { cx, Panel } from '../ui/primitives.js';
 
 type HostingState = NonNullable<ReturnType<typeof useStats>['data']>['hosting'];
@@ -48,7 +49,15 @@ function ManageBilling({ hosting }: { hosting: HostingState }) {
 
 /** Settings → Usage, above the counts. Nothing until the control plane has sent a state. */
 export function HostingPlan() {
-  const hosting = useStats().data?.hosting;
+  const stats = useStats();
+  const hosting = stats.data?.hosting;
+  if (stats.isError && hosting?.hosted !== false)
+    return (
+      <LoadError
+        what={hosting?.hosted ? 'subscription status' : 'instance status'}
+        onRetry={() => void stats.refetch()}
+      />
+    );
   if (!hosting?.hosted || hosting.status === null) return null;
   return (
     <Panel>

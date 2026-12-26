@@ -9,10 +9,10 @@
  *    debt.
  * 4. **Usage is a report.** Nothing on it is a price, an allowance or a limit.
  */
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { reset, setAuth, setHosting } from './server.js';
+import { reset, STATS, setAuth, setHosting } from './server.js';
 
 beforeEach(reset);
 
@@ -21,10 +21,41 @@ describe('on a self-hosted instance', () => {
     mountAt('/settings?section=usage');
     expect(await screen.findByRole('region', { name: 'Daily data movement' })).toBeVisible();
     expect(screen.getByTestId('usage')).toBeInTheDocument();
+    // The sidebar count renders from the same stats response as the subscription.
+    const nav = screen.getByRole('navigation', { name: 'Sections' });
+    await within(nav).findByText(STATS.members.community.toLocaleString('en'));
     expect(screen.queryByTestId('hosting-plan')).toBeNull();
     expect(screen.queryByTestId('hosting-banner')).toBeNull();
   });
 });
+
+it.each(['self-hosted', 'hosted'])(
+  'keeps usage visible and retries a cold stats failure on a %s instance',
+  async (instance) => {
+    const { server, http, HttpResponse } = await import('./failing.js');
+    if (instance === 'hosted') setHosting();
+    server.use(
+      http.get('/v1/stats', () =>
+        HttpResponse.json({ error: { code: 'INTERNAL', message: 'Unavailable' } }, { status: 500 }),
+      ),
+    );
+    const { user } = mountAt('/settings?section=usage');
+    const usage = within(await screen.findByTestId('usage'));
+    expect(await usage.findByText('Couldn’t load instance status.')).toBeVisible();
+    expect(usage.queryByText(/subscription/i)).toBeNull();
+    expect(await usage.findByRole('region', { name: 'Daily data movement' })).toBeVisible();
+    server.resetHandlers();
+    await user.click(usage.getByRole('button', { name: 'Try again' }));
+    if (instance === 'hosted') {
+      expect(await usage.findByTestId('hosting-plan')).toHaveTextContent('Subscription: Active');
+    } else {
+      const nav = screen.getByRole('navigation', { name: 'Sections' });
+      await within(nav).findByText(STATS.members.community.toLocaleString('en'));
+      expect(usage.queryByTestId('hosting-plan')).toBeNull();
+    }
+    expect(usage.queryByRole('alert')).toBeNull();
+  },
+);
 
 describe('on a hosted instance', () => {
   it('links an owner to the billing page, and shows no banner while all is well', async () => {

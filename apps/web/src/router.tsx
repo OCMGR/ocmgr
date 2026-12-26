@@ -944,6 +944,7 @@ const sourceSetupRoute = createRoute({
 
 /** What Settings and its routing form read. */
 const SETTINGS_KEYS = [
+  'billing',
   'routing_view',
   'agent',
   'subscriber',
@@ -972,10 +973,13 @@ const settingsSearch = discarding(SETTINGS_KEYS, (search: Record<string, unknown
   const grant = text(search.grant);
   const subscription = text(search.subscription);
   const gateway = text(search.gateway);
+  // Old bookmarks and checkout returns now land on Usage.
+  const requested =
+    search.section === 'billing' || search.billing !== undefined ? 'usage' : search.section;
   const section =
-    search.section === 'destinations'
+    requested === 'destinations'
       ? 'destinations'
-      : (settingsSection(search.section) ?? (search.section !== undefined ? 'general' : undefined));
+      : (settingsSection(requested) ?? (requested !== undefined ? 'general' : undefined));
   return {
     ...(section ? { section } : {}),
     ...(section === 'destinations' ? destinationSearch(search) : {}),

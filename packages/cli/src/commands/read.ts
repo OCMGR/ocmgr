@@ -12,12 +12,14 @@ import {
   membersToCsv,
   renderExport,
   StatsOptions,
-  stats,
 } from '@ocmgr/engine';
+import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import type { Command } from 'commander';
+import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
 import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
+import { isHosted } from '../runtime-env.js';
 import { writeExportOutput } from './export-output.js';
 import { connectionId, memberFilterTree, sourceKind } from './members.js';
 import { type GlobalOptions, withOutput } from './shared.js';
@@ -92,8 +94,24 @@ export function registerRead(program: Command): void {
         const ws = requireWorkspace(opts.workspace);
         const h = openHandles();
         try {
-          const s = await h.db.tenant(ws, (tx) => stats(tx, input));
-          out.result({ workspaceId: ws, ...s });
+          const ctx = directContext({
+            db: h.db,
+            workspaceId: ws,
+            actor: terminalActor(),
+            managed: isHosted(),
+          });
+          // The CLI has no domain picker, so skip its host queries.
+          if (ctx.links) ctx.links.runtime.settings.enabled = false;
+          const {
+            hosting,
+            trackedLinks: _trackedLinks,
+            ...counts
+          } = await TOOL_DEFINITIONS.workspace_stats.handler(ctx, input);
+          out.result({ workspaceId: ws, ...counts, ...(out.json ? { hosting } : {}) });
+          if (!out.json && hosting.hosted && hosting.state !== 'open')
+            out.result(
+              `hosting: ${hosting.state === 'read_only' ? 'read-only' : 'grace period'}. ${hosting.message}`,
+            );
         } finally {
           await h.close();
         }
