@@ -1,10 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
 import { localInstant } from '../../lib/since.js';
 import { Field, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control } from '../../ui/primitives.js';
+
+/** "Conference talk" as the stored type `conference_talk`; empty when it has no letters to use. */
+const typeKey = (typed: string) =>
+  typed
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^[^a-z]+|_+$/g, '');
 
 export function AddActivity({ memberId }: { memberId: string }) {
   const [open, setOpen] = useState(false);
@@ -19,6 +27,8 @@ export function AddActivity({ memberId }: { memberId: string }) {
   const submission = useRef<{ draft: string; id: string; occurredAt: string } | null>(null);
   const [receipt, setReceipt] = useState(false);
   const client = useQueryClient();
+  const rereads = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => rereads.current.forEach(clearTimeout), []);
   const mutation = useMutation({
     mutationFn: async (body: {
       member_id: string;
@@ -46,10 +56,17 @@ export function AddActivity({ memberId }: { memberId: string }) {
       setDate('');
       submission.current = null;
       setReceipt(true);
-      await client.invalidateQueries({ queryKey: ['activity-feed'] });
-      // The daily calendar and key facts count the same events.
-      await client.invalidateQueries({ queryKey: ['activity', memberId] });
-      await client.invalidateQueries({ queryKey: ['connections'] });
+      const reread = () =>
+        Promise.all([
+          client.invalidateQueries({ queryKey: ['activity-feed'] }),
+          // The daily calendar and key facts count the same events.
+          client.invalidateQueries({ queryKey: ['activity', memberId] }),
+          client.invalidateQueries({ queryKey: ['connections'] }),
+        ]);
+      // The push is processed after it is accepted, so the first read can miss it.
+      rereads.current.forEach(clearTimeout);
+      rereads.current = [2000, 5000, 15000].map((wait) => setTimeout(() => void reread(), wait));
+      await reread();
     },
   });
   return (
@@ -73,7 +90,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
           className="flex flex-wrap items-end gap-2 rounded-panel border border-rule p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (invalidDate) return;
+            if (invalidDate || !typeKey(type)) return;
             const draft = JSON.stringify([memberId, type, title, ref, date]);
             if (submission.current?.draft !== draft) {
               submission.current = {
@@ -85,7 +102,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
             mutation.mutate({
               member_id: memberId,
               id: submission.current.id,
-              type,
+              type: typeKey(type),
               title,
               ...(ref ? { ref } : {}),
               occurred_at: submission.current.occurredAt,
@@ -97,7 +114,6 @@ export function AddActivity({ memberId }: { memberId: string }) {
               disabled={mutation.isPending}
               aria-label="Activity type"
               required
-              pattern="[a-z][a-z0-9_]*"
               maxLength={80}
               value={type}
               placeholder="talk"
@@ -135,7 +151,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
           </Field>
           <Control
             type="submit"
-            disabled={!type.trim() || !title.trim() || invalidDate || mutation.isPending}
+            disabled={!typeKey(type) || !title.trim() || invalidDate || mutation.isPending}
           >
             Add activity
           </Control>
@@ -143,7 +159,11 @@ export function AddActivity({ memberId }: { memberId: string }) {
             Cancel
           </Control>
           <ErrorLine>
-            {invalidDate ? 'Choose a valid local date and time.' : mutation.error?.message}
+            {invalidDate
+              ? 'Choose a valid local date and time.'
+              : type.trim() && !typeKey(type)
+                ? 'Use a type that has a letter from A to Z.'
+                : mutation.error?.message}
           </ErrorLine>
         </form>
       )}

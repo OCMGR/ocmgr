@@ -1,3 +1,4 @@
+import { counted, people } from '../lib/counted.js';
 import { isMessagingConnection, messagingLabel, provider } from '../lib/messaging.js';
 /**
  * Segment screens: saved audiences, movement and a live filter editor.
@@ -6,7 +7,17 @@ import { isMessagingConnection, messagingLabel, provider } from '../lib/messagin
 
 import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
@@ -690,7 +701,17 @@ function Detail({
       window === 'all' ? undefined : new Date(Date.now() - Number(window) * 86400000).toISOString(),
     [window],
   );
-  const [movementTotal, setMovementTotal] = useState<number>();
+  /*
+   * What the Movement tab counted in its window, and the walk it counted after.
+   * A later walk makes the number old, so the tab's badge drops it unless the
+   * tab is open to count again.
+   */
+  const evaluatedAt = status.data?.evaluatedAt;
+  const [movement, setMovement] = useState<{ total: number; evaluatedAt: typeof evaluatedAt }>();
+  const setMovementTotal = useCallback(
+    (total: number) => setMovement({ total, evaluatedAt }),
+    [evaluatedAt],
+  );
   const [baseline, setBaseline] = useState('');
   const [showStatuses, setShowStatuses] = useState(false);
   const referenceLabels = { ...status.data?.referenceLabels, ...fetchedReferenceLabels };
@@ -1454,7 +1475,7 @@ function Detail({
                       to="/reports"
                       className="flex justify-between border-b border-rule py-3 text-base"
                     >
-                      <span>{status.data.usedBy.reports} reports</span>
+                      <span>{counted(status.data.usedBy.reports, 'report')}</span>
                       <span className="text-muted">Reports ›</span>
                     </Link>
                   )}
@@ -1480,7 +1501,9 @@ function Detail({
               current={tab}
               label="Movement"
               count={
-                movementTotal ??
+                (movement && (tab === 'history' || movement.evaluatedAt === evaluatedAt)
+                  ? movement.total
+                  : undefined) ??
                 (status.data ? status.data.enteredLast7d + status.data.leftLast7d : undefined)
               }
             />
@@ -1578,7 +1601,7 @@ function Hero({
   const community = stats.data?.members.community;
   const share = community ? (status.memberCount / community) * 100 : 0;
   const sizeTip = refreshing
-    ? `${grouped(status.memberCount)} people saved so far, including manual members.${preview.data ? ` The filter currently matches ${grouped(preview.data.count)}.` : ''} Refresh keeps manual members.`
+    ? `${people(status.memberCount)} saved so far, including manual members.${preview.data ? ` The filter currently matches ${grouped(preview.data.count)}.` : ''} Refresh keeps manual members.`
     : 'Everyone in this segment now, your team left out.';
   const sentence =
     status.sentence ??
@@ -1749,7 +1772,7 @@ function MoreActions({ id, pinned }: { id: string; pinned: boolean }) {
                 refresh.mutate(id, {
                   onSuccess: (result) =>
                     toast({
-                      message: `Updated: ${grouped(result.memberCount)} people.`,
+                      message: `Updated: ${people(result.memberCount)}.`,
                     }),
                   onError: (error) => toast({ message: error.message }),
                 });

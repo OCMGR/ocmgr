@@ -6,6 +6,7 @@ import { api, unwrap } from '../../api/client.js';
 import { type SourceKind, useActivityFeed, useDeliveriesFor } from '../../api/queries.js';
 import { useSession } from '../../api/session.js';
 import { eventVerb } from '../../lib/activity-types.js';
+import { counted } from '../../lib/counted.js';
 import { docsUrl } from '../../lib/docs.js';
 import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
@@ -75,7 +76,7 @@ export function Contributions({
 }) {
   const phone = usePhone();
   const enabled = useSession().data?.workflows;
-  const [tab, setTab] = useState<HistoryTab>('all');
+  const [tab, setTab] = useState<HistoryTab>(source ? 'contributions' : 'all');
   const navigate = useNavigate();
   const query = useActivityFeed({ memberId: member.memberId, source });
   const [visible, setVisible] = useState(HISTORY_PAGE);
@@ -120,7 +121,7 @@ export function Contributions({
             </Tooltip>
           </h2>
           <span className="text-fine text-muted">
-            {member.activityCount.toLocaleString('en-GB')} contributions
+            {counted(member.activityCount, 'contribution')}
           </span>
         </div>
         {member.activityCount > 0 && (
@@ -170,7 +171,17 @@ export function Contributions({
           label="History type"
           options={HISTORY_TABS}
           value={tab}
-          onChange={setTab}
+          onChange={(next) => {
+            setTab(next);
+            // The other lists aren't about one source, so its filter goes with the tab.
+            if (source && next !== 'contributions')
+              void navigate({
+                from: '/members/$id',
+                to: '/members/$id',
+                params: { id: member.memberId },
+                search: (old) => ({ ...old, source: undefined }),
+              });
+          }}
           className="max-w-full overflow-x-auto"
         />
       )}
@@ -185,7 +196,7 @@ export function Contributions({
       {(!enabled || tab === 'contributions' || !!member.erasedAt) && (
         <>
           <div className="hidden flex-wrap items-start gap-3 md:flex">
-            <AddActivity memberId={member.memberId} />
+            {!member.erasedAt && <AddActivity memberId={member.memberId} />}
             <Link
               to="/members/$id"
               params={{ id: member.memberId }}
@@ -329,7 +340,7 @@ export function Contributions({
             search={(old) => ({ ...old, tab: 'activity' })}
             className="text-base text-accent-text md:hidden"
           >
-            All {member.activityCount.toLocaleString('en-GB')} contributions
+            All {counted(member.activityCount, 'contribution')}
           </Link>
           <LinkClicks memberId={member.memberId} />
         </>

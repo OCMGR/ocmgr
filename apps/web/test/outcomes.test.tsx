@@ -446,7 +446,7 @@ it('words every start and goal around names it cannot predict', () => {
       goal: 'activity',
       goalActivity: 'issue_opened',
     }),
-  ).toBe('Do members record “issue opened” within 2 days of “event attended” on Discourse?');
+  ).toBe('Do members record “Issue opened” within 2 days of “Attended an event” on Discourse?');
   expect(say({ start: 'question', rule: id, goal: 'team_reply' })).toBe(
     'Does the team reply in the same thread within 2 days of the alert?',
   );

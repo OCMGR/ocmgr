@@ -42,6 +42,14 @@ it.each([
     'Your sign-in link still works. Wait a minute, then open it from your email again.',
   ],
   [
+    'INVALID_TOKEN',
+    'Each link works once and for a short time. Enter your email on the sign-in page to get a new one.',
+  ],
+  [
+    'EXPIRED_TOKEN',
+    'Each link works once and for a short time. Enter your email on the sign-in page to get a new one.',
+  ],
+  [
     'UNVERIFIED_SSO_DOMAIN',
     "Your workspace's SSO domain isn't verified yet. Ask a workspace owner to verify it, then sign in again.",
   ],

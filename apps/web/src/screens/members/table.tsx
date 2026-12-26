@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { ApiError, api, type MemberRow, unwrap } from '../../api/client.js';
 import type { MemberSort } from '../../api/queries.js';
+import { counted } from '../../lib/counted.js';
 import { docsUrl } from '../../lib/docs.js';
 import { accountSource, accountSourceTitle } from '../../lib/language.js';
 import { shortAgo } from '../../lib/since.js';
@@ -339,7 +340,7 @@ export function MembersTable({
                   <span className="flex items-center gap-3">
                     <Sparkline
                       values={member.activity12w ?? []}
-                      label={`${member.activityCount ?? 0} events over twelve weeks`}
+                      label={`${counted(member.activityCount ?? 0, 'event')} over twelve weeks`}
                       tone="quiet"
                     />
                     {/* The row's second anchor (DESIGN.md rule 5): the name on the

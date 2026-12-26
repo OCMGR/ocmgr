@@ -9,6 +9,7 @@ import { type Connector, VerifyResult } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { isCarrierConnection } from './carriers.js';
 import { type ConnectionPathPolicy, checkConnectionPaths } from './connections.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { readCredentials, readCredentialsForUpdate } from './credentials.js';
@@ -118,7 +119,7 @@ export async function setupStatus(
           from ingest_runs candidate
           where candidate.workspace_id = setup_connection.workspace_id
             and candidate.connection_id = setup_connection.id
-            and ${webhook ? sql`candidate.kind = 'webhook'` : sql`candidate.kind in ('backfill', 'import')`}
+            and ${webhook ? sql`candidate.kind in ('webhook', 'push')` : sql`candidate.kind in ('backfill', 'import')`}
           order by candidate.started_at desc offset 0
         ) channel
         cross join lateral (
@@ -127,7 +128,7 @@ export async function setupStatus(
           where r.workspace_id = setup_connection.workspace_id
             and r.connection_id = setup_connection.id
             and r.started_at = channel.started_at
-            and ${webhook ? sql`r.kind = 'webhook'` : sql`r.kind in ('backfill', 'import')`}
+            and ${webhook ? sql`r.kind in ('webhook', 'push')` : sql`r.kind in ('backfill', 'import')`}
             and ${NOT_ZERO_PAGE_CLOSE}
           limit 1
         ) r
@@ -226,7 +227,8 @@ export async function setupStatus(
           : await latest(row.id, false),
       lastDelivery: !run
         ? null
-        : run.kind === 'webhook'
+        : // A push is this source's own delivery: a generic source may never see a webhook.
+          run.kind === 'webhook' || run.kind === 'push'
           ? summarize(run)
           : await latest(row.id, true),
       warnings: [
@@ -239,7 +241,9 @@ export async function setupStatus(
           : []),
       ],
       humanSteps:
-        !internal && (missing.length || row.lastVerifyOk !== true) ? (setup?.humanSteps ?? []) : [],
+        !isCarrierConnection(row) && (missing.length || row.lastVerifyOk !== true)
+          ? (setup?.humanSteps ?? [])
+          : [],
     });
   }
   return SetupStatus.parse(result);

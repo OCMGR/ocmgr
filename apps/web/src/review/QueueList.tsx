@@ -243,7 +243,6 @@ export function QueueList(props: QueueListProps) {
                 setFinding(false);
               }
             }}
-            onBlur={() => props.query === '' && setFinding(false)}
             placeholder="Find a pair"
             className="w-full"
           />
@@ -278,7 +277,7 @@ export function QueueList(props: QueueListProps) {
               <span className="text-base font-semibold text-ink">
                 Needs judgement{' '}
                 <span className="text-fine font-normal text-muted">
-                  · {props.judgementTotal ?? '—'}
+                  · {props.judgementTotal?.toLocaleString('en-GB') ?? '—'}
                 </span>
               </span>
               <span className="text-fine text-muted">one at a time</span>

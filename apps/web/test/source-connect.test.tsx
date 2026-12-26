@@ -415,7 +415,7 @@ it('renders a closed-set string input as a menu and posts the chosen value', asy
     within(provider)
       .getAllByRole('option')
       .map((o) => o.textContent),
-  ).toEqual(['Choose…', 'pdl', 'apollo', 'mcp']);
+  ).toEqual(['Choose…', 'People Data Labs', 'Apollo', 'MCP server']);
   await user.selectOptions(provider, 'pdl');
   await user.type(screen.getByLabelText(/Provider API key/), 'pdl-key-once');
   await user.click(screen.getByRole('button', { name: 'Verify' }));

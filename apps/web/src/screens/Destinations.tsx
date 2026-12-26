@@ -1,3 +1,5 @@
+import { counted } from '../lib/counted.js';
+import { destinationHost, destinationName } from '../lib/destination-name.js';
 import {
   ADD_SINK_PREFIX,
   recordOptions,
@@ -400,15 +402,6 @@ export function Destinations() {
 // Event destinations
 // ---------------------------------------------------------------------------
 
-/** "hooks.lattice.dev" for a row's name, "hooks.lattice.dev/ocmgr" for its line. */
-const host = (target: string | null): string | undefined => {
-  if (target === null) return undefined;
-  try {
-    return new URL(target).host || undefined;
-  } catch {
-    return undefined;
-  }
-};
 const isArchived = (d: Pick<Destination, 'archivedAt'>): boolean =>
   d.archivedAt !== null && d.archivedAt !== undefined;
 const destinationStatus = (d: DestinationDetail): RowStatus =>
@@ -426,7 +419,7 @@ const destinationLast = (d: DestinationDetail): { text: string; tone: 'muted' | 
     : d.disabledAt !== null
       ? {
           text: d.held
-            ? `Disabled. Up to ${d.held.count} events held. Events older than 72 hours won't be kept.`
+            ? `Disabled. ${d.held.count === 0 ? 'No events held yet' : `Up to ${counted(d.held.count, 'event')} held`}. Events older than 72 hours won't be kept.`
             : 'Disabled. No new deliveries will be sent.',
           tone: 'muted',
         }
@@ -496,7 +489,9 @@ function useDestinationActions(
             disabled: busy,
             onSelect: () =>
               d.disabledAt && !d.id.startsWith('cr_')
-                ? setConfirm('enable')
+                ? d.held?.count === 0
+                  ? void act('enable', 'deliver')
+                  : setConfirm('enable')
                 : void act(d.disabledAt ? 'enable' : 'disable'),
           },
           ...(d.type === 'webhook'
@@ -523,7 +518,8 @@ function useDestinationActions(
     confirm === 'enable' ? (
       <Overlay title="Deliver held events?" onClose={() => setConfirm(null)} width="max-w-[480px]">
         <p className="text-base leading-5 text-muted">
-          Up to {d?.held?.count ?? 0} events were held while this destination was off
+          Up to {counted(d?.held?.count ?? 0, 'event was', 'events were')} held while this
+          destination was off
           {d?.held?.oldestAt ? ` (oldest ${ago(d.held.oldestAt)})` : ''}. Deliver them, or skip?
           Events older than 72 hours won't be kept. Events already attempted are excluded before
           sending. Skip: events created while it was disabled are never delivered to it. A retry of
@@ -574,8 +570,10 @@ function EventDestinationRow({
   const { actions, dialogs, busy } = useDestinationActions(d, { onSecret, secretPending });
   return (
     <DeliveryCard
-      name={d.config?.workflow ?? host(d.target) ?? d.target ?? d.id}
-      {...(host(d.target) !== undefined && d.target !== null ? { subtitle: d.target } : {})}
+      name={destinationName(d)}
+      {...(destinationHost(d.target) !== undefined && d.target !== null
+        ? { subtitle: d.target }
+        : {})}
       status={destinationStatus(d)}
       last={destinationLast(d)}
       destination={d.id}
@@ -587,7 +585,7 @@ function EventDestinationRow({
       disabled={!isOwner || busy}
       disabledReason={isOwner && busy ? 'Saving the last change.' : undefined}
       onToggle={() => actions[0]?.onSelect()}
-      menu={isOwner ? <ActionMenu name={host(d.target) ?? d.id} items={actions} /> : undefined}
+      menu={isOwner ? <ActionMenu name={destinationName(d)} items={actions} /> : undefined}
     >
       <SettingsLeaveGuard dirty={false} pending={busy} />
       {d.type === 'claude_routine' && (
@@ -653,9 +651,7 @@ function DestinationPage({
             </Tile>
             <div className="flex min-w-0 grow flex-col gap-1">
               <div className="flex min-w-0 items-center gap-2.5">
-                <h3 className="truncate text-hero font-semibold text-ink">
-                  {d.config?.workflow ?? host(d.target) ?? d.target ?? d.id}
-                </h3>
+                <h3 className="truncate text-hero font-semibold text-ink">{destinationName(d)}</h3>
                 <DestinationStatus status={destinationStatus(d)} />
               </div>
               <span className="truncate text-base text-muted">
@@ -1135,7 +1131,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         if (!batch.configured || batch.capped || batch.matched === 0 || batch.published === 0)
           break;
       }
-      toast({ message: `Replayed ${count.toLocaleString('en-GB')} events` });
+      toast({ message: `Replayed ${counted(count, 'event')}` });
       void cache.invalidateQueries({ queryKey: ['events'] });
       void cache.invalidateQueries({ queryKey: ['ops'] });
     } catch (err) {
@@ -1191,7 +1187,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         total !== undefined && (
           <p>
             {total
-              ? `${total.toLocaleString('en-GB')} events will be sent to ${destinations} destinations.`
+              ? `${counted(total, 'event')} will be sent to ${counted(destinations, 'destination')}.`
               : `Nothing waiting since ${preset === 'custom' ? custom : since?.slice(0, 10)}.`}
           </p>
         )
@@ -1255,7 +1251,9 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         >
           {failure || result?.failed
             ? 'Try again'
-            : `Replay ${total?.toLocaleString('en-GB') ?? '—'} events`}
+            : total === undefined
+              ? 'Replay events'
+              : `Replay ${counted(total, 'event')}`}
         </Control>
       </div>
     </Overlay>

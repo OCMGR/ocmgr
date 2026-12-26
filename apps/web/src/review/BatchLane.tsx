@@ -6,6 +6,7 @@ import {
   useDecideBatch,
   useUndoReviewBatch,
 } from '../api/queries/review-screen.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { Control } from '../ui/primitives.js';
 import { useToast } from '../ui/Toast.js';
@@ -38,6 +39,8 @@ export interface BatchLaneProps {
   customReason: boolean;
   /** The batch carried the reviewer's reason; the next decision starts from the default. */
   onReasonUsed: () => void;
+  /** Every page of the batch has been sent; the refused pairs are still in the queue. */
+  onMerged: (refused: string[]) => void;
 }
 export function BatchLane(props: BatchLaneProps) {
   const { items, checked } = props;
@@ -98,9 +101,10 @@ export function BatchLane(props: BatchLaneProps) {
       }
       const count = results.reduce((sum, result) => sum + result.decided.length, 0);
       const refused = results.reduce((sum, result) => sum + result.refused.length, 0);
+      props.onMerged(results.flatMap((result) => result.refused.map((row) => row.id)));
       const group = results.length === 1 ? results[0]?.groupId : undefined;
       toast({
-        message: `Merged ${count} pairs${refused ? ` · ${refused} could not be merged` : ''}`,
+        message: `Merged ${counted(count, 'pair')}${refused ? ` · ${refused} could not be merged` : ''}`,
         ...(group && props.admin
           ? { action: { label: 'Undo', run: () => undoGroup(group) } }
           : refused
@@ -163,7 +167,7 @@ export function BatchLane(props: BatchLaneProps) {
                 className="flex flex-wrap items-center gap-2 text-base text-ink"
                 aria-label="Confirm batch merge"
               >
-                Merge {props.selectedCount} pairs?
+                Merge {counted(props.selectedCount, 'pair')}?
                 {props.customReason && (
                   <span className="basis-full text-fine text-muted">Reason: “{props.reason}”</span>
                 )}
@@ -233,7 +237,7 @@ export function BatchLane(props: BatchLaneProps) {
         >
           {receipts.map((receipt, index) => (
             <div key={receipt.groupId ?? index} className="flex flex-wrap items-center gap-2">
-              <span>Merged {receipt.decided.length} pairs</span>
+              <span>Merged {counted(receipt.decided.length, 'pair')}</span>
               {!props.admin &&
                 [
                   ...new Set(
@@ -271,7 +275,7 @@ export function BatchLane(props: BatchLaneProps) {
                 className="self-start text-accent-text"
                 onClick={() => setShowRefused((value) => !value)}
               >
-                {showRefused ? 'Hide' : 'Show'} {refused.length} refused pairs
+                {showRefused ? 'Hide' : 'Show'} {counted(refused.length, 'refused pair')}
               </button>
               {showRefused && (
                 <ul>

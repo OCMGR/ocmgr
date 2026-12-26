@@ -19,6 +19,7 @@
  *    sink's health without repairing a particular record. Keep that record's
  *    reason and delivery ID available for recovery.
  */
+
 import { AnalyticsSinkConfig, isMemberWarehouse } from '@ocmgr/connector-catalogue/browser';
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -49,6 +50,7 @@ import {
 } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { useConnector } from '../api/sources.js';
+import { counted, people } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { dayMonthYear } from '../lib/language.js';
 import {
@@ -70,6 +72,7 @@ import {
   sinkSourceKind,
   vendorOf,
 } from '../lib/sink-mappings.js';
+import { uiErrorText } from '../lib/ui-error-text.js';
 import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -526,7 +529,9 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
               onSuccess: (result) =>
                 toast({
                   message: result.ok ? 'Verified.' : 'Not verified.',
-                  detail: result.ok ? result.message : (result.details.hint ?? result.message),
+                  detail: result.ok
+                    ? result.message
+                    : uiErrorText(result.details.hint ?? result.message),
                   ...(result.ok ? {} : { tone: 'error' as const }),
                 }),
             });
@@ -624,12 +629,12 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
               ? sink.kind === 'warehouse' && sink.subject === 'activity'
                 ? `This will send ${backfillPreview.data.preview.events} activity rows. `
                 : sink.subject === 'organisation'
-                  ? `This will send ${backfillPreview.data.preview.groups} organizations. `
+                  ? `This will send ${counted(backfillPreview.data.preview.groups, 'organization')}. `
                   : markingMerges
-                    ? `This will send ${backfillPreview.data.preview.users} member rows, including old IDs that still need a merge marker. `
+                    ? `This will send ${counted(backfillPreview.data.preview.users, 'member row')}, including old IDs that still need a merge marker. `
                     : sink.kind !== 'analytics'
-                      ? `This will send ${backfillPreview.data.preview.users} people. `
-                      : `This will send ${backfillPreview.data.preview.users} users and ${backfillPreview.data.preview.events} events (${backfillPreview.data.preview.groups} groups). `
+                      ? `This will send ${people(backfillPreview.data.preview.users)}. `
+                      : `This will send ${counted(backfillPreview.data.preview.users, 'user')} and ${counted(backfillPreview.data.preview.events, 'event')} (${counted(backfillPreview.data.preview.groups, 'group')}). `
               : 'Counting users, events and groups… '}
           {markingMerges ? (
             <>
@@ -1721,7 +1726,7 @@ export function SinkForm({
             <p role="status" className="text-fine text-muted">
               {preview.count === 1
                 ? '1 organization matches.'
-                : `${grouped(preview.count)} organizations match.`}
+                : `${counted(preview.count, 'organization')} match.`}
             </p>
           )}
           {previewProblem && <ErrorLine>{previewProblem}</ErrorLine>}

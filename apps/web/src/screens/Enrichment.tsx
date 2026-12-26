@@ -95,10 +95,16 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
                     'Key stored'
                   ) : (
                     <>
-                      No key connected ·{' '}
-                      <a className="text-accent-text" href="/sources/connect/enrichment">
-                        Connect one
-                      </a>
+                      No key connected
+                      {isOwner && (
+                        <>
+                          {' '}
+                          ·{' '}
+                          <a className="text-accent-text" href="/sources/connect/enrichment">
+                            Connect one
+                          </a>
+                        </>
+                      )}
                     </>
                   )}
                 </span>

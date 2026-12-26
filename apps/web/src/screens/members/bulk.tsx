@@ -16,6 +16,7 @@ import {
 } from '../../api/queries.js';
 import { useSegments } from '../../api/segments.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
+import { counted, people } from '../../lib/counted.js';
 import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, provider } from '../../lib/messaging.js';
 import { Checkbox } from '../../ui/Checkbox.js';
@@ -34,6 +35,7 @@ import { grouped, MobileActionBar, usePhone } from '../../ui/Shell.js';
 import { DestinationSummary } from '../../ui/SlackTargetPicker.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
+import { popoverOwnsKey } from '../../ui/usePopover.js';
 
 const actionClass =
   'rounded-control px-2.5 py-1.5 text-base text-solid-ink hover:bg-[color-mix(in_srgb,var(--color-solid-ink)_12%,transparent)] disabled:opacity-45';
@@ -141,8 +143,8 @@ export function MembersBulk({
           toast({
             message:
               kind === 'segment'
-                ? `Added ${grouped(result.changed)} ${result.changed === 1 ? 'person' : 'people'} to “${name}”.${result.unchanged ? ` ${grouped(result.unchanged)} already in it.` : ''}`
-                : `${remove ? 'Untagged' : 'Tagged'} ${grouped(result.changed)} people ${name}${result.unchanged ? ` · ${grouped(result.unchanged)} unchanged` : ''}`,
+                ? `Added ${people(result.changed)} to “${name}”.${result.unchanged ? ` ${grouped(result.unchanged)} already in it.` : ''}`
+                : `${remove ? 'Untagged' : 'Tagged'} ${people(result.changed)} ${name}${result.unchanged ? ` · ${grouped(result.unchanged)} unchanged` : ''}`,
           });
           if (mounted.current && currentFilter.current === filterKey)
             selection.setPageIfUnchanged(ids, false);
@@ -164,7 +166,7 @@ export function MembersBulk({
           toast({
             message: result.skipped.length
               ? `Sent ${result.sent} of ${ids.length} — ${result.skipped.length} skipped: ${result.reasons.join('; ')}`
-              : `Sent ${result.sent} cards to ${service}`,
+              : `Sent ${counted(result.sent, 'card')} to ${service}`,
           });
           if (mounted.current && currentFilter.current === filterKey)
             selection.setPageIfUnchanged(
@@ -194,7 +196,8 @@ export function MembersBulk({
             aria-label="Bulk actions"
             aria-busy={busy}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && !busy) {
+              // Escape in an open menu closes the menu, not the selection.
+              if (event.key === 'Escape' && !busy && !popoverOwnsKey(event.nativeEvent)) {
                 event.preventDefault();
                 event.stopPropagation();
                 selection.clear();
@@ -307,7 +310,7 @@ export function MembersBulk({
       )}
       {confirm && (
         <Confirm
-          title={`Send ${confirm.length} member cards to your ${service} DMs?`}
+          title={`Send ${counted(confirm.length, 'member card')} to your ${service} DMs?`}
           action="Send cards"
           busy={cards.isPending}
           onClose={() => {
@@ -377,7 +380,7 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
           >
             <TextInput
               aria-label={remove ? 'Tag to take off' : 'New tag'}
-              placeholder="Find or create a tag"
+              placeholder={remove ? 'Find a tag to take off' : 'Find or create a tag'}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               className="w-full"

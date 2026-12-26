@@ -3,10 +3,14 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useAttention } from '../api/attention.js';
 import { api, type Json200, unwrap } from '../api/client.js';
+import { useDestinations } from '../api/queries.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
+import { counted } from '../lib/counted.js';
+import { attentionService } from '../lib/destination-name.js';
 import { stamp, wording } from '../lib/workflow-labels.js';
+import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -31,6 +35,7 @@ import {
   Td,
   Th,
 } from '../ui/Table.js';
+import { useToast } from '../ui/Toast.js';
 import { Toolbar } from '../ui/Toolbar.js';
 import { usePages, useShownPage } from '../ui/usePages.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
@@ -40,14 +45,13 @@ import { ReviewAccess } from './ProtectedActions.js';
 
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
-const title = (i: Item) =>
-  `${i.reason === 'failed' ? 'Delivery failed' : wording(i.reason)} · ${i.service}`;
+const problem = (i: Item) => (i.reason === 'failed' ? 'Delivery failed' : wording(i.reason));
 const impact = (i: Item) =>
   i.connection_id
     ? 'Source connection'
     : i.kind === 'request'
       ? 'Decision'
-      : `${i.impact} ${i.impact === 1 ? 'update' : 'updates'}`;
+      : counted(i.impact, 'update');
 const tones: Record<string, DotTone> = {
   open: 'attention',
   needs_input: 'attention',
@@ -60,6 +64,8 @@ function State({ item }: { item: Item }) {
 export function Attention() {
   const summary = useAttention().data,
     session = useSession().data;
+  const destinations = useDestinations().data?.destinations;
+  const service = (i: Item) => attentionService(i.service, destinations);
   const owner = activeWorkspace(session)?.role === 'owner';
   const search = useSearch({ from: '/attention' }),
     navigate = useNavigate();
@@ -265,7 +271,9 @@ export function Attention() {
                 ) : (
                   <span className="flex items-center gap-2.5">
                     No items in this view.
-                    <Control onClick={() => change({})}>Clear filters</Control>
+                    {Object.keys(filter).length > 0 && (
+                      <Control onClick={() => change({})}>Clear filters</Control>
+                    )}
                   </span>
                 )}
               </TableMessage>
@@ -280,7 +288,7 @@ export function Attention() {
                           phone ? (
                             <>
                               <span className="block truncate">
-                                {wording(i.kind)} · {i.service}
+                                {wording(i.kind)} · {service(i)}
                               </span>
                               <span className="block truncate">
                                 {impact(i)} · {name(i.assignee)}
@@ -289,7 +297,7 @@ export function Attention() {
                           ) : (
                             [
                               wording(i.kind),
-                              i.service,
+                              service(i),
                               !wide && impact(i),
                               !medium && name(i.assignee),
                             ]
@@ -299,7 +307,7 @@ export function Attention() {
                         }
                       >
                         <Link to="/attention" search={{ ...filter, item: i.id }} data-row-link>
-                          {wording(i.reason)}
+                          {problem(i)}
                         </Link>
                       </CellAnchor>
                     </Td>
@@ -366,24 +374,30 @@ export function Attention() {
           owner={owner}
           close={() => void navigate({ to: '/attention', search: { ...filter } })}
           name={name}
+          service={service}
         />
       )}
       {search.preferences && <NotificationSettings owner={owner} close={() => setPrefs(false)} />}
     </>
   );
 }
+/** How many affected updates the panel lists before folding the rest away. */
+const SHOWN_UPDATES = 5;
 const fine = 'block text-fine text-muted';
 function Issue({
   id,
   close,
   owner,
   name,
+  service,
 }: {
   id: string;
   close: () => void;
   owner: boolean;
   name: (p: string | null) => string;
+  service: (i: Item) => string;
 }) {
+  const toast = useToast();
   const client = useQueryClient(),
     users = useWorkspaceUsers(owner);
   const workspace = useSession().data?.activeWorkspaceId;
@@ -420,7 +434,11 @@ function Issue({
           },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (_, { action }) => {
+      // These three leave nothing on the panel that shows they worked.
+      if (action === 'follow') toast({ message: 'You follow this issue.' });
+      if (action === 'unfollow') toast({ message: 'You no longer follow this issue.' });
+      if (action === 'mute') toast({ message: 'Muted for 24 hours.' });
       setComment('');
       notify('');
       await client.invalidateQueries({ queryKey: ['attention'] });
@@ -429,6 +447,32 @@ function Issue({
     },
   });
   const run = q.data?.occurrences.find((o) => o.runId)?.runId;
+  type Update = NonNullable<typeof q.data>['occurrences'][number];
+  const updates = (q.data?.occurrences ?? []).filter((o) => o.deliveryId || o.actionId);
+  const update = (o: Update) =>
+    item && (
+      <div key={o.id} className="flex flex-wrap items-center gap-3">
+        {o.actionId ? (
+          <Link className={textLink} to="/automations" search={{ item: o.actionId }}>
+            Check Slack workflow →
+          </Link>
+        ) : (
+          o.deliveryId && (
+            <Link className={textLink} to="/outbox" search={{ delivery: o.deliveryId }}>
+              Check delivery · {o.deliveryId.slice(0, 8)} · {wording(o.state)} →
+            </Link>
+          )
+        )}
+        {o.state === 'open' && item.kind === 'issue' && (!item.connection_id || owner) && (
+          <Control
+            disabled={!comment.trim() || save.isPending}
+            onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
+          >
+            Mark checked
+          </Control>
+        )}
+      </div>
+    );
   return (
     <Overlay
       side
@@ -441,7 +485,7 @@ function Issue({
           <p className="text-muted">{q.isError ? 'This item is unavailable.' : 'Checking…'}</p>
         ) : (
           <>
-            <SectionHeading title={title(item)} />
+            <SectionHeading title={`${problem(item)} · ${service(item)}`} />
             <div className="flex flex-wrap items-center gap-3">
               <State item={item} />
               <span className="text-muted">{name(item.assignee)}</span>
@@ -499,7 +543,7 @@ function Issue({
                   </div>
                 ) : (
                   <p>
-                    {item.impact} affected {item.impact === 1 ? 'update' : 'updates'}.{' '}
+                    {counted(item.impact, 'affected update')}.{' '}
                     {item.source === 'slack_workflow'
                       ? 'Check the failed step in Slack before repeating any actions.'
                       : item.reason === 'reconnect'
@@ -543,33 +587,12 @@ function Issue({
                 View automation →
               </Link>
             )}
-            {q.data?.occurrences.map(
-              (o) =>
-                (o.deliveryId || o.actionId) && (
-                  <div key={o.id} className="flex flex-wrap items-center gap-3">
-                    {o.actionId ? (
-                      <Link className={textLink} to="/automations" search={{ item: o.actionId }}>
-                        Check Slack workflow →
-                      </Link>
-                    ) : (
-                      o.deliveryId && (
-                        <Link className={textLink} to="/outbox" search={{ delivery: o.deliveryId }}>
-                          Check delivery · {o.deliveryId.slice(0, 8)} · {wording(o.state)} →
-                        </Link>
-                      )
-                    )}
-                    {o.state === 'open' &&
-                      item.kind === 'issue' &&
-                      (!item.connection_id || owner) && (
-                        <Control
-                          disabled={!comment.trim() || save.isPending}
-                          onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
-                        >
-                          Mark checked
-                        </Control>
-                      )}
-                  </div>
-                ),
+            {updates.slice(0, SHOWN_UPDATES).map(update)}
+            {updates.length > SHOWN_UPDATES && (
+              // The rest would push the note box, which marking one checked needs, off the panel.
+              <Disclosure title={`${updates.length - SHOWN_UPDATES} more`}>
+                <div className={panelStack}>{updates.slice(SHOWN_UPDATES).map(update)}</div>
+              </Disclosure>
             )}
             <SectionHeading level="card" title="Activity" className="border-t border-rule pt-4" />
             {q.data?.activity.map((a) => (

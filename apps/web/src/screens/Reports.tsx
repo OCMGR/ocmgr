@@ -570,6 +570,13 @@ function hasColorScale(chart: unknown): boolean {
 }
 /** Display hints only. The server uses the parsed SQL to bind blank dates.
  * Skip literals, quoted names and comments before looking for direct casts. */
+/** Whether a year-month-day is on the calendar: 2026-02-30 is not. */
+function isDay(value: string) {
+  const [year = 0, month = 0, day = 0] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 function reportDateKeys(sql: string) {
   const tokens =
     sql
@@ -636,7 +643,12 @@ function ReportDetail({
    * save.
    */
   const [unfinished, setUnfinished] = useState<Record<string, string>>({});
-  const incomplete = Object.keys(unfinished).length > 0;
+  // The query reads many date forms, so refuse only a calendar day that does not exist.
+  const badDate = [...dateKeys].find((key) => {
+    const value = draft[key];
+    return typeof value === 'string' && /^\d{4}-\d{1,2}-\d{1,2}$/.test(value) && !isDay(value);
+  });
+  const incomplete = Object.keys(unfinished).length > 0 || badDate !== undefined;
   const theme = useChartTheme();
   const colorsHint = useId();
   const [palette, setPalette] = useState<ChartPalette>('categorical');
@@ -878,6 +890,9 @@ function ReportDetail({
             Run report
           </Control>
         </div>
+        {badDate !== undefined && (
+          <ErrorLine>{parameterLabel(badDate)}: enter a real date, such as 2026-01-31.</ErrorLine>
+        )}
         <p className="flex flex-wrap justify-between gap-x-4 text-fine text-muted">
           <span>
             {report.default_key &&

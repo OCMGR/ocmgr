@@ -1,9 +1,11 @@
 /** Pulse: an analytical overview over one adaptive, tenant-scoped snapshot. */
+
 import { Link } from '@tanstack/react-router';
 import { lazy, Suspense, useState } from 'react';
 import type { Stats } from '../api/client.js';
 import { useConnections, usePulse } from '../api/queries.js';
 import { eventVerb } from '../lib/activity-types.js';
+import { counted } from '../lib/counted.js';
 import { externalIdFromLabel, sourceName } from '../lib/language.js';
 import { connectionActivitySource, windowLabel } from '../lib/pulse.js';
 import { ago } from '../lib/since.js';
@@ -156,7 +158,7 @@ export function CommunityPulse() {
               role="img"
               aria-label={
                 pulse
-                  ? `${pulse.events} events across 30 equal intervals in the last ${since}`
+                  ? `${counted(pulse.events, 'event')} across 30 equal intervals in the last ${since}`
                   : 'Loading activity histogram'
               }
             >
@@ -170,7 +172,7 @@ export function CommunityPulse() {
                         ? 0
                         : `${Math.max(3, (count / Math.max(1, ...(pulse?.histogram ?? []))) * 36)}px`,
                   }}
-                  title={`${count} events`}
+                  title={counted(count, 'event')}
                 />
               ))}
             </div>
@@ -211,7 +213,7 @@ export function CommunityPulse() {
                 <p className="pt-2 text-base text-muted">
                   {pulse.activeMembers === 0
                     ? `No community activity in the last ${since}.`
-                    : 'Recent members have no recognised city or country yet.'}
+                    : 'Recent members have no recognized city or country yet.'}
                 </p>
               )}
             </Card>

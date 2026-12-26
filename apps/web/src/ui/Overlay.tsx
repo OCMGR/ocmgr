@@ -86,12 +86,10 @@ export function Overlay({
     // Escape/Tab or restoring focus behind the new dialog.
     if (panel.current) opener = dismissPopoversOutside(panel.current, opener) ?? opener;
     initialOpener.current = opener;
-    // Keyboard-opened overlays take the panel so the opening key cannot type
-    // into an autoFocus field. Explicitly opened forms preserve that field.
-    const preserveFieldFocus =
-      form || (mobile === 'fullscreen' && window.matchMedia?.('(max-width: 767px)').matches);
-    if (!preserveFieldFocus || !panel.current?.contains(document.activeElement))
-      panel.current?.focus();
+    // An autoFocus field already has focus: taking the panel instead would drop
+    // everything typed into a palette or a one-field dialog. A shortcut that
+    // opens a dialog calls `preventDefault`, so its own key is never typed.
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
     const self = { panel: panel.current };
     // A dialog rendered inside this one mounted first, and is the one on top.
     const inside = stack.findIndex((o) => o.panel !== null && self.panel?.contains(o.panel));
@@ -154,7 +152,7 @@ export function Overlay({
       // worse, it leaves focus on the body while looking like it worked.
       if (opener?.isConnected === true) opener.focus();
     };
-  }, [form, mobile]);
+  }, []);
 
   return (
     <div

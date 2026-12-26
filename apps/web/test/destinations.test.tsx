@@ -530,7 +530,7 @@ it('shows the full type picker on a hosted instance whose operator allows queue 
   await screen.findByRole('link', { name: 'Champions → HubSpot' });
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
   await user.click(await screen.findByRole('button', { name: 'RabbitMQ' }));
-  expect(await screen.findByRole('heading', { name: 'New rabbitmq' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'New RabbitMQ' })).toBeVisible();
 });
 
 it('keeps the picker to the boundary transports on a hosted instance when queue destinations are not allowed', async () => {
@@ -651,7 +651,7 @@ it('blocks every event type until a newly created webhook secret is saved', asyn
   expect(screen.getByRole('button', { name: 'Add destination' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'RabbitMQ' })).toBeNull();
   expect(screen.getByText('keep-webhook-secret')).toBeVisible();
-  expect(screen.queryByRole('heading', { name: 'New rabbitmq' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'New RabbitMQ' })).toBeNull();
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
   await user.click(screen.getByRole('button', { name: 'Add destination' }));
@@ -855,7 +855,7 @@ it('keeps rotation unavailable during creation and protects the next rotation se
     await user.click(screen.getByRole('menuitem', { name: 'Rotate signing secret' }));
     await user.click(screen.getByRole('button', { name: 'Rotate secret' }));
     expect(await screen.findByText('keep-concurrent-secret')).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'New rabbitmq' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'New RabbitMQ' })).toBeNull();
     expect(screen.getByText('keep-concurrent-secret')).toBeVisible();
   } finally {
     finish();
@@ -1017,7 +1017,7 @@ it('sets up a Claude routine with filters, volume advice and write-only credenti
     target: { value: 'github' },
   });
   expect(await screen.findByText('High volume')).toBeVisible();
-  expect(screen.getByText('1200 matching events in the last 7 days')).toBeVisible();
+  expect(screen.getByText('1,200 matching events in the last 7 days')).toBeVisible();
   for (const label of [
     'Fire URL *',
     'Token * · write-only',

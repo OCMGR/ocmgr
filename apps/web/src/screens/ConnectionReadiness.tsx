@@ -139,7 +139,7 @@ export function ConnectionReadiness({
               </a>
             ) : (
               <Control type="button" disabled={actions.busy} onClick={actions.verify}>
-                Check API access
+                {connection.kind === 'csv' ? 'Check the files' : 'Check API access'}
               </Control>
             ))}
           {!sink && connection.lastImport?.status === 'failed' && actions.runs && (

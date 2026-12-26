@@ -185,7 +185,11 @@ export function useSegmentStatus(id: string | undefined, interval = 10_000) {
       return { ...body, definition: definitionFromWire(body.definition) };
     },
   });
-  const refreshing = query.data?.refresh?.inProgress === true;
+  // A new segment's first walk is a refresh too, before its status says so.
+  const refreshing =
+    query.data !== undefined &&
+    !query.data.broken &&
+    (query.data.refresh?.inProgress === true || query.data.evaluatedAt == null);
   useEffect(() => {
     if (wasRefreshing.current && !refreshing) {
       invalidate(client, SEGMENT_DERIVED_TOUCHES);

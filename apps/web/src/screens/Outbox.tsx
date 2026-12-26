@@ -141,7 +141,8 @@ function eventName(topic: string | null) {
   const words = topic
     .replace(/^sink\./, '')
     .replaceAll(/[._]/g, ' ')
-    .replace('organisation', 'organization');
+    .replace('organisation', 'organization')
+    .replace('commonroom', 'Common Room');
   return topics[topic] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
 const date = localFormatter('en-GB', { day: 'numeric', month: 'short' });

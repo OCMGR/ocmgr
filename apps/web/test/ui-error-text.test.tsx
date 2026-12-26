@@ -3,7 +3,14 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../src/api/client.js';
 import { errorCopy } from '../src/lib/error-copy.js';
-import { UI_NETWORK_ERROR, uiErrorMessage, uiErrorText, uiHint } from '../src/lib/ui-error-text.js';
+import {
+  NOT_AN_ID,
+  plainInput,
+  UI_NETWORK_ERROR,
+  uiErrorMessage,
+  uiErrorText,
+  uiHint,
+} from '../src/lib/ui-error-text.js';
 import { mountAt } from './render.js';
 import { reset, server } from './server.js';
 
@@ -16,6 +23,21 @@ const SCOPE_REFUSAL =
 
 const API_WORDING =
   /\/v1\/|openapi\.json|`ocmgr|--[a-z]|credentials\.token|enabled: false|94f069e8/;
+
+describe('plainInput', () => {
+  it.each([
+    ['invalid input: url: Invalid URL', 'URL: enter the full address, starting with https://.'],
+    [
+      'invalid input: displayName: Too short; api_key: Required',
+      'Display name: Too short. Api key: Required.',
+    ],
+    ['invalid input: (root): Name a segment or a member', 'Name a segment or a member.'],
+    ['invalid input: id: Invalid UUID', NOT_AN_ID],
+    // The filter builder finds its row by this path.
+    ['invalid input: all[1].op: Unknown operator', 'invalid input: all[1].op: Unknown operator'],
+    ['That name is taken', 'That name is taken'],
+  ])('%s', (text, expected) => expect(plainInput(text)).toBe(expected));
+});
 
 describe('uiErrorText', () => {
   it('turns a missing chat:write refusal into Sources actions', () => {
@@ -113,6 +135,19 @@ describe('uiErrorText', () => {
   it('says a failed fetch in words', () => {
     expect(uiErrorMessage(new TypeError('Failed to fetch'))).toBe(UI_NETWORK_ERROR);
     expect(uiErrorMessage('nope')).toBe('That did not go through.');
+  });
+});
+
+describe('a name that is taken', () => {
+  it.each([
+    [
+      'the same value already exists in organisation_sets (organisation_sets_name_idx)',
+      'That name is already in use. Choose another.',
+    ],
+    ['name "Champions" already exists in tags', '“Champions” is already in use. Choose another.'],
+    ['the same value already exists in links (links_open_pair_key)', 'That already exists.'],
+  ])('says %s without the table', (message, shown) => {
+    expect(plainInput(message)).toBe(shown);
   });
 });
 

@@ -4,6 +4,7 @@ import { ApiError } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import type { SourceKind } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
+import { counted } from '../../lib/counted.js';
 import { docsUrl } from '../../lib/docs.js';
 import { errorCopy } from '../../lib/error-copy.js';
 import { dayMonthYear, percent, sourceName } from '../../lib/language.js';
@@ -570,7 +571,9 @@ function MemberScreen() {
               ...(dryRun ? { dryRun: true } : {}),
             });
             if (dryRun) {
-              toast({ message: `Would remove ${result.linksRemoved} merges. Nothing saved.` });
+              toast({
+                message: `Would remove ${counted(result.linksRemoved, 'merge')}. Nothing saved.`,
+              });
               return;
             }
             setSplitting(false);
@@ -658,7 +661,9 @@ function MemberScreen() {
                 ...(dryRun ? { dryRun: true } : {}),
               });
               if (dryRun) {
-                toast({ message: `Would remove ${result.linksRemoved} merges. Nothing saved.` });
+                toast({
+                  message: `Would remove ${counted(result.linksRemoved, 'merge')}. Nothing saved.`,
+                });
                 return;
               }
               toast({

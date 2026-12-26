@@ -972,9 +972,9 @@ describe('custom fields, note authors and the quick wins (decision 10)', () => {
     const { user } = mountAt('/members');
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('button', { name: 'Columns' }));
-    const plan = await screen.findByRole('menuitemradio', { name: 'Plan' });
+    const plan = await screen.findByRole('menuitemcheckbox', { name: 'Plan' });
     // An organisation-only definition is not a member column (ADR 0037).
-    expect(screen.queryByRole('menuitemradio', { name: 'ARR' })).toBeNull();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'ARR' })).toBeNull();
     await user.click(plan);
     await waitFor(() => expect(tableRequests().at(-1)?.search.get('include')).toContain('custom'));
     expect(await screen.findByText('Enterprise')).toBeVisible();

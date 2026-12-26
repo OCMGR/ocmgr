@@ -411,6 +411,7 @@
   label,
   [role="menuitem"],
   [role="menuitemradio"],
+  [role="menuitemcheckbox"],
   [role="tab"] {
     transition-property: color, background-color, border-color, opacity, box-shadow;
     transition-duration: var(--motion-hover);

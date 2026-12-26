@@ -129,6 +129,21 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     ).toEqual({});
   });
 
+  it('counts a push as a delivery', async () => {
+    const id = await run((tx) => seedConnection(tx, 'generic'));
+    const at = new Date(Date.now() - 60_000);
+    await run((tx) =>
+      tx.insert(schema.ingestRuns).values([
+        { connectionId: id, kind: 'push', status: 'succeeded', startedAt: at, finishedAt: at },
+        { connectionId: id, kind: 'poll', status: 'succeeded' },
+      ]),
+    );
+    const result = (await run((tx) => setupStatus(tx, runtime))).connections.find(
+      (row) => row.id === id,
+    );
+    expect(result?.lastDelivery).toMatchObject({ kind: 'push', status: 'succeeded' });
+    expect(result?.lastImport).toBeNull();
+  });
   it('keeps failed imports distinct from later successful webhook processing and scopes the evidence', async () => {
     const id = await run((tx) => seedConnection(tx));
     const started = Date.now() - 6 * 60_000;
@@ -337,6 +352,19 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
       internal: false,
       missing: ['token', 'authorization'],
     });
+    // Manual activities land on a listed source that nobody connects.
+    await t.db.tenant(own, (tx) =>
+      tx.insert(schema.connections).values({
+        kind: 'generic',
+        name: 'Manual',
+        config: { connector: 'generic', manual: true },
+      }),
+    );
+    expect(
+      (
+        await t.db.tenant(own, (tx) => setupStatus(tx, { ...runtime, credentialsFor: () => ({}) }))
+      ).connections.find((c) => c.name === 'Manual'),
+    ).toMatchObject({ internal: false, missing: [], humanSteps: [] });
     // The rows Sources counts and the rows setup status says need work agree.
     expect(status.connections.filter((c) => !c.internal).map((c) => c.id)).toEqual(
       listed.filter((c) => !c.internal).map((c) => c.id),

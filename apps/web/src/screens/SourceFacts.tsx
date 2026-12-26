@@ -71,9 +71,7 @@ export function VerifyFacts({ result }: { result: Verification }) {
                   : BOOLEAN_FACTS[key].no
                 : key === 'chatAccess'
                   ? chatAccessText(value)
-                  : typeof value === 'object'
-                    ? JSON.stringify(value)
-                    : String(value)}
+                  : factText(value)}
             </dd>
           </div>
         ))}
@@ -222,6 +220,18 @@ export function checkRows(
 }
 
 /** Everything else the last check reported, as label and value. Empty answers are left out. */
+/** A check's value in words: `{members: true, pages: 3}` reads "Members: yes, Pages: 3". */
+function factText(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (value === null || value === undefined) return 'none';
+  if (Array.isArray(value)) return value.map(factText).join(', ');
+  if (typeof value === 'object')
+    return Object.entries(value)
+      .map(([key, inner]) => `${readableKey(key)}: ${factText(inner)}`)
+      .join(', ');
+  return String(value);
+}
+
 export function factRows(
   details: Record<string, unknown>,
 ): { key: string; label: string; value: string }[] {
@@ -239,12 +249,7 @@ export function factRows(
     if (Array.isArray(value) && value.length === 0) return [];
     if (key === 'chatAccess')
       return [{ key, label: FACTS.chatAccess as string, value: chatAccessText(value) }];
-    const text = Array.isArray(value)
-      ? value.map((v) => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', ')
-      : typeof value === 'object'
-        ? JSON.stringify(value)
-        : String(value);
-    return [{ key, label: FACTS[key] ?? readableKey(key), value: text }];
+    return [{ key, label: FACTS[key] ?? readableKey(key), value: factText(value) }];
   });
 }
 

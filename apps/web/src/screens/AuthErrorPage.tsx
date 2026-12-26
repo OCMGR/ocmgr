@@ -52,6 +52,14 @@ function explain(
         body: 'Your sign-in link still works. Wait a minute, then open it from your email again.',
         agent: false,
       };
+    case 'INVALID_TOKEN':
+    case 'EXPIRED_TOKEN':
+    case 'ATTEMPTS_EXCEEDED':
+      return {
+        title: 'That sign-in link no longer works',
+        body: 'Each link works once and for a short time. Enter your email on the sign-in page to get a new one.',
+        agent: false,
+      };
     case 'sso_request_expired':
       return {
         title: 'That sign-in took too long to finish',

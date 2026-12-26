@@ -381,21 +381,24 @@ describe('the provider allowance line', () => {
       ),
     );
     mountAt('/settings?section=matching');
-    const judgment = await screen.findByText(`${(12345).toLocaleString()} calls this month`, {
-      exact: false,
-    });
-    expect(judgment).toHaveTextContent(
-      `${(12345).toLocaleString()} calls this month (3 refunded, not counted)`,
+    const judgment = await screen.findByText(
+      `${(12345).toLocaleString()} of 100 calls this month`,
+      {
+        exact: false,
+      },
     );
-    const tone = await screen.findByText(/7 calls this month/);
-    expect(tone).toHaveTextContent('7 calls this month (1 refunded, not counted)');
+    expect(judgment).toHaveTextContent(
+      `${(12345).toLocaleString()} of 100 calls this month (3 refunded, not counted)`,
+    );
+    const tone = await screen.findByText(/7 of 100 calls this month/);
+    expect(tone).toHaveTextContent('7 of 100 calls this month (1 refunded, not counted)');
   });
 
   it('says nothing about refunds on Settings → Matching when there were none', async () => {
     const { server, http, HttpResponse } = await import('./failing.js');
     server.use(http.get('/v1/usage', () => HttpResponse.json(usage(0, 0))));
     mountAt('/settings?section=matching');
-    expect(await screen.findByText(/12 calls this month/)).toHaveTextContent('12 calls this month');
+    expect(await screen.findByText(/12 of 100 calls this month/)).toBeVisible();
     expect(screen.queryByTestId('usage-refunded')).toBeNull();
   });
 });

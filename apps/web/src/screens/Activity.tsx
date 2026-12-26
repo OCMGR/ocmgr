@@ -1,7 +1,7 @@
 import { type ShownTone, shownTone, toneIsSure } from '@ocmgr/core/tone-confidence';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import {
   type ActivityEvent,
   ApiError,
@@ -24,12 +24,14 @@ import {
   useDeliveriesFor,
   useSendMemberToAgent,
   useStats,
+  useTags,
   useWorkspaceSettings,
 } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { eventVerb, typeOptions, workspaceSources } from '../lib/activity-types.js';
 import { importRouteChunk } from '../lib/chunk-reload.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
@@ -1410,7 +1412,7 @@ function waitingAge(events: ActivityEvent[]) {
   );
   const value = hours < 24 ? hours : Math.floor(hours / 24);
   const unit = hours < 24 ? 'hour' : 'day';
-  return `${value} ${unit}${value === 1 ? '' : 's'}`;
+  return counted(value, unit);
 }
 
 function RouteActivity({
@@ -1766,7 +1768,8 @@ function BusiestThreads({ filter }: { filter: FeedFilter }) {
           </div>
           <p className="text-base text-ink">
             Tone: {thread.tone ?? 'Unjudged'} · {thread.negative} negative ·{' '}
-            {grouped(thread.replies)} replies · {grouped(thread.participants)} participants
+            {counted(thread.replies, 'reply', 'replies')} ·{' '}
+            {counted(thread.participants, 'participant')}
           </p>
         </article>
       ))}
@@ -1783,6 +1786,18 @@ function BusiestThreads({ filter }: { filter: FeedFilter }) {
   );
 }
 
+/** Its own component, so only an open menu asks for the tags. */
+function TagSuggestions({ id }: { id: string }) {
+  const tags = useTags();
+  return (
+    <datalist id={id}>
+      {tags.data?.tags.map((tag) => (
+        <option key={tag.id} value={tag.name} />
+      ))}
+    </datalist>
+  );
+}
+
 function ActivityTagEditor({
   ids,
   after,
@@ -1795,6 +1810,7 @@ function ActivityTagEditor({
   const mutation = useActivityTag();
   const canWrite = useCanWrite();
   const [tag, setTag] = useState('');
+  const suggestions = useId();
   if (!canWrite) return null;
   return (
     <Menu label="Tag" align={align}>
@@ -1816,11 +1832,15 @@ function ActivityTagEditor({
           }}
         >
           <TextInput
+            autoFocus
             aria-label="Activity tag name"
+            placeholder="Find or create a tag"
+            list={suggestions}
             disabled={mutation.isPending}
             value={tag}
             onChange={(e) => setTag(e.target.value)}
           />
+          <TagSuggestions id={suggestions} />
           <Control type="submit" disabled={!tag.trim() || mutation.isPending}>
             Apply tag
           </Control>

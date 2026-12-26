@@ -5,6 +5,7 @@ import { ApiError, api, type Connection, unwrap } from '../api/client.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useConnectors, useVerifyConnection } from '../api/sources.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
@@ -288,8 +289,8 @@ export function Sources() {
         summary={
           connections.data
             ? phone
-              ? `${all.length} connected · ${unhealthy} needs attention`
-              : `${all.length} connected · ${grouped(accounts)} accounts have come through them`
+              ? `${all.length} connected · ${unhealthy} ${unhealthy === 1 ? 'needs' : 'need'} attention`
+              : `${all.length} connected · ${counted(accounts, 'account')} ${accounts === 1 ? 'has' : 'have'} come through them`
             : ''
         }
         actions={

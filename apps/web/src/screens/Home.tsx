@@ -1,4 +1,5 @@
 /** The closed-period digest, shared with the CLI and MCP. */
+
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -18,6 +19,7 @@ import { useSessionScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useVerifyConnection } from '../api/sources.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { errorCopy, errorReason } from '../lib/error-copy.js';
 import { encodeFilter } from '../lib/filter-url.js';
@@ -91,7 +93,7 @@ function phonePeriodLabel(period: Digest['period']) {
   return `${format(start, period.kind === 'quarter' || start.getUTCMonth() !== end.getUTCMonth())} – ${format(end, true)}`;
 }
 const age = (at: string, now: string) =>
-  `${Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 86400000))} days`;
+  counted(Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 86400000)), 'day');
 function duration(seconds: number | null) {
   if (seconds === null) return '—';
   const minutes = Math.floor(seconds / 60);
@@ -423,7 +425,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
         {item.kind === 'sources' && item.oldest_success_at
           ? ` All ${item.total} synced ${ago(item.oldest_success_at)}.`
           : item.kind === 'routing'
-            ? ` ${grouped(item.delivered)} cards reached your colleagues.`
+            ? ` ${counted(item.delivered, 'card')} reached your colleagues.`
             : ''}
       </div>
     );
@@ -850,7 +852,7 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
               <span className="text-fine text-muted">
                 {kpis.median_first_reply.seconds === null
                   ? 'no answered threads'
-                  : `${grouped(kpis.median_first_reply.answered_threads)} of ${grouped(kpis.median_first_reply.known_threads)} threads answered`}
+                  : `${grouped(kpis.median_first_reply.answered_threads)} of ${counted(kpis.median_first_reply.known_threads, 'thread')} answered`}
               </span>
             </>
           ) : (

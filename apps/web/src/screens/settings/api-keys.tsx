@@ -51,6 +51,10 @@ const MODE_NAMES = {
   pseudonymous: 'Pseudonymous',
 } as const;
 
+/** Enough of a key's ID to tell two apart, so its issuer still fits beside it. */
+const shortPrefix = (prefix: string) =>
+  prefix.replace(/^(ocmgr_live_)?(.{8}).*$/, (_all, _start, id: string) => id);
+
 export function ApiKeys({ isOwner }: { isOwner: boolean }) {
   const workflows = useSession().data?.workflows;
   const [box, width] = useWidth();
@@ -241,7 +245,10 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
                         <CellAnchor
                           secondary={
                             <>
-                              <span className="font-mono">{k.prefix}…</span> · {by}
+                              <span className="font-mono" title={k.prefix}>
+                                {shortPrefix(k.prefix)}…
+                              </span>{' '}
+                              · {by}
                             </>
                           }
                           fold={

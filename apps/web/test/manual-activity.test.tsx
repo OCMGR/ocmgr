@@ -70,3 +70,24 @@ it('refreshes the daily calendar and key facts after adding activity', async () 
   await screen.findByRole('status');
   await waitFor(() => expect(summaries).toBe(2));
 });
+
+it('stores a type written in words as one the API accepts', async () => {
+  const types: unknown[] = [];
+  server.use(
+    http.post('/v1/sources/manual/push', async ({ request }) => {
+      types.push(((await request.json()) as { type: string }).type);
+      return HttpResponse.json({ inbound_event_id: 'receipt', duplicate: false });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1?tab=activity');
+  await user.click(await screen.findByRole('button', { name: '+ Add activity' }));
+  await user.type(screen.getByLabelText('Activity title'), 'Keynote');
+  await user.type(screen.getByLabelText('Activity type'), '42');
+  expect(screen.getByText('Use a type that has a letter from A to Z.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add activity' })).toBeDisabled();
+  await user.clear(screen.getByLabelText('Activity type'));
+  await user.type(screen.getByLabelText('Activity type'), 'Conference talk');
+  await user.click(screen.getByRole('button', { name: 'Add activity' }));
+  await screen.findByRole('status');
+  expect(types).toEqual(['conference_talk']);
+});

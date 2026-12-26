@@ -1,6 +1,8 @@
 import { parseSegmentFilter, SEGMENT_FIELDS } from '@ocmgr/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { toBuilderRoot, toFilter } from '../src/lib/segment-filter.js';
 import { FilterBuilder } from '../src/screens/FilterBuilder.js';
@@ -43,5 +45,38 @@ it.each([
     all: [{ field, op: next, ...(expected === undefined ? {} : { value: expected }) }],
   });
   expect(parseSegmentFilter(result)).toEqual(result);
+  client.clear();
+});
+
+it('takes a new number of days typed after the old one is cleared', async () => {
+  const client = new QueryClient();
+  const user = userEvent.setup();
+  const filter = parseSegmentFilter({
+    field: 'contact.last_seen',
+    op: 'within_last',
+    value: { days: 30 },
+  });
+  let latest: unknown;
+  function Screen() {
+    const [root, setRoot] = useState(toBuilderRoot(filter));
+    latest = toFilter(root);
+    return <FilterBuilder root={root} fields={SEGMENT_FIELDS} onChange={setRoot} />;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Screen />
+    </QueryClientProvider>,
+  );
+  const days = screen.getByLabelText('Value for Last seen');
+  await user.clear(days);
+  await user.type(days, '45');
+  expect(days).toHaveValue(45);
+  expect(latest).toEqual({
+    all: [{ field: 'contact.last_seen', op: 'within_last', value: { days: 45 } }],
+  });
+  // An emptied box says what the filter still holds once it is left.
+  await user.clear(days);
+  await user.tab();
+  expect(days).toHaveValue(45);
   client.clear();
 });

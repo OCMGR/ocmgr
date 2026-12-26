@@ -18,6 +18,7 @@ import {
 } from '../api/queries/review-screen.js';
 import { type QueueFilter, queueItems, useDecide, useReviewQueue } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { matchesQuery } from '../lib/language.js';
 import { isAuthError, Refused } from '../ui/Boundary.js';
@@ -33,7 +34,7 @@ import { Breakdown } from './Breakdown.js';
 import { Detail } from './Detail.js';
 import { Help, ReasonPrompt } from './Dialogs.js';
 import { readPendingReason, reviewDraftKey, writePendingReason } from './pending-reason.js';
-import { pairTitle, queueSummary } from './presentation.js';
+import { isSettled, pairTitle, queueSummary } from './presentation.js';
 import { QueueList } from './QueueList.js';
 
 type Overlay = 'none' | 'breakdown' | 'reason' | 'help';
@@ -212,7 +213,7 @@ function ReviewQueue({
     (filter.status === 'open' && (phoneLane === 'certain' || seeking) && lane.isError);
   const missingTarget =
     missing && !queue.hasNextPage && (filter.status !== 'open' || !lane.hasNextPage) && !failed;
-  const preview = useReviewPreview(selected, canWrite);
+  const preview = useReviewPreview(selected, canWrite && !!selected && !isSettled(selected));
   const mergeRefused = preview.error instanceof ApiError && preview.error.code === 'CONFLICT';
   const visibleLane = laneLoaded.filter((item) => matchesQuery(item, find));
   const checked = new Set(visibleLane.filter((item) => isChecked(item.id)).map((item) => item.id));
@@ -255,7 +256,8 @@ function ReviewQueue({
 
   const submit = useCallback(
     (item: ReviewItem, decision: 'merge' | 'not_same' | 'skip') => {
-      if (!canWrite || batchBusy || (decision === 'merge' && mergeRefused)) return;
+      if (!canWrite || batchBusy || isSettled(item) || (decision === 'merge' && mergeRefused))
+        return;
       // Choose the next item before the mutation empties this slot so selection
       // stays where the eye is. The optimistic removal would otherwise make the
       // fallback select the top of the queue before the response arrives.
@@ -263,6 +265,15 @@ function ReviewQueue({
       const after = laneItems[at + 1] ?? laneItems[at - 1];
       if (phoneLane) setPhoneLane(phoneLane);
       setSelectedId(after?.id);
+      // The address follows too, or a reload asks for the pair just decided.
+      if (search.item !== undefined) {
+        const { item: _decided, ...rest } = search;
+        void navigate({
+          to: '/review',
+          search: after === undefined ? rest : { ...rest, item: after.id },
+          replace: true,
+        });
+      }
       /*
        * Per-call callbacks on `mutate` belong to the latest call only: each
        * call detaches the preceding observer. Holding M sends several decisions
@@ -313,6 +324,8 @@ function ReviewQueue({
       canWrite,
       batchBusy,
       mergeRefused,
+      navigate,
+      search,
     ],
   );
 
@@ -335,9 +348,11 @@ function ReviewQueue({
       const target = e.target as HTMLElement | null;
       // Never steal a key from something being typed into: the search field and
       // the reason box are both one keystroke away from this handler.
+      // A ticked checkbox keeps focus but takes no typing, so J and K go on from it.
       if (
         target !== null &&
-        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) &&
+        !(target instanceof HTMLInputElement && target.type === 'checkbox')
       ) {
         return;
       }
@@ -365,6 +380,8 @@ function ReviewQueue({
           if (item !== undefined) submit(item, 'skip');
           return;
         case 'r':
+          // The dialog's field takes focus at once and would receive this key.
+          e.preventDefault();
           setOverlay('reason');
           return;
         case 'b':
@@ -426,7 +443,18 @@ function ReviewQueue({
       }}
       toggle={toggle}
       toggleAll={() => {
-        setDefaultChecked(checked.size !== visibleLane.length);
+        const checking = checked.size !== visibleLane.length;
+        if (find) {
+          // Only the pairs on screen: a search must not tick the pairs it hides.
+          const shown = new Set(visibleLane.map((item) => item.id));
+          setSelectionExceptions((previous) => {
+            const next = new Set([...previous].filter((id) => !shown.has(id)));
+            if (checking !== defaultChecked) for (const id of shown) next.add(id);
+            return next;
+          });
+          return;
+        }
+        setDefaultChecked(checking);
         setSelectionExceptions(new Set());
       }}
       selectedId={selected?.id}
@@ -443,6 +471,12 @@ function ReviewQueue({
       reason={pendingReason ?? BATCH_REASON}
       customReason={pendingReason !== undefined}
       onReasonUsed={() => setPendingReason(undefined)}
+      onMerged={(refused) => {
+        // "Select all" was a choice about these pairs. The matcher can add more
+        // at any time, and those start unticked like any other.
+        setDefaultChecked(false);
+        setSelectionExceptions(new Set(refused));
+      }}
     />
   );
   if (denied) {
@@ -462,7 +496,9 @@ function ReviewQueue({
         phoneBarTitle="Review & merge"
         phoneActions={
           <span className="text-fine text-muted">
-            {selected ? `${selected.rank} of ${total}` : `${total} pairs`}
+            {selected
+              ? `${selected.rank.toLocaleString('en-GB')} of ${total.toLocaleString('en-GB')}`
+              : counted(total, 'pair')}
           </span>
         }
         summary={
@@ -471,7 +507,7 @@ function ReviewQueue({
                 queueSummary(filter.status, total),
                 laneTotal ? `${laneTotal.toLocaleString('en-GB')} are 95% likely or more` : '',
                 oldest && total > 0 && filter.status === 'open'
-                  ? `oldest waiting ${Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 86400000))} days`
+                  ? `oldest waiting ${counted(Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 86400000)), 'day')}`
                   : '',
               ]
                 .filter(Boolean)
@@ -506,9 +542,12 @@ function ReviewQueue({
             options={[
               {
                 value: 'judgement',
-                label: `Needs judgement ${queue.data?.pages[0]?.total ?? '–'}`,
+                label: `Needs judgement ${queue.data?.pages[0]?.total.toLocaleString('en-GB') ?? '–'}`,
               },
-              { value: 'certain', label: `Near-certain ${laneTotal ?? '–'}` },
+              {
+                value: 'certain',
+                label: `Near-certain ${laneTotal?.toLocaleString('en-GB') ?? '–'}`,
+              },
             ]}
             onChange={(value) => {
               setPhoneLane(value);
@@ -620,7 +659,7 @@ function ReviewQueue({
           onClick={() => setShowPhoneBatch(true)}
         >
           <span>
-            {laneTotal} near-certain pairs
+            {counted(laneTotal, 'near-certain pair')}
             <span className="block text-fine text-muted">
               Check them as a list and merge together
             </span>

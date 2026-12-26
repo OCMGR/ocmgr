@@ -31,6 +31,7 @@ import {
   useSegments,
   useSetSegmentStatus,
 } from '../api/segments.js';
+import { counted } from '../lib/counted.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { localInstant } from '../lib/since.js';
 import { SearchInput, TextInput } from '../ui/Field.js';
@@ -110,6 +111,10 @@ export function SegmentMembers({
   const status = useSegmentStatus(id);
   const [snoozeUntil, setSnoozeUntil] = useState('');
   const snoozeAt = localInstant(snoozeUntil);
+  const walking =
+    status.data !== undefined &&
+    !status.data.broken &&
+    (status.data.refresh?.inProgress === true || status.data.evaluatedAt == null);
   const vocabulary = (status.data?.statuses ?? []) as SegmentStatusDef[];
   const setStatus = useSetSegmentStatus();
   const canWrite = useCanWrite();
@@ -270,7 +275,7 @@ export function SegmentMembers({
                     <span className="flex items-center gap-3">
                       <Sparkline
                         values={m.activity12w ?? []}
-                        label={`${m.activityCount ?? 0} events over twelve weeks`}
+                        label={`${counted(m.activityCount ?? 0, 'event')} over twelve weeks`}
                         quiet
                       />
                       <span className="ml-auto shrink-0 whitespace-nowrap text-row font-semibold text-ink tabular-nums">
@@ -283,11 +288,13 @@ export function SegmentMembers({
             : []),
         ]}
         empty={
-          view.onlyTeam
-            ? 'Nobody from your team is in this segment.'
-            : withTeam
-              ? 'Nobody is in this segment yet.'
-              : 'Nobody from the community is in this segment.'
+          walking
+            ? 'Finding who belongs in this segment…'
+            : view.onlyTeam
+              ? 'Nobody from your team is in this segment.'
+              : withTeam
+                ? 'Nobody is in this segment yet.'
+                : 'Nobody from the community is in this segment.'
         }
       />
 

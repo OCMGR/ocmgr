@@ -7,8 +7,8 @@ import { sourceName } from './language.js';
  */
 export const CONTACT_FIELDS = [
   { field: 'email', label: 'Email' },
-  { field: 'email_sha256', label: 'Email hash', note: 'SHA-256' },
-  { field: 'email_md5', label: 'Email hash', note: 'MD5' },
+  { field: 'email_sha256', label: 'Email hash (SHA-256)' },
+  { field: 'email_md5', label: 'Email hash (MD5)' },
   { field: 'phone', label: 'Phone', note: 'one-time only' },
   { field: 'title', label: 'Title' },
   { field: 'name', label: 'Name' },

@@ -245,7 +245,7 @@ it('opens the existing near-certain batch lane without a second queue or decisio
   await user.click(certain);
   await user.keyboard('j');
   expect(certain).toHaveAttribute('aria-pressed', 'true');
-  await user.click(await screen.findByRole('button', { name: /1 near-certain pairs/ }));
+  await user.click(await screen.findByRole('button', { name: /1 near-certain pair/ }));
   const sheet = screen.getByRole('dialog', { name: 'Near-certain pairs' });
   expect(within(sheet).getByRole('button', { name: 'Merge selected (0)' })).toBeDisabled();
   await user.click(

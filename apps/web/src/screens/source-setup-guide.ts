@@ -45,7 +45,7 @@ export const SETUP_GUIDES: Record<
   'piece:calendly': {
     primary: ['apiKey'],
     introduction:
-      'Paste your personal access token. Datum finds your user and organisation and generates the webhook secrets. Account overrides are in advanced settings.',
+      'Paste your personal access token. Datum finds your user and organization and generates the webhook secrets. Account overrides are in advanced settings.',
   },
   'piece:hubspot': {
     primary: ['clientId', 'clientSecret'],
@@ -92,7 +92,7 @@ export const SETUP_GUIDES: Record<
     concise: true,
     primary: ['account', 'programmaticAccessToken', 'database', 'warehouse', 'role'],
     introduction:
-      'Send members or organisations to Snowflake using a role-restricted service-user token. Prepare the destination tables with the SQL in the setup guide, then verify the connection.',
+      'Send members or organizations to Snowflake using a role-restricted service-user token. Prepare the destination tables with the SQL in the setup guide, then verify the connection.',
   },
 };
 

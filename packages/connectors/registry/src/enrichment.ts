@@ -82,12 +82,29 @@ export const enrichmentConnector: Connector<z.infer<typeof EnrichmentConfig>, nu
         kind: 'secret',
         required: false,
       },
-      ...['url', 'tool', 'argument', 'mapping', 'keyKinds', 'costRank', 'auth'].map((name) => ({
-        name,
-        label: `MCP ${name}`,
-        kind: 'json' as const,
+      { name: 'url', label: 'MCP server URL', kind: 'url', required: false },
+      { name: 'tool', label: 'MCP tool name', kind: 'string', required: false },
+      {
+        name: 'argument',
+        label: 'Tool argument that takes the lookup value',
+        kind: 'string',
         required: false,
-      })),
+      },
+      { name: 'mapping', label: 'Reviewed mapping name', kind: 'string', required: false },
+      { name: 'keyKinds', label: 'Lookup keys the tool accepts', kind: 'json', required: false },
+      {
+        name: 'costRank',
+        label: 'Cost rank (the lowest runs first)',
+        kind: 'json',
+        required: false,
+      },
+      {
+        name: 'auth',
+        label: 'MCP authentication',
+        kind: 'string',
+        required: false,
+        options: ['secret', 'oauth2', 'cimd', 'none'],
+      },
     ],
     humanSteps: [
       {

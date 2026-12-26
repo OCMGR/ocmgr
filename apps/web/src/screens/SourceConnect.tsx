@@ -45,16 +45,42 @@ import { VerificationNotice } from './VerificationNotice.js';
 
 class SetupSaveError extends Error {}
 
-function parseSetting(value: string): unknown {
+function parseSetting(value: string, label: string): unknown {
   try {
     return JSON.parse(value);
   } catch {
     // SyntaxError may quote the pasted input.
-    throw new SetupSaveError(
-      'Invalid JSON. Check the format of the connection settings and retry.',
-    );
+    throw new SetupSaveError(`Invalid JSON in “${label}”. Check the format and retry.`);
   }
 }
+
+/** An enrichment setting that only an MCP server takes; the other providers refuse it. */
+const MCP_INPUTS = [
+  'clientId',
+  'clientSecret',
+  'url',
+  'tool',
+  'argument',
+  'mapping',
+  'keyKinds',
+  'costRank',
+  'auth',
+];
+
+/** What a setup choice is called on screen, where its stored value is a code. */
+const OPTION_LABELS: Record<string, Record<string, string>> = {
+  'enrichment.provider': { pdl: 'People Data Labs', apollo: 'Apollo', mcp: 'MCP server' },
+  'enrichment.auth': {
+    secret: 'Bearer token',
+    oauth2: 'OAuth with your own client',
+    cimd: 'OAuth with Datum’s client',
+    none: 'None (server on this machine only)',
+  },
+  'flarum.authMode': {
+    'access-token': 'Account-settings access token',
+    'api-key': 'Operator-provisioned API key',
+  },
+};
 
 // Stable starting order for the grid. Additional registry entries follow in
 // their original order, including connectors in newly introduced categories.
@@ -91,7 +117,17 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
   const groups = groupsFor(rows);
   const connections = useConnections();
   const connected = new Set(
-    (connections.data?.connections ?? []).filter(isShownSource).map((c) => c.connector ?? c.kind),
+    (connections.data?.connections ?? [])
+      .filter(
+        (c) =>
+          isShownSource(c) &&
+          // Records added by hand, and a source nobody finished setting up, connect nothing.
+          c.source !== 'self' &&
+          !['setup_incomplete', 'reconnect_required', 'disconnected'].includes(
+            c.health?.reason ?? '',
+          ),
+      )
+      .map((c) => c.connector ?? c.kind),
   );
   const selected = rows.find((c) => c.kind === kind);
   const activeCategory = selected?.category ?? category;
@@ -561,9 +597,13 @@ function SetupForm({
   const oauthPairRequired = (name: string) =>
     !!values[name === 'clientId' ? 'clientSecret' : 'clientId'] ||
     ((!setup.instanceApp || ownAppOpen) && !tokenInputs.some((token) => !!values[token]));
+  // Everything a non-MCP provider would refuse stays off the form and out of the save.
+  const notForProvider = (name: string) =>
+    setup.kind === 'enrichment' && values.provider !== 'mcp' && MCP_INPUTS.includes(name);
   const inputs = baseInputs
     .filter(
       (input) =>
+        !notForProvider(input.name) &&
         !(zoom && input.name === 'product') &&
         !(zoom && values.product === 'events' && input.name === 'webinar_attendance') &&
         !(typeform && input.name === 'form_mode') &&
@@ -581,6 +621,11 @@ function SetupForm({
     )
     // Optional in the descriptor for all-form sources, which never reach here with it.
     .map((input) => (typeform && input.name === 'form_id' ? { ...input, required: true } : input))
+    .map((input) =>
+      setup.kind === 'enrichment' && MCP_INPUTS.slice(2, -1).includes(input.name)
+        ? { ...input, required: true }
+        : input,
+    )
     .map((input) =>
       pairInput(input.name) ? { ...input, required: oauthPairRequired(input.name) } : input,
     );
@@ -659,7 +704,7 @@ function SetupForm({
           continue;
         if (setup.kind === 'circle' && !circleCourses && circleCourseFields.includes(input.name))
           continue;
-        const value = values[input.name];
+        const value = notForProvider(input.name) ? undefined : values[input.name];
         if (value === undefined || value === '') {
           if (input.kind !== 'secret' && sent.current.has(input.name)) cleared.push(input.name);
           continue;
@@ -673,17 +718,22 @@ function SetupForm({
                 ? meetupGroup(String(value))
                 : setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
                   ? youtubeUploads(String(value))
-                  : setup.kind === 'stackoverflow' &&
-                      input.name === 'tags' &&
+                  : ((setup.kind === 'stackoverflow' && input.name === 'tags') ||
+                        (setup.kind === 'enrichment' && input.name === 'keyKinds')) &&
                       !String(value).trim().startsWith('[')
                     ? String(value)
                         .split(/[\s,]+/)
                         .filter(Boolean)
                     : setup.kind === 'stackoverflow' && input.name === 'fromdate'
                       ? Math.floor(Date.parse(`${value}Z`) / 1000)
-                      : input.kind === 'json'
-                        ? parseSetting(String(value))
-                        : value;
+                      : setup.kind === 'generic' &&
+                          input.name === 'mapping' &&
+                          !String(value).trim().startsWith('{')
+                        ? // The name of a mapping in the catalogue.
+                          String(value).trim()
+                        : input.kind === 'json'
+                          ? parseSetting(String(value), input.label)
+                          : value;
           place(config, input.name, parsed);
           filled.push([input.name, parsed]);
         }
@@ -881,13 +931,7 @@ function SetupForm({
           <option value="">Choose…</option>
           {input.options.map((option) => (
             <option key={option} value={option}>
-              {setup.kind === 'flarum' && input.name === 'authMode'
-                ? option === 'access-token'
-                  ? 'Account-settings access token'
-                  : option === 'api-key'
-                    ? 'Operator-provisioned API key'
-                    : option
-                : option}
+              {OPTION_LABELS[`${setup.kind}.${input.name}`]?.[option] ?? option}
             </option>
           ))}
         </Select>
@@ -902,7 +946,9 @@ function SetupForm({
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
         />
-      ) : input.kind === 'json' && !(setup.kind === 'stackoverflow' && input.name === 'tags') ? (
+      ) : input.kind === 'json' &&
+        !(setup.kind === 'stackoverflow' && input.name === 'tags') &&
+        setup.kind !== 'enrichment' ? (
         <Textarea
           mono
           rows={4}
@@ -925,7 +971,9 @@ function SetupForm({
                 ? 'UC… or https://www.youtube.com/channel/UC…'
                 : setup.kind === 'meetup' && input.name === 'urlname'
                   ? 'https://www.meetup.com/your-group/'
-                  : undefined
+                  : setup.kind === 'enrichment' && input.name === 'keyKinds'
+                    ? 'email, linkedin, domain'
+                    : undefined
           }
           required={
             input.required &&

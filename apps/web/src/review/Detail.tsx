@@ -8,6 +8,7 @@
  * scores: a pair at 87% is not interesting, a pair at 87% that would give one
  * person seven accounts is.
  */
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, type ReviewCard, type ReviewItem } from '../api/client.js';
 import { revealReviewEmails, type useReviewPreview } from '../api/queries/review-screen.js';
@@ -41,6 +42,7 @@ import {
 import { MobileActionBar, usePhone } from '../ui/Shell.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { plainEvidence } from './Breakdown.js';
+import { isSettled } from './presentation.js';
 
 export interface DetailProps {
   item: ReviewItem;
@@ -77,86 +79,112 @@ export function Detail({
     ? 'The handle is just the name again, so this rests on one fact, not two. Check the conflict before merging.'
     : held ||
       `Most likely first. Based on ${signals.length} agreeing signals; see the breakdown (E) for each one's weight.`;
+  const settled = isSettled(item);
   const readonly = 'Your role can read the queue but not decide it.';
   return (
     <div className="daily-review-detail flex min-w-0 grow flex-col gap-5 overflow-y-auto px-4 py-2 md:px-8 md:py-6">
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="hidden text-head font-semibold text-ink md:block">
-            Are these the same person?
+            {!settled
+              ? 'Are these the same person?'
+              : item.status === 'rejected'
+                ? 'Decided: not the same person'
+                : 'Decided: the same person'}
           </h1>
-          <MobileActionBar desktopFallback className="daily-actions w-full">
-            <div className="daily-review-actions flex shrink-0 items-center gap-2">
-              <Tooltip
-                content={
-                  !canWrite
-                    ? readonly
-                    : mergeRefused
-                      ? `This merge would be refused: ${preview.error?.message}`
-                      : 'Links the 2 accounts into one member. Nothing is deleted; you can split them later.'
-                }
-                docsHref={docsUrl('members/review', 'make-a-decision')}
-                disabledReason={!canWrite || mergeRefused}
-              >
-                <Control
-                  variant="accent"
-                  onClick={() => onDecide('merge')}
-                  disabled={busy || !canWrite || mergeRefused}
-                  aria-label={phone ? 'Merge' : 'Yes, merge'}
-                  aria-keyshortcuts="M"
-                  className="max-md:order-3"
+          {!settled && (
+            <MobileActionBar desktopFallback className="daily-actions w-full">
+              <div className="daily-review-actions flex shrink-0 items-center gap-2">
+                <Tooltip
+                  content={
+                    !canWrite
+                      ? readonly
+                      : mergeRefused
+                        ? `This merge would be refused: ${preview.error?.message}`
+                        : 'Links the 2 accounts into one member. Nothing is deleted; you can split them later.'
+                  }
+                  docsHref={docsUrl('members/review', 'make-a-decision')}
+                  disabledReason={!canWrite || mergeRefused}
                 >
-                  <span className="hidden md:inline">Yes, merge</span>
-                  <span className="md:hidden">Merge</span>
-                </Control>
-              </Tooltip>
-              <Tooltip
-                content={
-                  !canWrite
-                    ? readonly
-                    : item.actions.notSame.length < 140
-                      ? item.actions.notSame
-                      : 'Records that they are different people, so this pair is never proposed again. You can revoke it.'
-                }
-                docsHref={docsUrl('members/matching', 'not-the-same')}
-                disabledReason={!canWrite}
-              >
-                <Control
-                  onClick={() => onDecide('not_same')}
-                  disabled={busy || !canWrite}
-                  aria-label={phone ? 'Not the same' : 'No'}
-                  aria-keyshortcuts="N"
+                  <Control
+                    variant="accent"
+                    onClick={() => onDecide('merge')}
+                    disabled={busy || !canWrite || mergeRefused}
+                    aria-label={phone ? 'Merge' : 'Yes, merge'}
+                    aria-keyshortcuts="M"
+                    className="max-md:order-3"
+                  >
+                    <span className="hidden md:inline">Yes, merge</span>
+                    <span className="md:hidden">Merge</span>
+                  </Control>
+                </Tooltip>
+                <Tooltip
+                  content={
+                    !canWrite
+                      ? readonly
+                      : item.actions.notSame.length < 140
+                        ? item.actions.notSame
+                        : 'Records that they are different people, so this pair is never proposed again. You can revoke it.'
+                  }
+                  docsHref={docsUrl('members/matching', 'not-the-same')}
+                  disabledReason={!canWrite}
                 >
-                  <span className="hidden md:inline">No</span>
-                  <span className="md:hidden">Not the same</span>
-                </Control>
-              </Tooltip>
-              <Tooltip
-                content={
-                  !canWrite
-                    ? readonly
-                    : item.actions.skip.length < 140
-                      ? item.actions.skip
-                      : 'Sets the pair aside until its score climbs by 10 points.'
-                }
-                disabledReason={!canWrite}
-              >
-                <Control
-                  variant="ghost"
-                  onClick={() => onDecide('skip')}
-                  disabled={busy || !canWrite}
-                  aria-keyshortcuts="S"
+                  <Control
+                    onClick={() => onDecide('not_same')}
+                    disabled={busy || !canWrite}
+                    aria-label={phone ? 'Not the same' : 'No'}
+                    aria-keyshortcuts="N"
+                  >
+                    <span className="hidden md:inline">No</span>
+                    <span className="md:hidden">Not the same</span>
+                  </Control>
+                </Tooltip>
+                <Tooltip
+                  content={
+                    !canWrite
+                      ? readonly
+                      : item.actions.skip.length < 140
+                        ? item.actions.skip
+                        : 'Sets the pair aside until its score climbs by 10 points.'
+                  }
+                  disabledReason={!canWrite}
                 >
-                  Skip
-                </Control>
-              </Tooltip>
-              <p className="daily-review-undo text-center text-fine text-muted md:hidden">
-                Every merge can be undone from History
-              </p>
-            </div>
-          </MobileActionBar>
+                  <Control
+                    variant="ghost"
+                    onClick={() => onDecide('skip')}
+                    disabled={busy || !canWrite}
+                    aria-keyshortcuts="S"
+                  >
+                    Skip
+                  </Control>
+                </Tooltip>
+                <p className="daily-review-undo text-center text-fine text-muted md:hidden">
+                  Every merge can be undone from History
+                </p>
+              </div>
+            </MobileActionBar>
+          )}
         </div>
-        {canWrite && (
+        {settled && (
+          <p className="m-0 text-base text-muted">
+            {item.status === 'rejected' ? (
+              'If that was wrong, choose “Merge two members…” above.'
+            ) : (
+              <>
+                To undo it, split the accounts on{' '}
+                <Link
+                  to="/members/$id"
+                  params={{ id: item.a.memberId }}
+                  className="text-accent-text"
+                >
+                  the member’s page
+                </Link>
+                .
+              </>
+            )}
+          </p>
+        )}
+        {canWrite && !settled && (
           <p
             className="m-0 flex flex-wrap items-baseline gap-x-2 text-fine text-muted"
             data-testid="pending-reason"

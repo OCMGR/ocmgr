@@ -1,4 +1,6 @@
 import type { Json200 } from '../api/client.js';
+import { eventVerb } from '../lib/activity-types.js';
+import { sourceName } from '../lib/language.js';
 export type Options = Json200<'list_outcomes'>;
 export type Plan = Options['plans'][number];
 export type Definition = Plan['definition'];
@@ -22,6 +24,15 @@ export function span(days: number) {
         ? say(Math.round(days / 30.4), 'month')
         : say(Math.round(days / 365), 'year');
 }
+/**
+ * The workspace's own choices, with sources and activities named as the rest of
+ * the app names them. Hand-added records are not a source somebody can pick.
+ */
+export const named = (o: Options): Options => ({
+  ...o,
+  sources: o.sources.filter((v) => v.id !== 'self').map((v) => ({ ...v, name: sourceName(v.id) })),
+  activities: o.activities.map((v) => ({ ...v, name: eventVerb(v.id) })),
+});
 export const words = (s: string) => s.replaceAll('_', ' ');
 export const rate = (v?: Counts) =>
   v && v.met + v.missed ? Math.round((100 * v.met) / (v.met + v.missed)) : null;
@@ -52,7 +63,7 @@ export function goal(d: Definition, o: Options) {
     (d.goal === 'segment'
       ? `Enter ${o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment'}`
       : d.goal === 'activity'
-        ? `Record ${d.goalActivity ? `“${words(d.goalActivity)}”` : 'an activity'}`
+        ? `Record ${d.goalActivity ? `“${eventVerb(d.goalActivity)}”` : 'an activity'}`
         : goals[d.goal]) +
     ' within ' +
     duration(d.hours)
@@ -168,7 +179,7 @@ export function startText(d: Definition, o: Options) {
       return d.workflow ? `${label(o.workflows, d.workflow)} starts` : starts.workflow;
     case 'activity':
       return (
-        (d.startActivity ? words(d.startActivity) : starts.activity) +
+        (d.startActivity ? eventVerb(d.startActivity) : starts.activity) +
         (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
       );
   }
@@ -186,7 +197,7 @@ export function startPoint(d: Definition, o: Options) {
       return d.workflow ? `the start of ${label(o.workflows, d.workflow)}` : 'the workflow start';
     case 'activity':
       return (
-        (d.startActivity ? `“${words(d.startActivity)}”` : 'the activity') +
+        (d.startActivity ? `“${eventVerb(d.startActivity)}”` : 'the activity') +
         (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
       );
   }
@@ -198,7 +209,7 @@ export function success(d: Definition, o: Options) {
         ? `Enter ${label(o.segments, d.goalSegment)}`
         : 'Enter a segment'
       : d.goal === 'activity' && d.goalActivity
-        ? words(d.goalActivity)
+        ? eventVerb(d.goalActivity)
         : d.goal === 'contribution' && d.start === 'first'
           ? 'Contribute again'
           : goals[d.goal];
@@ -209,7 +220,8 @@ export function question(d: Definition, o: Options) {
   if (d.goal === 'team_reply') return `Does the team reply in the same thread${when}`;
   const goal =
     d.goal === 'activity' && d.goalActivity
-      ? `record “${words(d.goalActivity)}”` + (d.source ? ` on ${label(o.sources, d.source)}` : '')
+      ? `record “${eventVerb(d.goalActivity)}”` +
+        (d.source ? ` on ${label(o.sources, d.source)}` : '')
       : success(d, o).replace(/^./, (c) => c.toLowerCase());
   if (!d.groups || !isTest(d)) return `Do members ${goal}${when}`;
   const actions = d.groups.filter((g) => g.workflow);

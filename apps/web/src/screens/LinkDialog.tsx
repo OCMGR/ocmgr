@@ -71,6 +71,12 @@ export function duplicated(from: TrackedLink, target: string): Partial<CreateLin
   };
 }
 
+/** The address box's own problem, in the box's words rather than the request's field name. */
+const linkProblem = (message: string) =>
+  message === 'target_url must be an absolute URL.'
+    ? 'Enter the full address, starting with https://.'
+    : message;
+
 export function LinkDialog({
   hosts,
   link,
@@ -138,7 +144,10 @@ export function LinkDialog({
 
   const submit = () => {
     setFailure(null);
-    const done = { onSuccess: onSaved, onError: (error: Error) => setFailure(error.message) };
+    const done = {
+      onSuccess: onSaved,
+      onError: (error: Error) => setFailure(linkProblem(error.message)),
+    };
     if (link === undefined) {
       const body: CreateLinkBody = {
         target_url: target.trim(),

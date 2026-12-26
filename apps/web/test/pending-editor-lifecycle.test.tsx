@@ -297,7 +297,7 @@ it.each(['organisations', 'activity'])(
         name: 'Tag',
       }),
     );
-    const input = screen.getByRole(kind === 'activity' ? 'textbox' : 'combobox', {
+    const input = screen.getByRole('combobox', {
       name: kind === 'activity' ? 'Activity tag name' : 'Organization tag name',
     });
     await user.type(input, 'feedback');
@@ -408,7 +408,8 @@ it('keeps batch selection and its submitted reason fixed until completion', asyn
   } finally {
     release();
   }
-  await screen.findByRole('button', { name: 'Merge selected (3)' });
+  // A finished batch leaves nothing selected.
+  await screen.findByRole('button', { name: 'Merge selected (0)' });
 });
 
 it.each(['tag', 'card'])(
