@@ -1,16 +1,15 @@
 import { withStatementTimeout } from '@ocmgr/db';
 import { agentModeOf, invokeTool } from '../agent-privacy.js';
 import { ExploreRateLimitError, ToolAccessError, type ToolContext } from '../context.js';
-import { EXPLORE_ALLOWLIST, EXPLORE_REPORT_FORMATS } from '../explore/allowlist.js';
+import { EXPLORE_REPORT_FORMATS } from '../explore/allowlist.js';
 import { exploreEnabled, exploreLimits } from '../explore/config.js';
 import { continuationSigner, runExploration } from '../explore/continuation.js';
-import { CONTINUATION, searchTools, toolHelp } from '../explore/discovery.js';
+import { CONTINUATION, callableInExplore, searchTools, toolHelp } from '../explore/discovery.js';
 import { ExploreInput, ExploreOutput, type ExploreRequest } from '../explore/protocol.js';
 import { publicError } from '../public-error.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
 import { defineTool, READ } from './shared.js';
 
-const allowed = new Set<string>(EXPLORE_ALLOWLIST);
 export async function exploreDispatch(ctx: ToolContext, request: ExploreRequest): Promise<unknown> {
   try {
     const { TOOLS_BY_NAME } = await import('./index.js');
@@ -28,9 +27,8 @@ export async function exploreDispatch(ctx: ToolContext, request: ExploreRequest)
     const tool = TOOLS_BY_NAME.get(request.name);
     if (!tool)
       throw new ToolAccessError('NOT_FOUND', 'Unknown tool; use ocmgr.search to find reads.');
-    if (request.op === 'help')
-      return { ...toolHelp(tool), callableInExplore: allowed.has(tool.name) };
-    if (!allowed.has(request.name) || tool.write || tool.adminOnly)
+    if (request.op === 'help') return toolHelp(tool);
+    if (!callableInExplore(tool))
       throw new ToolAccessError('FORBIDDEN', 'This tool is not on the explore read allowlist');
     const parsed = tool.input.parse(request.args ?? {});
     if (

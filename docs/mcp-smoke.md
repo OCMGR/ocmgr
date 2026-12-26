@@ -619,7 +619,7 @@ What to look at, not just that it exits 0:
 
 Hosted compact discovery checks: read lists 13 tools, read+write lists 73, and
 read+write+admin lists 184. Check `explore`, `submit_feedback` and the eleven essential reads named
-in [API discovery](api.md#discovery-over-mcp). Other reads are named in instructions
+in [API discovery](https://ocmgr.com/docs/agents/mcp#discovery-over-mcp). Other reads are named in instructions
 without schemas; direct `list_activity` still succeeds. Scope-withheld admin
 calls retain FORBIDDEN, and writes without write scope retain the HTTP 403
 challenge. Demote the person or reduce consent and list again.
@@ -999,10 +999,16 @@ foreign IDs must return `NOT_FOUND`. `add_note`, `send_routing_test` and
 
 ## Explore
 
-With a read credential, call `explore` with `{"code":"return await ocmgr.search('members')"}`;
-expect only the allowlist. Then ask for `ocmgr.help('search_members')` and use its
-input and output schemas. Search "members activity" should rank search_members
-and list_activity above settings. The same call runs at a terminal:
+With a read credential, call `explore` with `{"code":"return await ocmgr.search('members')"}`.
+Check that `search_members` has `callableInExplore: true`. Search for `get_digest`
+and check that it has `callableInExplore: false`. Call that tool directly if your
+scopes permit it. An empty search returns all reads. To list only the reads
+available inside Explore, use `return (await ocmgr.search()).filter(t => t.callableInExplore)`.
+Scope, privacy and input checks still apply.
+
+Check that `ocmgr.help('search_members')` returns the same flag and the input
+and output schemas. Searching for "members activity" should rank `search_members`
+and `list_activity` above settings. Run the same checks at a terminal.
 
 ```sh
 $INSPECT --method tools/call --tool-name explore --tool-arg 'code=return await ocmgr.search("members")'
@@ -1014,7 +1020,7 @@ Verify a write (`create_tag`) and an admin read (`get_ops_status`) return
 `value.error.code: FORBIDDEN` even with an admin credential. `while(true){}` must
 finish within the 10s deadline with a clean error, and a subsequent exploration
 must still work. With `OCMGR_EXPLORE=off`, execution refuses with the switch named.
-See [API limits and result shape](api.md#read-only-code-exploration).
+See [API limits and result shape](https://ocmgr.com/docs/agents/mcp#read-only-code-exploration).
 
 Check continuation: loop while `ocmgr.budget().callsLeft > 1`, return
 `{partial:true,cursor,...}`, then paste that cursor into a second explore call.

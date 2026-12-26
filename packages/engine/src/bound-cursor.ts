@@ -19,19 +19,36 @@ function canonical(value: unknown): unknown {
 export async function boundPage<
   O extends { cursor?: string; limit?: number },
   R extends { nextCursor?: string },
->(workspace: string, read: string, options: O, page: (options: O) => Promise<R>): Promise<R> {
-  const { cursor, limit: _limit, ...rest } = options;
-  const { include: _include, fields: _fields, ...filters } = rest as Record<string, unknown>;
-  const binding = createHash('sha256')
-    .update(JSON.stringify(canonical({ workspace, read, filters })))
-    .digest('base64url');
+>(
+  workspace: string,
+  read: string,
+  options: O,
+  page: (options: O) => Promise<R>,
+  normalize?: (options: O) => O,
+): Promise<R> {
+  const bindingFor = (input: O) => {
+    const {
+      cursor: _cursor,
+      limit: _limit,
+      include: _include,
+      fields: _fields,
+      ...filters
+    } = input as Record<string, unknown>;
+    return createHash('sha256')
+      .update(JSON.stringify(canonical({ workspace, read, filters })))
+      .digest('base64url');
+  };
+  const { cursor } = options;
+  const binding = bindingFor(normalize ? normalize(options) : options);
   let position: string | undefined;
   if (cursor !== undefined) {
     try {
       if (cursor.length > 16 * 1024) throw new Error('size');
       const data = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-      if (data.v !== 1 || data.q !== binding || typeof data.p !== 'string')
-        throw new Error('binding');
+      // Older pages used the original options. Accept them with the same
+      // settings, then issue a normalized cursor for subsequent pages.
+      const matches = data.q === binding || (normalize && data.q === bindingFor(options));
+      if (data.v !== 1 || typeof data.p !== 'string' || !matches) throw new Error('binding');
       position = data.p;
     } catch {
       throw new InvalidCursorError(

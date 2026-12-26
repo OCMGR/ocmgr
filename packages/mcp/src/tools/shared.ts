@@ -102,7 +102,8 @@ export function defineTool<I extends z.ZodType, O extends z.ZodType>(
   return tool;
 }
 
-/** Read tools: no writes, same answer twice, and nothing outside this database. */
+/** Local defaults. Override openWorldHint for calls to external services,
+ * including work queued for a connector, provider or delivery worker. */
 export const READ = (title: string): ToolAnnotations => ({
   title,
   readOnlyHint: true,

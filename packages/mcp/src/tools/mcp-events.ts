@@ -138,7 +138,7 @@ export const list_event_subscriptions = defineTool({
       }),
     ),
   }),
-  annotations: READ('List agent subscriptions'),
+  annotations: { ...READ('List agent subscriptions'), openWorldHint: true },
   write: false,
   cli: 'ocmgr events subscriptions list',
   route: 'GET /v1/events/subscriptions',
@@ -266,7 +266,7 @@ export const cancel_event_subscription = defineTool({
     .object({ id: z.string().regex(/^sub_[a-f0-9]{64}$/), dry_run: z.boolean().optional() })
     .strict(),
   output: z.object({ canceled: z.boolean() }),
-  annotations: WRITE('Cancel agent subscription', true),
+  annotations: { ...WRITE('Cancel agent subscription', true), openWorldHint: true },
   write: true,
   adminOnly: true,
   cli: 'ocmgr events subscriptions cancel',

@@ -90,6 +90,55 @@ describe('scope-aware discovery', () => {
     expect(instructions).not.toContain('list_event_subscriptions');
   });
 
+  it('distinguishes external calls and queued sends from local reads in SDK discovery', async () => {
+    const { result } = await toolListFixture(true, true, { toolListMode: 'full' });
+    const annotations = new Map(result.tools.map((tool) => [tool.name, tool.annotations]));
+    for (const name of [
+      'list_gateway_actions',
+      'inspect_migration',
+      'test_sso_provider',
+      'list_event_subscriptions',
+      'get_delivery_attempt',
+      'list_destination_types',
+    ]) {
+      expect
+        .soft(annotations.get(name), name)
+        .toMatchObject({ openWorldHint: true, readOnlyHint: true });
+    }
+    for (const name of [
+      'send_member_card',
+      'send_organisation_card',
+      'send_routing_test',
+      'send_sink_test',
+      'send_to_sink',
+      'verify_sink',
+      'prepare_connection_webhook',
+      'publish_events',
+      'send_destination_test',
+      'start_migration',
+      'enrich_member',
+    ]) {
+      expect
+        .soft(annotations.get(name), name)
+        .toMatchObject({ openWorldHint: true, readOnlyHint: false });
+    }
+    for (const name of [
+      'search_members',
+      'list_activity',
+      'list_sink_deliveries',
+      'list_outbox_deliveries',
+    ]) {
+      expect(annotations.get(name), name).toMatchObject({
+        openWorldHint: false,
+        readOnlyHint: true,
+      });
+    }
+  });
+
+  it('does not recommend terminal-only diagnostics as unlisted MCP reads', () => {
+    expect(compactDiscoveryInstructions()).not.toMatch(/(?:get|reset)_db_statements/);
+  });
+
   it('warns about irreversible operations during MCP initialization', async () => {
     const { instructions } = await toolListFixture(true, true);
     expect(instructions).not.toContain('Nothing deletes');

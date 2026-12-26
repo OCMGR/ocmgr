@@ -9,6 +9,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { boundPage } from '../src/bound-cursor.js';
 import { encodeCursor, listActivity } from '../src/query.js';
 
 describe.skipIf(databaseUrl() === null)('activity keysets and projection', () => {
@@ -122,6 +123,16 @@ describe.skipIf(databaseUrl() === null)('activity keysets and projection', () =>
       await expect(listActivity(tx, { limit: 1, cursor: encodeCursor(1) })).rejects.toThrow(
         /cursor/i,
       );
+      // Pre-upgrade cursors included the daily bucket settings in their binding.
+      const settings = { type: 'issue', tz: 'UTC', days: 7, limit: 1 };
+      const old = await boundPage(ws, 'listActivity', settings, async () => ({
+        nextCursor: encodeCursor(1),
+      }));
+      const resumed = await listActivity(tx, { ...settings, cursor: old.nextCursor });
+      expect(resumed.events.map((e) => e.id)).toEqual([ids[1]]);
+      expect(resumed.nextCursor).toBeDefined();
+      const final = await listActivity(tx, { type: 'issue', cursor: resumed.nextCursor as string });
+      expect(final.events.map((e) => e.id)).toEqual([ids[2]]);
       const first = await listActivity(tx, { limit: 1, type: 'issue' });
       await expect(
         listActivity(tx, { limit: 1, type: 'reply', cursor: first.nextCursor as string }),

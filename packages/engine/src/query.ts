@@ -2220,8 +2220,13 @@ export async function listActivity(
   } = {},
 ) {
   const { links, ...rest } = options;
-  const page = await boundPage(tx.workspaceId, 'listActivity', rest, (bound) =>
-    listActivityPage(tx, bound),
+  const page = await boundPage(
+    tx.workspaceId,
+    'listActivity',
+    rest,
+    (bound) => listActivityPage(tx, bound),
+    // Local calendar settings only decorate the page with daily counts.
+    ({ tz: _tz, days: _days, sort = 'newest', ...filters }) => ({ ...filters, sort }),
   );
   if (!links?.enabled) return page;
   const via = await activityLinkVia(

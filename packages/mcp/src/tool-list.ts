@@ -160,7 +160,10 @@ export function toolList(
 export function compactDiscoveryInstructions(scopes?: readonly string[]): string {
   const unlisted = TOOLS.filter(
     (tool) =>
-      !listedInMode(tool, 'compact') && (scopes === undefined || listedForScopes(tool, scopes)),
+      !tool.write &&
+      !tool.adminOnly &&
+      !listedInMode(tool, 'compact') &&
+      (scopes === undefined || listedForScopes(tool, scopes)),
   );
   const allowed = new Set<string>(EXPLORE_ALLOWLIST);
   return `Compact tools/list is the default: explore, eleven essential reads, submit_feedback, and permitted write/admin tools. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs. Unlisted reads remain directly callable by name. Use explore with ocmgr.search(query), ocmgr.help(name), and ocmgr.call(name,args) for these reads: ${
