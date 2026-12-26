@@ -36,7 +36,7 @@ export const tag_activity = defineTool({
     'Label the thread root using the shared tag vocabulary. The reserved team tag requires admin scope. Never reads message content. Re-evaluates routing after the write commits. No idempotency_key is needed: repeated tag assignments are already idempotent and emit no duplicate transition; key workflow completion on eventId.',
   input,
   output,
-  annotations: WRITE('Tag an activity thread', true),
+  annotations: { ...WRITE('Tag an activity thread', true), openWorldHint: true },
   write: true,
   cli: 'ocmgr activity tag',
   route: 'POST /v1/activity/{event_id}/tags',

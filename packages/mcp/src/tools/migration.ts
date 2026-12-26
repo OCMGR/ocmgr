@@ -87,7 +87,7 @@ export const resume_migration = defineTool({
     'Resume a paused migration. Admin only. Historical data is imported silently; missing history remains explicit in the reconciliation report.',
   input: MigrationIdInput,
   output: MigrationStatusResult,
-  annotations: WRITE('Resume a paused migration', false),
+  annotations: { ...WRITE('Resume a paused migration', false), openWorldHint: true },
   write: true,
   adminOnly: true,
   cli: 'ocmgr migration resume',

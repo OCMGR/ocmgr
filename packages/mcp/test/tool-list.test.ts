@@ -130,6 +130,16 @@ describe('scope-aware discovery', () => {
       'send_destination_test',
       'start_migration',
       'enrich_member',
+      'add_note',
+      'update_note',
+      'create_routing_rule',
+      'update_routing_rule',
+      'add_trusted_issuer',
+      'add_enterprise_client',
+      'update_enterprise_client',
+      'create_tracked_link',
+      'resume_migration',
+      'tag_activity',
     ]) {
       expect
         .soft(annotations.get(name), name)
