@@ -11,6 +11,8 @@
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { createDb, isWorkspaceId, type TenantDb } from '@ocmgr/db';
 import { type AgentPrivacyMode, agentPrivacyMode } from '@ocmgr/engine';
 import type { EventsClient } from '@ocmgr/events';
@@ -107,6 +109,18 @@ export interface RunningStdioServer {
   /** Resolves when the client disconnects and the pool is closed. */
   closed: Promise<void>;
   close(): Promise<void>;
+}
+
+// A broken pipe completes pending write callbacks but never emits the drain the SDK awaits.
+class StdioTransport extends StdioServerTransport {
+  override send(message: JSONRPCMessage): Promise<void> {
+    return new Promise((resolve, reject) => {
+      process.stdout.write(serializeMessage(message), (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
 }
 
 /**
@@ -242,8 +256,9 @@ export async function startStdioServer(options: StdioOptions = {}): Promise<Runn
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) return closed;
     shuttingDown = true;
-    process.stdin.off('end', onStdinEnd);
-    process.stdin.off('close', onStdinEnd);
+    process.stdin.off('end', onDisconnect);
+    process.stdin.off('close', onDisconnect);
+    process.stdout.off('error', onDisconnect);
     await server.close().catch(() => undefined);
     // Before the pool: a queue handle that is still draining needs it.
     await relabelSink?.close().catch(() => undefined);
@@ -251,24 +266,16 @@ export async function startStdioServer(options: StdioOptions = {}): Promise<Runn
     resolveClosed();
     return closed;
   };
-  /**
-   * A client that goes away by closing the pipe — which is how the inspector
-   * and several clients stop a server — leaves `StdioServerTransport` running:
-   * it listens for `data` and `error` on stdin and nothing else, so it never
-   * learns that the other end has gone. Without this the process sits on an
-   * open pool until the event loop drains and Node exits 13 ("unsettled
-   * top-level await"), which reads as a crash in a client's logs.
-   */
-  const onStdinEnd = (): void => {
+  // Either half of the client's pipe can disappear while the other stays open.
+  const onDisconnect = (): void => {
     void shutdown();
   };
-  process.stdin.once('end', onStdinEnd);
-  process.stdin.once('close', onStdinEnd);
-  server.server.onclose = () => {
-    void shutdown();
-  };
+  process.stdin.once('end', onDisconnect);
+  process.stdin.once('close', onDisconnect);
+  process.stdout.once('error', onDisconnect);
+  server.server.onclose = onDisconnect;
 
-  await server.connect(new StdioServerTransport());
+  await server.connect(new StdioTransport());
   log(
     `ocmgr mcp: workspace ${workspaceId}, writes ${writeEnabled ? 'enabled' : `disabled (set ${WRITE_ENV}=1 to enable)`}`,
   );

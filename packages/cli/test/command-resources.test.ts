@@ -58,7 +58,7 @@ vi.mock('../src/worker.js', () => ({
   buildWorker: mocks.acquire,
   createRelabelRouter: mocks.acquire,
 }));
-vi.mock('../src/commands/pipeline.js', () => ({ positiveInt: () => undefined }));
+vi.mock('../src/commands/pipeline.js', () => ({}));
 vi.mock('../src/commands/shared.js', () => ({
   isDryRunRollback: () => false,
   withOutput:

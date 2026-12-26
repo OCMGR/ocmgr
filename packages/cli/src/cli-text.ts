@@ -2,6 +2,13 @@
 const COMMANDS: Record<string, string> = {
   tag_members: 'ocmgr tags bulk',
   list_custom_fields: 'ocmgr custom-fields list',
+  list_inbound: 'ocmgr inbound list',
+  list_routing_rules: 'ocmgr routing rule list',
+  publish_events: 'ocmgr events publish',
+  restore_organisation: 'ocmgr organisations restore',
+  merge_members: 'ocmgr members merge',
+  unmerge_link: 'ocmgr merge undo',
+  start_migration: 'ocmgr migration start',
   list_events: 'ocmgr events list',
   list_outbox_deliveries: 'ocmgr events outbox',
   list_delivery_attempts: 'ocmgr events attempts',
@@ -31,6 +38,8 @@ const COMMANDS: Record<string, string> = {
   list_destination_types: 'ocmgr events destination types',
   send_member_to_agent: 'ocmgr members send-agent <memberId>',
   send_organisation_to_agent: 'ocmgr organisations send-agent <organisationId>',
+  push_source_data: 'ocmgr sources push <id>',
+  prepare_connection_webhook: 'ocmgr connection webhook <id>',
   update_destination: 'ocmgr events destination update <id> --file <path>',
 };
 
@@ -40,6 +49,7 @@ export function cliText(text: string): string {
       /Use explore with ocmgr\.help\("[^"]+"\) for the full schema\./g,
       'Run this command with --help for the full schema.',
     )
+    .replace(/run_backfill and cursor: null/g, 'ocmgr ingest <connectionId> --cursor null')
     .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (name) => COMMANDS[name] ?? name)
     .replace(/credentials\.token/g, '--secret-file <path> (JSON containing token)')
     .replace(/pinned: false/g, '--unpin')
@@ -62,6 +72,6 @@ export function cliText(text: string): string {
     )
     .replace(
       /\bposition is not one this endpoint issued\b/g,
-      '--cursor is not a cursor returned by events list',
+      '--cursor or --after is not a position returned by `ocmgr events list`',
     );
 }

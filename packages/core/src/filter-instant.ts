@@ -211,3 +211,44 @@ export function filterInstant(value: unknown): { at: Date; text: string } | unde
   if (Number.isFinite(wall) && !writtenDay(text, new Date(wall))) return undefined;
   return { at, text: at.toISOString() };
 }
+
+const MONTH_NAME = `(?:${MONTHS.join('|')})[a-z]*`;
+const MONTH_FIRST = new RegExp(
+  `^${MONTH_NAME}[ ./-](?:\\d{4}|\\d{1,2}[ ./-](?:\\d{2}|\\d{4}))$`,
+  'i',
+);
+const DAY_FIRST = new RegExp(`^\\d{1,2}[ ./-]${MONTH_NAME}[ ./-](?:\\d{2}|\\d{4})$`, 'i');
+const YEAR_FIRST = new RegExp(`^\\d{4}[ ./-]${MONTH_NAME}[ ./-]\\d{1,2}$`, 'i');
+
+/** Only new bounds require a year. Saved filters can rely on V8 reading Dec 20 as 2001. */
+export function requestInstant(value: unknown): ReturnType<typeof filterInstant> {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  if (ISO_DATE.test(text) || ISO_DATE_TIME.test(text)) return filterInstant(text);
+  // Complete partial ISO dates before V8 can interpret a small year as a month.
+  const partial = /^(\d{4}|[+-]\d{6})(?:-(\d{2}))?$/.exec(text);
+  if (partial) return filterInstant(`${partial[1]}-${partial[2] ?? '01'}-01`);
+
+  // V8 ignores comments, even when they contain the only year or zone.
+  if (/[()]/.test(text)) return undefined;
+  const date = text
+    .replace(/(?<=\d)Z$/i, '')
+    .replace(NAMED_ZONE, ' ')
+    .replace(TIME_OF_DAY, ' ')
+    .trim()
+    .replace(/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i, '')
+    .replace(/,$/, '')
+    .replace(/,\s*|\s+/g, ' ');
+  // Outside ISO syntax V8 can read a small year as a day or month.
+  if (/\b00\d{2}\b/.test(date)) return undefined;
+  if (
+    /^\d{4}(?:[ ./-]\d{1,2}){0,2}$/.test(date) ||
+    /^\d{1,2}[ ./-]\d{1,2}[ ./-](?:\d{2}|\d{4})$/.test(date) ||
+    MONTH_FIRST.test(date) ||
+    DAY_FIRST.test(date) ||
+    YEAR_FIRST.test(date)
+  ) {
+    return filterInstant(text);
+  }
+  return undefined;
+}

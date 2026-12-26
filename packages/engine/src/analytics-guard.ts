@@ -319,6 +319,8 @@ export function validateQuery(
   /** The result's column names as the guard derives them; null is `?column?`. */
   columns: AnalyticsColumns;
 } {
+  // Postgres reads a NUL as the end of the message, which looks like a lost connection.
+  if (source.includes('\0')) refuse('SQL contains a NUL character (U+0000); remove it');
   let statements: Statement[];
   try {
     statements = parse(source);

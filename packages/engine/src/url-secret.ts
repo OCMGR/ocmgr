@@ -33,7 +33,7 @@ export function assertUrlSecret(
     throw new RequestRefusedError(
       'USAGE',
       `secret: a webhook secret in a URL must be at least ${URL_SECRET_MIN_LENGTH} characters`,
-      'Generate one with `openssl rand -hex 32` and store it with `--secret secret=<value>`.',
+      "Generate one with `openssl rand -hex 32` and store it as the connection's `secret` credential.",
     );
 }
 

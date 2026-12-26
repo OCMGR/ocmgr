@@ -9,6 +9,7 @@ import {
 } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
@@ -64,7 +65,7 @@ export function registerAttribution(program: Command) {
     )
     .option('--by <group>', 'channel (default), source, campaign, content or link')
     .option('--event <id>', 'One community event: its registrations and clicks on links to it')
-    .option('--since <instant>', 'Conversions and clicks at or after this ISO 8601 instant')
+    .option('--since <instant>', 'Conversions and clicks at or after this date or timestamp')
     .option(
       '--team',
       'Count staff and classified non-person members. Automated and suspect clicks stay excluded.',
@@ -79,7 +80,7 @@ export function registerAttribution(program: Command) {
                 only({
                   by: opts.by,
                   event_id: opts.event,
-                  since: opts.since,
+                  since: isoDate(opts.since, '--since'),
                   team: opts.team,
                 }) as Parameters<typeof getAttributionReport>[1],
                 settings,
@@ -99,7 +100,7 @@ export function registerAttribution(program: Command) {
     .option('--event <id>', 'Registrations for this community event')
     .option('--link <id>', 'Conversions credited to this tracked link')
     .option('--basis <basis>', 'click_token, utm_link or member_time')
-    .option('--since <instant>', 'Conversions at or after this ISO 8601 instant')
+    .option('--since <instant>', 'Conversions at or after this date or timestamp')
     .option('--team', 'Include conversions by staff and classified non-person members')
     .option('--sort <order>', 'newest (default) or oldest first')
     .option('--limit <n>', 'Page size, up to 200')
@@ -116,7 +117,7 @@ export function registerAttribution(program: Command) {
                   event_id: opts.event,
                   link_id: opts.link,
                   basis: opts.basis,
-                  since: opts.since,
+                  since: isoDate(opts.since, '--since'),
                   team: opts.team,
                   sort: opts.sort,
                   limit: number(opts.limit, '--limit'),
@@ -176,7 +177,7 @@ export function registerAttribution(program: Command) {
       'Resolve conversions again and replace the stored answers (--dry-run counts, then rolls back)',
     )
     .option('--member <id>', 'Only this member’s conversions')
-    .option('--since <instant>', 'Only conversions at or after this ISO 8601 instant')
+    .option('--since <instant>', 'Only conversions at or after this date or timestamp')
     .action(
       withOutput(async (out, opts: Options) =>
         out.result(
@@ -186,7 +187,7 @@ export function registerAttribution(program: Command) {
               ws,
               only({
                 member_id: opts.member,
-                since: opts.since,
+                since: isoDate(opts.since, '--since'),
                 dry_run: opts.dryRun === true ? true : undefined,
               }) as Parameters<typeof rebuildAttribution>[2],
               settings,

@@ -18,7 +18,7 @@ import { publishEvent, type TenantRunner } from './publish.js';
 
 /** Why a capped call sent only erasures, and what lifts it. */
 export const EVENTS_CAPPED_HINT =
-  'This workspace is over its monthly usage cap, so recorded events wait as automatic publication does; member.redacted is still sent. Raise or clear the cap (`ocmgr workspace settings set --usage-cap-events <n>`, PATCH /v1/settings usage_cap_events) or wait for the month to turn, then publish again.';
+  'This workspace is over its monthly usage cap, so recorded events wait as automatic publication does; member.redacted is still sent. Raise or clear the cap with set_workspace_settings `usage_cap_events` (CLI: `ocmgr workspace settings set --usage-cap-events <n>`) or wait for the month to turn, then publish again.';
 
 /**
  * Explicit recovery honours what automatic publication honours:

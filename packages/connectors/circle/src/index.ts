@@ -345,7 +345,7 @@ export function createCircleConnector(
       );
       if (current.scope !== scope(ctx.config))
         throw new Error(
-          'Circle traversal configuration changed; use Restart import on the source screen or ingest --cursor null.',
+          'Circle traversal configuration changed; use Restart import on the source screen or `ocmgr ingest <connectionId> --cursor null`.',
         );
       const phase = current.phase;
       if (

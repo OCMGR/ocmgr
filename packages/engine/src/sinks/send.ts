@@ -116,7 +116,9 @@ export async function sendToSink(
     if (organisation !== (input.organisation_ids !== undefined))
       throw new RequestRefusedError(
         'USAGE',
-        `This sink writes ${sink.subject} records; name the matching subject list.`,
+        organisation
+          ? 'This sink writes one record per organisation. Name organisations, not members.'
+          : 'This sink writes records about members. Name members, not organisations.',
       );
     const mapping = sinkMappingById(sink.mapping);
     const { piece } = await assertConnectionCarriesPiece(tx, sink.connectionId, mapping);

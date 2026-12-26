@@ -2,6 +2,7 @@ import { NetworkEvidenceQuery, NetworkQuery } from '@ocmgr/core';
 import { communityNetwork, networkEvidence } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { openHandles, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 interface Options extends GlobalOptions {
@@ -30,8 +31,8 @@ export function registerNetwork(program: Command) {
       .option('--rank-by <metric>', 'connections or bridges')
       .option('--limit <n>', 'Display/page size, up to 200');
   const input = (opts: Options) => ({
-    since: opts.since,
-    until: opts.until,
+    since: isoDate(opts.since, '--since'),
+    until: isoDate(opts.until, '--until'),
     connectionIds: opts.connections?.split(','),
     kinds: opts.kinds?.split(','),
     includeTeam: opts.includeTeam === true,

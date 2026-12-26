@@ -44,20 +44,27 @@ import { queryInput, rejectUnknownQuery } from './query.js';
 export { actorFor } from '../principal.js';
 
 /**
- * Whether this caller asked for the CSV as a file rather than for the envelope
+ * Whether this caller asked for the export as a file rather than for the envelope
  * around it.
  *
  * Two ways to ask, and both are deliberate acts: `download=1`, which is what
  * the web UI's export link sets, and `Accept: text/csv`, which is what a
  * client that wants a spreadsheet says. A browser following a plain link sends
- * `text/html,…`; a script that does not ask also gets the envelope. The
- * format has to be CSV: `format=json` (the default is csv) is a JSON document
- * either way, and the envelope is the honest place for it.
+ * `text/html,…`; a script that does not ask also gets the envelope.
+ * `download=1` works for `format=json` too, because past the inline cap the
+ * envelope names a file on the server, which no caller here can open.
  */
-function wantsCsvFile(c: Context<ApiEnv>, parsed: unknown): boolean {
+function wantsFile(c: Context<ApiEnv>, parsed: unknown): boolean {
+  const values = c.req.queries('download') ?? [];
+  const [download] = values;
+  if (
+    values.length > 1 ||
+    (download !== undefined && !['true', 'false', '1', '0'].includes(download))
+  )
+    throw badRequest('Send download once, with a value of true, false, 1 or 0.');
+  if (download === '1' || download === 'true') return true;
   const format = (parsed as { format?: unknown }).format;
   if (format !== undefined && format !== 'csv') return false;
-  if (c.req.query('download') === '1') return true;
   return (c.req.header('accept') ?? '').split(',').some((part) => {
     const [type, ...parameters] = part.split(';');
     if (type?.trim().toLowerCase() !== 'text/csv') return false;
@@ -174,8 +181,11 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
           );
         }
       }
-      // Read even a query-only DELETE's body so a misplaced dry_run cannot
-      // silently become a real write. An empty body still means absent.
+      // Reads use path/query inputs. A DELETE binding can explicitly accept
+      // a JSON body as well (for example the reason for undoing a link).
+      // An empty body on a write is absent rather than malformed, so bindings
+      // whose input is all path (`body ?? {}`) accept `curl -X POST`. A write
+      // whose binding reads no body is refused by `queryInput` if it has one.
       const body =
         route.method === 'GET' ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
       // A tag filter's comma is a list separator unless the whole value is a
@@ -318,6 +328,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             }
           : {}),
       });
+      const attachment = route.csvAttachment !== undefined && wantsFile(c, parsed);
       const result = await invokeTool(route.definition, ctx, parsed);
       if (route.responseFormat) {
         const rendered = result as { data: string; mime_type: string };
@@ -330,7 +341,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : rendered.data,
         );
       }
-      if (route.csvFile || (route.csvAttachment && wantsCsvFile(c, parsed))) {
+      if (route.csvFile || attachment) {
         const envelope = result as { content?: unknown; path?: unknown };
         /*
          * A caller that asked for the file gets the file, whatever its size.
@@ -345,11 +356,13 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : undefined;
         if (file === null) return c.body(null);
         if (file !== undefined || typeof envelope.content === 'string') {
-          c.header('Content-Type', 'text/csv; charset=utf-8');
+          const json = (parsed as { format?: unknown }).format === 'json';
+          const filename = route.csvFile ?? route.csvAttachment ?? 'export.csv';
+          c.header('Content-Type', json ? 'application/json' : 'text/csv; charset=utf-8');
           c.header('Cache-Control', 'private, no-store');
           c.header(
             'Content-Disposition',
-            `attachment; filename="${route.csvFile ?? route.csvAttachment}"`,
+            `attachment; filename="${json ? filename.replace(/\.csv$/, '.json') : filename}"`,
           );
           return c.body(file ?? (envelope.content as string));
         }
