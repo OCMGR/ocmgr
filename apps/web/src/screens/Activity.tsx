@@ -124,19 +124,19 @@ const VIEW_DOCS = {
 function ViewTabs({
   view,
   onChange,
-  presence = true,
+  inSegment = false,
   counts,
 }: {
   view: View;
   onChange: (next: View) => void;
-  presence?: boolean;
+  inSegment?: boolean;
   counts: { reply: number | undefined; first: number | undefined };
 }) {
   const phone = usePhone();
   const enabled = useSession().data?.workflows;
   const tabs = useRef<HTMLFieldSetElement>(null);
   // A profile opens the last tab directly, often beyond the visible strip.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `enabled` and `presence` add tabs to observe.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `enabled` and `inSegment` add tabs to observe.
   useLayoutEffect(() => {
     const row = tabs.current;
     if (!row) return;
@@ -154,16 +154,17 @@ function ViewTabs({
     observer.observe(row);
     for (const tab of row.querySelectorAll('button')) observer.observe(tab);
     return () => observer.disconnect();
-  }, [view, enabled, presence]);
+  }, [view, enabled, inSegment]);
   return (
     <fieldset
       ref={tabs}
       className="m-0 flex h-14 w-full max-w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-0 px-4 py-2 max-md:[scrollbar-width:none] md:h-[42px] md:w-auto md:items-stretch md:gap-6 md:px-6 md:py-0"
     >
       <legend className="sr-only">Activity view</legend>
-      {VIEWS.filter(([value]) =>
-        value === 'milestones' ? enabled : presence || value !== 'presence',
-      ).map(([value, label]) => {
+      {VIEWS.filter(([value]) => {
+        if (inSegment && (value === 'presence' || value === 'milestones')) return false;
+        return value !== 'milestones' || enabled;
+      }).map(([value, label]) => {
         const displayLabel =
           enabled && value === 'all'
             ? 'Contributions'
@@ -233,7 +234,12 @@ export function Activity() {
         <ViewTabs
           view="milestones"
           counts={{ reply: undefined, first: undefined }}
-          onChange={(view) => void navigate({ to: '/activity', search: { view } })}
+          onChange={(view) =>
+            void navigate({
+              to: '/activity',
+              search: { ...search, view, item: undefined, reply: undefined, first: undefined },
+            })
+          }
         />
         <ScrollPage>
           <Suspense
@@ -243,7 +249,23 @@ export function Activity() {
               </div>
             }
           >
-            <Actions outcomes initial={search.item} />
+            <Actions
+              initial={search.item}
+              milestones={{
+                member: search.member ?? '',
+                onMemberChange: (member) =>
+                  void navigate({
+                    to: '/activity',
+                    search: { ...search, member: member || undefined, item: undefined },
+                  }),
+                onItemChange: (item) =>
+                  void navigate({
+                    to: '/activity',
+                    search: { ...search, item: item || undefined },
+                    replace: !item,
+                  }),
+              }}
+            />
           </Suspense>
         </ScrollPage>
       </>
@@ -395,7 +417,11 @@ function ActivityList({
       : void navigate({
           to: '/activity',
           search: Object.fromEntries(
-            Object.entries({ ...search, ...patch }).filter(([, value]) => value !== undefined),
+            // A default tab depends on the live unanswered count. Bookmark the
+            // tab the reader actually filtered, even if that count later changes.
+            Object.entries({ ...search, view, ...patch }).filter(
+              ([, value]) => value !== undefined,
+            ),
           ),
         });
   const [phoneFilters, setPhoneFilters] = useState(false);
@@ -522,7 +548,7 @@ function ActivityList({
       <div className="flex min-h-toolbar shrink-0 flex-wrap items-center justify-between border-b border-rule">
         <ViewTabs
           view={view}
-          presence={!scoped}
+          inSegment={scoped}
           counts={{ reply: reply.data?.total, first: first.data?.total }}
           onChange={(view) => set({ view, reply: undefined, first: undefined })}
         />
@@ -651,6 +677,8 @@ function ActivityList({
                 </>
               ) : view === 'threads' ? (
                 'Most replies'
+              ) : filter.sort === 'oldest' ? (
+                'Oldest first'
               ) : (
                 'Newest first'
               )}
@@ -784,7 +812,7 @@ export function FeedFor({ filter }: { filter: FeedFilter }) {
   );
 }
 
-/** Events into the reader's own days, newest first; pages only ever append. */
+/** Group by the reader's local day, preserving the requested order across pages. */
 function groupByDay(events: ActivityEvent[]): { day: string; events: ActivityEvent[] }[] {
   const out: { day: string; events: ActivityEvent[] }[] = [];
   for (const event of events) {

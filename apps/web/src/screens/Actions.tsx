@@ -57,13 +57,18 @@ const formatStamp = localFormatter('en-GB', {
 const at = (v: string) => formatStamp(new Date(v));
 export function Actions({
   member,
-  outcomes = false,
+  milestones,
   initial,
 }: {
   member?: string;
-  outcomes?: boolean;
+  milestones?: {
+    member: string;
+    onMemberChange: (member: string) => void;
+    onItemChange: (item: string) => void;
+  };
   initial?: string | undefined;
 }) {
+  const outcomes = milestones !== undefined;
   const session = useSession().data;
   const navigate = useNavigate();
   const phone = usePhone();
@@ -76,15 +81,18 @@ export function Actions({
       select(next);
       return;
     }
+    if (milestones) {
+      milestones.onItemChange(next);
+      return;
+    }
     const choice = next ? { item: next } : {};
-    if (outcomes)
-      void navigate({ to: '/activity', search: { view: 'milestones', ...choice }, replace: !next });
-    else
-      void navigate({ to: '/automations', search: { view: 'actions', ...choice }, replace: !next });
+    void navigate({ to: '/automations', search: { view: 'actions', ...choice }, replace: !next });
   }
   const [since, setSince] = useState('');
   const [actor, setActor] = useState('');
-  const [memberFilter, setMemberFilter] = useState('');
+  const [localMember, setLocalMember] = useState('');
+  const memberFilter = milestones?.member ?? localMember;
+  const setMemberFilter = milestones?.onMemberChange ?? setLocalMember;
   const [kind, choose] = useState<Query['kind']>();
   const [state, set] = useState<Query['state']>();
   const [evidence, source] = useState<Query['evidence']>();
