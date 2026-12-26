@@ -7,7 +7,7 @@
  */
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { encodeFilter } from '../src/lib/filter-url.js';
+import { decodeFilter, encodeFilter } from '../src/lib/filter-url.js';
 import { mountAt } from './render.js';
 import { recorded, reset } from './server.js';
 
@@ -166,6 +166,26 @@ describe('operations links', () => {
     for (const key of keys) expect(search?.[key]).toBeUndefined();
   });
 });
+
+it.each([
+  ['members', { field: 'contact.company', op: 'contains', value: 'Acme' }],
+  ['organisations', { field: 'organisation.members', op: 'gte', value: 3 }],
+] as const)('keeps a JSON filter in a shared /%s link', async (page, filter) => {
+  mountAt(`/${page}?filter=${encodeURIComponent(JSON.stringify(filter))}`);
+  await waitFor(() => expect(sent(`/v1/${page}`)).toBeDefined());
+  expect(decodeFilter(sent(`/v1/${page}`)?.get('filter') ?? undefined)).toEqual(filter);
+  expect(screen.queryByText(/couldn’t apply the advanced filter/i)).toBeNull();
+});
+
+it.each(['%7B%7D', 'null', 'bad&filter=other'])(
+  'warns about a discarded filter in ?filter=%s',
+  async (filter) => {
+    mountAt(`/members?filter=${filter}`);
+    await waitFor(() => expect(sent('/v1/members')).toBeDefined());
+    expect(sent('/v1/members')?.has('filter')).toBe(false);
+    expect(screen.getByText(/couldn’t apply the advanced filter/i)).toBeVisible();
+  },
+);
 
 it.each([
   ['members', encodeFilter({ field: 'organisation.members', op: 'gte', value: 3 })],

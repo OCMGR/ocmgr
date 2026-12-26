@@ -165,7 +165,9 @@ export function Segments() {
   if (search.open !== undefined && (search.open !== 'new' || canWrite)) {
     return (
       <Detail
-        key={search.open}
+        // A second create link is a different draft, even though both use
+        // open=new. Reset the editor and its preview only after navigation.
+        key={search.open === 'new' ? `new:${search.filter ?? ''}` : search.open}
         id={search.open}
         // An existing segment opens on who is in it; a new one is only the editor.
         tab={
@@ -762,40 +764,33 @@ function Detail({
   const [seeded, setSeeded] = useState<string | null>(null);
   useEffect(() => {
     if (seeded === id) return;
-    if (creating) {
-      /*
-       * "Save as segment" arrives here with the tree that was on the Members
-       * screen (ADR 0036, decision 2): the form opens with it filled in, and
-       * the preview below prices it before anybody presses Create.
-       */
-      const tree = seedFilter ?? null;
-      const templateName =
-        TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(tree))?.name ?? '';
-      setName(templateName);
-      setDescription('');
-      setStatuses([]);
-      setDefinition(tree === null ? {} : { filter: tree });
-      setRoot(toBuilderRoot(tree));
-      setBaseline(
-        JSON.stringify([templateName, '', [], tree, tree === null ? {} : { filter: tree }]),
-      );
-      setSeeded(id);
-      return;
-    }
-    const data = status.data;
-    if (data === undefined) return;
-    setName(data.name);
-    setDescription(data.description ?? '');
-    setStatuses((data.statuses ?? []) as SegmentStatusDef[]);
-    setDefinition(data.definition ?? {});
-    setRoot(toBuilderRoot(data.definition?.filter ?? null));
+    const data = creating ? undefined : status.data;
+    if (!creating && data === undefined) return;
+    // "Save as segment" and template links supply the initial filter for a
+    // draft. Existing segments also carry saved settings outside the builder.
+    const initialDefinition: SegmentDefinition =
+      data?.definition ?? (seedFilter ? { filter: seedFilter } : {});
+    const initialName =
+      data?.name ??
+      TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(seedFilter))?.name ??
+      '';
+    const initialDescription = data?.description ?? '';
+    const initialStatuses = (data?.statuses ?? []) as SegmentStatusDef[];
+    const initialRoot = toBuilderRoot(initialDefinition.filter);
+    setName(initialName);
+    setDescription(initialDescription);
+    setStatuses(initialStatuses);
+    setDefinition(initialDefinition);
+    setRoot(initialRoot);
+    // The editor wraps a lone condition in an all-group. Compare against
+    // the same representation so that opening a link isn't itself an edit.
     setBaseline(
       JSON.stringify([
-        data.name,
-        data.description ?? '',
-        data.statuses ?? [],
-        toFilter(toBuilderRoot(data.definition?.filter ?? null)),
-        data.definition ?? {},
+        initialName,
+        initialDescription,
+        initialStatuses,
+        toFilter(initialRoot),
+        initialDefinition,
       ]),
     );
     setSeeded(id);

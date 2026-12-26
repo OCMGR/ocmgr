@@ -53,8 +53,9 @@ export function decodeFilter(
   language?: 'member' | 'organisation',
 ): SegmentFilter | undefined {
   if (value === undefined || value === '') return undefined;
-  // Older Presence bookmarks carried the JSON string directly.
-  const text = language === 'member' && value.startsWith('{') ? value : fromBase64Url(value);
+  // Accept plain JSON links (including older Presence bookmarks) as well
+  // as the compact encoding written by the UI. Both use the same validator.
+  const text = value.trimStart().startsWith('{') ? value : fromBase64Url(value);
   if (text === undefined) return undefined;
   try {
     const parsed: unknown = JSON.parse(text);

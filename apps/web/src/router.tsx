@@ -440,7 +440,7 @@ const membersRoute = createRoute({
     const organisation = text(search.organisation);
     const tag = text(search.tag);
     const segment = text(search.segment);
-    const filter = text(search.filter);
+    const filter = filterParam(search.filter);
     // Whole days back from today, capped at a century so `daysAgo` stays within
     // the range of `Date`.
     const seen = decimal(search.seen);
@@ -496,7 +496,7 @@ const ORGANISATION_SORTS = ['members', 'growth', 'activity', 'name', 'impact', '
 const organisationsSearch = discarding(
   ['filter', 'q', 'min', 'corporate', 'tag', 'team', 'open', 'sort'],
   (search: Record<string, unknown>) => {
-    const filter = text(search.filter);
+    const filter = filterParam(search.filter);
     const q = text(search.q);
     const tag = text(search.tag);
     const open = text(search.open);
@@ -579,7 +579,7 @@ const segmentsRoute = createRoute({
     ['open', 'tab', 'filter', 'team'],
     (search: Record<string, unknown>) => {
       const open = text(search.open);
-      const filter = text(search.filter);
+      const filter = filterParam(search.filter);
       return {
         ...(open !== undefined ? { open } : {}),
         ...(typeof search.tab === 'string' &&
@@ -702,6 +702,14 @@ function text(value: unknown): string | undefined {
     return String(value);
   }
   return undefined;
+}
+
+// The router parses JSON before validation. Keep an object-shaped filter for
+// the screen's own language parser, and let it warn about other supplied values
+// (including duplicate parameters) instead of treating them as absent.
+function filterParam(value: unknown): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
 /** A finite number: the one the router parsed, or a quoted one. */
