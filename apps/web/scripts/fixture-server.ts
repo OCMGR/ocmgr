@@ -1474,9 +1474,9 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
         fixtureHosting === 'past_due' ? iso(-14) : fixtureHosting === 'canceled' ? iso(1) : null,
       message:
         fixtureHosting === 'past_due'
-          ? 'The last payment did not go through. Update the payment method to keep using Datum.'
+          ? 'The last payment failed. Update the payment method to keep using Datum.'
           : fixtureHosting === 'canceled'
-            ? 'The subscription has ended.'
+            ? 'The subscription has ended. Imports and deliveries are paused, and new webhooks are kept for 14 days.'
             : null,
       manageUrl: fixtureHosting === undefined ? null : 'https://polar.sh/ocmgr/portal',
     },

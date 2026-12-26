@@ -148,7 +148,7 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
         if (!access.writes)
           return jsonRpc(
             402,
-            'Writing is paused because the hosted subscription has ended. Check Settings → Usage.',
+            'This needs an active hosted subscription. Pay or renew in Settings → Usage.',
           );
       }
       const server = new Server(

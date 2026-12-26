@@ -75,16 +75,14 @@ export function hostingAccess(state: HostingState | null, now: Date = new Date()
   const base = { status, readOnlyAt, manageUrl };
   if (readOnlyAt !== null && now.getTime() >= readOnlyAt.getTime()) {
     const reason =
-      status === 'past_due'
-        ? 'The last payment did not go through.'
-        : 'The subscription has ended.';
+      status === 'past_due' ? 'The last payment failed.' : 'The subscription has ended.';
     return {
       ...base,
       state: 'read_only',
       writes: false,
       message:
         state.pausedAt !== null && now >= state.pausedAt
-          ? `${reason} Imports and deliveries are paused. Datum keeps incoming webhooks for 14 days.`
+          ? `${reason} Imports and deliveries are paused, and new webhooks are kept for 14 days.`
           : reason,
     };
   }
@@ -96,7 +94,7 @@ export function hostingAccess(state: HostingState | null, now: Date = new Date()
     writes: true,
     message:
       status === 'past_due'
-        ? 'The last payment did not go through. Update the payment method to keep using Datum.'
+        ? 'The last payment failed. Update the payment method to keep using Datum.'
         : 'The subscription has ended. Renew it to keep using Datum.',
   };
 }
