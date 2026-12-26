@@ -63,7 +63,8 @@ export function rejectUnreadBody(body: unknown, accepted: readonly string[]): vo
  */
 export function rejectBlankQuery(c: Context<ApiEnv>): void {
   const blank = Object.entries(c.req.queries())
-    .filter(([, values]) => values.some((value) => /^[\s,]*$/.test(value)))
+    // `download` is not a filter, and its own check lists the values it takes.
+    .filter(([key, values]) => key !== 'download' && values.some((value) => /^[\s,]*$/.test(value)))
     .map(([key]) => key);
   if (blank.length > 0)
     throw badRequest(
