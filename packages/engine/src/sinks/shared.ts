@@ -298,6 +298,12 @@ export function erasureRefusal(
 }
 
 export const SINK_ERASURE_AWAITING_ADMIN = 'awaiting_admin_confirmation';
+
+export const heldDeliverySql = sql`(${sinkDeliveries.lastError} = ${SINK_RECONNECT_ERROR}
+  or ${sinkDeliveries.lastError} = ${SINK_ERASURE_AWAITING_ADMIN}
+  or ${sinkDeliveries.lastError} = ${SEGMENT_NO_DELETION_TOKEN}
+  or ${erasureRepairHoldSql})`;
+
 export function analyticsErasureWarning(vendor = 'Amplitude'): string {
   return `Confirming asks ${vendor} to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending.`;
 }

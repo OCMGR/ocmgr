@@ -141,6 +141,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/db/src/workspace-lock.ts',
       'packages/db/src/workspace-lock.ts',
       'packages/db/src/workspace-lock.ts',
+      'packages/db/src/workspace-lock.ts',
       'packages/engine/src/automation-callback.ts',
       'packages/engine/src/credentials.ts',
       'packages/engine/src/credentials.ts',
@@ -231,7 +232,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       // instance at one workspace, and creation tries it.
       'ENVIRONMENT_CREDENTIALS_LOCK',
       '20260917',
-      // Nonblocking acquisition uses the existing graph namespace.
+      // Both nonblocking modes use the existing graph namespace.
+      '20260906',
       '20260906',
       // ADR 0053: the matcher mutex, independent of graph and vault fences.
       '20261130',

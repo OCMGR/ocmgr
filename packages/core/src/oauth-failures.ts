@@ -20,7 +20,7 @@ export const ZOOM_OAUTH_HINTS = {
 export const OAUTH_FAILURES = {
   busy: 'This connection could not refresh its token yet: another refresh is running or this process is at its limit. Nothing was sent to the provider; retry shortly.',
   refresh_required:
-    'The OAuth token needs a refresh. Run connection verify without --dry-run, or reconnect from Settings → Sources, then retry the dry run.',
+    'The OAuth token needs a refresh. Verify the connection without a dry run, or reconnect from Settings → Sources, then retry the dry run.',
   invalid_grant: 'Reconnect from Settings → Sources.',
   config: 'OAuth app credentials or endpoint configuration are missing or invalid.',
   provider:

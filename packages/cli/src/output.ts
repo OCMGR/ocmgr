@@ -56,14 +56,18 @@ export class Output {
     this.io.stdout(text);
   }
 
-  /** Streaming output waits for stdout's write callback before reading another page. */
-  async rawAsync(text: string): Promise<void> {
+  /** Wait for the write callback. A closed pipe will never drain. */
+  async rawAsync(text: string): Promise<boolean> {
     if (this.io !== processIo) {
       this.io.stdout(text);
-      return;
+      return true;
     }
-    await new Promise<void>((resolve, reject) => {
-      process.stdout.write(text, (error) => (error ? reject(error) : resolve()));
+    return new Promise<boolean>((resolve, reject) => {
+      process.stdout.write(text, (error?: NodeJS.ErrnoException | null) => {
+        if (error?.code === 'EPIPE') resolve(false);
+        else if (error) reject(error);
+        else resolve(true);
+      });
     });
   }
 

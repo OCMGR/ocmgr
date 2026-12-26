@@ -97,6 +97,20 @@ it('send_member_card accepts exactly one destination and keeps activity separate
   }
 });
 
+it('accepts aliases for the same UUID in different cases and rejects conflicting IDs', () => {
+  const id = 'abcdefab-1234-4123-8123-abcdefabcdef';
+  const other = '00000000-0000-4000-8000-000000000002';
+  const schema = tool('get_review_queue').input;
+  expect(schema.parse({ connection_id: id, connectionId: id.toUpperCase() })).toMatchObject({
+    connection: id.toUpperCase(),
+  });
+  expect(schema.safeParse({ connection_id: id, connectionId: other }).success).toBe(false);
+  const batch = tool('set_segment_member_status').input;
+  const args = { segment: 'active', snooze_until: null, memberIds: [id, other] };
+  expect(batch.parse({ ...args, member_ids: [id.toUpperCase(), other] })).toEqual(args);
+  expect(batch.safeParse({ ...args, member_ids: [other, id] }).success).toBe(false);
+});
+
 it('reports a missing or wrong value as issues on every tool, aliased spellings included', () => {
   // A schema that throws out of safeParse reaches an MCP client as raw JSON.
   for (const { name, input } of TOOLS)

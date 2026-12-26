@@ -1,4 +1,4 @@
-import { MigrationSourceError } from '../errors.js';
+import { MigrationSourceError, OtherSourceWorkspaceError } from '../errors.js';
 import {
   type DatasetCapability,
   MIGRATION_DATASETS,
@@ -13,7 +13,7 @@ export async function inspectMigration(
   now = new Date(),
 ): Promise<MigrationInspection> {
   const actual = await source.workspace();
-  if (actual !== expectedWorkspace) throw new MigrationSourceError('workspace');
+  if (actual !== expectedWorkspace) throw new OtherSourceWorkspaceError();
   const catalog = await source.capabilities?.();
   const datasets: DatasetCapability[] = [];
   for (const dataset of MIGRATION_DATASETS) {

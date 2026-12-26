@@ -27,7 +27,11 @@ import { noteMentionsFor } from '../note-mentions.js';
 import { withResources } from '../resources.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
-async function execute<T>(opts: GlobalOptions, write: boolean, fn: (tx: TenantTx) => Promise<T>) {
+async function execute<T extends object>(
+  opts: GlobalOptions,
+  write: boolean,
+  fn: (tx: TenantTx) => Promise<T>,
+) {
   const h = openHandles();
   try {
     return await h.db.tenant(requireWorkspace(opts.workspace), async (tx) => {
@@ -36,7 +40,7 @@ async function execute<T>(opts: GlobalOptions, write: boolean, fn: (tx: TenantTx
       return result;
     });
   } catch (error) {
-    if (isDryRunRollback<T>(error)) return error.result;
+    if (isDryRunRollback<T>(error)) return { ...error.result, dryRun: true };
     throw error;
   } finally {
     await h.close();

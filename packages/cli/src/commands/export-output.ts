@@ -23,7 +23,7 @@ export async function writeExportOutput(
       rows += chunk.rows;
       bytes += Buffer.byteLength(chunk.text);
       if (file) await file.writeFile(chunk.text);
-      else if (options.file === undefined) await out.rawAsync(chunk.text);
+      else if (options.file === undefined && !(await out.rawAsync(chunk.text))) break;
     }
     await file?.close();
     file = undefined;

@@ -335,7 +335,7 @@ async function requestParts(
 export async function isPublicHost(
   hostname: string,
   lookup: LookupLike,
-): Promise<{ ok: true; addresses: string[] } | { ok: false; why: string }> {
+): Promise<{ ok: true; addresses: string[] } | { ok: false; why: string; lookupFailed?: true }> {
   const host = bareIp(hostname.toLowerCase());
   if (host === '') return { ok: false, why: 'no host' };
   if (isIP(host) !== 0) {
@@ -350,7 +350,12 @@ export async function isPublicHost(
   try {
     addresses = await lookup(host);
   } catch (err) {
-    return { ok: false, why: `dns: ${err instanceof Error ? err.message : String(err)}` };
+    const why = `dns: ${err instanceof Error ? err.message : String(err)}`;
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    // Only these say the name has no address; anything else says nothing about it.
+    return code === 'ENOTFOUND' || code === 'ENODATA'
+      ? { ok: false, why }
+      : { ok: false, why, lookupFailed: true };
   }
   if (addresses.length === 0) return { ok: false, why: `${host} does not resolve` };
   const bad = addresses.find((a) => !isPublicIp(a));
@@ -519,6 +524,14 @@ export function isAdmitted(url: string | URL, site: EgressSite | undefined): boo
   }
 }
 
+export class EgressDestinationError extends Error {
+  /** `lookupFailed`: DNS did not answer, so the host itself may be fine. */
+  constructor(readonly lookupFailed = false) {
+    super('Private or unresolved egress destination denied');
+    this.name = 'EgressDestinationError';
+  }
+}
+
 export async function assertPublicDestination(
   url: string | URL,
   policy = egressPolicy(),
@@ -528,7 +541,7 @@ export async function assertPublicDestination(
   if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Egress requires HTTP(S)');
   if (policy === 'allow') return [];
   const result = await isPublicHost(target.hostname, lookup);
-  if (!result.ok) throw new Error('Private or unresolved egress destination denied');
+  if (!result.ok) throw new EgressDestinationError(result.lookupFailed);
   return result.addresses;
 }
 export interface EgressFetchOptions {

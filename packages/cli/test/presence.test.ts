@@ -54,6 +54,21 @@ describe.skipIf(databaseUrl() === null)('presence CLI', () => {
       ],
       { encoding: 'utf8', env: { ...process.env, DATABASE_URL: t.url } },
     );
+  it('never streams a private CSV to stdout when the output path is empty', () => {
+    const result = cli('export', '--out', '');
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: { code: 'USAGE', message: expect.stringContaining('--out') },
+    });
+  });
+  it('counts a dry-run export without claiming a file was written', async () => {
+    const path = join(dir, 'preview.csv');
+    const preview = cli('export', '--out', path, '--dry-run');
+    expect(preview.status, preview.stderr).toBe(0);
+    expect(JSON.parse(preview.stdout)).toEqual({ path, rows: 1, dryRun: true });
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
   it('exposes summary, complete person strips, sort and a JSON export receipt', async () => {
     const summary = cli('summary');
     expect(summary.status, summary.stderr).toBe(0);

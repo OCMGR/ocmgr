@@ -54,7 +54,7 @@ import {
 import { initEnvFile } from '../doctor/init.js';
 import type { Output } from '../output.js';
 import { parseBackupManifest } from './backup-manifest.js';
-import { verifyRestore } from './restore.js';
+import { validateDatabaseUrl, verifyRestore } from './restore.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 interface DoctorOptions extends GlobalOptions {
@@ -266,6 +266,7 @@ function report(out: Output, results: CheckResult[]): number {
  */
 async function verifyRestoredDatabase(out: Output, opts: DoctorOptions): Promise<number> {
   const url = opts.verifyRestore as string;
+  validateDatabaseUrl(url, '--verify-restore');
   const manifest =
     opts.manifest === undefined
       ? null

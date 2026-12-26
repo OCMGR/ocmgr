@@ -86,7 +86,8 @@ describe.skipIf(databaseUrl() === null)('Postgres 17 shared graph fence', () => 
         // may prevent this third transaction from taking shared.
         await h.db.tenant(ws, async (later) => {
           await later.execute(sql`set local lock_timeout = '200ms'`);
-          await lockWorkspace(later, 'shared');
+          expect(await tryLockWorkspace(later, 'shared', 'routing.evaluate')).toBe(true);
+          expect(await heldGraphFence(later)).toBe('shared');
         });
         await lockWorkspace(tx, 'shared');
         await expect(tryLockWorkspace(tx)).rejects.toThrow(FenceUpgradeError);

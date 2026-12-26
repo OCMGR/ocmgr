@@ -44,10 +44,10 @@ import type { Command } from 'commander';
 import { connectorByName, credentialsFor } from '../connectors.js';
 import { openHandles } from '../context.js';
 import { CliError } from '../errors.js';
+import { nonNegativeInt } from '../number-flag.js';
 import type { Output } from '../output.js';
 import { createWorkspace, slugify } from '../system/workspace.js';
 import { writePrivateFile } from './private-file.js';
-import { nonNegativeInt } from './review.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 interface SpikeOptions extends GlobalOptions {
@@ -206,6 +206,7 @@ export function registerSpike(program: Command): void {
     .option('--limit <n>', 'Review items in the HTML export', '500')
     .action(
       withOutput(async (out, opts: SpikeOptions) => {
+        const limit = nonNegativeInt(opts.limit, '--limit', 500);
         const planned = plan(opts);
         const slug = slugify(opts.name);
         const outDir = resolve(opts.out);
@@ -224,14 +225,13 @@ export function registerSpike(program: Command): void {
               'match --all',
               'profiles rebuild',
               'stats',
-              `review export-html --limit ${opts.limit}`,
+              `review export-html --limit ${limit}`,
               `write ${join(outDir, `${slug}.summary.json`)}`,
             ],
             connections: planned.connections,
           });
           return;
         }
-        const limit = nonNegativeInt(opts.limit, '--limit', 500);
         const result = await runSpike(out, opts.name, slug, outDir, planned, limit);
         out.result(result);
       }),

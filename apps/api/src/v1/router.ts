@@ -26,7 +26,7 @@ import {
 import { directContext, feedbackNotifyOption, invokeTool } from '@ocmgr/mcp';
 import { type Context, Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readJson } from '../body.js';
-import { forbidden } from '../errors.js';
+import { badRequest, forbidden } from '../errors.js';
 import { exploreAccess } from '../explore-access.js';
 import { imageResponse } from '../image-response.js';
 import type { ApiEnv } from '../principal.js';
@@ -36,7 +36,7 @@ import { restGuidance } from '../rest-text.js';
 import type { ServerDeps } from '../types.js';
 import { sessionQueryFields } from '../workspace-precondition.js';
 import { apiKeyCapabilities } from './api-keys.js';
-import { TAG_PARAMS } from './bindings/shared.js';
+import { object, TAG_PARAMS } from './bindings/shared.js';
 import { boundRoutes } from './bindings.js';
 import { openThenUnlink } from './csv-download.js';
 import { queryInput, rejectUnknownQuery } from './query.js';
@@ -44,19 +44,26 @@ import { queryInput, rejectUnknownQuery } from './query.js';
 export { actorFor } from '../principal.js';
 
 /**
- * Whether this caller asked for the export as a file rather than for the
- * envelope around it.
+ * Whether this caller asked for the export as a file rather than for the envelope
+ * around it.
  *
  * Two ways to ask, and both are deliberate acts: `download=1`, which is what
  * the web UI's export link sets, and `Accept: text/csv`, which is what a
  * client that wants a spreadsheet says. A browser following a plain link sends
- * `text/html,…`; a script that does not ask also gets the envelope. An explicit
- * download supports JSON too, as an attachment rather than a second envelope.
+ * `text/html,…`; a script that does not ask also gets the envelope.
+ * `download=1` works for `format=json` too, because an export past the
+ * inline cap has no envelope at all: it is refused.
  */
-function wantsExportFile(c: Context<ApiEnv>, parsed: unknown): boolean {
+function wantsFile(c: Context<ApiEnv>, parsed: unknown): boolean {
+  const values = c.req.queries('download') ?? [];
+  const [download] = values;
+  if (
+    values.length > 1 ||
+    (download !== undefined && !['true', 'false', '1', '0'].includes(download))
+  )
+    throw badRequest('Send download once, with a value of true, false, 1 or 0.');
+  if (download === '1' || download === 'true') return true;
   const format = (parsed as { format?: unknown }).format;
-  if (c.req.query('download') === '1')
-    return format === undefined || format === 'csv' || format === 'json';
   if (format !== undefined && format !== 'csv') return false;
   return (c.req.header('accept') ?? '').split(',').some((part) => {
     const [type, ...parameters] = part.split(';');
@@ -177,31 +184,47 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       // Reads use path/query inputs. A DELETE binding can explicitly accept
       // a JSON body as well (for example the reason for undoing a link).
       // An empty body on a write is absent rather than malformed, so bindings
-      // whose input is all path (`body ?? {}`) accept `curl -X POST`.
-      const noBody =
-        route.method === 'GET' || (route.method === 'DELETE' && !route.optionalDeleteBody);
-      const body = noBody ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
+      // whose input is all path (`body ?? {}`) accept `curl -X POST`. A write
+      // whose binding reads no body is refused by `queryInput` if it has one.
+      const body =
+        route.method === 'GET' ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
       // A tag filter's comma is a list separator unless the whole value is a
       // tag's name; only that question needs the database, and only when a
       // value has a comma in it to ask about.
-      queryInput(c, route, body);
-      const commaTagValues = noBody
-        ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
-        : [];
+      let raw = queryInput(c, route, body);
+      const commaTagValues =
+        route.method === 'GET'
+          ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
+          : [];
       if (commaTagValues.length > 0) {
         c.set(
           'wholeTagNames',
           await deps.db.tenant(principal.workspaceId, (tx) => liveTagNames(tx, commaTagValues)),
         );
+        raw = route.input(c, body);
       }
-      const raw = route.input(c, body);
       // The tool's schema is the validator. A REST client and an agent get the
       // same "you sent the wrong thing" for the same mistake, because it is the
       // same schema saying so.
       const parsed = route.definition.input.parse(raw);
+      // Path-only bindings and schemas that strip unknown keys can both drop
+      // preview flags. A raw push or identity fragment is data, not options.
+      // JSON null is how some clients send no body, and it can carry no flag.
+      if (route.bodyKey === undefined && body !== undefined && body !== null) {
+        const options = object(body, 'the request body');
+        for (const key of ['dry_run', 'dryRun'] as const) {
+          if (!Object.hasOwn(options, key)) continue;
+          const value = options[key];
+          if (typeof value !== 'boolean' || (parsed as Record<string, unknown>)[key] !== value)
+            throw badRequest(
+              `This request cannot apply ${key} from the JSON body.`,
+              'Check the route in /openapi.json for supported preview options and where to send them.',
+            );
+        }
+      }
       c.set('dryRun', isDryRunArgs(parsed));
       const exportFileRequested = Boolean(
-        route.csvFile || (route.csvAttachment && wantsExportFile(c, parsed)),
+        route.csvFile || (route.csvAttachment && wantsFile(c, parsed)),
       );
       const createWorkspace = deps.createWorkspace;
       const workflowReportOnly =
@@ -322,7 +345,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         );
       }
       if (exportFileRequested) {
-        const envelope = result as { content?: unknown; format?: unknown; path?: unknown };
+        const envelope = result as { content?: unknown; path?: unknown };
         /*
          * A caller that asked for the file gets the file, whatever its size.
          * Past the inline cap the tool has written it to this server's disk,
@@ -336,18 +359,14 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
             : undefined;
         if (file === null) return c.body(null);
         if (file !== undefined || typeof envelope.content === 'string') {
-          const format = envelope.format === 'json' ? 'json' : 'csv';
-          const configuredFilename = route.csvFile ?? route.csvAttachment ?? 'export.csv';
-          const filename =
-            format === 'json' && configuredFilename.endsWith('.csv')
-              ? `${configuredFilename.slice(0, -4)}.json`
-              : configuredFilename;
-          c.header(
-            'Content-Type',
-            format === 'json' ? 'application/octet-stream' : 'text/csv; charset=utf-8',
-          );
+          const json = (parsed as { format?: unknown }).format === 'json';
+          const filename = route.csvFile ?? route.csvAttachment ?? 'export.csv';
+          c.header('Content-Type', json ? 'application/json' : 'text/csv; charset=utf-8');
           c.header('Cache-Control', 'private, no-store');
-          c.header('Content-Disposition', `attachment; filename="${filename}"`);
+          c.header(
+            'Content-Disposition',
+            `attachment; filename="${json ? filename.replace(/\.csv$/, '.json') : filename}"`,
+          );
           return c.body(file ?? (envelope.content as string));
         }
       }

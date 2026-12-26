@@ -11,8 +11,10 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { mergeMembers } from '../src/merge-members.js';
 import { evaluateOutcomes } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
+import { splitMemberIdentity } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
   let t: TestDatabase;
@@ -36,23 +38,29 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
 
   const dispatch = (tx: TenantTx, event: string, tenant: string) =>
     tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
-      select id,${tenant},subscription_id,${event},'transport' from workflow_definitions`);
+      select id,${tenant},subscription_id,${event},${`transport_${event}`} from workflow_definitions`);
   const run = (tx: TenantTx) =>
     tx.execute(sql`insert into workflow_runs(dispatch_id,execution_key,principal)
       select id,'initial','user' from workflow_dispatches`);
 
-  it.each(['case', 'dispatch', 'event'])(
+  it.each(['case', 'dispatch', 'event', 'split activity event'])(
     'clears writes committed while waiting for the %s',
     async (lock) => {
       const ws = await seedWorkspace(t.system);
+      const split = lock === 'split activity event' ? await splitActivities(ws, 'late') : undefined;
+      const waitsOnEvent = lock === 'event' || split !== undefined;
       const { memberId, event } = await t.db.tenant(ws, async (tx) => {
+        if (split) {
+          await tx.execute(sql`update signal_webhooks set topics=array['workflow.dispatched']`);
+          return { memberId: split.erased, event: { id: split.moved } };
+        }
         const { memberId } = await seedIdentity(tx, await seedConnection(tx));
         await setup(tx);
         const event = await recordEvent(tx, {
           topic: 'member.created',
           data: { member_id: memberId, sources: ['github'] },
         });
-        if (lock !== 'event') await dispatch(tx, event.id, 'routine');
+        if (!waitsOnEvent) await dispatch(tx, event.id, 'routine');
         if (lock === 'case') {
           await run(tx);
           await tx.execute(sql`update outcome_cases set deadline=now(),next_check=now()`);
@@ -88,7 +96,15 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
             .toBe(1);
           if (lock === 'case') expect(await evaluateOutcomes(tx)).toBe(1);
           else if (lock === 'dispatch') await run(tx);
-          else await dispatch(tx, event.id, 'mcp');
+          else {
+            await dispatch(tx, event.id, 'mcp');
+            if (split) {
+              // Outside the split's 100 ms clock margin.
+              const signal = await tx.execute(sql`update signal_deliveries
+                set created_at=now()+interval '1 hour' returning member_id`);
+              expect(signal.rows).toEqual([{ member_id: split.kept.memberId }]);
+            }
+          }
         });
       } finally {
         await erasing;
@@ -96,7 +112,7 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
 
       await t.db.tenant(ws, async (tx) => {
         const topics = ['workflow.dispatched'];
-        if (lock !== 'event')
+        if (!waitsOnEvent)
           topics.push('workflow.started', 'workflow.subject_linked', 'outcome.enrolled');
         if (lock === 'case') topics.push('outcome.evaluated');
         const signals =
@@ -116,7 +132,7 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
           sql`select state,member_id,next_check,observed_id,action_id from outcome_cases`,
         );
         expect(cases.rows).toEqual(
-          lock === 'event'
+          waitsOnEvent
             ? []
             : [
                 {
@@ -131,6 +147,146 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
       });
     },
   );
+
+  async function splitActivities(
+    ws: string,
+    mode: 'routine' | 'mcp' | 'third' | 'expired' | 'late',
+  ) {
+    const fixture = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const kept = await seedIdentity(tx, connection, { activity: 3 });
+      const account = await seedIdentity(tx, connection, { activity: 1 });
+      const third = mode === 'third' ? await seedIdentity(tx, connection) : undefined;
+      for (const other of third ? [account, third] : [account])
+        await mergeMembers(tx, {
+          memberId: kept.memberId,
+          otherMemberId: other.memberId,
+          reason: 'Same person',
+        });
+      await setup(tx);
+      // A dispatch need not have any workflow subscribers.
+      if (mode === 'routine' || mode === 'mcp')
+        await tx.execute(sql`update signal_webhooks set topics=array['outcome.enrolled']`);
+      else
+        await tx.execute(
+          sql`update signal_webhooks set topics=${sql.param(third ? ['workflow.finished', 'member.split'] : ['workflow.finished'])}::text[]`,
+        );
+      const activity = async (id: string) => {
+        const { rows } = await tx.execute<{ id: string }>(
+          sql`select id from activity_events where identity_id=${id} limit 1`,
+        );
+        const event = await recordEvent(tx, {
+          topic: 'activity.created',
+          data: {
+            member_id: kept.memberId,
+            identity_id: id,
+            activity_id: rows[0]?.id as string,
+            connection_id: connection,
+            source: 'github',
+            type: 'message',
+            ref: null,
+            activity_at: new Date().toISOString(),
+          },
+        });
+        return event.id;
+      };
+      const own = await activity(kept.id);
+      const moved = await activity(account.id);
+      await dispatch(tx, own, 'mcp');
+      if (mode !== 'late') await dispatch(tx, moved, mode === 'routine' ? 'routine' : 'mcp');
+      if (mode === 'routine') {
+        await tx.execute(sql`insert into routine_destinations(id,url,topics,token_enc)
+          values('welcome','https://example.invalid','{}','test')`);
+        await tx.execute(sql`insert into routine_deliveries(id,destination_id,event_id,member_id)
+          values(${`transport_${moved}`},'welcome',${moved},${kept.memberId})`);
+      }
+      if (third || mode === 'expired') await run(tx);
+      return { kept, account, third, own, moved };
+    });
+    const split = (id: string) =>
+      t.db.tenant(ws, (tx) =>
+        splitMemberIdentity(tx, id, {
+          by: { type: 'user' },
+          allowPinned: true,
+          reason: 'Different people',
+        }),
+      );
+    const other = fixture.third && (await split(fixture.third.id)).toMemberId;
+    const erased = (await split(fixture.account.id)).toMemberId;
+    return { ...fixture, erased, other };
+  }
+
+  it.each(['routine', 'mcp'] as const)(
+    'clears only the late %s run entry for the split account',
+    async (mode) => {
+      const ws = await seedWorkspace(t.system);
+      const { kept, erased, own } = await splitActivities(ws, mode);
+      const anchor = await t.db.tenant(ws, async (tx) => {
+        await run(tx);
+        // Outside the split's 100 ms clock margin.
+        await tx.execute(sql`update outcome_cases set created_at=now()+interval '1 hour'`);
+        await tx.execute(sql`update signal_deliveries set created_at=now()+interval '1 hour'`);
+        const { rows } = await tx.execute<{ id: string }>(sql`select r.id from workflow_runs r
+        join workflow_dispatches d on d.id=r.dispatch_id where d.event_key=${own}`);
+        return rows[0]?.id;
+      });
+      await redactMember(t.db, ws, { memberId: erased, reason: 'erasure request' });
+      await t.db.tenant(ws, async (tx) => {
+        const cases = await tx.execute(
+          sql`select state,member_id,anchor_id from outcome_cases order by state`,
+        );
+        expect(cases.rows).toEqual([
+          { state: 'erased', member_id: null, anchor_id: expect.any(String) },
+          { state: 'pending', member_id: kept.memberId, anchor_id: anchor },
+        ]);
+        const signals =
+          await tx.execute(sql`select state,member_id,data->>'anchor_id' as anchor from signal_deliveries
+        where topic='outcome.enrolled' order by state`);
+        expect(signals.rows).toEqual([
+          { state: 'erased', member_id: null, anchor: null },
+          { state: 'queued', member_id: kept.memberId, anchor },
+        ]);
+      });
+    },
+  );
+
+  it.each([
+    { mode: 'third', loss: 'another erasure strips the event' },
+    { mode: 'expired', loss: 'the dispatch expires' },
+  ] as const)('clears a late run signal after $loss', async ({ mode }) => {
+    const ws = await seedWorkspace(t.system);
+    const { kept, erased, other, own, moved } = await splitActivities(ws, mode);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update workflow_runs set state='completed'`);
+      await tx.execute(
+        sql`update signal_deliveries set created_at=now()+interval '1 hour' where topic='workflow.finished'`,
+      );
+    });
+    if (other) {
+      await redactMember(t.db, ws, { memberId: other, reason: 'erase third account first' });
+      await t.db.tenant(ws, async (tx) => {
+        expect(
+          (await tx.execute(sql`select activity_id from outbound_events where id=${moved}`)).rows,
+        ).toEqual([{ activity_id: null }]);
+        const late = await tx.execute(sql`select member_id from signal_deliveries
+          where topic='workflow.finished' and data->>'trigger_ref'=${moved} and data ? 'identity_ref'`);
+        expect(late.rows).toEqual([{ member_id: kept.memberId }]);
+      });
+    } else {
+      await t.db.redactor(ws, (tx) =>
+        tx.execute(sql`select erase_workflow_dispatches(${ws},array[${moved}])`),
+      );
+    }
+    await redactMember(t.db, ws, { memberId: erased, reason: 'erasure request' });
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`select state,member_id,data->>'trigger_ref' as trigger_ref,data ? 'identity_ref' as named
+        from signal_deliveries where topic='workflow.finished' order by state`),
+    );
+    expect(rows).toEqual([
+      { state: 'erased', member_id: null, trigger_ref: null, named: false },
+      { state: 'queued', member_id: kept.memberId, trigger_ref: own, named: mode === 'third' },
+    ]);
+  });
 
   it('repairs queued signals and entries only for direct erasure markers', async () => {
     const ws = await seedWorkspace(t.system);

@@ -98,19 +98,74 @@ describe('explore explicit policy', () => {
       expect.arrayContaining([expect.objectContaining({ name })]),
     );
   });
+  it('ranks an exact read name first even when longer tool names match every token', async () => {
+    for (const tool of TOOLS.filter((t) => !t.write)) {
+      const result = (await exploreDispatch(ctx, { id: 1, op: 'search', name: tool.name })) as {
+        name: string;
+      }[];
+      expect.soft(result[0]?.name, tool.name).toBe(tool.name);
+    }
+  });
+
   it('keeps compact help schemas valid at the depth boundary', () => {
     const ajv = new Ajv2020({ strict: false });
+    function checkRequired(schema: unknown, path: string) {
+      if (!schema || typeof schema !== 'object') return;
+      const node = schema as Record<string, unknown>;
+      if (node.additionalProperties === false && Array.isArray(node.required)) {
+        expect
+          .soft(Object.keys(node.properties ?? {}), path)
+          .toEqual(expect.arrayContaining(node.required));
+      }
+      for (const [key, value] of Object.entries(node)) checkRequired(value, `${path}.${key}`);
+    }
     for (const tool of TOOLS) {
       const help = toolHelp(tool);
-      for (const schema of [help.inputSchema, help.outputSchema])
+      for (const schema of [help.inputSchema, help.outputSchema]) {
         expect(ajv.validateSchema(schema as object), `${tool.name}: ${ajv.errorsText()}`).toBe(
           true,
         );
+        checkRequired(schema, tool.name);
+      }
     }
     expect(compactSchema({ type: 'string', enum: ['small', 'large'] }, 1)).toEqual({
       type: 'string',
       enum: ['small', 'large'],
     });
+  });
+
+  it('keeps schema keywords usable as data fields and does not force an impossible choice', () => {
+    const ajv = new Ajv2020({ strict: false });
+    const object = {
+      type: 'object',
+      properties: { properties: { type: 'string' }, $schema: { type: 'string' } },
+      required: ['properties'],
+      additionalProperties: false,
+    };
+    const value = { properties: 'details', $schema: 'custom' };
+    for (const depth of [1, 2, 3]) {
+      const validate = ajv.compile(compactSchema(object, depth) as object);
+      expect(validate(value)).toBe(true);
+      expect(validate({})).toBe(false);
+      expect(validate({ ...value, extra: 1 })).toBe(false);
+    }
+    const choice = { oneOf: [object, { type: 'string' }] };
+    const validate = ajv.compile(compactSchema(choice, 2) as object);
+    expect(validate(value)).toBe(true);
+    expect(validate('details')).toBe(true);
+    const tagged = {
+      oneOf: ['channel', 'person'].map((kind) => ({
+        type: 'object',
+        properties: { kind: { type: 'string', const: kind } },
+        required: ['kind'],
+        additionalProperties: false,
+      })),
+    };
+    for (let depth = 1; depth <= 10; depth++)
+      expect(
+        ajv.compile(compactSchema(tagged, depth) as object)({ kind: 'person' }),
+        `depth ${depth}`,
+      ).toBe(true);
   });
 
   it('uses formats and removes generic integer bounds while preserving meaningful limits', () => {

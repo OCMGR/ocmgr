@@ -130,6 +130,18 @@ function classifyPublicError(error: unknown): PublicError {
   return classified;
 }
 
+// These messages quote names or ids. Only their separate hints contain guidance.
+export function renderErrorMessage(result: PublicError, render: (text: string) => string): string {
+  if (
+    result.code === 'NOT_FOUND' ||
+    result.kind === 'unique_violation' ||
+    result.kind === 'organisation_card_cooldown' ||
+    (result.code === 'CONFLICT' && result.kind === 'invalid_input' && result.hint !== undefined)
+  )
+    return result.message;
+  return render(result.message);
+}
+
 /** Sanitize once, then render directly for the caller so command arguments survive. */
 export function publicError(
   error: unknown,
@@ -138,7 +150,7 @@ export function publicError(
   const result = classifyPublicError(error);
   return {
     ...result,
-    message: renderText(result.message),
+    message: renderErrorMessage(result, renderText),
     ...(result.hint === undefined ? {} : { hint: renderText(result.hint) }),
   };
 }

@@ -823,8 +823,8 @@ async function sendToSubscription(
     throw new DestinationConfigError(
       'Only the person who connected an agent can send to its subscription.',
       kind === 'member'
-        ? 'Send from your own session or key, or from a terminal with `ocmgr members send-agent`.'
-        : 'Send from your own session or key, or from a terminal with `ocmgr organisations send-agent`.',
+        ? 'Send from your own session or key, or with `ocmgr members send-agent` at a terminal.'
+        : 'Send from your own session or key, or with `ocmgr organisations send-agent` at a terminal.',
     );
   // Sanitised and clamped before anything is claimed, so a note cannot fail
   // the event's own schema after the minute is spent.
