@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { agentTextScrubber, memberRef } from '@ocmgr/core';
-import { readUsageLimit, schema, type TenantTx, type Tx } from '@ocmgr/db';
+import { movementPaused, schema, type TenantTx, type Tx } from '@ocmgr/db';
 import { egressFetch, readJsonBounded } from '@ocmgr/egress';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, eq, inArray, isNull, lte, ne, not, sql } from 'drizzle-orm';
@@ -38,11 +38,10 @@ const MAX_ATTEMPTS = 8;
 const claimDestination = sql`select from routine_destinations r
   where r.id=${d.destinationId} and r.provider in ${claimProviders}`;
 const claimCutoff = (now: Date) => sql`${now}::timestamptz - make_interval(days => ${CLAIM_DAYS})`;
-type BillingMode = 'off' | 'polar';
 
 /** Connection tests and erasure notices can still run while new event publications wait. */
-async function allowedByUsageCap(tx: TenantTx, mode: BillingMode, now: Date) {
-  if ((await readUsageLimit(tx, mode, now))?.state !== 'capped') return undefined;
+async function allowedWhilePaused(tx: TenantTx, hosted: boolean, now: Date) {
+  if (!(await movementPaused(tx, hosted, now))) return undefined;
   return sql`(${d.test} or ${d.eventId} in (
     select id::text from outbound_events where topic = 'member.redacted'
   ))`;
@@ -80,7 +79,7 @@ const paced = (provider: string): provider is keyof typeof PACE => Object.hasOwn
  * day-old event is rarely what the owner wanted, and a topic busier than the
  * hourly allowance would otherwise build a backlog that only grows staler.
  * Erasure notices, tests, manual retries and rows already attempted are kept.
- * An observed usage-cap hold pauses this clock.
+ * A paused subscription stops this clock.
  */
 export const ROUTINE_BACKLOG_HOURS = 24;
 
@@ -101,7 +100,7 @@ function backlogExpired(now: Date) {
     sql`${d.eventId} not in (select id::text from outbound_events where topic = 'member.redacted')`,
   );
 }
-// A billing hold pauses backlog expiry, but cannot extend the callback window.
+// A paused subscription stops backlog expiry, but cannot extend the callback window.
 async function expireClaims(tx: TenantTx, now: Date, id?: string) {
   await tx
     .update(d)
@@ -118,19 +117,19 @@ async function expireClaims(tx: TenantTx, now: Date, id?: string) {
     );
 }
 
-/** Pause the backlog clock while billing holds a notice; resume it only once. */
-async function updateUsageHolds(
+/** Pause the backlog clock while a paused subscription holds a notice; resume it only once. */
+async function updatePauseHolds(
   tx: TenantTx,
   now: Date,
-  capped: Awaited<ReturnType<typeof allowedByUsageCap>>,
+  paused: Awaited<ReturnType<typeof allowedWhilePaused>>,
   id?: string,
 ) {
   const pending = and(eq(d.status, 'pending'), id ? eq(d.id, id) : undefined);
-  if (capped) {
+  if (paused) {
     await tx
       .update(d)
       .set({ usageHeldAt: now })
-      .where(and(pending, not(capped), isNull(d.usageHeldAt)));
+      .where(and(pending, not(paused), isNull(d.usageHeldAt)));
   } else {
     await tx
       .update(d)
@@ -221,7 +220,7 @@ export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
 }
 
 /** One scan page, then the deliveries due now, or in `startAfter` seconds, within each allowance. */
-export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: BillingMode = 'off') {
+export async function sweepRoutines(tx: TenantTx, now = new Date(), hosted = false) {
   await scanRoutineEvents(tx, now);
   const stalled = and(
     eq(d.status, 'sending'),
@@ -251,9 +250,9 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
       finishedAt: now,
     })
     .where(stalled);
-  const capped = await allowedByUsageCap(tx, billing, now);
+  const paused = await allowedWhilePaused(tx, hosted, now);
   await expireClaims(tx, now);
-  await updateUsageHolds(tx, now, capped);
+  await updatePauseHolds(tx, now, paused);
   await tx
     .update(d)
     .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
@@ -284,7 +283,7 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
       from ${d}
       left join recent on recent.destination_id = ${d.destinationId}
       where ${d.status} = 'pending' and ${d.nextAttemptAt} <= ${now}::timestamptz
-        ${capped ? sql`and ${capped}` : sql``}
+        ${paused ? sql`and ${paused}` : sql``}
     )
     select id, case when position > allowed then clears_in end as start_after from ranked
     where allowed is null or position <= greatest(allowed, next_batch)
@@ -308,7 +307,7 @@ export function routineRetryAt(attempt: number, retryAfter: string | null, now: 
 export async function deliverRoutine(
   run: TenantRunner,
   id: string,
-  options: { fetch?: typeof fetch; now?: Date; billing?: BillingMode } = {},
+  options: { fetch?: typeof fetch; now?: Date; hosted?: boolean } = {},
 ) {
   const prepared = await run(async (tx) => {
     const [candidate] = await tx
@@ -322,10 +321,10 @@ export async function deliverRoutine(
     const destination = await routineRow(tx, candidate.destinationId, { lockForUpdate: true });
     // Read after the lock, so an attempt is never timed earlier than it can be sent.
     const now = options.now ?? new Date();
-    const capped = await allowedByUsageCap(tx, options.billing ?? 'off', now);
+    const paused = await allowedWhilePaused(tx, options.hosted ?? false, now);
     const claim = requiresClaim(destination.provider);
     if (claim) await expireClaims(tx, now, id);
-    await updateUsageHolds(tx, now, capped, id);
+    await updatePauseHolds(tx, now, paused, id);
     // The first send follows edits. An automatic retry stays on the route it attempted.
     await tx
       .update(d)
@@ -359,7 +358,7 @@ export async function deliverRoutine(
         lastAttemptAt: now,
         attemptTimes: recentAttempts(now),
       })
-      .where(and(eq(d.id, id), eq(d.status, 'pending'), lte(d.nextAttemptAt, now), capped))
+      .where(and(eq(d.id, id), eq(d.status, 'pending'), lte(d.nextAttemptAt, now), paused))
       .returning();
     if (!row) return null;
     async function skip(code: string) {

@@ -29,9 +29,10 @@ export function connectionHref(raw: unknown): string | undefined {
   return url.href;
 }
 
-export function billingHref(raw: unknown): string | undefined {
+/** The control plane's billing page. Another site, so https and nothing else about it is assumed. */
+export function manageHref(raw: unknown): string | undefined {
   const url = destination(raw);
-  return url && ['https://polar.sh', 'https://sandbox.polar.sh'].includes(url.origin)
+  return url?.protocol === 'https:' && url.origin !== globalThis.location.origin
     ? url.href
     : undefined;
 }

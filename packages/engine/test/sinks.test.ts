@@ -30,9 +30,11 @@ import {
   databaseUrl,
   expectDbError,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection, setCredentials, updateConnection } from '../src/connections.js';
@@ -2679,43 +2681,40 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     },
   );
 
-  it('holds fresh and retrying sink tests at the hosted cap without spending an attempt or cooldown', async () => {
+  it('holds fresh and retrying sink tests while hosting is paused, without spending an attempt or cooldown', async () => {
     const { ws, member, sink } = await fixture();
     const piece = fakePiece((_call, n) => (n === 1 ? status(503) : ok('recovered')));
     let now = new Date();
     const rt: SinkRuntime = {
       ...runtime(piece.invoke),
-      billingMode: 'polar',
-      idempotency_key: 'capped-test',
+      hosted: true,
+      idempotency_key: 'paused-test',
       now: () => now,
     };
-    const setCap = (cap: number | null) =>
-      t.superuser.query(
-        'update workspace_settings set plan_included_events = 0, usage_cap_events = $1 where workspace_id = $2',
-        [cap, ws],
-      );
+    const setPaused = (paused: boolean) => (paused ? pauseHosting(t) : setHosting(t, null));
     const send = () => sendSinkTest(t.db, ws, sink.id, member, rt);
-    const refusal = { code: 'CONFLICT', hint: 'Retry the same request after the cap lifts.' };
-    await setCap(0);
+    const refusal = { code: 'CONFLICT', hint: expect.stringContaining('Pay or renew') };
+    await setPaused(true);
     await expect(send()).rejects.toMatchObject(refusal);
     expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.sinkDeliveries))).toHaveLength(0);
     expect(piece.calls).toHaveLength(0);
 
-    await setCap(null);
+    await setPaused(false);
     const first = await send();
     expect(first.status).toBe('retry_after');
     now = new Date(now.getTime() + 1_200_000);
-    await setCap(0);
+    await setPaused(true);
     await expect(send()).rejects.toMatchObject(refusal);
     expect(piece.calls).toHaveLength(1);
     expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.sinkDeliveries))).toMatchObject([
       { id: first.deliveryId, attempts: 1, status: 'pending' },
     ]);
-    await setCap(null);
+    await setPaused(false);
     expect(await send()).toMatchObject({ deliveryId: first.deliveryId, status: 'sent' });
-    await setCap(0);
+    await setPaused(true);
     expect(await send()).toMatchObject({ replayed: true, status: 'sent' });
     expect(piece.calls).toHaveLength(2);
+    await setPaused(false);
   });
 
   it('keyed sink retry observes a delivery already completed by the worker', async () => {
@@ -2724,7 +2723,7 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     let now = new Date();
     const rt: SinkRuntime = {
       ...runtime(piece.invoke),
-      billingMode: 'polar',
+      hosted: true,
       idempotency_key: 'worker-retry',
       now: () => now,
     };
@@ -2732,10 +2731,7 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     expect(first.status).toBe('retry_after');
     now = new Date(now.getTime() + 1_200_000);
     expect((await deliverSink(t.db, ws, first.deliveryId, rt, { test: true })).status).toBe('sent');
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
+    await pauseHosting(t);
     expect(await sendSinkTest(t.db, ws, sink.id, 'regenerated-subject', rt)).toMatchObject({
       deliveryId: first.deliveryId,
       status: 'sent',
@@ -2747,6 +2743,7 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
       true,
     );
     expect(piece.calls).toHaveLength(2);
+    await setHosting(t, null);
   });
 
   it('a test upserts one named member and reports the far id, then cools down', async () => {

@@ -7,11 +7,11 @@ import { backfillPageJob } from '../src/backfill-jobs.js';
 import { PathOutsideImportRootError } from '../src/errors.js';
 import { finishIngestRun } from '../src/runs.js';
 
-const cap = vi.hoisted(() => ({ active: true }));
+const pause = vi.hoisted(() => ({ active: true }));
 vi.mock('@ocmgr/db', async (original) => ({
   ...(await original<typeof import('@ocmgr/db')>()),
-  // Only consulted under `billingMode: 'polar'`, which the cap test alone sets.
-  readUsageLimit: async () => (cap.active ? { state: 'capped' } : null),
+  // Only consulted under `hosted: true`, which the pause tests alone set.
+  movementPaused: async (_tx: unknown, hosted?: boolean) => hosted === true && pause.active,
 }));
 vi.mock('../src/oauth.js', () => ({ credentialsForConnector: async () => ({}) }));
 vi.mock('../src/keys.js', () => ({ excludedDomains: async () => [] }));
@@ -62,7 +62,7 @@ const db = {
 beforeEach(() => {
   vi.clearAllMocks();
   committedReceipt = undefined;
-  cap.active = true;
+  pause.active = true;
 });
 
 it('records a failed queued run for the reloaded config and handles the path error', async () => {
@@ -115,11 +115,11 @@ it('checks paths before CSV dry-run verification', async () => {
 });
 
 it.each([false, true])(
-  'preserves a committed scheduled head at the cap (already deferred: %s)',
+  'preserves a committed scheduled head during a pause (already deferred: %s)',
   async (deferred) => {
     const onActivityEvents = vi.fn();
     const job = backfillPageJob({
-      billingMode: 'polar',
+      hosted: true,
       connectorFor: () => connector,
       credentialsFor: () => ({}),
       onActivityEvents,
@@ -158,9 +158,9 @@ it('leaves local operator backfills unrestricted', async () => {
   expect(connector.verify).toHaveBeenCalledWith(expect.objectContaining({ config: row.config }));
 });
 
-it('drops a capped scheduled poll head for the sweep to resend, and defers any other page', async () => {
+it('drops a paused scheduled poll head for the sweep to resend, and defers any other page', async () => {
   const job = backfillPageJob({
-    billingMode: 'polar',
+    hosted: true,
     connectorFor: () => connector,
     credentialsFor: () => ({}),
   });
@@ -180,10 +180,10 @@ it('drops a capped scheduled poll head for the sweep to resend, and defers any o
     context,
   );
   expect(enqueue).not.toHaveBeenCalled();
-  // The previous cap deferral code stamped even an untouched scheduled head
+  // Earlier deferral code stamped even an untouched scheduled head
   // with ownerJobId. Those deployed chains have no receipt and must stop too.
   for (const active of [true, false]) {
-    cap.active = active;
+    pause.active = active;
     await job.run(
       {
         workspaceId: 'workspace',
@@ -197,9 +197,9 @@ it('drops a capped scheduled poll head for the sweep to resend, and defers any o
     );
     expect(enqueue).not.toHaveBeenCalled();
   }
-  cap.active = true;
+  pause.active = true;
   // A continuation carries a cursor nothing else holds, and a page somebody
-  // queued has no sweep behind it: both wait for the cap.
+  // queued has no sweep behind it: both wait for the pause to end.
   for (const payload of [{ scheduled: true, continuation: true, cursor: { page: 2 } }, {}]) {
     enqueue.mockClear();
     await job.run(

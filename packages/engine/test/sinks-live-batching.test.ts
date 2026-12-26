@@ -8,7 +8,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection, setCredentials } from '../src/connections.js';
@@ -426,16 +428,14 @@ describe.skipIf(databaseUrl() === null)('live warehouse batch claims', () => {
     );
     expect(f.calls).toEqual([]);
   });
-  it('settles cap deferrals without claiming a participant or hanging its batch', async () => {
+  it('settles paused deferrals without claiming a participant or hanging its batch', async () => {
     const f = await fixture();
-    f.runtime.billingMode = 'polar';
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [f.ws],
-    );
+    f.runtime.hosted = true;
+    await pauseHosting(t);
     await batch(f);
     expect((await f.read()).every((row) => row.attempts === 0)).toBe(true);
     expect(f.calls).toEqual([]);
+    await setHosting(t, null);
   });
   it('does not let a duplicate worker or erasure pass an upsert waiting to dispatch', async () => {
     const f = await fixture();

@@ -896,10 +896,9 @@ export function createWorker(options: WorkerOptions): Worker {
       }
       /*
        * And the other half of "the schedule in the code is the schedule that
-       * runs": a cron entry is persisted, so an unregistered entry — on a hosted
-       * worker with its Polar usage client switched off, say — would keep
-       * enqueuing `usage.sync` every night into a queue nobody consumes,
-       * which `queueSnapshot` would report as stuck for ever.
+       * runs": a cron entry is persisted, so an unregistered entry (a job an
+       * upgrade removed, say) would keep enqueuing into a queue nobody
+       * consumes, which `queueSnapshot` would report as stuck for ever.
        *
        * Only names this process *owns* are unscheduled: the pieces worker
        * registers a different set from the core one (`consume` is the

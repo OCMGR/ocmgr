@@ -1,11 +1,11 @@
-import { readUsageLimit, schema } from '@ocmgr/db';
-import { CAP_DEFER_MAX_SECONDS, defineSystemJob, enqueueBatch } from '@ocmgr/jobs';
+import { movementPaused, schema } from '@ocmgr/db';
+import { defineSystemJob, enqueueBatch, PAUSE_DEFER_MAX_SECONDS } from '@ocmgr/jobs';
 import { and, eq, inArray, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { migrationRuntime } from './operations.js';
 import { expireMigrationPages, pendingMigrations } from './worker.js';
 export const MIGRATION_SWEEP_CRON = '* * * * *';
-export function migrationJobs(publicUrl: string, billingMode: 'off' | 'polar' = 'off') {
+export function migrationJobs(publicUrl: string, hosted = false) {
   const process = defineSystemJob({
     name: 'migration.page',
     schema: z.strictObject({ workspaceId: z.uuid(), id: z.uuid() }),
@@ -25,13 +25,14 @@ export function migrationJobs(publicUrl: string, billingMode: 'off' | 'polar' = 
       const started = Date.now();
       for (let pages = 0; pages < 20 && Date.now() - started < 60000; pages++) {
         if (
-          billingMode === 'polar' &&
+          hosted &&
           (await ctx.db.tenant(p.workspaceId, async (tx) => {
-            if ((await readUsageLimit(tx, billingMode, ctx.now()))?.pausedBy !== 'plan_lapsed')
-              return false;
+            if (!(await movementPaused(tx, hosted, ctx.now()))) return false;
             await tx
               .update(schema.migrationRuns)
-              .set({ nextAttemptAt: new Date(ctx.now().getTime() + CAP_DEFER_MAX_SECONDS * 1000) })
+              .set({
+                nextAttemptAt: new Date(ctx.now().getTime() + PAUSE_DEFER_MAX_SECONDS * 1000),
+              })
               .where(
                 and(
                   eq(schema.migrationRuns.id, p.id),

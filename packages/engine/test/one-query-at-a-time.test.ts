@@ -55,7 +55,7 @@ async function busyWhile(fn: () => Promise<unknown>): Promise<string[]> {
 const KEYS = ['domain:acme.io', 'github:acme', 'domain:example.org'];
 
 it.skipIf(databaseUrl() === null)('getUsage reads its two months one query at a time', async () => {
-  const busy = await busyWhile(() => t.db.tenant(ws, (tx) => getUsage(tx, 'polar')));
+  const busy = await busyWhile(() => t.db.tenant(ws, (tx) => getUsage(tx, true)));
   expect(busy).toEqual([]);
 });
 

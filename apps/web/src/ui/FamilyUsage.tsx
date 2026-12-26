@@ -46,11 +46,7 @@ export function FamilyUsage() {
                     <span className="flex flex-wrap items-baseline gap-x-2">
                       <span className="text-row font-medium text-ink">{workspace.name}</span>
                       <span className="text-fine text-muted">
-                        {workspace.holdsPlan
-                          ? 'Holds the plan'
-                          : workspace.current
-                            ? 'This workspace'
-                            : ''}
+                        {workspace.current && 'This workspace'}
                       </span>
                     </span>
                   </div>

@@ -1,11 +1,11 @@
-import { MembersBusyError, readUsageLimit, schema, withDatabaseDeadline } from '@ocmgr/db';
+import { MembersBusyError, movementPaused, schema, withDatabaseDeadline } from '@ocmgr/db';
 import {
-  capDeferralDelay,
-  capDeferralsField,
   defineSystemJob,
   enqueueBatch,
   InboundMaxShare,
   type JobContext,
+  pauseDeferralDelay,
+  pauseDeferralsField,
   type SystemJobDefinition,
 } from '@ocmgr/jobs';
 import { recordMetric } from '@ocmgr/telemetry';
@@ -33,7 +33,7 @@ export const INBOUND_SWEEP_CRON = '* * * * *';
 export const InboundJobPayload = z.strictObject({
   workspaceId: z.uuid(),
   id: z.uuid(),
-  ...capDeferralsField,
+  ...pauseDeferralsField,
   /** Times this delivery stepped aside from a held member row (ADR 0053). */
   busyDeferrals: z.number().int().min(1).max(64).optional(),
 });
@@ -56,7 +56,7 @@ export interface InboundRuntime {
   onToneEvents?(ctx: JobContext, workspaceId: string, ids: readonly string[]): Promise<void>;
   exportDir?: string;
   exportTtlHours?: number;
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   name?: string;
   forwardPiece?: import('@ocmgr/jobs').JobDefinition<z.infer<typeof InboundJobPayload>>;
   prepare?: InboundPrepare;
@@ -127,7 +127,7 @@ export function inboundJobs(runtime: InboundRuntime) {
     speculative = false,
   ): Promise<boolean> {
     const deferrals = p.capDeferrals ?? 0;
-    const startAfter = capDeferralDelay(deferrals);
+    const startAfter = pauseDeferralDelay(deferrals);
     const startedAt = ctx.now();
     const state = await ctx.db
       .tenant(p.workspaceId, async (tx) => {
@@ -141,7 +141,7 @@ export function inboundJobs(runtime: InboundRuntime) {
           .for('update');
         if (!receipt || receipt.dispatched || (receipt.next && receipt.next > ctx.now()))
           return 'held';
-        if ((await readUsageLimit(tx, 'polar', ctx.now()))?.state !== 'capped') return 'open';
+        if (!(await movementPaused(tx, true, ctx.now()))) return 'open';
         // Persist eligibility before enqueue: a rejected singleton or lost
         // queue job must not send the minute sweep back through every receipt.
         const until = new Date(ctx.now().getTime() + startAfter * 1000);
@@ -151,7 +151,7 @@ export function inboundJobs(runtime: InboundRuntime) {
             nextAttemptAt: sql`greatest(${schema.inboundEvents.nextAttemptAt}, ${until}::timestamptz)`,
           })
           .where(and(eq(schema.inboundEvents.id, p.id), isNull(schema.inboundEvents.dispatchedAt)));
-        return 'capped';
+        return 'paused';
       })
       .catch((error: unknown) => {
         // A short merge deadline must not consume the receipt's durable retry budget.
@@ -159,13 +159,13 @@ export function inboundJobs(runtime: InboundRuntime) {
         return deferInboundContention(ctx, p.workspaceId, p.id, startedAt, error);
       });
     if (state === null || state === 'held') return false;
-    if (state === 'capped') {
+    if (state === 'paused') {
       await ctx.enqueue(
         process,
         { ...p, capDeferrals: deferrals + 1 },
         { startAfter, ...(ctx.groupId ? { group: { id: ctx.groupId } } : {}) },
       );
-      ctx.log('usage capped; inbound deferred', { deferrals, start_after: startAfter });
+      ctx.log('subscription paused; inbound deferred', { deferrals, start_after: startAfter });
       return false;
     }
     return true;
@@ -238,7 +238,7 @@ export function inboundJobs(runtime: InboundRuntime) {
                   if (ids.length < 2) return new Set<string>();
                   // runRow awaits tracing/handle before entering run, so siblings
                   // need not arrive in the same microtask. Wait for their own
-                  // contexts (especially groupId for capped Polar deferrals), but
+                  // contexts (especially groupId for pause deferrals), but
                   // a job rejected before run must not hold the fetch indefinitely.
                   await new Promise<void>((resolve) => {
                     const finish = () => {
@@ -259,8 +259,8 @@ export function inboundJobs(runtime: InboundRuntime) {
                   const budget = AbortSignal.timeout(Math.max(0, mergeDeadline - Date.now()));
                   const held = new Set<string>();
                   const admitted = new Set<string>();
-                  // Same receipt locks/cap policy as run, with failures left to that
-                  // receipt's independent single handler. Never merge unpaid work.
+                  // Same receipt locks and pause policy as run, with failures left to that
+                  // receipt's independent single handler. Never merge paused work.
                   await Promise.all(
                     ids.map(async (id) => {
                       const payload = payloads.find(
@@ -270,7 +270,7 @@ export function inboundJobs(runtime: InboundRuntime) {
                       try {
                         const admissionContext = contexts.get(`${p.workspaceId}:${id}`);
                         if (!admissionContext) return;
-                        if (runtime.billingMode !== 'polar') {
+                        if (runtime.hosted !== true) {
                           admitted.add(id);
                           return;
                         }
@@ -292,7 +292,7 @@ export function inboundJobs(runtime: InboundRuntime) {
                       }
                     }),
                   );
-                  // Polar reads can finish out of order. Preserve the fetched
+                  // Admission reads can finish out of order. Preserve the fetched
                   // order when choosing which overlapping page wins admission.
                   const eligible = ids.filter((id) => admitted.has(id));
                   if (eligible.length > 1) {
@@ -349,7 +349,7 @@ export function inboundJobs(runtime: InboundRuntime) {
           payload,
           ctx.groupId ? { ...options, group: { id: ctx.groupId } } : options,
         );
-      if (runtime.billingMode === 'polar' && !(await admit(p, ctx))) return;
+      if (runtime.hosted === true && !(await admit(p, ctx))) return;
       const busy = p.busyDeferrals ?? 0;
       let effects: InboundEffects | null;
       try {

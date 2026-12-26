@@ -120,13 +120,13 @@ import {
   workerIsLive,
 } from '@ocmgr/jobs';
 import { eq, sql } from 'drizzle-orm';
-import { BILLING_RECONCILE_CRON, type BillingHandles, billingReconcileJob } from './billing.js';
 import { BACKUP_CRON, BACKUP_DECISIONS_CRON, backupJobs } from './commands/backup-jobs.js';
 import { ExportTtlHours, resolveEgressConfig } from './doctor/env.js';
 import { eventsClientFromEnv, eventsJobsFromEnv } from './events.js';
 import { Output } from './output.js';
 import { withResources } from './resources.js';
-import { USAGE_ROLLUP_CRON, USAGE_SYNC_CRON, usageRollupJob, usageSyncJob } from './usage.js';
+import { isHosted } from './runtime-env.js';
+import { USAGE_ROLLUP_CRON, usageRollupJob } from './usage.js';
 
 export interface JobHandles {
   pieceBackfill: ReturnType<typeof backfillPageJob>;
@@ -178,13 +178,6 @@ export interface BuildWorkerOptions {
   connectorFor?: import('@ocmgr/engine').BackfillRuntime['connectorFor'];
   /** Poll interval floor, seconds. Lower makes a test quick. */
   pollingIntervalSeconds?: number;
-  /**
-   * Polar, on an instance that sells itself (ADR 0018). Absent on every
-   * self-host install, and then `billing.reconcile` is not in the catalogue at
-   * all — no queue is created for it, so a `ocmgr jobs ls` on a self-host
-   * instance does not show a queue that will never have a job in it.
-   */
-  billing?: BillingHandles | undefined;
 }
 
 /** Which worker takes a queue: the pieces partition is `piece.*` and `sync.*`. */
@@ -207,7 +200,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   // boundary, or four concurrent deliveries to one channel would each think
   // they were the first.
   const pacer = new ChannelPacer();
-  const billingMode = env.OCMGR_BILLING === 'polar' ? ('polar' as const) : ('off' as const);
+  const hosted = isHosted(env);
   const resolvePoster: RoutingRuntime['posterFor'] =
     options.posterFor ??
     (async (workspaceId, connectionId, signal) => {
@@ -239,7 +232,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     ...(publicUrl ? { publicUrl } : {}),
   });
   const jobs = routingJobs({
-    billingMode,
+    hosted,
     pacer,
     ...(publicUrl !== undefined ? { publicUrl } : {}),
     posterFor: resolvePoster,
@@ -249,16 +242,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
       options.db.sweeper((tx) => workspacesWithSegmentRules(tx, limit, after)),
   });
   /*
-   * The nightly re-read of what Polar believes, so a lost webhook heals itself
-   * overnight instead of leaving a paying customer locked out. Only on an
-   * instance with billing configured.
-   */
-  const reconcile =
-    options.billing === undefined
-      ? null
-      : billingReconcileJob(options.billing, (line) => options.log?.(line));
-  /*
-   * Outbound events (ADR 0017). Always in the catalogue, unlike billing below:
+   * Outbound events (ADR 0017). Always in the catalogue:
    * the queue costs nothing when nobody sends to it, and an install that turns
    * the `events` profile on later must not need a worker restart before its
    * backlog moves. The handler itself is inert with no `OUTPOST_URL`.
@@ -327,7 +311,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   const backfillRuntime: import('@ocmgr/engine').BackfillRuntime = {
     onToneEvents,
     importRoot: env.OCMGR_IMPORT_DIR ?? join(env.OCMGR_DATA_DIR ?? '/data', 'imports'),
-    billingMode,
+    hosted,
     connectorFor: options.connectorFor ?? connectorForConnection,
     credentialsFor: (connector) => credentialsFor(connector, credentialEnv),
     onActivityEvents: async (ctx, workspaceId, ids) => {
@@ -352,13 +336,13 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   };
   const pieceBackfill = backfillPageJob({ ...backfillRuntime, name: 'piece.backfill' });
   const backfill = backfillPageJob({ ...backfillRuntime, forwardPiece: pieceBackfill });
-  const migrations = migrationJobs(env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000', billingMode);
-  const enrichment = enrichmentJobs(undefined, billingMode);
+  const migrations = migrationJobs(env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000', hosted);
+  const enrichment = enrichmentJobs(undefined, hosted);
   const inboundRuntime: import('@ocmgr/engine').InboundRuntime = {
     onToneEvents,
     ...(env.OCMGR_EXPORT_DIR === undefined ? {} : { exportDir: env.OCMGR_EXPORT_DIR }),
     exportTtlHours: ExportTtlHours.parse(env.OCMGR_EXPORT_TTL_HOURS),
-    billingMode,
+    hosted,
     merge: env.OCMGR_INBOUND_MERGE === 'off' ? 'off' : 'on',
     prepare: async (input) => {
       // Enqueue-only CLI processes never execute native inbound preparation.
@@ -419,22 +403,22 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   const pieceInbound = inboundJobs({ ...inboundRuntime, name: 'piece.inbound' });
   const inbound = inboundJobs({ ...inboundRuntime, forwardPiece: pieceInbound.process });
   const presence = presenceJobs({
-    billingMode,
+    hosted,
     connectorFor: options.connectorFor ?? connectorForConnection,
   });
   const pieces = pieceJobs({
     onToneEvents,
-    billingMode,
+    hosted,
     nativeBackfill: backfill,
     connectorFor: options.connectorFor ?? connectorForConnection,
     ...(publicUrl !== undefined ? { publicUrl } : {}),
     dispatch: inboundRuntime.dispatch,
   });
   const events = eventsJobsFromEnv(env, options.db);
-  const routines = routineJobs(billingMode, pollAutomation);
+  const routines = routineJobs(hosted, pollAutomation);
   /*
-   * The two backups (ADR 0014). Always in the catalogue, like events and unlike
-   * billing: an instance with nowhere to write records a `skipped` row and
+   * The two backups (ADR 0014). Always in the catalogue, like
+   * events: an instance with nowhere to write records a `skipped` row and
    * moves on, and an operator who sets OCMGR_BACKUP_S3_URL next month must
    * not need a worker restart before the first dump happens. They take the
    * connection string rather than the tenant handle because a dump spans every
@@ -497,7 +481,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
    */
   const sinks = sinkJobs(
     {
-      billingMode,
+      hosted,
       connectorFor: options.connectorFor ?? connectorForConnection,
       /*
        * How `sync.sweep` learns which workspaces to open a tenant transaction for.
@@ -530,15 +514,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   });
   const outbox = outboxJob(() => eventsClientFromEnv(env));
   const usageRollup = usageRollupJob({ ...options, env });
-  const usageSync = options.billing?.usageClient
-    ? usageSyncJob({
-        ...options,
-        config: options.billing.config,
-        client: options.billing.usageClient,
-      })
-    : null;
   const catalogue: JobDefinition<never>[] = [
-    ...(usageSync ? [usageSync] : []),
     usageRollup,
     oauthSweep,
     linkCompact,
@@ -602,13 +578,12 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     backups.decisions,
     canary,
     piecesCanary,
-    ...(reconcile === null ? [] : [reconcile]),
   ] as unknown as JobDefinition<never>[];
   /*
    * The partition is the queue's name prefix. `sync.*` joins `piece.*` in the
    * pieces partition because a sink action is a piece invocation with a
    * customer's CRM credential in it (ADR 0028, ADR 0031), and the hosted
-   * pieces worker is the one holding no routing, billing or Slack
+   * pieces worker is the one holding no routing or Slack
    * environment. They are named `sync.` rather than `piece.` because a sink is
    * not an ingest and the two are worth telling apart in `ocmgr jobs ls`.
    */
@@ -636,9 +611,6 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     },
     consume,
     schedules: [
-      ...(usageSync
-        ? [{ job: usageSync as unknown as JobDefinition<never>, cron: USAGE_SYNC_CRON }]
-        : []),
       { job: usageRollup as unknown as JobDefinition<never>, cron: USAGE_ROLLUP_CRON },
       { job: oauthSweep as unknown as JobDefinition<never>, cron: OAUTH_SWEEP_CRON },
       { job: linkCompact as unknown as JobDefinition<never>, cron: LINK_COMPACT_CRON },
@@ -744,14 +716,6 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
         job: backups.decisions as unknown as JobDefinition<never>,
         cron: BACKUP_DECISIONS_CRON,
       },
-      ...(reconcile === null
-        ? []
-        : [
-            {
-              job: reconcile as unknown as JobDefinition<never>,
-              cron: BILLING_RECONCILE_CRON,
-            },
-          ]),
     ],
     work: options.work,
     ...(options.log !== undefined ? { log: options.log } : {}),
@@ -963,7 +927,7 @@ export async function submitInbound(options: {
  * handle is enqueue-only, it is opened per request so an idle workspace holds
  * no pool, and it asks whether a worker is *alive* before it asks the queue for
  * anything. The partition is `pieces`, because that is where a sink runs — on a
- * hosted instance, the worker that holds no routing, billing or Slack
+ * hosted instance, the worker that holds no routing or Slack
  * credentials — so a `core`-only worker is correctly reported as no worker at
  * all rather than accepting a job nothing will take.
  *

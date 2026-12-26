@@ -132,9 +132,9 @@ describe('selectors with two spellings', () => {
   });
 
   it('reports invalid conflicting workspace settings without throwing out of safeParse', () => {
-    expect(issues('set_workspace_settings', { usageCapEvents: -1, usage_cap_events: 29 })).toEqual([
-      { path: 'usageCapEvents', message: expect.any(String) },
-      { path: 'usageCapEvents', message: expect.stringContaining('must agree') },
+    expect(issues('set_workspace_settings', { replySlaHours: -1, reply_sla_hours: 29 })).toEqual([
+      { path: 'replySlaHours', message: expect.any(String) },
+      { path: 'replySlaHours', message: expect.stringContaining('must agree') },
     ]);
   });
 

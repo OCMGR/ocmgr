@@ -497,34 +497,17 @@ envVarGroups:
       # Optional: OCMGR_LINK_DAILY_CAP
       # Optional: OCMGR_LINK_DAILY_MINT_CAP
 
-      # --- billing (ADR 0018) -----------------------------------------------
-      # The hosted instance sells itself, and this is the only place it does.
-      # A self-hosted ocmgr leaves OCMGR_BILLING unset — the default
-      # is `off`, and then there is no /webhooks/polar, no /v1/billing/*, no
-      # Billing section in Settings and no gate on any write.
-      #
-      # Set the POLAR_* values manually: two of them are shown once by
-      # Polar and never again, and none of them belongs in a repository that
-      # carries a deploy button.
-      # Optional: OCMGR_BILLING
-      # Optional: POLAR_ACCESS_TOKEN
-      # Cells forwarded by the control plane use this instead of the Polar secret.
+      # --- hosted cells only ------------------------------------------------
+      # A self-hosted instance leaves both unset.
+      # The secret shared with the hosted control plane, which signs sign-in,
+      # SSO, vendor-app and subscription messages with it.
       # Optional: OCMGR_POLAR_FORWARD_SECRET
-      # Hosted cells only: the directory's domain, for its "continue to" cookie.
+      # The directory's domain, for its "continue to" cookie.
       # Optional: OCMGR_CELL_COOKIE_DOMAIN
-      # Optional: POLAR_WEBHOOK_SECRET
-      # Optional: POLAR_PRODUCT_STARTER
-      # Optional: POLAR_PRODUCT_PRO
+
       # Workspaces this instance allows in total; unset is unlimited.
       # Managed customer cells set 3 (https://ocmgr.com/docs/self-hosting/operations).
       # Optional: OCMGR_MAX_WORKSPACES
-      # Optional: POLAR_METER_EVENTS_IN
-      # Optional: POLAR_METER_EVENTS_OUT
-      # `sandbox` or `production`; the code defaults to production. A sandbox
-      # token is refused by production and the reverse, so the two cannot be
-      # crossed silently — but the *product id* would be wrong quietly, which is
-      # why this is set explicitly rather than left to the default.
-      # Optional: POLAR_SERVER
 
 # Off. A preview environment would be a second Postgres and a second pair of
 # instances per pull request, and this repository's acceptance test for the

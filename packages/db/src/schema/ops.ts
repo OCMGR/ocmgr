@@ -104,6 +104,36 @@ export const eventsDeliveryState = opsSchema.table(
 );
 
 /**
+ * What the hosted control plane last said about this instance's subscription. One
+ * row, or none on a self-hosted install. The app role reads it and cannot write it:
+ * only the signed `/webhooks/control/hosting` route does, as the owner role.
+ */
+export const hostingState = opsSchema.table(
+  'hosting_state',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    status: text('status').notNull(),
+    /** From here every write is refused; `null` while nothing is owed. */
+    readOnlyAt: timestamptz('read_only_at'),
+    /** From here ingest and background jobs stop too. */
+    pausedAt: timestamptz('paused_at'),
+    /** Where the customer manages payment. */
+    manageUrl: text('manage_url'),
+    /** When the control plane signed this state; an older one never replaces it. */
+    sentAt: timestamptz('sent_at').notNull(),
+    receivedAt: timestamptz('received_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('hosting_state_singleton', sql`${t.singleton} = true`),
+    check('hosting_state_status_check', sql`${t.status} in ('active', 'past_due', 'canceled')`),
+    check(
+      'hosting_state_order_check',
+      sql`${t.pausedAt} is null or (${t.readOnlyAt} is not null and ${t.pausedAt} >= ${t.readOnlyAt})`,
+    ),
+  ],
+);
+
+/**
  * The day's salt for tracked-link visitor and network hashes (ADR 0046), shared so
  * a restart or a second Machine does not make one browser look like several. No
  * role reads this: `ops.link_day_salt()` draws today's and destroys every other.

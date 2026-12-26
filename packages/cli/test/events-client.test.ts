@@ -18,7 +18,6 @@ describe('eventsClientFromEnv under the private-egress refusal', () => {
 
   it('is no delivery service on a hosted instance with OUTPOST_URL still set', () => {
     expect(eventsClientFromEnv({ ...configured, OCMGR_HOSTED: '1' })).toBeNull();
-    expect(eventsClientFromEnv({ ...configured, OCMGR_BILLING: 'polar' })).toBeNull();
   });
 
   it('is no delivery service under explicit deny or a deny process policy', () => {

@@ -25,6 +25,7 @@ import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
 import { positiveInt } from '../number-flag.js';
+import { isHosted } from '../runtime-env.js';
 import { mutateDestination, registerEventDestinations } from './event-destinations.js';
 import { eventsCommands } from './operations.js';
 import { type GlobalOptions, withOutput } from './shared.js';
@@ -323,9 +324,9 @@ export function registerEvents(program: Command): void {
                 client,
                 input,
                 process.env.OCMGR_PUBLIC_URL || undefined,
-                // The worker's rule, so a terminal replay is capped exactly
+                // The worker's rule, so a terminal replay is paused exactly
                 // as automatic publication is.
-                process.env.OCMGR_BILLING === 'polar' ? 'polar' : 'off',
+                isHosted(),
                 () => ensureInstanceEventsDeliverySince(h.db),
               ),
             );

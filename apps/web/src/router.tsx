@@ -28,8 +28,8 @@ import { settingsSection } from './lib/settings.js';
 import { localDate } from './lib/since.js';
 import { SOURCE_TABS } from './lib/source-tabs.js';
 import { AuthErrorPage, authErrorCode } from './screens/AuthErrorPage.js';
-import { BillingBanner } from './screens/Billing.js';
 import { Home } from './screens/Home.js';
+import { HostingBanner } from './screens/Hosting.js';
 import { AcceptInvitation, NoWorkspace, SignIn } from './screens/SignIn.js';
 import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
 import { WorkspacePicker } from './screens/WorkspacePicker.js';
@@ -170,11 +170,9 @@ function Frame() {
             ref={main}
             className="mobile-main flex min-h-0 min-w-0 grow flex-col overflow-y-auto md:overflow-hidden bg-ground md:my-2 md:mr-2 md:rounded-sheet md:[box-shadow:var(--shadow-raised)]"
           >
-            {/* Above every screen, and only when a plan is in grace or has
-              lapsed (ADR 0018): a paying customer should not be reminded that
-              they are paying every time they open the app. It renders nothing
-              at all on a self-hosted instance. */}
-            <BillingBanner />
+            {/* Above every screen, and only when a payment is owed or the hosted
+              subscription has ended. Nothing on a self-hosted instance. */}
+            <HostingBanner />
             {/* Reset by the full location: a section that throws must
               not follow you to the next one. */}
             <Boundary resetKey={locationKey}>
@@ -977,12 +975,7 @@ const settingsSearch = discarding(SETTINGS_KEYS, (search: Record<string, unknown
   const section =
     search.section === 'destinations'
       ? 'destinations'
-      : (settingsSection(search.section) ??
-        (search.billing === 'done'
-          ? 'billing'
-          : search.section !== undefined
-            ? 'general'
-            : undefined));
+      : (settingsSection(search.section) ?? (search.section !== undefined ? 'general' : undefined));
   return {
     ...(section ? { section } : {}),
     ...(section === 'destinations' ? destinationSearch(search) : {}),

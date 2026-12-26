@@ -25,7 +25,7 @@
  * colleagues who share a domain.
  */
 import { asciiDnsSeparators, emailDomain, stripTrailingCharacters } from '@ocmgr/core';
-import { anyEstimateDisproved, readBillingFamily, schema, type TenantTx } from '@ocmgr/db';
+import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { INCLUDE_PERSONAL_DATA_KEY } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { AgentPrivacyMode } from './agent-privacy.js';
@@ -68,8 +68,6 @@ export interface WorkspaceSettingsView {
   requireTwoFactor: boolean;
   ssoDefaultRole: 'member' | 'viewer';
   agent_privacy: AgentPrivacyMode;
-  usageCapEvents?: number | null;
-  usageAlertFraction?: number;
   /** The customer's own email domains, lowercased, without `@`. */
   teamDomains: string[];
   /** Hours before an unanswered question is flagged in the feed. */
@@ -90,8 +88,6 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettingsView = {
   requireTwoFactor: false,
   ssoDefaultRole: 'member',
   agent_privacy: 'standard',
-  usageCapEvents: null,
-  usageAlertFraction: 0.8,
   teamDomains: [],
   replySlaHours: DEFAULT_REPLY_SLA_HOURS,
   eventsIncludePersonalData: false,
@@ -154,18 +150,12 @@ function teamEmailDomainMatches(domains: readonly string[]): SQL {
   return sql`translate(${emailDomainSql(sql`tob.value_norm`)}, '。．｡', '...') = any(${sql.param(teamDomainSpellings(domains))}::text[])`;
 }
 
-export async function getWorkspaceSettings(
-  tx: TenantTx,
-  billing: 'off' | 'polar' = 'off',
-): Promise<WorkspaceSettingsView> {
+export async function getWorkspaceSettings(tx: TenantTx): Promise<WorkspaceSettingsView> {
   const [row] = await tx
     .select({
       requireTwoFactor: workspaceSettings.requireTwoFactor,
       ssoDefaultRole: workspaceSettings.ssoDefaultRole,
       agent_privacy: workspaceSettings.agentPrivacy,
-      ...(billing === 'polar' ? { billingWorkspaceId: workspaceSettings.billingWorkspaceId } : {}),
-      usageCapEvents: workspaceSettings.usageCapEvents,
-      usageAlertFraction: workspaceSettings.usageAlertFraction,
       teamDomains: workspaceSettings.teamDomains,
       replySlaHours: workspaceSettings.replySlaHours,
       privacy: workspaceSettings.privacy,
@@ -190,13 +180,10 @@ export async function getWorkspaceSettings(
     return withEmailTrust(settings, trust);
   };
   if (row === undefined || row.present === null) return reading({ ...DEFAULT_WORKSPACE_SETTINGS });
-  const rootPolicy = row.billingWorkspaceId ? (await readBillingFamily(tx)).policy : undefined;
   return reading({
     requireTwoFactor: row.requireTwoFactor ?? false,
     ssoDefaultRole: row.ssoDefaultRole ?? 'member',
     agent_privacy: row.agent_privacy ?? 'standard',
-    usageCapEvents: rootPolicy ? rootPolicy.cap : (row.usageCapEvents ?? null),
-    usageAlertFraction: rootPolicy?.fraction ?? row.usageAlertFraction ?? 0.8,
     enrichmentCaps: EnrichmentCaps.parse(row.enrichmentCaps),
     toneEvaluatedAt: row.toneEvaluatedAt?.toISOString() ?? null,
     // Not null on a row that is present; the left join only types them so.

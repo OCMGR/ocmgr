@@ -3721,7 +3721,7 @@
   {
     "name": "create_tracked_link",
     "title": "Create a tracked link",
-    "description": "A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise), and a custom slug on a pool host also needs an active plan where billing is on. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.",
+    "description": "A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise). Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.",
     "group": "links",
     "write": true,
     "scope": "write",
@@ -8607,7 +8607,7 @@
   {
     "name": "get_usage",
     "title": "Read data movement usage",
-    "description": "Daily incoming and outgoing event counts for this calendar month and last, with free backfill separate. Hosted includes the allowance, owner cap and estimated overage events. Workspace counts stay local; family adds this month’s combined billable counts and per-workspace split, and cap state uses the billing parent’s allowance and cap. Counts refresh twice daily; reads never consume usage. Over stdio MCP billing is always off (ADR 0018), so billing reads off there whatever OCMGR_BILLING says; ocmgr usage at the same terminal does read it.",
+    "description": "Daily incoming and outgoing event counts for this calendar month and last, with imported history separate. Reporting only: nothing is charged or limited by it. Counts are for this workspace; on a hosted instance with several workspaces, family adds this month’s total and the split. Counts refresh twice daily.",
     "group": "operations",
     "write": false,
     "scope": "read",
@@ -9363,7 +9363,7 @@
   {
     "name": "create_workspace",
     "title": "Create workspace",
-    "description": "Create an empty workspace on this instance owned by the calling person. Owners only; shares the current workspace’s billing plan and obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO. Writes remain subject to the current plan.",
+    "description": "Create an empty workspace on this instance owned by the calling person. Owners only; obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO.",
     "group": "operations",
     "write": true,
     "scope": "admin",
@@ -9383,7 +9383,7 @@
       },
       {
         "flags": "--from <workspace>",
-        "description": "Parent workspace id or slug (shares its billing plan)"
+        "description": "Parent workspace id or slug; usage is reported for the family"
       },
       {
         "flags": "--owner-email <email>",
@@ -15128,14 +15128,6 @@
         "description": "Opt out of judgment and tone; sends nothing to TypeSafe"
       },
       {
-        "flags": "--usage-cap-events <n>",
-        "description": "Monthly overage event limit; null clears it"
-      },
-      {
-        "flags": "--usage-alert-fraction <n>",
-        "description": "Alert fraction, greater than zero and at most one"
-      },
-      {
         "flags": "--reply-sla-hours <n>",
         "description": "Hours before an unanswered question is flagged, 1 to 8760 (a year)"
       },
@@ -15182,23 +15174,6 @@
             "enabled"
           ],
           "additionalProperties": false
-        },
-        "usage_cap_events": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 2147483647
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "usage_alert_fraction": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1
         },
         "enrichment_caps": {
           "type": "object",
@@ -15253,23 +15228,6 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 8760
-        },
-        "usageCapEvents": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 2147483647
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "usageAlertFraction": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1
         },
         "enrichmentCaps": {
           "type": "object",
@@ -17317,7 +17275,7 @@
   {
     "name": "publish_events",
     "title": "Publish pending events",
-    "description": "Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it honours a hosted usage cap (only member.redacted is sent; capped says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.",
+    "description": "Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.",
     "group": "events",
     "write": true,
     "scope": "admin",

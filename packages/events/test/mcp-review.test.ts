@@ -1,15 +1,17 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createApiKey, createBillingWriter, lockWorkspace, schema } from '@ocmgr/db';
+import { createApiKey, lockWorkspace, schema } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { CATALOGUE } from '../src/catalogue.js';
@@ -158,7 +160,7 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
       );
     return { ws, run, principal, client, publish, attempts, acks, verify, upsert, service, record };
   }
-  it('holds independent MCP sends after plan lapse without spending attempts, but delivers erasure', async () => {
+  it('holds independent MCP sends while the subscription is paused without spending attempts, but delivers erasure', async () => {
     const s = await setup();
     await s.service().subscribe(input);
     await s.service().subscribe({ ...input, name: 'member.redacted' });
@@ -171,12 +173,8 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     );
     await publishEvent(s.run, s.ws, event.id, s.client);
     await publishEvent(s.run, s.ws, erased.id, s.client);
-    const billing = createBillingWriter(db.pool);
-    await billing.writePlan(s.ws, {
-      status: 'canceled',
-      endsAt: new Date(Date.now() - 31 * 86400000),
-    });
-    const jobs = eventsJobs({ billingMode: 'polar', client: () => s.client });
+    await pauseHosting(db);
+    const jobs = eventsJobs({ hosted: true, client: () => s.client });
     const ctx = { db: db.db, now: () => new Date(), log: () => {}, enqueue: vi.fn() };
     const payload = { workspaceId: s.ws, eventId: event.id, principal: s.principal };
     s.publish.mockClear();
@@ -191,7 +189,7 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     expect(held).toMatchObject({ attempts: 0, lastAttemptAt: null, publishedAt: null });
     await jobs.mcpPublish.run({ ...payload, eventId: erased.id }, ctx as never);
     expect(s.publish).toHaveBeenCalledTimes(1);
-    await billing.writePlan(s.ws, { status: 'active', endsAt: new Date(Date.now() + 86400000) });
+    await setHosting(db, null);
     await jobs.mcpPublish.run(payload, ctx as never);
     expect(s.publish).toHaveBeenCalledTimes(2);
   });

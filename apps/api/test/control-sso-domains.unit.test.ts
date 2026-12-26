@@ -4,7 +4,7 @@ import { SsoDomainsResponse } from '@ocmgr/auth/sso-routing';
 import { ALLOWLISTED_ROUTES } from '@ocmgr/mcp';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { polarWebhookRouter } from '../src/billing.js';
+import { controlHostingRouter } from '../src/control-hosting.js';
 import { controlSignInRouter } from '../src/control-sign-in.js';
 import { controlSsoDomainsRouter } from '../src/control-sso-domains.js';
 import { ApiError } from '../src/errors.js';
@@ -123,14 +123,15 @@ describe('signed SSO discovery route', () => {
       expect(limit).not.toHaveBeenCalled();
     },
   );
-  it('cannot replay an SSO discovery id as sign-in or a Polar delivery', async () => {
+  it('cannot replay an SSO discovery id as sign-in or a hosting state', async () => {
     const { auth } = harness();
     const signIn = controlSignInRouter({ auth, controlSecret: secret });
-    // Prefix rejection must happen before billing or database access.
-    const polar = polarWebhookRouter({ billing: {} } as Parameters<typeof polarWebhookRouter>[0]);
+    // Prefix rejection must happen before anything is stored.
+    const write = vi.fn();
+    const hosting = controlHostingRouter({ writer: { write }, controlSecret: secret });
     for (const [app, path] of [
       [signIn, '/webhooks/control/sign-in'],
-      [polar, '/webhooks/polar'],
+      [hosting, '/webhooks/control/hosting'],
     ] as const) {
       app.onError((error, c) =>
         c.json(
@@ -140,6 +141,7 @@ describe('signed SSO discovery route', () => {
       );
       expect((await request(app, 'sso-domains:cross-route', '{}', secret, path)).status).toBe(401);
     }
+    expect(write).not.toHaveBeenCalled();
   });
 });
 

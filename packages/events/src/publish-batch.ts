@@ -1,9 +1,9 @@
-import { isDatabaseFailoverError, readUsageLimit } from '@ocmgr/db';
+import { isDatabaseFailoverError, movementPaused } from '@ocmgr/db';
 import {
-  capDeferralDelay,
-  capDeferralsField,
   defineSystemJob,
   type JobContext,
+  pauseDeferralDelay,
+  pauseDeferralsField,
   type SystemJobDefinition,
 } from '@ocmgr/jobs';
 import { metricsEnabled, recordMetric } from '@ocmgr/telemetry';
@@ -40,7 +40,7 @@ export const EventsPublishBatchPayload = z
     eventIds: z.array(z.uuid()).min(1).max(EVENTS_PUBLISH_BATCH_SIZE).optional(),
     lane: laneNumber.optional(),
     ownerJobId: z.uuid().optional(),
-    ...capDeferralsField,
+    ...pauseDeferralsField,
   })
   .refine(
     (p) => (p.eventIds !== undefined) !== (p.lane !== undefined),
@@ -179,9 +179,8 @@ export function publishBatchJob(
       !!ctx.signal?.aborted ||
       performance.now() - started >= (draining ? EVENTS_DRAIN_SLICE_MS : 60_000);
     const processPage = async (rows: Awaited<ReturnType<typeof claimPublishBatch>>) => {
-      const capped =
-        runtime.billingMode === 'polar' &&
-        (await run((tx) => readUsageLimit(tx, 'polar', ctx.now())))?.state === 'capped';
+      const paused =
+        runtime.hosted === true && (await run((tx) => movementPaused(tx, true, ctx.now())));
       const deferred: string[] = [];
       const remaining: string[] = [];
       const errors: unknown[] = [];
@@ -199,7 +198,7 @@ export function publishBatchJob(
             return;
           }
           const eligible = chunk.filter((row) => {
-            if (row.attempts === 0 && capped && row.topic !== 'member.redacted') {
+            if (row.attempts === 0 && paused && row.topic !== 'member.redacted') {
               deferred.push(row.id);
               return false;
             }
@@ -269,7 +268,7 @@ export function publishBatchJob(
         await run((tx) => releaseUnattemptedDrain(tx, unattempted, owner));
         for (const id of unattempted) remaining.splice(remaining.indexOf(id), 1);
       }
-      for (const [ids, cap] of [
+      for (const [ids, wait] of [
         [deferred, true],
         [remaining, false],
       ] as const) {
@@ -284,9 +283,9 @@ export function publishBatchJob(
               ...(payload.capDeferrals === undefined ? {} : { capDeferrals: payload.capDeferrals }),
               eventIds: ids.slice(offset, offset + CONTINUATION_SIZE),
               ownerJobId: owner,
-              ...(cap ? { capDeferrals: (payload.capDeferrals ?? 0) + 1 } : {}),
+              ...(wait ? { capDeferrals: (payload.capDeferrals ?? 0) + 1 } : {}),
             },
-            { startAfter: cap ? capDeferralDelay(payload.capDeferrals ?? 0) : 0 },
+            { startAfter: wait ? pauseDeferralDelay(payload.capDeferrals ?? 0) : 0 },
           );
           if (id === null) errors.push(new Error('event batch continuation coalesced'));
         }

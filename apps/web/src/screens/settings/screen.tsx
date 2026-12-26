@@ -13,7 +13,6 @@
  */
 import { Link, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
-import { useStats } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { settingsSections } from '../../lib/settings.js';
@@ -21,7 +20,6 @@ import { SearchInput } from '../../ui/Field.js';
 import { cx } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
 import { PageHeader } from '../../ui/Shell.js';
-import { Billing } from '../Billing.js';
 import { Enrichment } from '../Enrichment.js';
 import { Usage } from '../Usage.js';
 import { AgentsPrivacy } from './agents-privacy.js';
@@ -42,15 +40,10 @@ export function Settings() {
   const search = useSearch({ from: '/settings' });
   const [find, setFind] = useState('');
   const chosen = search.section !== undefined || search.rule === 'new';
-  const stats = useStats();
-  const billing = stats.data?.billing;
-  const hasBilling = billing !== undefined && billing.mode !== 'off';
   const section = search.section ?? (search.rule === 'new' ? 'routing' : 'general');
 
-  const label = (item: (typeof settingsSections)[number]) =>
-    item.id === 'billing' && !hasBilling ? 'Usage' : item.label;
   const matches = (item: (typeof settingsSections)[number]) =>
-    `${item.group} ${label(item)}`.toLowerCase().includes(find.trim().toLowerCase());
+    `${item.group} ${item.label}`.toLowerCase().includes(find.trim().toLowerCase());
 
   return (
     <>
@@ -102,7 +95,7 @@ export function Settings() {
                     .map((item) => (
                       <Link
                         key={item.id}
-                        aria-label={label(item)}
+                        aria-label={item.label}
                         to="/settings"
                         search={{ section: item.id }}
                         activeOptions={{ exact: true, includeSearch: true }}
@@ -113,7 +106,7 @@ export function Settings() {
                           section === item.id && 'settings-nav-active',
                         )}
                       >
-                        <span className="min-w-0 grow">{label(item)}</span>
+                        <span className="min-w-0 grow">{item.label}</span>
                         {item.id === 'general' && (
                           <span className="max-w-[50%] truncate text-base text-muted md:hidden">
                             {workspace?.name}
@@ -163,33 +156,7 @@ export function Settings() {
             )}
             {section === 'matching' && <Matching isOwner={isOwner} />}
             {section === 'enrichment' && <Enrichment isOwner={isOwner} />}
-            {section === 'billing' &&
-              (billing !== undefined ? (
-                hasBilling ? (
-                  <Billing />
-                ) : (
-                  <Usage />
-                )
-              ) : (
-                /*
-                 * `workspace_stats` is what says whether this instance bills at
-                 * all, so until it answers there is nothing here to draw. An
-                 * empty section is the one thing this must not be: somebody who
-                 * came looking for their subscription would read it as "there
-                 * is no subscription" rather than as "we could not ask".
-                 */
-                <SettingsHeading
-                  title="Billing"
-                  description={
-                    stats.isPending
-                      ? 'Reading subscription…'
-                      : stats.isError
-                        ? 'Could not read subscription status.'
-                        : 'Billing is not enabled on this instance.'
-                  }
-                />
-              ))}
-
+            {section === 'usage' && <Usage />}
             {section === 'routing' && <RoutingSettings isOwner={isOwner} />}
           </div>
         </div>

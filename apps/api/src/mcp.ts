@@ -44,14 +44,11 @@ import { activeTraceId } from '@ocmgr/telemetry';
  * a tool handler becomes a tool result, not an HTTP status — which is why the
  * body is read here and the tool name looked up.
  *
- * ## And the same billing gate
+ * ## And the same hosting gate
  *
- * For exactly the same reason, and asked of the same object `/v1` is mounted
- * behind: a request that calls a write tool on a workspace whose plan has
- * lapsed is 402, and one that only reads is not (ADR 0018). This is a write
- * surface like any other, and the one an agent is most likely to be holding
- * when it reads `workspace_stats.billing.writes` and decides whether a failure
- * was a bug.
+ * For the same reason, and asked of the same object `/v1` is mounted behind: a
+ * request that calls a write tool after the hosted subscription has ended is
+ * 402, and one that only reads is not.
  */
 
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -86,10 +83,10 @@ import {
   ToolAccessError,
 } from '@ocmgr/mcp';
 import { Hono } from 'hono';
-import { exemptFromGate, type PlanGate, paymentRequired } from './billing-gate.js';
 import { DEFAULT_MAX_BODY_BYTES, readBody } from './body.js';
 import { ApiError } from './errors.js';
 import { chargeExplore, exploreAccess } from './explore-access.js';
+import { exemptFromGate, type HostingGate, paymentRequired } from './hosting-gate.js';
 import { type ApiEnv, bearerToken, type Principal } from './principal.js';
 import {
   anonymousBucket,
@@ -171,17 +168,12 @@ export interface McpRouterOptions extends ServerDeps {
    */
   limiter: RateLimiter;
   /**
-   * The billing gate (ADR 0018), on an instance that sells itself.
-   *
-   * Absent on every self-host install, and then nothing here asks about a plan
-   * at all. Present, it is the *same* gate `/v1` is mounted behind — one cache,
-   * one answer — asked here rather than in front of the route because whether
-   * a POST to this endpoint writes is the tool name inside its body. Without
-   * this, `workspace_stats.billing.writes: false` would be a claim an agent
-   * could disprove by calling a write tool at the address it is already
-   * connected to.
+   * The hosting gate, on a hosted instance. Absent when self-hosted. It is the
+   * *same* gate `/v1` is mounted behind, asked here rather than in front of the
+   * route because whether a POST to this endpoint writes is the tool name inside
+   * its body.
    */
-  planGate?: PlanGate | undefined;
+  hostingGate?: HostingGate | undefined;
 }
 
 /** `"read write"` → `["read", "write"]`. An absent claim is no scopes at all. */
@@ -541,9 +533,9 @@ export function mcpRouter(deps: McpRouterOptions): Hono<ApiEnv> {
 /**
  * Build the server, answer one message, and take it down again.
  *
- * The billing gate is here rather than in either credential's branch on
+ * The hosting gate is here rather than in either credential's branch on
  * purpose: this is the one function both of them reach, so a third credential
- * added later cannot arrive with a plan check somebody forgot to copy.
+ * added later cannot arrive with a check somebody forgot to copy.
  */
 function serve(...args: Parameters<typeof serveInternal>): Promise<Response> {
   const { actor, clientName } = args[3];
@@ -564,7 +556,7 @@ async function serveInternal(
   body: unknown,
   ctx: {
     workspaceId: string;
-    /** The widest scope this request needs; `write` is what the plan gates. */
+    /** The widest scope this request needs; `write` is what the hosting gate stops. */
     needed: McpScope | null;
     scopes: readonly string[];
     writeEnabled: boolean;
@@ -582,21 +574,13 @@ async function serveInternal(
   const headerError = hostedHeaderError(request, body);
   if (headerError) return headerError;
   /*
-   * A lapsed subscription, as this transport says it (ADR 0018).
-   *
-   * Only for a request that writes: reading, searching and exporting are never
-   * gated, here or anywhere. 402 rather than a tool error, for the same reason
-   * the scope step-up is an HTTP status — an exception thrown inside a handler
-   * becomes a tool result a client cannot branch on — and carrying the plan's
-   * own sentence, so an agent reads "the subscription ended" rather than "not
-   * permitted", which is what the write *switch* means and would send it
-   * looking for the wrong fix.
-   *
-   * Reached only once a credential has resolved, so it is never an
-   * unauthenticated oracle for whether a workspace is paying.
+   * An ended subscription, as this transport says it. Only for a request that
+   * writes. 402 rather than a tool error, because an exception thrown inside a
+   * handler becomes a tool result a client cannot branch on. Reached only once a
+   * credential has resolved, so a stranger learns nothing from it.
    */
-  if (deps.planGate !== undefined && ctx.needed === 'write' && !exemptToolCall(body)) {
-    const access = await deps.planGate.access(ctx.workspaceId);
+  if (deps.hostingGate !== undefined && ctx.needed === 'write' && !exemptToolCall(body)) {
+    const access = await deps.hostingGate.access(ctx.workspaceId);
     if (!access.writes) {
       const error = paymentRequired(access);
       return jsonRpc(402, `${error.message} ${error.hint ?? ''}`.trim());
@@ -689,9 +673,7 @@ async function serveInternal(
       writeEnabled: ctx.writeEnabled,
       adminEnabled: ctx.adminEnabled,
       actor: ctx.actor,
-      // As on `/v1`: `workspace_stats.billing` reports whether anything is
-      // enforcing the plan, not only what the plan says (ADR 0018).
-      billingMode: deps.billing === undefined ? 'off' : 'polar',
+      managed: deps.hosted === true,
       ...(deps.importRoot !== undefined ? { importRoot: deps.importRoot } : {}),
       ...(deps.exportDir !== undefined ? { exportDir: deps.exportDir } : {}),
       ...(deps.inlineExportBytes !== undefined

@@ -1,7 +1,7 @@
 import {
   createDb,
   MembersBusyError,
-  readUsageLimit,
+  movementPaused,
   type TenantDb,
   type TenantTx,
 } from '@ocmgr/db';
@@ -26,7 +26,7 @@ import { runMergeJobs } from './inbound-merge-fixture.js';
 
 vi.mock('@ocmgr/db', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/db')>()),
-  readUsageLimit: vi.fn(),
+  movementPaused: vi.fn(),
 }));
 
 vi.mock('../src/inbound.js', async (actual) => ({
@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(processInbound).mockResolvedValue(effects);
   vi.mocked(mergeInboundFetch).mockResolvedValue(new Set());
-  vi.mocked(readUsageLimit).mockResolvedValue(null);
+  vi.mocked(movementPaused).mockResolvedValue(false);
 });
 
 it('jitters busy backoff over the full one-second-to-cap range at every deferral count', () => {
@@ -458,7 +458,7 @@ it('shares I/O permits between direct handlers and batch preparation', async () 
   }
 });
 
-function polarContext(groupId: string) {
+function hostedContext(groupId: string) {
   const { ctx, tx } = context();
   Object.assign(tx, {
     select: () => ({
@@ -475,11 +475,11 @@ const batchPayloads = [2, 3, 4].map((suffix) => ({
   id: `00000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`,
 }));
 
-it('rechecks Polar admission normally after a speculative lock timeout', async () => {
-  const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', billingMode: 'polar' }).process;
+it('rechecks hosted admission normally after a speculative lock timeout', async () => {
+  const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', hosted: true }).process;
   const run = job.prepareBatch?.(batchPayloads, Date.now() + 300_000);
   if (!run) throw new Error('missing batch handler');
-  const contexts = batchPayloads.map((_, i) => polarContext(`group-${i}`));
+  const contexts = batchPayloads.map((_, i) => hostedContext(`group-${i}`));
   const first = contexts[0] as JobContext;
   vi.mocked(first.db.tenant).mockRejectedValueOnce(
     Object.assign(new Error('lock timeout'), { code: '55P03' }),
@@ -493,17 +493,17 @@ it('rechecks Polar admission normally after a speculative lock timeout', async (
   expect(processInbound).toHaveBeenCalledOnce();
 });
 
-it('preserves fetched order when concurrent Polar admission finishes in reverse order', async () => {
+it('preserves fetched order when concurrent hosted admission finishes in reverse order', async () => {
   const releases: (() => void)[] = [];
-  vi.mocked(readUsageLimit).mockImplementation(
-    () => new Promise((resolve) => releases.push(() => resolve(null))),
+  vi.mocked(movementPaused).mockImplementation(
+    () => new Promise((resolve) => releases.push(() => resolve(false))),
   );
-  const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', billingMode: 'polar' }).process;
+  const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', hosted: true }).process;
   const run = job.prepareBatch?.(batchPayloads, Date.now() + 300_000);
   if (!run) throw new Error('missing batch handler');
   vi.mocked(mergeInboundFetch).mockImplementation(async (_db, _ws, ids) => new Set(ids));
   const running = Promise.all(
-    batchPayloads.map((payload, i) => run(payload, polarContext(`group-${i}`))),
+    batchPayloads.map((payload, i) => run(payload, hostedContext(`group-${i}`))),
   );
   try {
     await vi.waitFor(() => expect(releases).toHaveLength(3));
@@ -519,18 +519,18 @@ it('preserves fetched order when concurrent Polar admission finishes in reverse 
   expect(processInbound).not.toHaveBeenCalled();
 });
 
-it('waits across runner async gaps for Polar admission and keeps capped deferrals in their own group', async () => {
+it('waits across runner async gaps for hosted admission and keeps paused deferrals in their own group', async () => {
   vi.useFakeTimers();
   try {
-    const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', billingMode: 'polar' }).process;
+    const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', hosted: true }).process;
     const run = job.prepareBatch?.(batchPayloads, Date.now() + 300_000);
     if (!run) throw new Error('missing batch handler');
     vi.mocked(mergeInboundFetch).mockImplementation(async (_db, _ws, ids) => new Set(ids));
-    vi.mocked(readUsageLimit)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ state: 'capped' } as Awaited<ReturnType<typeof readUsageLimit>>);
-    const contexts = batchPayloads.map((_, i) => polarContext(`group-${i}`));
+    vi.mocked(movementPaused)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const contexts = batchPayloads.map((_, i) => hostedContext(`group-${i}`));
     const running = Promise.all(
       batchPayloads.map(async (payload, i) => {
         // Tracing and handle() can suspend independently before invoking run.
@@ -541,7 +541,7 @@ it('waits across runner async gaps for Polar admission and keeps capped deferral
       }),
     );
     await vi.advanceTimersByTimeAsync(0);
-    expect(readUsageLimit).not.toHaveBeenCalled();
+    expect(movementPaused).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20);
     await running;
     expect(mergeInboundFetch).toHaveBeenCalledOnce();
@@ -566,7 +566,7 @@ it.each([100, 25])(
   async (waitMs) => {
     vi.useFakeTimers();
     try {
-      const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', billingMode: 'polar' }).process;
+      const job = inboundJobs({ dispatch: vi.fn(), merge: 'on', hosted: true }).process;
       const run = job.prepareBatch?.(
         batchPayloads,
         Date.now() + (waitMs === 25 ? 30_025 : 300_000),
@@ -575,13 +575,13 @@ it.each([100, 25])(
       vi.mocked(mergeInboundFetch).mockImplementation(async (_db, _ws, ids) => new Set(ids));
       // The third payload never enters run (e.g. handle rejected it).
       const running = Promise.all(
-        batchPayloads.slice(0, 2).map((payload, i) => run(payload, polarContext(`group-${i}`))),
+        batchPayloads.slice(0, 2).map((payload, i) => run(payload, hostedContext(`group-${i}`))),
       );
       await vi.advanceTimersByTimeAsync(waitMs - 1);
-      expect(readUsageLimit).not.toHaveBeenCalled();
+      expect(movementPaused).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       await running;
-      expect(readUsageLimit).toHaveBeenCalledTimes(2);
+      expect(movementPaused).toHaveBeenCalledTimes(2);
       expect(vi.mocked(mergeInboundFetch).mock.calls[0]?.[2]).toEqual(
         batchPayloads.slice(0, 2).map((p) => p.id),
       );

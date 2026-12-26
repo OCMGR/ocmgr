@@ -143,12 +143,12 @@ describe.skipIf(databaseUrl() === null)('scoped reads and reserved labels', () =
     },
   );
 
-  it('withholds the instance limit when Polar billing identifies the hosted deployment', async () => {
+  it('withholds the instance limit when only the context identifies the hosted instance', async () => {
     vi.stubEnv('OCMGR_MAX_WORKSPACES', '20');
     vi.stubEnv('OCMGR_HOSTED', '0');
     const tool = TOOLS_BY_NAME.get('get_workspace_settings');
     if (!tool) throw new Error('Missing settings tool');
-    expect(await tool.handler({ ...context(true, true), billingMode: 'polar' }, {})).toMatchObject({
+    expect(await tool.handler({ ...context(true, true), managed: true }, {})).toMatchObject({
       workspaceLimit: null,
     });
   });

@@ -45,10 +45,10 @@ import {
 import {
   ApiKeyIssuerMembershipError,
   createApiKey,
+  hostingAccess,
   listApiKeys,
-  planAccess,
-  readBillingWorkspace,
-  readPlan,
+  OPEN_ACCESS,
+  readHostingState,
   readWorkspaceFacts,
   revokeApiKey,
 } from '@ocmgr/db';
@@ -115,14 +115,14 @@ export const get_usage = defineTool({
   privacy: TOOL_PRIVACY.get_usage,
   title: 'Read data movement usage',
   description:
-    'Daily incoming and outgoing event counts for this calendar month and last, with free backfill separate. Hosted includes the allowance, owner cap and estimated overage events. Workspace counts stay local; family adds this month’s combined billable counts and per-workspace split, and cap state uses the billing parent’s allowance and cap. Counts refresh twice daily; reads never consume usage. Over stdio MCP billing is always off (ADR 0018), so billing reads off there whatever OCMGR_BILLING says; ocmgr usage at the same terminal does read it.',
+    'Daily incoming and outgoing event counts for this calendar month and last, with imported history separate. Reporting only: nothing is charged or limited by it. Counts are for this workspace; on a hosted instance with several workspaces, family adds this month’s total and the split. Counts refresh twice daily.',
   input: UsageInput,
   output: UsageResult,
   annotations: READ('Read data movement usage'),
   write: false,
   cli: 'ocmgr usage',
   route: 'GET /v1/usage',
-  handler: (ctx) => ctx.run((tx) => getUsage(tx, ctx.billingMode ?? 'off')),
+  handler: (ctx) => ctx.run((tx) => getUsage(tx, ctx.managed)),
 });
 
 export const get_setup_status = defineTool({
@@ -403,12 +403,12 @@ export const get_workspace_settings = // ---------------------------------------
     handler: (ctx) =>
       ctx.run(async (tx) => {
         return {
-          ...(await getWorkspaceSettings(tx, ctx.billingMode)),
+          ...(await getWorkspaceSettings(tx)),
           ...(await getWorkspaceIdentity(tx, ctx.publicUrl)),
           ...(await readWorkspaceFacts(
             tx,
             process.env,
-            ctx.adminEnabled === true && !isHostedDelivery(ctx.billingMode),
+            ctx.adminEnabled === true && !isHostedDelivery(ctx.managed),
           )),
           teamTag: TEAM_TAG,
         };
@@ -447,12 +447,6 @@ export const set_workspace_settings = defineTool({
     }
     if (input.ssoDefaultRole !== undefined || input.requireTwoFactor !== undefined)
       await assertSsoOwner(ctx);
-    const usageCapEvents =
-      input.usage_cap_events !== undefined ? input.usage_cap_events : input.usageCapEvents;
-    const usageAlertFraction =
-      input.usage_alert_fraction !== undefined
-        ? input.usage_alert_fraction
-        : input.usageAlertFraction;
     const enrichmentCaps =
       input.enrichment_caps !== undefined ? input.enrichment_caps : input.enrichmentCaps;
     const teamDomains = input.team_domains !== undefined ? input.team_domains : input.teamDomains;
@@ -463,31 +457,25 @@ export const set_workspace_settings = defineTool({
         ? input.events_include_personal_data
         : input.eventsIncludePersonalData;
     const saved = await ctx.run(async (tx) => ({
-      ...(await setWorkspaceSettings(
-        tx,
-        {
-          ...(input.requireTwoFactor !== undefined
-            ? { requireTwoFactor: input.requireTwoFactor }
-            : {}),
-          ...(input.ssoDefaultRole !== undefined ? { ssoDefaultRole: input.ssoDefaultRole } : {}),
-          ...(usageCapEvents !== undefined ? { usageCapEvents: usageCapEvents } : {}),
-          ...(usageAlertFraction !== undefined ? { usageAlertFraction: usageAlertFraction } : {}),
-          ...(input.judgment !== undefined ? { judgmentEnabled: input.judgment.enabled } : {}),
-          ...(enrichmentCaps !== undefined ? { enrichmentCaps: enrichmentCaps } : {}),
-          ...(teamDomains !== undefined ? { teamDomains: teamDomains } : {}),
-          ...(replySlaHours !== undefined ? { replySlaHours: replySlaHours } : {}),
-          ...(eventsIncludePersonalData !== undefined
-            ? { eventsIncludePersonalData: eventsIncludePersonalData }
-            : {}),
-          // The audited settings (the personal-data switch, team domains, the
-          // reply window, caps, judgment) name whoever changed them rather
-          // than "somebody with admin".
-          actor: ctx.actor,
-          agentChannel: ctx.agentChannel === true,
-          ...(input.agent_privacy === undefined ? {} : { agentPrivacy: input.agent_privacy }),
-        },
-        ctx.billingMode,
-      )),
+      ...(await setWorkspaceSettings(tx, {
+        ...(input.requireTwoFactor !== undefined
+          ? { requireTwoFactor: input.requireTwoFactor }
+          : {}),
+        ...(input.ssoDefaultRole !== undefined ? { ssoDefaultRole: input.ssoDefaultRole } : {}),
+        ...(input.judgment !== undefined ? { judgmentEnabled: input.judgment.enabled } : {}),
+        ...(enrichmentCaps !== undefined ? { enrichmentCaps: enrichmentCaps } : {}),
+        ...(teamDomains !== undefined ? { teamDomains: teamDomains } : {}),
+        ...(replySlaHours !== undefined ? { replySlaHours: replySlaHours } : {}),
+        ...(eventsIncludePersonalData !== undefined
+          ? { eventsIncludePersonalData: eventsIncludePersonalData }
+          : {}),
+        // The audited settings (the personal-data switch, team domains, the
+        // reply window, caps, judgment) name whoever changed them rather
+        // than "somebody with admin".
+        actor: ctx.actor,
+        agentChannel: ctx.agentChannel === true,
+        ...(input.agent_privacy === undefined ? {} : { agentPrivacy: input.agent_privacy }),
+      })),
       teamTag: TEAM_TAG,
     }));
     // Team and needs_reply filters both depend on workspace settings.
@@ -512,31 +500,18 @@ export const workspace_stats = defineTool({
   route: 'GET /v1/stats',
   handler: async (ctx, input) => {
     const links = ctx.links?.runtime.settings ?? linkSettingsFrom(process.env);
-    const { counts, plan, hosts, billingWorkspace } = await ctx.run(async (tx) => ({
+    const { counts, access, hosts } = await ctx.run(async (tx) => ({
       counts: await stats(tx, input),
-      plan: await readPlan(tx),
-      billingWorkspace: ctx.billingMode === 'polar' ? await readBillingWorkspace(tx) : null,
+      // In the same transaction as the counts: a 402 is only explicable with this to hand.
+      access: ctx.managed === true ? hostingAccess(await readHostingState(tx)) : OPEN_ACCESS,
       hosts: await linkHostChoices(tx, links),
     }));
-    /*
-     * The plan is read in the same transaction as the counts and reported
-     * beside them, because "why did that write fail" and "how big is this
-     * community" are the two questions an agent opens with and a 402 is only
-     * explicable with the first answer to hand. `mode: 'off'` — every
-     * self-hosted instance — reports the columns and says nothing enforces
-     * them, which is the honest reading of a status nothing gates.
-     */
-    const mode = ctx.billingMode ?? 'off';
-    const access = planAccess(plan);
     return {
       ...counts,
-      billing: {
-        mode,
-        ...(mode === 'polar' ? { tier: plan.tier, billingWorkspace } : {}),
-        status: plan.status,
-        endsAt: plan.endsAt?.toISOString() ?? null,
-        state: mode === 'off' ? ('open' as const) : access.state,
-        writes: mode === 'off' ? true : access.writes,
+      hosting: {
+        ...access,
+        hosted: ctx.managed === true,
+        readOnlyAt: access.readOnlyAt?.toISOString() ?? null,
       },
       // Whether the web app shows Links, and what its domain picker offers.
       trackedLinks: { enabled: links.enabled, hosts },
@@ -562,7 +537,7 @@ export const get_ops_status = // Installation health
     route: 'GET /v1/ops',
     handler: async (ctx) => {
       requireOpsAdmin(ctx, 'get_ops_status');
-      const hosted = isHostedDelivery(ctx.billingMode);
+      const hosted = isHostedDelivery(ctx.managed);
       const workspace = await ctx.run((tx) => workspaceOps(tx));
       // `null` rather than an invented "ok": a surface that cannot see the
       // queue must not report that the queue is fine.
@@ -628,7 +603,7 @@ export const create_workspace = defineTool({
   privacy: TOOL_PRIVACY.create_workspace,
   title: 'Create workspace',
   description:
-    'Create an empty workspace on this instance owned by the calling person. Owners only; shares the current workspace’s billing plan and obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO. Writes remain subject to the current plan.',
+    'Create an empty workspace on this instance owned by the calling person. Owners only; obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO.',
   input: CreateWorkspaceInput,
   output: CreateWorkspaceOutput,
   annotations: WRITE('Create workspace', false),

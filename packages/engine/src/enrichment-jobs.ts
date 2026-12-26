@@ -1,15 +1,12 @@
-import { readUsageLimit, schema } from '@ocmgr/db';
+import { movementPaused, schema } from '@ocmgr/db';
 import { type EnrichmentAdapter, EnrichmentError } from '@ocmgr/enrichment-core';
-import { CAP_DEFER_MAX_SECONDS, defineSystemJob, enqueueBatch } from '@ocmgr/jobs';
+import { defineSystemJob, enqueueBatch, PAUSE_DEFER_MAX_SECONDS } from '@ocmgr/jobs';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { HELD_UNTIL_ACTIVE, STOPPED_STATUSES } from './connection-status.js';
 import { enrichMemberAttempt, pendingEnrichment } from './enrichment.js';
 export const ENRICHMENT_SWEEP_CRON = '* * * * *';
-export function enrichmentJobs(
-  providers?: readonly EnrichmentAdapter[],
-  billingMode: 'off' | 'polar' = 'off',
-) {
+export function enrichmentJobs(providers?: readonly EnrichmentAdapter[], hosted = false) {
   const process = defineSystemJob({
     name: 'enrich.member',
     schema: z.strictObject({ workspaceId: z.uuid(), memberId: z.uuid() }),
@@ -33,10 +30,10 @@ export function enrichmentJobs(
         // An old queue notification must not wake a durable hold.
         if (!row?.pending || row.nextAttemptAt.getTime() === HELD_UNTIL_ACTIVE.getTime())
           return undefined;
-        if ((await readUsageLimit(tx, billingMode, ctx.now()))?.pausedBy === 'plan_lapsed') {
+        if (await movementPaused(tx, hosted, ctx.now())) {
           await tx
             .update(schema.enrichmentRequests)
-            .set({ nextAttemptAt: new Date(ctx.now().getTime() + CAP_DEFER_MAX_SECONDS * 1000) })
+            .set({ nextAttemptAt: new Date(ctx.now().getTime() + PAUSE_DEFER_MAX_SECONDS * 1000) })
             .where(eq(schema.enrichmentRequests.memberId, p.memberId));
           return undefined;
         }

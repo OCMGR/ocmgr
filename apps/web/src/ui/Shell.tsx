@@ -448,7 +448,7 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
   const needs = digest.isError ? undefined : digest.data?.needs_you;
   const { questions, activity } = activityCount(needs);
   const review = stats.isError ? undefined : stats.data?.review.open;
-  // Absent rather than disabled while OCMGR_LINKS is off (ADR 0046), as Billing is.
+  // Absent rather than disabled while OCMGR_LINKS is off (ADR 0046).
 
   const links = useLinkSettings();
   // Review & merge and Network are views of Members, so they sit under it and
@@ -730,12 +730,12 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
                     content={
                       <div className="flex w-[216px] flex-col gap-1">
                         <span className="font-medium">
-                          {stats.data?.billing.mode === 'polar'
+                          {stats.data?.hosting.hosted
                             ? `Your plan includes ${limit.max} workspaces`
                             : `This instance allows ${limit.max} workspaces`}
                         </span>
                         <span>
-                          {stats.data?.billing.mode === 'polar'
+                          {stats.data?.hosting.hosted
                             ? 'Ask OCMGR support for more.'
                             : 'Raise OCMGR_MAX_WORKSPACES to add more.'}
                         </span>

@@ -8,14 +8,14 @@
  * the directory only names the address.
  *
  * Authentication is the per-cell forward secret the directory already signs
- * Polar deliveries with (`OCMGR_POLAR_FORWARD_SECRET`, `cells add`), over
+ * every message with (`OCMGR_POLAR_FORWARD_SECRET`, `cells add`), over
  * `<timestamp>.<id>.<body>` with a five-minute window. A sign-in request's id
- * always starts with {@link CONTROL_SIGN_IN_PREFIX}, and the Polar route refuses
- * that prefix, so neither signed message can be replayed as the other. An id
+ * always starts with {@link CONTROL_SIGN_IN_PREFIX}, and no other route accepts
+ * that prefix, so no signed message can be replayed as another kind. An id
  * is also accepted once per process, so a captured request resends nothing.
  *
  * Outside `/v1` and `/auth` on purpose: it is a delivery from the operator's
- * directory, like `/webhooks/polar`, not a capability of the graph.
+ * directory, not a capability of the graph.
  */
 import type { OcmgrAuth } from '@ocmgr/auth';
 import { PolarSignatureError, verifyForward } from '@ocmgr/auth/polar-webhook';

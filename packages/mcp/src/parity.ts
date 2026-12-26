@@ -238,11 +238,6 @@ export const CLI_WITHOUT_TOOL: AllowlistEntry[] = [
     reason:
       'The bootstrap that hands a fresh install to a human: it makes an address the first owner of a workspace and prints a sign-in link. It has to run where DATABASE_URL is, because there is nobody to authenticate as yet — that is the whole point of it — so a tool for it would need the credential it exists to create. Inviting everybody *after* the first owner is `/auth/organization/invite-member`, which needs a session.',
   },
-  {
-    cli: 'ocmgr billing status',
-    reason:
-      'Covered by `workspace_stats.billing`, which returns the same plan, the same dates and the same "may this workspace write" verdict (ADR 0018). The command exists because the *other* half of billing is a browser — a checkout and a customer portal — and somebody at a terminal diagnosing a 402 should not have to open one to find out what the instance thinks. It also answers on an instance with billing off, which is every self-host install, and says so.',
-  },
 ];
 
 export const ALLOWLISTED_CLI = new Set(CLI_WITHOUT_TOOL.map((e) => e.cli));
@@ -479,9 +474,9 @@ export const REST_WITHOUT_TOOL: RouteAllowlistEntry[] = [
       'Signed hosted directory discovery transport (ADR 0050), mounted only with the cell forward secret; not a graph capability or an agent sign-in flow. Operators inspect and sync it with the separate control CLI.',
   },
   {
-    route: 'POST /webhooks/polar',
+    route: 'POST /webhooks/control/hosting',
     reason:
-      'Signed Polar billing delivery transport, present only for hosted billing; workspace_stats and billing status expose its result.',
+      'Signed control-plane transport for the hosted read-only switch, mounted only on a hosted instance with the cell forward secret. A tool for it would let the workspace being stopped turn itself back on; workspace_stats.hosting reports the result.',
   },
   {
     route: 'GET /connect/{kind}/start',
@@ -536,16 +531,6 @@ export const REST_WITHOUT_TOOL: RouteAllowlistEntry[] = [
     route: 'POST /auth/oauth/connectors/revoke',
     reason:
       'Browser session variant, including members disconnecting their own grants. The admin agent equivalent is disconnect_agent at /v1/agent-connections/disconnect.',
-  },
-  {
-    route: 'POST /v1/billing/checkout',
-    reason:
-      'It returns a URL to a page with a card form on it (ADR 0018). An agent has no browser and no card, and a tool whose only honest output is "ask a human to open this" is a sentence in the documentation rather than a capability. The read half — what this workspace is paying for and whether it may write — *is* on all three surfaces, as `workspace_stats.billing`, `GET /v1/stats` and `ocmgr billing status`. There is no CLI command either, for the same reason and one more: the checkout is scoped to the person who opens it, and a terminal has nowhere to put them.',
-  },
-  {
-    route: 'POST /v1/billing/portal',
-    reason:
-      'The same, in the other direction: a one-time link into Polar\u2019s customer portal, where the card, the invoices and the cancel button are. There is deliberately no ocmgr screen for any of those — the moment one exists this repository is handling card details, which is the whole reason a Merchant of Record was chosen (ADR 0018).',
   },
 ];
 

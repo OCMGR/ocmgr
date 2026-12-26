@@ -7,7 +7,6 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApiKey, revokeApiKey } from '../src/api-keys.js';
-import { createBillingWriter } from '../src/billing.js';
 import * as schema from '../src/schema/index.js';
 import type { TenantTx } from '../src/tenant.js';
 import {
@@ -742,8 +741,7 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
   /*
    * `polar_events` is deliberately *not* seeded here, and cannot be: this
    * transaction is `ocmgr_app`, which has SELECT on that table and nothing
-   * else (migration 0036). The row is written by the owner-role billing writer
-   * in `beforeAll` instead, which is exactly how the webhook handler writes one.
+   * else (migration 0036). `beforeAll` inserts the row instead.
    */
   return { identityIds: ids };
 }
@@ -781,19 +779,12 @@ describe.skipIf(databaseUrl() === null)('two-workspace isolation', () => {
     const rnd = mulberry32(7);
     idsA = (await t.db.tenant(wsA, (tx) => populate(tx, rnd))).identityIds;
     idsB = (await t.db.tenant(wsB, (tx) => populate(tx, rnd))).identityIds;
-    // The one tenant table the app role may not write (ADR 0018). Its event id
-    // is globally unique, so the two workspaces cannot share one — which is the
-    // point: a second tenant claiming the same delivery would mean the handler
-    // had resolved it two ways.
-    const billing = createBillingWriter(t.pool);
-    for (const ws of [wsA, wsB]) {
-      await billing.applyPolarEvent({
-        workspaceId: ws,
-        eventId: `evt_${ws}`,
-        type: 'subscription.updated',
-        patch: { status: 'active' },
-      });
-    }
+    // Nothing writes this table any more; it is dropped in a later release.
+    for (const ws of [wsA, wsB])
+      await t.superuser.query(
+        "insert into polar_events(workspace_id,event_id,type) values ($1,$2,'subscription.updated')",
+        [ws, `evt_${ws}`],
+      );
     for (const ws of [wsA, wsB]) {
       await t.superuser.query(
         "insert into usage_days(workspace_id,day,metric,count) values ($1,current_date,'events_in',1)",

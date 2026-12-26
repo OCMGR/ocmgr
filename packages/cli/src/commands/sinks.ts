@@ -26,6 +26,7 @@
  * one here would be a second answer to "which sink?" that the tools and the
  * REST routes do not share. `ocmgr sink list --json` is one command away.
  */
+
 import { connectorForConnection } from '@ocmgr/connectors';
 import { DeliveryWindowDays } from '@ocmgr/core';
 import {
@@ -56,6 +57,7 @@ import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../co
 import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { positiveInt } from '../number-flag.js';
+import { isHosted } from '../runtime-env.js';
 import { submitSinkBackfill } from '../worker.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 import { read, write } from './tenant.js';
@@ -630,21 +632,21 @@ export function registerSinks(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions, id: string, subject: string) => {
         const ws = requireWorkspace(opts.workspace);
-        const billingMode = process.env.OCMGR_BILLING === 'polar' ? 'polar' : 'off';
+        const hosted = isHosted();
         const h = openHandles();
         try {
           // As `verify`: the side effect is a record in a CRM, so the dry run
           // reads the sink and stops rather than pretending to roll one back.
           if (opts.dryRun === true) {
             const preview = await h.db.tenant(ws, (tx) =>
-              previewSinkTest(tx, id, subject, { billingMode }),
+              previewSinkTest(tx, id, subject, { hosted }),
             );
             out.result({ dryRun: true, ...preview });
             return;
           }
           out.result(
             await sendSinkTest(h.db, ws, id, subject, {
-              billingMode,
+              hosted,
               ...(opts.eventId === undefined ? {} : { event_id: opts.eventId }),
               ...(opts.idempotencyKey === undefined
                 ? {}

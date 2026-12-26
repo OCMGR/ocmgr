@@ -171,27 +171,16 @@ async function verifiedCustomHosts(tx: TenantTx): Promise<Set<string>> {
  * sign-in origin: blocklisting that would harm every tenant, so a workspace below
  * the bar gets a refusal rather than a fallback to it:
  *
- * - pool hosts, and the instance host, need a signed-in owner with a verified email;
- * - custom slugs on them, the sharper phishing shape, also need an active paid plan
- *   where plans exist.
+ * pool hosts, the instance host and custom slugs on either need a signed-in owner
+ * with a verified email.
  *
  * A self-hosted instance's pool domains are the operator's own, so nothing here
  * applies. Target reputation checks are out of scope.
  */
-export interface PoolHostBar {
-  pool: boolean;
-  customSlugs: boolean;
-}
-
-export async function poolHostBar(tx: TenantTx, settings: LinkSettings): Promise<PoolHostBar> {
-  if (!settings.hosted) return { pool: true, customSlugs: true };
+export async function poolHostBar(tx: TenantTx, settings: LinkSettings): Promise<boolean> {
+  if (!settings.hosted) return true;
   const owner = await tx.execute<{ met: boolean }>(sql`select link_pool_bar_met() as met`);
-  if (owner.rows[0]?.met !== true) return { pool: false, customSlugs: false };
-  if (!settings.billing) return { pool: true, customSlugs: true };
-  const plan = await tx.execute<{ plan_status: string }>(
-    sql`select plan_status from workspace_settings`,
-  );
-  return { pool: true, customSlugs: plan.rows[0]?.plan_status === 'active' };
+  return owner.rows[0]?.met === true;
 }
 
 const POOL_BAR_REFUSAL = () =>
@@ -199,12 +188,6 @@ const POOL_BAR_REFUSAL = () =>
     'FORBIDDEN',
     'Short links on this instance need a workspace owner who has signed in with a verified email.',
     'Sign in once as the workspace owner and try again, or use a verified custom host of this workspace.',
-  );
-const CUSTOM_SLUG_REFUSAL = () =>
-  new RequestRefusedError(
-    'FORBIDDEN',
-    'Custom slugs on shared link domains need an active paid plan on this instance.',
-    'Keep the random slug, or use a verified custom host of this workspace.',
   );
 
 /**
@@ -222,7 +205,7 @@ export async function linkHostChoices(
     .filter((host) => host !== settings.instanceHost && !settings.poolHosts.includes(host))
     .sort();
   const bar = await poolHostBar(tx, settings);
-  if (!bar.pool) return custom.map((host) => ({ host, kind: 'custom' as const }));
+  if (!bar) return custom.map((host) => ({ host, kind: 'custom' as const }));
   return [
     ...settings.poolHosts.map((host) => ({ host, kind: 'pool' as const })),
     ...custom.map((host) => ({ host, kind: 'custom' as const })),
@@ -621,15 +604,13 @@ export async function createTrackedLink(
   const input = CreateTrackedLinkInput.parse(raw);
   const target = parseTarget(input.target_url);
   const dryRun = options.dryRun === true;
-  const bar: PoolHostBar = settings.hosted
+  const bar = settings.hosted
     ? await db.tenant(workspaceId, (tx) => poolHostBar(tx, settings))
-    : { pool: true, customSlugs: true };
+    : true;
   const host = input.host ?? settings.poolHosts[0] ?? settings.instanceHost;
   const custom = input.slug === undefined ? undefined : normaliseSlug(input.slug);
   const shared = settings.poolHosts.includes(host) || host === settings.instanceHost;
-  if (shared && !bar.pool) throw POOL_BAR_REFUSAL();
-  if (settings.poolHosts.includes(host) && custom !== undefined && !bar.customSlugs)
-    throw CUSTOM_SLUG_REFUSAL();
+  if (shared && !bar) throw POOL_BAR_REFUSAL();
   if (custom !== undefined) {
     if (host === settings.instanceHost)
       throw new RequestRefusedError(
@@ -783,11 +764,8 @@ export async function updateTrackedLink(
             'USAGE',
             'Custom slugs live on pool and custom hosts only; the instance host keeps random slugs.',
           );
-        if (settings.poolHosts.includes(link.host)) {
-          const bar = await poolHostBar(tx, settings);
-          if (!bar.pool) throw POOL_BAR_REFUSAL();
-          if (!bar.customSlugs) throw CUSTOM_SLUG_REFUSAL();
-        }
+        if (settings.poolHosts.includes(link.host) && !(await poolHostBar(tx, settings)))
+          throw POOL_BAR_REFUSAL();
         const problem = customSlugProblem(wanted);
         if (problem) throw slugRefusal(problem, wanted);
         if (held.has(wanted))

@@ -1,8 +1,6 @@
 /** ADR 0034: derived counts, never a hot-path counter. */
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
-import { PLAN_LAPSE_DAYS } from './billing.js';
-import { readBillingFamily } from './billing-family.js';
 import { estimateDisproved, setRole } from './plan-recovery.js';
 import { INGEST_RUN_KINDS } from './schema/enums.js';
 import { USAGE_METRICS, usageDays } from './schema/usage.js';
@@ -208,52 +206,6 @@ export function createUsageWriter(pool: Pool) {
     });
   };
   return {
-    /** Freeze the exact retry payload before contacting Polar. */
-    async prepareSubmission(workspaceId: string, now = new Date()) {
-      const today = now.toISOString().slice(0, 10);
-      return scoped(workspaceId, async (tx) => {
-        const pending = await tx.execute<{
-          day: string;
-          metric: 'events_in' | 'events_out';
-          count: string;
-        }>(sql`
-          select day::text, metric, coalesce(submitted_count,count)::text as count
-          from usage_days where workspace_id=${workspaceId}::uuid and billed_at is null
-          and day < ${today}::date and metric in ('events_in','events_out')
-          order by day,metric limit 500 for update`);
-        if (!pending.rows.length) return [];
-        const fresh =
-          await tx.execute(sql`select 1 from usage_days where workspace_id=${workspaceId}::uuid
-          and rolled_up_at >= ${`${today}T00:00:00Z`}::timestamptz limit 1`);
-        if (!fresh.rowCount) throw new Error('Usage sync requires a successful rollup today');
-        await tx.execute(sql`update usage_days set submitted_count=coalesce(submitted_count,count)
-          where workspace_id=${workspaceId}::uuid and (day,metric) in (${sql.join(
-            pending.rows.map((row) => sql`(${row.day}::date,${row.metric}::text)`),
-            sql`, `,
-          )})`);
-        return pending.rows.map((row) => ({ ...row, count: Number(row.count) }));
-      });
-    },
-    /**
-     * Whether this row's `billed_at` was actually written.
-     *
-     * `false` is not an error and is not nothing: the row stays pending, so
-     * the caller would prepare the same batch again on its next pass. It is
-     * what stops that from becoming a loop.
-     */
-    async acknowledgeSubmission(
-      workspaceId: string,
-      row: { day: string; metric: 'events_in' | 'events_out'; count: number },
-      now = new Date(),
-    ): Promise<boolean> {
-      return scoped(workspaceId, async (tx) => {
-        const done =
-          await tx.execute(sql`update usage_days set billed_at=${now.toISOString()}::timestamptz
-          where workspace_id=${workspaceId}::uuid and day=${row.day}::date and metric=${row.metric}
-          and submitted_count=${row.count} and billed_at is null`);
-        return (done.rowCount ?? 0) > 0;
-      });
-    },
     async rollup(workspaceId: string, now = new Date()) {
       const today = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
       // Serialize the count and upsert together, so overlapping runs cannot
@@ -332,7 +284,7 @@ export function createUsageWriter(pool: Pool) {
           on conflict (workspace_id,event_id,destination_id) do update
           set sent_at = least(destination_usage_receipts.sent_at, excluded.sent_at)
           -- The seven-day collection window replays successes twice daily.
-          -- Only an earlier success changes the receipt or its billing day.
+          -- Only an earlier success changes the receipt or the day it counts on.
           where excluded.sent_at < destination_usage_receipts.sent_at
         `);
       });
@@ -353,77 +305,4 @@ export async function usageWorkspaces(db: TenantDb): Promise<string[]> {
       (r) => r.id,
     ),
   );
-}
-
-/** Off is checked before any settings read, including on a migrated self-host database. */
-export async function readUsageLimit(tx: TenantTx, billing: 'off' | 'polar', now = new Date()) {
-  if (billing === 'off') return null;
-  const month = now.toISOString().slice(0, 7);
-  // Standalone workspaces retain the one-query hot path. The indexed family
-  // existence probe runs in this same statement, without role/GUC changes.
-  const own = (
-    await tx.execute<{
-      included: number | null;
-      cap: number | null;
-      fraction: number;
-      parent: string | null;
-      has_children: boolean;
-      used: string;
-      plan_status: string | null;
-      plan_ends_at: Date | string | null;
-    }>(sql`
-    select s.plan_included_events as included, s.usage_cap_events as cap,
-      s.plan_status, s.plan_ends_at,
-      s.usage_alert_fraction as fraction, s.billing_workspace_id as parent,
-      case when s.billing_workspace_id is null then exists (
-        select 1 from public.billing_family_members() f where f.id <> s.workspace_id
-      ) else false end as has_children,
-      (select coalesce(sum(count), 0)::text from usage_days
-       where workspace_id = s.workspace_id and metric in ('events_in', 'events_out')
-         and day >= ${`${month}-01`}::date
-         and day < (${`${month}-01`}::date + interval '1 month')) as used
-    from workspace_settings s where s.workspace_id = ${tx.workspaceId}::uuid
-  `)
-  ).rows[0];
-  const shared = own?.parent || own?.has_children ? await readBillingFamily(tx, now) : null;
-  const row = shared?.policy ?? own;
-  const used = shared ? shared.family.eventsIn + shared.family.eventsOut : Number(own?.used ?? 0),
-    included = row?.included ?? null,
-    cap = row?.cap ?? null;
-  // A plan that ended PLAN_LAPSE_DAYS ago pauses the queues the same way a
-  // reached cap does. Extra workspaces carry their root's mirrored plan columns.
-  const endsAt = own?.plan_ends_at ? new Date(own.plan_ends_at) : null;
-  const lapsed =
-    own?.plan_status !== undefined &&
-    own.plan_status !== null &&
-    own.plan_status !== 'none' &&
-    endsAt !== null &&
-    now.getTime() > endsAt.getTime() + PLAN_LAPSE_DAYS * 86_400_000;
-  const overCap = cap !== null && included !== null && used >= included + cap;
-  return {
-    month,
-    used,
-    included,
-    cap,
-    fraction: row?.fraction ?? 0.8,
-    overage: included === null ? null : Math.max(0, used - included),
-    /**
-     * Whether the plan's included allowance has been read back from Polar.
-     * `unknown` is *our* failure — reconcile has not run, or it failed — and
-     * never a fact about what the customer has spent.
-     */
-    allowance: included === null ? ('unknown' as const) : ('known' as const),
-    /*
-     * A cap counts events *beyond* the allowance, so with no allowance there is
-     * no cap to be over: the comparison cannot be made, and the state is `open`.
-     *
-     * Answering `capped` would pause every queue because our reconciliation
-     * has not supplied an allowance. `get_usage` says `allowance: unknown`,
-     * `get_ops_status` carries it, and one audit row a month records that a
-     * workspace with a cap was evaluated without an allowance.
-     */
-    state: overCap || lapsed ? ('capped' as const) : ('open' as const),
-    /** Why the queues are paused: the usage cap, or a plan that ended long ago. */
-    pausedBy: lapsed ? ('plan_lapsed' as const) : overCap ? ('cap' as const) : null,
-  };
 }

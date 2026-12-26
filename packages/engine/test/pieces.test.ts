@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
-import { countUsageDay, createBillingWriter, schema } from '@ocmgr/db';
+import { countUsageDay, schema } from '@ocmgr/db';
 import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -13,11 +13,8 @@ import {
 } from '../../db/test/harness.js';
 import { runBackfill } from '../src/backfill.js';
 import { createConnection, updateConnection } from '../src/connections.js';
-import { processInbound } from '../src/inbound.js';
 import { acknowledgePieceEffects, type PieceJobRuntime, pollPiece } from '../src/piece-jobs.js';
 import { readPieceStore, writePieceStore } from '../src/piece-store.js';
-import { configurePresence } from '../src/presence.js';
-import { setWorkspaceSettings } from '../src/team.js';
 
 describe.skipIf(databaseUrl() === null)('piece transactional state', () => {
   let t: TestDatabase;
@@ -176,98 +173,6 @@ describe.skipIf(databaseUrl() === null)('piece transactional state', () => {
       (await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).store['hubspot:lastFull'],
     ).toEqual(expect.any(Number));
   });
-  it('keeps PostHog presence free at the cap and retains mixed activity for later', async () => {
-    const ws = await seedWorkspace(t.system),
-      mapping = structuredClone(pieceMapping('posthog'));
-    mapping.piece.triggers = [
-      { name: 'fixture', kind: 'POLLING', stream: 'events', cadence_minutes: 15 },
-    ];
-    // A body-bearing stream (ADR 0038): the deferred copy must not keep its words.
-    const words = randomBytes(30).toString('hex');
-    (mapping.streams.events as { body_pointer?: string }).body_pointer = '/properties/note';
-    const connector = createPieceConnector(mapping);
-    const now = new Date().toISOString();
-    const connection = await t.db.tenant(ws, async (tx) => {
-      const c = await createConnection(
-        tx,
-        {
-          kind: 'piece:posthog',
-          config: { projectId: '1', presenceEnabled: true, presenceHost: 'community.test' },
-          credentials: { apiKey: 'test-key' },
-        },
-        connector as unknown as Connector,
-      );
-      await seedIdentity(tx, c.id, { externalId: 'id:known' });
-      await configurePresence(tx, { connectionId: c.id, enabled: true, host: 'community.test' });
-      await setWorkspaceSettings(tx, { usageCapEvents: 0 }, 'polar');
-      return c;
-    });
-    await createBillingWriter(t.pool).writePlan(ws, { includedEvents: 0 });
-    const runtime: PieceJobRuntime = {
-      billingMode: 'polar',
-      connectorFor: () => connector as unknown as Connector,
-      mappingFor: () => mapping,
-      dispatch: async () => {},
-      invoke: async (_m, input) => ({
-        ok: true,
-        store: input.store ?? {},
-        result:
-          input.kind === 'trigger-poll'
-            ? [
-                {
-                  uuid: 'visit',
-                  distinct_id: 'known',
-                  event: '$pageview',
-                  timestamp: now,
-                  properties: {
-                    $is_identified: true,
-                    $current_url: 'https://community.test/topic',
-                  },
-                },
-                {
-                  uuid: 'contribution',
-                  distinct_id: 'known',
-                  event: 'joined',
-                  timestamp: now,
-                  properties: { note: words },
-                },
-              ]
-            : null,
-      }),
-    };
-    const result = await pollPiece(t.db, ws, connection.id, runtime);
-    expect(result?.activityIds).toEqual([]);
-    const data = await t.db.tenant(ws, async (tx) => ({
-      presence: await tx.select().from(schema.presenceDays),
-      activity: await tx.select().from(schema.activityEvents),
-      inbound: await tx.select().from(schema.inboundEvents),
-    }));
-    expect(data.presence).toHaveLength(1);
-    expect(data.activity).toHaveLength(0);
-    expect(data.inbound).toHaveLength(1);
-    expect(data.inbound[0]?.adapter).toBe('usage-deferred');
-    const copy = `${data.inbound[0]?.rawPayload?.toString('utf8')}${JSON.stringify(data.inbound[0]?.payload)}`;
-    expect(copy.includes('joined')).toBe(true);
-    for (let i = 0; i <= words.length - 12; i++)
-      expect(copy.includes(words.slice(i, i + 12))).toBe(false);
-    await t.db.tenant(ws, (tx) => setWorkspaceSettings(tx, { usageCapEvents: null }, 'polar'));
-    const receipt = data.inbound[0];
-    if (!receipt) throw new Error('missing deferred activity');
-    const recovered = await processInbound(t.db, ws, receipt.id);
-    expect(recovered?.activityIds).toHaveLength(1);
-    // The page replays as the poll it was, not as a webhook delivery: free
-    // movement until the first complete ingest, as an undeferred poll is.
-    const [run] = await t.db.tenant(ws, (tx) =>
-      tx
-        .select({ kind: schema.ingestRuns.kind, counts: schema.ingestRuns.counts })
-        .from(schema.activityEvents)
-        .innerJoin(schema.ingestRuns, eq(schema.ingestRuns.id, schema.activityEvents.ingestRunId)),
-    );
-    expect(run?.kind).toBe('poll');
-    // Late evidence, so it does not show that the source was checked since.
-    expect(run?.counts).toHaveProperty('partialRead', 1);
-  });
-
   it('keeps the first piece walk free and bills the second poll', async () => {
     const ws = await seedWorkspace(t.system);
     const mapping = structuredClone(pieceMapping('posthog'));

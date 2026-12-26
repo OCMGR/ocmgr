@@ -15,7 +15,7 @@ export type ErrorAction =
   | 'retry'
   | 'reconnect'
   | 'wait'
-  | 'billing'
+  | 'usage'
   | 'split-request'
   | 'retry-and-copy'
   | null;
@@ -74,8 +74,8 @@ export function errorCopy(
     RATE_LIMITED: { message: 'Too many requests. Try again in a minute.', action: 'wait' },
     PAYMENT_REQUIRED: {
       message:
-        "This workspace's plan has lapsed, so changes are paused. Everything stays readable.",
-      action: 'billing',
+        'The hosted subscription has ended, so changes are paused. Everything stays readable.',
+      action: 'usage',
     },
     NOT_IMPLEMENTED: { message: "This isn't available on this instance.", action: null },
     PAYLOAD_TOO_LARGE: { message: "That's too large to send in one go.", action: 'split-request' },

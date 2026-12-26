@@ -11,9 +11,11 @@ import { bigqueryConnector } from '../../connectors/registry/src/bigquery.js';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedIdentity,
   seedIngestRun,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
@@ -826,16 +828,13 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
     expect(by.get(sent)).toMatchObject({ status: 'sent' });
     expect(rows).toHaveLength(5);
   });
-  it('queues capped backfill writes and resumes inline batching when the cap lifts', async () => {
+  it('queues backfill writes while hosting is paused and resumes inline batching after', async () => {
     const f = await fixture();
     const firstActivity = await activity(f);
     await activity(f, 2);
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [f.ws],
-    );
+    await pauseHosting(t);
     await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
-    const jobs = sinkJobs({ ...f.runtime, billingMode: 'polar' });
+    const jobs = sinkJobs({ ...f.runtime, hosted: true });
     const enqueue = vi.fn(async () => randomUUID());
     const ctx: JobContext = {
       jobId: randomUUID(),
@@ -873,9 +872,7 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
       );
     }
     expect(f.writes()).toBe(0);
-    await t.db.tenant(f.ws, (tx) =>
-      tx.update(schema.workspaceSettings).set({ usageCapEvents: null }),
-    );
+    await setHosting(t, null);
     await jobs.deliver.run({ ...delivery, capDeferrals: 2 }, ctx);
     expect(f.writes()).toBe(1);
     await jobs.backfillPage.run(page, ctx);

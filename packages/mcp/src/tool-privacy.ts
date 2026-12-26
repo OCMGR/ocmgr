@@ -80,7 +80,7 @@ export const TOOL_PRIVACY = {
     none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
   },
   create_workspace: {
-    none: 'Workspace configuration and billing linkage, not community member data.',
+    none: 'Workspace configuration, not community member data.',
   },
   list_enterprise_clients: {
     none: 'Owner-only client configuration and operator IDs, no community data or credentials.',

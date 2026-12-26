@@ -22,13 +22,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * db.tenant transactions around preparation and completion through the engine.
  */
 import type { ConnectorContext } from '@ocmgr/core';
-import { inSet, readUsageLimit, schema, type TenantDb } from '@ocmgr/db';
+import { inSet, movementPaused, schema, type TenantDb } from '@ocmgr/db';
 import {
-  capDeferralsField,
-  deferForUsageCap,
+  deferWhilePaused,
   defineSystemJob,
   enqueueBatch,
   type JobContext,
+  pauseDeferralsField,
 } from '@ocmgr/jobs';
 import {
   createAnalyticsBatcher,
@@ -79,7 +79,7 @@ export const SyncDeliverPayload = z.object({
   headWaits: z.number().int().min(0).optional(),
   /** A deadline miss retries without waiting for a warehouse batch barrier. */
   unbatched: z.boolean().optional(),
-  ...capDeferralsField,
+  ...pauseDeferralsField,
 });
 export type SyncDeliverPayload = z.infer<typeof SyncDeliverPayload>;
 
@@ -253,24 +253,24 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
     admissionDeadline?: number,
     contextCache?: Map<string, Promise<ConnectorContext<PieceConfig>>>,
   ) => {
-    if (runtime.billingMode === 'polar') {
+    if (runtime.hosted === true) {
       const [row] = await ctx.db.tenant(payload.workspaceId, (tx) =>
         tx
           .select({ action: schema.sinkDeliveries.action, status: schema.sinkDeliveries.status })
           .from(schema.sinkDeliveries)
           .where(eq(schema.sinkDeliveries.id, payload.deliveryId)),
       );
-      // A delayed cap retry may have been superseded by an erasure.
+      // A delayed pause retry may have been superseded by an erasure.
       if (row && row.status !== 'pending') return;
       if (
         row &&
         row.action !== 'redact' &&
         row.action !== 'dissolve' &&
-        (await deferForUsageCap(
+        (await deferWhilePaused(
           ctx,
           deliver,
           payload.recovery ? { ...payload, recovery: false } : payload,
-          runtime.billingMode,
+          runtime.hosted,
         ))
       )
         return;
@@ -418,7 +418,7 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
               for (const row of rows) {
                 // Rows coalesced away, already claimed or not yet due: answer
                 // them here instead of through the gate, the fence and the
-                // subject lock. Billing caps read the row again on their own.
+                // subject lock. A paused instance reads the row again.
                 const preview = previewSinkDelivery(row, at);
                 if (preview) {
                   previews.set(row.id, preview);
@@ -535,15 +535,14 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
         subjects: page.subjects,
         enqueued: page.enqueued,
       });
-      // At the cap the ordinary delivery jobs below retain these rows and
-      // back off. Only an uncapped activity page may send them inline.
+      // While paused the ordinary delivery jobs below retain these rows and
+      // back off. Only an open activity page may send them inline.
       const batch = page.subject === 'activity' && page.deliveries.length > 0;
-      const capped =
+      const paused =
         batch &&
-        runtime.billingMode === 'polar' &&
-        (await ctx.db.tenant(payload.workspaceId, (tx) => readUsageLimit(tx, 'polar', ctx.now())))
-          ?.state === 'capped';
-      if (batch && !capped) {
+        runtime.hosted === true &&
+        (await ctx.db.tenant(payload.workspaceId, (tx) => movementPaused(tx, true, ctx.now())));
+      if (batch && !paused) {
         // A warehouse page has at most 100 rows. Explicit readiness drains
         // every claim/skip before one batch is sent; no timing-based batching.
         const warehouseDispatch = createWarehouseBatcher(page.deliveries.map((r) => r.id));
@@ -760,7 +759,7 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
     work: { localConcurrency: 1 },
     run: async (payload, ctx: JobContext) => {
       const rows = await ctx.db.tenant(payload.workspaceId, (tx) =>
-        recoverSinkDeliveries(tx, 200, ctx.now(), runtime.billingMode),
+        recoverSinkDeliveries(tx, 200, ctx.now(), runtime.hosted),
       );
       await enqueueBatch(
         ctx,

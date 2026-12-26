@@ -23,7 +23,6 @@ import {
   agentAuthCheck,
   appRoleCheck,
   backupTargetCheck,
-  billingPolarCheck,
   databasePasswordCheck,
   dataDirCheck,
   egressCheck,
@@ -552,166 +551,6 @@ describe('the database password', () => {
     );
     expect(databasePasswordCheck({}).status).toBe('skipped');
     expect(databasePasswordCheck({ DATABASE_URL: 'not a url' }).status).toBe('skipped');
-  });
-});
-
-describe('the Polar token can do more than open a checkout page', () => {
-  let server: Server | undefined;
-  let base = '';
-  /** What each path answers; tests mutate this between calls. */
-  const answers: Record<string, [number, unknown]> = {};
-  const product = (over: Record<string, unknown> = {}) => ({
-    id: 'prod_live',
-    name: 'Hosted',
-    is_recurring: true,
-    is_archived: false,
-    prices: [{ amount_type: 'fixed', price_amount: 50000, price_currency: 'usd' }],
-    ...over,
-  });
-  beforeAll(async () => {
-    server = createServer((req, res) => {
-      const path = (req.url ?? '').split('?')[0] ?? '';
-      const [status, body] = answers[path] ?? [404, { error: 'unknown path' }];
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(body));
-    });
-    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  });
-  afterAll(() => {
-    server?.close();
-  });
-  const env = {
-    OCMGR_BILLING: 'polar',
-    POLAR_ACCESS_TOKEN: 'polar_oat_test',
-    POLAR_PRODUCT_STARTER: 'prod_live',
-    POLAR_PRODUCT_PRO: 'prod_pro',
-    POLAR_METER_EVENTS_IN: 'meter_in',
-    POLAR_METER_EVENTS_OUT: 'meter_out',
-    POLAR_WEBHOOK_SECRET: 'whsec',
-  };
-  const happy = () => {
-    answers['/v1/products/prod_live'] = [200, product()];
-    answers['/v1/products/prod_pro'] = [200, product()];
-    answers['/v1/subscriptions/'] = [200, { items: [], pagination: { total_count: 0 } }];
-    answers['/v1/customers/'] = [200, { items: [], pagination: { total_count: 0 } }];
-  };
-
-  it('is skipped when billing is off, which is what a self-host is', async () => {
-    const r = await billingPolarCheck({}, base);
-    expect(r.status).toBe('skipped');
-    expect(r.ok).toBe(true);
-  });
-
-  it('passes a token with every scope against a live subscription product', async () => {
-    happy();
-    const r = await billingPolarCheck(env, base);
-    expect(r.status).toBe('ok');
-    expect(r.detail).toContain('Hosted');
-  });
-
-  it('names the scope a token is missing, because the checkout page would not', async () => {
-    // Exactly the token a "products, checkouts and webhooks" setup produces:
-    // the product reads, the checkout opens, and the nightly reconcile 403s.
-    happy();
-    answers['/v1/subscriptions/'] = [403, { error: 'insufficient_scope' }];
-    answers['/v1/customers/'] = [403, { error: 'insufficient_scope' }];
-    const r = await billingPolarCheck(env, base);
-    expect(r.status).toBe('failed');
-    expect(r.detail).toContain('subscriptions:read');
-    expect(r.detail).toContain('customers:read');
-    expect(r.hint).toContain('customer_sessions:write');
-  });
-
-  it('tells a wrong-environment token from a missing product', async () => {
-    happy();
-    answers['/v1/products/prod_live'] = [401, { error: 'invalid_token' }];
-    expect((await billingPolarCheck(env, base)).hint).toMatch(
-      /sandbox token is refused by production/,
-    );
-    answers['/v1/products/prod_live'] = [404, { error: 'not found' }];
-    expect((await billingPolarCheck(env, base)).detail).toMatch(/no product prod_live/);
-  });
-
-  it('refuses a product that cannot drive the gate: one-time, archived, or free in a currency', async () => {
-    happy();
-    answers['/v1/products/prod_live'] = [200, product({ is_recurring: false })];
-    expect((await billingPolarCheck(env, base)).detail).toMatch(/not a subscription/);
-    answers['/v1/products/prod_live'] = [200, product({ is_archived: true })];
-    expect((await billingPolarCheck(env, base)).detail).toMatch(/archived/);
-    // A second currency at zero also makes the product free.
-    answers['/v1/products/prod_live'] = [
-      200,
-      product({
-        prices: [
-          { amount_type: 'fixed', price_amount: 0, price_currency: 'gbp' },
-          { amount_type: 'fixed', price_amount: 50000, price_currency: 'usd' },
-        ],
-      }),
-    ];
-    const r = await billingPolarCheck(env, base);
-    expect(r.status).toBe('failed');
-    expect(r.detail).toMatch(/GBP \(fixed\)/);
-  });
-
-  it('catches the other two ways a price is free, not just a fixed zero', async () => {
-    /*
-     * `free` is Polar's own legacy amount type — absent from the 0.49 SDK
-     * but returned by the API — and `custom` is pay-what-you-want,
-     * where `minimum_amount` is what a customer may get away with. Both are a
-     * subscription anybody can have for nothing, which is exactly what this
-     * rule exists to catch; only checking `fixed` would wave them through.
-     */
-    happy();
-    answers['/v1/products/prod_live'] = [
-      200,
-      product({ prices: [{ amount_type: 'free', price_currency: 'usd' }] }),
-    ];
-    expect((await billingPolarCheck(env, base)).status).toBe('failed');
-    answers['/v1/products/prod_live'] = [
-      200,
-      product({ prices: [{ amount_type: 'custom', minimum_amount: 0, price_currency: 'usd' }] }),
-    ];
-    expect((await billingPolarCheck(env, base)).detail).toMatch(/USD \(custom\)/);
-    // A pay-what-you-want price with a floor is a price, and passes.
-    answers['/v1/products/prod_live'] = [
-      200,
-      product({
-        prices: [{ amount_type: 'custom', minimum_amount: 50000, price_currency: 'usd' }],
-      }),
-    ];
-    expect((await billingPolarCheck(env, base)).status).toBe('ok');
-    // And an archived zero price is not a price anybody can check out at.
-    answers['/v1/products/prod_live'] = [
-      200,
-      product({
-        prices: [
-          { amount_type: 'fixed', price_amount: 0, price_currency: 'gbp', is_archived: true },
-          { amount_type: 'fixed', price_amount: 50000, price_currency: 'usd' },
-        ],
-      }),
-    ];
-    expect((await billingPolarCheck(env, base)).status).toBe('ok');
-  });
-
-  it('fails a polar mode the server would silently start with billing off', async () => {
-    /*
-     * `billingFromEnv` answers an incomplete `polar` configuration with `off`,
-     * so a missing POLAR_WEBHOOK_SECRET means no /webhooks/polar, no gate and
-     * no Billing section — with nothing in any log to say so. A check that
-     * reported `ok` there would be reporting on four strings rather than on the
-     * process the operator is about to start.
-     */
-    happy();
-    const { POLAR_WEBHOOK_SECRET: _secret, ...noSecret } = env;
-    const r = await billingPolarCheck(noSecret, base);
-    expect(r.status).toBe('failed');
-    expect(r.detail).toMatch(/POLAR_WEBHOOK_SECRET/);
-    expect(r.detail).toMatch(/billing is off/);
-    // The same for a POLAR_SERVER the server would refuse to read.
-    expect((await billingPolarCheck({ ...env, POLAR_SERVER: 'staging' }, base)).status).toBe(
-      'failed',
-    );
   });
 });
 
@@ -1428,9 +1267,6 @@ describe('outbound events', () => {
     expect(mapped.status).toBe('ok');
     expect(mapped.detail).toContain('Private-network egress: deny');
     expect(mapped.detail).toContain('OCMGR_EGRESS_HOSTS connects slack.com, api.typeform.com');
-    const polar = egressCheck({ OCMGR_BILLING: 'polar', OCMGR_EGRESS_HOSTS });
-    expect(polar.status).toBe('failed');
-    expect(polar.detail).toContain('refused with OCMGR_BILLING=polar');
     const bad = egressCheck({ OCMGR_EGRESS_HOSTS: 'slack.com=203.0.113.9,*.zoom.us=fdaa::3' });
     expect(bad.status).toBe('failed');
     expect(bad.detail).toContain('"*.zoom.us=fdaa::3" uses a wildcard');

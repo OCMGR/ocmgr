@@ -81,7 +81,7 @@ export { threadRefOf } from './thread-ref.js';
 export interface IngestInput {
   /** Internal merged-receipt attribution. Owners are disjoint after NUL folding.
    * Activities and append-only observations get their real run at INSERT, so
-   * billing, live routing and erasure never see a temporary aggregate run. */
+   * usage counts, live routing and erasure never see a temporary aggregate run. */
   receiptRuns?: {
     identity(externalId: string): string;
     activity(externalId: string): string;

@@ -47,11 +47,11 @@
  */
 import { isDatabaseFailoverError } from '@ocmgr/db';
 import {
-  capDeferralsField,
-  deferForUsageCap,
+  deferWhilePaused,
   defineSystemJob,
   enqueueBatch,
   type JobContext,
+  pauseDeferralsField,
   type SystemJobDefinition,
 } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
@@ -75,7 +75,7 @@ import { publishBatchJob, publishRetryOptions } from './publish-batch.js';
 export const EventsPublishPayload = z.object({
   workspaceId: z.uuid(),
   eventId: z.uuid(),
-  /** A spending-cap deferral changes queue rows but keeps the publish owner. */
+  /** A pause deferral changes queue rows but keeps the publish owner. */
   ownerJobId: z.uuid().optional(),
   /** Transfer a batch claim to this queue row before attempting. */
   adoptOwner: z.boolean().optional(),
@@ -86,7 +86,7 @@ export const EventsPublishPayload = z.object({
     .min(1)
     .max(EVENT_PUBLISH_MAX_ATTEMPTS - 1)
     .optional(),
-  ...capDeferralsField,
+  ...pauseDeferralsField,
 });
 export type EventsPublishPayload = z.infer<typeof EventsPublishPayload>;
 
@@ -129,7 +129,7 @@ export const EVENTS_SWEEP_BATCH = 1000;
  * The row stays unpublished, which is true, and `GET /v1/events` still answers.
  */
 export interface EventsRuntime {
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   client(): EventsClient | null;
   /** Probe availability, freeze workspace cutoffs and relabel a bounded historical batch. */
   prepare?(): Promise<boolean>;
@@ -218,7 +218,7 @@ export function eventsJobs(runtime: EventsRuntime) {
       ...(payload.retryOffset === undefined ? {} : publishRetryOptions(payload.retryOffset)),
     }),
     run: async (payload, ctx: JobContext) => {
-      // The owner survives cap deferrals, which enqueue a different queue row.
+      // The owner survives pause deferrals, which enqueue a different queue row.
       // A late duplicate sweep cannot claim an event already owned by a retry.
       const ownerJobId = payload.adoptOwner
         ? (payload.childOwnerJobId ?? ctx.jobId)
@@ -248,7 +248,7 @@ export function eventsJobs(runtime: EventsRuntime) {
         claimAutomaticPublish(tx, payload.eventId, ownerJobId),
       );
       if (claimed === undefined) return;
-      // Remove cap waits from the global sweep before deferring: a capped
+      // Remove pause waits from the global sweep before deferring: a paused
       // tenant must not occupy the oldest page forever and starve other tenants.
       const deferralContext: JobContext = {
         ...ctx,
@@ -257,13 +257,13 @@ export function eventsJobs(runtime: EventsRuntime) {
           // A late sweep duplicate can occupy the short queue's waiting slot.
           // It will reject our ownership; keep this owner retryable until a
           // deferred child carrying its ownerJobId has actually been enqueued.
-          if (id === null) throw new Error('event cap deferral was coalesced; retry its owner');
+          if (id === null) throw new Error('event pause deferral was coalesced; retry its owner');
           return id;
         },
       };
       if (
         claimed.topic !== 'member.redacted' &&
-        (await deferForUsageCap(
+        (await deferWhilePaused(
           deferralContext,
           publish,
           {
@@ -274,7 +274,7 @@ export function eventsJobs(runtime: EventsRuntime) {
               ? { retryOffset: claimed.attempts }
               : {}),
           },
-          runtime.billingMode,
+          runtime.hosted,
         ))
       )
         return;
@@ -339,7 +339,7 @@ export function eventsJobs(runtime: EventsRuntime) {
           p.holdId,
           ctx.now,
           runtime.publicUrl?.(),
-          { signal: ctx.signal, billingMode: runtime.billingMode, sliceExpired },
+          { signal: ctx.signal, hosted: runtime.hosted, sliceExpired },
         );
         pages++;
       } while (more && !ctx.signal?.aborted && !sliceExpired());
@@ -532,7 +532,7 @@ export function eventsJobs(runtime: EventsRuntime) {
         client,
         runtime.publicUrl?.() ?? 'http://localhost:3000',
         ctx.now(),
-        runtime.billingMode ?? 'off',
+        runtime.hosted,
       );
     },
   });

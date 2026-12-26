@@ -851,7 +851,7 @@ it('documents scoped reads, reserved staff labels and bounded sandbox admission'
     'Imported `team` labels',
   ])
     expect(api).toContain(claim);
-  expect(api).toContain('the hosted flag or Polar billing');
+  expect(api).toContain('Hosted deployments (`OCMGR_HOSTED=1`)');
   expect(read('packages/mcp/src/explore/config.ts')).toContain('WORKSPACE_PROCESS_SHARE = 4');
 });
 

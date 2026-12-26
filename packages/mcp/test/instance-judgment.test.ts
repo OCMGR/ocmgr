@@ -145,7 +145,7 @@ it('refuses get_ops_status over a stdio-shaped context, totals and all', async (
   expect(get_ops_status.description).not.toContain('stdio server at their own terminal');
 });
 
-for (const mode of ['self-hosted', 'hosted flag', 'polar billing'] as const)
+for (const mode of ['self-hosted', 'hosted flag', 'managed context'] as const)
   it(`scopes installation diagnostics for ${mode}`, async () => {
     const hosted = mode !== 'self-hosted';
     vi.stubEnv('OCMGR_HOSTED', mode === 'hosted flag' ? '1' : '0');
@@ -156,7 +156,7 @@ for (const mode of ['self-hosted', 'hosted flag', 'polar billing'] as const)
       const run = vi.fn().mockResolvedValue({});
       const ctx = {
         adminEnabled: true,
-        billingMode: mode === 'polar billing' ? 'polar' : 'off',
+        managed: mode === 'managed context',
         workspaceId: 'w',
         queueOps,
         eventsClient: () => ({ health }),
