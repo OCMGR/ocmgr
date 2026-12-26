@@ -545,7 +545,6 @@ export async function updateConnection(
       id: connections.id,
       kind: connections.kind,
       config: connections.config,
-      status: connections.status,
     })
     .from(connections)
     .where(eq(connections.id, input.connectionId))
@@ -566,12 +565,8 @@ export async function updateConnection(
       : mergeConfig(storedConnectorSettings(snapshot.config), input.config),
   );
   await assertConnectionEgress(candidate);
-  // Vault fence shared: only excludes erasure and rotation (ADR 0053). An edit
-  // that can end an enrichment source's wait for a sign-in activates it, which
-  // needs the fence exclusive before any row lock.
-  if (snapshot.kind === 'enrichment' && snapshot.status === 'needs_reauth')
-    await lockWorkspace(tx, 'exclusive', 'connection.update');
-  else await lockWorkspace(tx, 'shared');
+  // Vault fence shared: only excludes erasure and rotation (ADR 0053).
+  await lockWorkspace(tx, 'shared');
   await lockGraph(tx, 'exclusive', 'connection.update');
   const [row] = await tx
     .select({
@@ -786,12 +781,9 @@ export async function updateConnection(
   let replacedOAuthApp = false;
   const sheetsModeChanged = connectorName === 'piece:google-sheets' && before.app !== parsed.app;
   const enrichment = connectorName === 'enrichment';
-  let signIn: 'lost' | 'settled' | undefined;
+  let signIn: 'lost' | undefined;
   const credentialUpdate = input.credentials !== undefined || sheetsModeChanged;
-  if (
-    credentialUpdate ||
-    (enrichment && (changedKeys(before, after).length || row.status === 'needs_reauth'))
-  ) {
+  if (credentialUpdate || (enrichment && changedKeys(before, after).length)) {
     const patch = CredentialPatch.parse(input.credentials ?? {});
     const current = await readCredentials(tx, row.id);
     assertKnownCredentials(connector, patch, current);
@@ -804,7 +796,6 @@ export async function updateConnection(
     if (enrichment) {
       ({ next, grantServer } = editEnrichmentCredentials(baseConfig, parsed, current, patch));
       signIn = enrichmentSignInAfterEdit(
-        baseConfig,
         parsed,
         current,
         grantServer ? { ...next, mcp_server_url: grantServer } : next,
@@ -865,6 +856,8 @@ export async function updateConnection(
     if (credentialUpdate || changedCredentials.length) credentials = Object.keys(next).sort();
     // Bind a legacy grant before losing its server, after counting the caller's edits.
     if (grantServer) next.mcp_server_url = grantServer;
+    // Stop before setCredentials can wake automatic requests for a changed grant.
+    if (signIn === 'lost' && row.status !== 'disconnected') await connectionNeedsReauth(tx, row.id);
     if (credentials && changedCredentials.length)
       await setCredentials(tx, row.id, credentials.length ? next : null);
     else if (grantServer)
@@ -889,15 +882,7 @@ export async function updateConnection(
           ),
         );
     }
-    if (replacedOAuthApp || signIn === 'lost') await connectionNeedsReauth(tx, row.id);
-    if (signIn === 'settled' && row.status === 'needs_reauth') {
-      await tx
-        .update(connections)
-        .set({ status: 'active', updatedAt: now?.() ?? new Date() })
-        .where(eq(connections.id, row.id));
-      // Puts a source that was paused when its sign-in failed back to paused.
-      await connectionActivated(tx, row.id);
-    }
+    if (replacedOAuthApp) await connectionNeedsReauth(tx, row.id);
   }
 
   // A settings or credential fix is worth trying now rather than after the
@@ -906,7 +891,13 @@ export async function updateConnection(
   // the helper excludes healthy, disabled and non-Discourse sources.
   if (changedKeys(before, after).length || changedCredentials.length)
     await wakeFailingPresence(tx, row.id, now?.() ?? new Date());
-  if (connectorName === 'enrichment' && changedKeys(before, after).length)
+  if (
+    enrichment &&
+    !signIn &&
+    row.status !== 'needs_reauth' &&
+    row.status !== 'disconnected' &&
+    changedKeys(before, after).length
+  )
     await releaseEnrichmentHolds(tx);
   // Off means off for good: a later turn-on starts again from reads. Turning it
   // on has nothing to rebuild, because this is the only way rows outlive a read.

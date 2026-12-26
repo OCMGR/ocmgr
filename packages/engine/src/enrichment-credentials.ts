@@ -18,7 +18,7 @@ const SIGN_IN_KEYS = [
 const address = (config: Config) =>
   config.provider === 'mcp' ? McpUrl.parse(config.url) : String(config.provider);
 
-const signInMode = (config: Config) =>
+export const enrichmentSignInMode = (config: Config) =>
   config.provider === 'mcp' && (config.auth === 'oauth2' || config.auth === 'cimd')
     ? config.auth
     : undefined;
@@ -59,7 +59,8 @@ export function editEnrichmentCredentials(
     else next[key] = value;
   }
 
-  const moved = address(before) !== address(after);
+  const previous = before.provider === 'mcp' ? McpUrl.safeParse(before.url).data : address(before);
+  const moved = previous !== address(after);
   if (moved) {
     if (stored.apiKey && patch.apiKey === undefined) {
       if (sendsApiKey(after))
@@ -68,41 +69,34 @@ export function editEnrichmentCredentials(
     }
     if (stored.clientSecret && patch.clientSecret === undefined) {
       // A client ID sent on its own is a public client, which has no secret.
-      if (signInMode(after) === 'oauth2' && !patch.clientId)
+      if (enrichmentSignInMode(after) === 'oauth2' && !patch.clientId)
         throw new RequestRefusedError('USAGE', ENRICHMENT_MOVED_MESSAGES.clientSecret);
       delete next.clientSecret;
     }
   }
 
-  const mode = signInMode(after);
+  const mode = enrichmentSignInMode(after);
   if (
+    (previous === undefined && next.mcp_server_url === undefined) ||
     SIGN_IN_KEYS.some((key) => patch[key] === null) ||
-    signInMode(before) !== mode ||
+    enrichmentSignInMode(before) !== mode ||
     (mode === 'oauth2' && stored.clientId !== next.clientId)
   )
     for (const key of SIGN_IN_KEYS) delete next[key];
 
   // An older sign-in did not record its server. Bind it before that is lost.
-  return moved && next.mcp_tokens && next.mcp_server_url === undefined
-    ? { next, grantServer: address(before) }
+  return moved && previous && next.mcp_tokens && next.mcp_server_url === undefined
+    ? { next, grantServer: previous }
     : { next };
 }
 
-/**
- * What an edit does to the source's status. A sign-in the new settings cannot
- * use is asked for again now, not at the next lookup. One that is no longer
- * needed, or fits again because the server moved back, stops being waited for.
- */
+/** An edit can invalidate a grant. Only a successful check can restore access. */
 export function enrichmentSignInAfterEdit(
-  before: Config,
   after: Config,
   stored: Stored,
   next: Stored,
-): 'lost' | 'settled' | undefined {
-  if (signInMode(after)) {
-    if (!stored.mcp_tokens) return undefined;
-    if (!grantFits(after, next)) return 'lost';
-    return grantFits(before, stored) ? undefined : 'settled';
-  }
-  return !sendsApiKey(after) || next.apiKey ? 'settled' : undefined;
+): 'lost' | undefined {
+  return enrichmentSignInMode(after) && stored.mcp_tokens && !grantFits(after, next)
+    ? 'lost'
+    : undefined;
 }

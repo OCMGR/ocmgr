@@ -494,3 +494,63 @@ it('adds only the Public API token to a Segment destination and verifies the con
   );
   expect(input).toHaveValue('');
 });
+
+it.each(['oauth2', 'cimd', 'secret', 'none', 'apollo'])(
+  'offers the saved enrichment repair for %s',
+  async (auth) => {
+    const oauth = auth === 'oauth2' || auth === 'cimd';
+    const provider = auth === 'apollo' ? 'apollo' : 'mcp';
+    connection = {
+      ...connection,
+      kind: 'enrichment',
+      connector: 'enrichment',
+      provider,
+      status: 'needs_reauth',
+      authKind: oauth ? 'oauth2' : 'secret',
+      health: {
+        state: 'attention',
+        reason: 'reconnect_required',
+        fix: { action: oauth ? 'reconnect' : auth === 'none' ? 'verify' : 'replace_token' },
+      },
+    };
+    server.use(
+      http.get('/v1/connections/:id', () =>
+        HttpResponse.json({
+          config: provider === 'mcp' ? { provider, auth } : { provider },
+          credentials: [],
+        }),
+      ),
+      http.get('/v1/connectors/:kind', () =>
+        HttpResponse.json({
+          kind: 'enrichment',
+          inputs: [{ name: 'apiKey', label: 'Provider API key', kind: 'secret' }],
+          auth: { kind: 'secret' },
+        }),
+      ),
+    );
+    const { user } = mountAt('/sources/c1?tab=settings');
+    if (oauth) {
+      for (const link of await screen.findAllByRole('link', { name: 'Reconnect' }))
+        expect(link).toHaveAttribute(
+          'href',
+          '/connect/enrichment/start?connection=c1&expected_workspace=ws-1&expected_user=user-1',
+        );
+      expect(screen.queryByLabelText('Provider API key')).toBeNull();
+    } else {
+      if (auth === 'none') {
+        await user.click(await screen.findByRole('button', { name: 'Verify now' }));
+        expect(screen.queryByLabelText('Provider API key')).toBeNull();
+      } else {
+        await user.type(await screen.findByLabelText('Provider API key'), 'fixture-key');
+        await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+        expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+          credentials: { apiKey: 'fixture-key' },
+        });
+      }
+      await waitFor(() =>
+        expect(recorded.some((r) => r.path === '/v1/connections/c1/verify')).toBe(true),
+      );
+      expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+    }
+  },
+);

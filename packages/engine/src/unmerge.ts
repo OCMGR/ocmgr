@@ -48,6 +48,7 @@ import {
 import { chunk } from './chunk.js';
 import { snapshotCredentialReader } from './credentials.js';
 import { RevealSurface } from './email-reveal-audit.js';
+import { enrichmentSignInMode } from './enrichment-credentials.js';
 import { erasedIdentities, notErasedIdentitySql } from './erasedGuard.js';
 import { IdentityNotFoundError, LinkNotFoundError, PinnedLinkError } from './errors.js';
 import { isProvenanceConnection } from './fragments.js';
@@ -1479,6 +1480,7 @@ export async function listConnections(
       kind === 'discord' && (row.config.app === 'instance' || stored.app_owner === 'instance');
     const calendlyOAuth =
       kind === 'piece:calendly' && usesOAuthInstanceApp(kind, row.config, stored);
+    const enrichmentOAuth = kind === 'enrichment' && !!enrichmentSignInMode(row.config);
     const manualSlackToken =
       kind === 'slack' && stored.token && !(stored.clientId && stored.clientSecret);
     const authKind = manualSlackToken
@@ -1487,7 +1489,7 @@ export async function listConnections(
         ? calendlyOAuth
           ? 'oauth2'
           : 'secret'
-        : discordInstance
+        : discordInstance || enrichmentOAuth
           ? 'oauth2'
           : metadata?.authKind;
     result.push({
@@ -1496,7 +1498,10 @@ export async function listConnections(
         direction,
         // A CIMD grant has a public client ID and no secret. Pasted keys still
         // need replacement rather than the browser reconnect flow.
+        credentialFree:
+          kind === 'enrichment' && row.config.provider === 'mcp' && row.config.auth === 'none',
         oauthConfigured:
+          enrichmentOAuth ||
           discordInstance ||
           calendlyOAuth ||
           (authKind === 'oauth2' &&

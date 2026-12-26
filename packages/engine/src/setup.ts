@@ -10,9 +10,11 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { isCarrierConnection } from './carriers.js';
+import { connectionActivated } from './connection-activation.js';
 import { type ConnectionPathPolicy, checkConnectionPaths } from './connections.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { readCredentials, readCredentialsForUpdate } from './credentials.js';
+import { enrichmentSignInMode } from './enrichment-credentials.js';
 import {
   ConnectionNotFoundError,
   PathOutsideImportRootError,
@@ -207,7 +209,10 @@ export async function setupStatus(
       status: row.status,
       internal,
       auth: {
-        kind: connector?.setup.auth?.kind ?? 'secret',
+        kind:
+          connector?.name === 'enrichment' && enrichmentSignInMode(row.config)
+            ? 'oauth2'
+            : (connector?.setup.auth?.kind ?? 'secret'),
         configured:
           internal ||
           (!!connector &&
@@ -360,13 +365,15 @@ export async function verifyConnection(
   };
   let probe = await resolveConnectionSetupCredentials(run, row, runtime.connectorFor, {
     ...options,
+    deferEnrichmentActivation: true,
     onSnapshot,
   });
   const stored = probe.credentials;
   let snapshot = probe.snapshot;
   let credentials = runtime.credentialsFor(connector, stored ?? snapshot ?? {});
   let result: VerifyResult;
-  const missing = stored === null ? [] : missingSetupInputs(row, connector, credentials);
+  const missing =
+    stored === null ? [] : missingSetupInputs(row, connector, credentials, { verifying: true });
   if (stored !== null && missing.length > 0)
     result = {
       ok: false,
@@ -471,9 +478,12 @@ export async function verifyConnection(
           'The connection changed during verification. Retry.',
           'Another change to this connection landed first; verify it again.',
         );
+      const recover =
+        result.ok && current.kind === 'enrichment' && current.status === 'needs_reauth';
       await tx
         .update(schema.connections)
         .set({
+          ...(recover ? { status: 'active' as const, updatedAt: new Date() } : {}),
           lastVerifyAt: new Date(),
           lastVerifyOk: result.ok,
           lastVerifyDetail: result,
@@ -490,6 +500,7 @@ export async function verifyConnection(
             : {}),
         })
         .where(eq(schema.connections.id, id));
+      if (recover) await connectionActivated(tx, id);
       if (result.ok && connector.name.startsWith('piece:')) await wakeFailedPiece(tx, id);
       if (current.kind === 'slack' || current.config.connector === 'teams')
         await releaseHeldRoutes(tx, id, new Date());

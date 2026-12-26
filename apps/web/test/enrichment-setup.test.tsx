@@ -23,6 +23,7 @@ function enrichment() {
           input('provider', 'string', 'Provider', ['pdl', 'apollo', 'mcp']),
           input('apiKey', 'secret', 'Provider API key or MCP bearer token'),
           input('clientId', 'secret', 'Customer OAuth client ID'),
+          input('clientSecret', 'secret', 'Client secret (if confidential)'),
           input('url', 'url', 'MCP server URL'),
           input('tool', 'string', 'MCP tool name'),
           input('argument', 'string', 'Tool argument that takes the lookup value'),
@@ -216,3 +217,75 @@ it.each(['mode', 'provider', 'URL', 'client'])(
     }
   },
 );
+
+it('only marks secrets the server still has as stored', async () => {
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const user = await fillMcp();
+  const key = screen.getByLabelText(/Provider API key/);
+  const secret = screen.getByLabelText(/Client secret/);
+  await user.type(key, 'synthetic-key');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  await screen.findByText('142 users on the first page');
+  expect(key).toHaveAttribute('placeholder', 'Stored in the vault');
+  expect(secret).not.toHaveAttribute('placeholder', 'Stored in the vault');
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({ config: {}, credentials: ['apiKey'] }),
+    ),
+    http.patch('/v1/connections/:id', () => HttpResponse.json({ credentials: [] })),
+  );
+  await user.type(screen.getByLabelText('MCP server URL'), '/new');
+  await user.selectOptions(screen.getByLabelText(/MCP authentication/), 'cimd');
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  await waitFor(() => expect(key).not.toHaveAttribute('placeholder', 'Stored in the vault'));
+});
+
+it('retries a refused address change with the newly entered OAuth client ID and secret', async () => {
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const patches: unknown[] = [];
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({ config: {}, credentials: ['clientId', 'clientSecret'] }),
+    ),
+    http.patch('/v1/connections/:id', async ({ request }) => {
+      patches.push(await request.json());
+      return patches.length === 1
+        ? HttpResponse.json(
+            { error: { code: 'USAGE', message: ENRICHMENT_MOVED_MESSAGES.clientSecret } },
+            { status: 400 },
+          )
+        : HttpResponse.json({ credentials: ['clientId', 'clientSecret'] });
+    }),
+  );
+  const user = await fillMcp();
+  await user.selectOptions(screen.getByLabelText(/MCP authentication/), 'oauth2');
+  const client = screen.getByLabelText(/Customer OAuth/);
+  const secret = screen.getByLabelText(/Client secret/);
+  await user.type(client, 'first-client');
+  await user.type(secret, 'first-secret');
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  await screen.findByText(/Waiting for authorization/);
+  await user.type(screen.getByLabelText('MCP server URL'), '/new');
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  expect(await screen.findByText(/The stored OAuth client secret was given for/)).toBeVisible();
+  await user.type(client, 'second-client');
+  await user.type(secret, 'second-secret');
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  await screen.findByText(/Waiting for authorization/);
+  expect(patches[0]).not.toHaveProperty('credentials');
+  expect(patches[1]).toMatchObject({
+    config: { url: 'https://enrich.example/mcp/new' },
+    credentials: { clientId: 'second-client', clientSecret: 'second-secret' },
+  });
+});
+
+it('requires a customer client ID before starting OAuth, including after saving another mode', async () => {
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const user = await fillMcp();
+  await user.selectOptions(screen.getByLabelText(/MCP authentication/), 'cimd');
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  await screen.findByText(/Waiting for authorization/);
+  await user.selectOptions(screen.getByLabelText(/MCP authentication/), 'oauth2');
+  expect(screen.getByLabelText(/Customer OAuth/)).toBeRequired();
+  expect(screen.getByLabelText(/Client secret/)).not.toBeRequired();
+});
