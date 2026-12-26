@@ -49,6 +49,8 @@ export const LEADING_THE = 'the';
 
 export const HANDLE_MIN_LENGTH = 4;
 
+const MAX_HANDLE_FORMS_LENGTH = 512;
+
 /** A lower-case letter then a capital: the boundary `handleWords` splits a camelCase handle at. */
 const CAMEL_BOUNDARY = /(\p{Ll})(\p{Lu})/gu;
 
@@ -84,17 +86,15 @@ export function normaliseHandle(raw: string): string {
 }
 
 /**
- * Run the stemming loop, reporting every form it passes through: the
- * normalised handle first, then each strip in turn. `null` as the result when
- * the handle is nothing but a suffix.
+ * Run the stemming loop, reporting every form it passes through to `onForm`:
+ * the normalised handle first, then each strip in turn. `null` as the result
+ * when the handle is nothing but a suffix.
  */
-function stemLoop(raw: string): { stem: string | null; forms: string[] } {
+function stemLoop(raw: string, onForm?: (form: string) => void): string | null {
   const words = handleWords(raw);
-  if (words.length === 0) return { stem: null, forms: [] };
-  const forms = [words.join('')];
-  const strip = (): void => {
-    forms.push(words.join(''));
-  };
+  if (words.length === 0) return null;
+  const strip = (): void => onForm?.(words.join(''));
+  strip();
   let changed = true;
   while (changed) {
     changed = false;
@@ -109,7 +109,7 @@ function stemLoop(raw: string): { stem: string | null; forms: string[] } {
     }
     for (const suffix of HANDLE_SUFFIXES) {
       // A handle that *is* a suffix carries no identity at all.
-      if (words.length === 1 && last === suffix) return { stem: null, forms };
+      if (words.length === 1 && last === suffix) return null;
       if (last === suffix) {
         words.pop();
       } else if (
@@ -139,7 +139,7 @@ function stemLoop(raw: string): { stem: string | null; forms: string[] } {
       changed = true;
     }
   }
-  return { stem: words.join(''), forms };
+  return words.join('');
 }
 
 /**
@@ -148,7 +148,7 @@ function stemLoop(raw: string): { stem: string | null; forms: string[] } {
  * it carries no identity to block on.
  */
 export function handleStem(raw: string, minLength = HANDLE_MIN_LENGTH): string | null {
-  const { stem } = stemLoop(raw);
+  const stem = stemLoop(raw);
   return stem !== null && stem.length >= minLength ? stem : null;
 }
 
@@ -157,7 +157,17 @@ export function handleStem(raw: string, minLength = HANDLE_MIN_LENGTH): string |
  * normalised handle first: `theodore42dev` → `theodore42dev`, `theodore42`,
  * `theodore`. Whoever asks "is this handle the name?" has to ask it of each:
  * a strip can land on a string that is no longer the name.
+ *
+ * A handle longer than any platform allows reports only its two ends. Its forms
+ * together are as long as the square of the handle, so a long one from a pushed
+ * record or a file would hold the matcher.
  */
 export function handleForms(raw: string): string[] {
-  return [...new Set(stemLoop(raw).forms)];
+  if (raw.length > MAX_HANDLE_FORMS_LENGTH) {
+    const stem = stemLoop(raw);
+    return [...new Set([normaliseHandle(raw), ...(stem === null ? [] : [stem])])];
+  }
+  const forms = new Set<string>();
+  stemLoop(raw, (form) => forms.add(form));
+  return [...forms];
 }

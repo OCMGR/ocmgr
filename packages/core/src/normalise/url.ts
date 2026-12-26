@@ -308,7 +308,9 @@ export function extractUrls(
   const starts = /\[|(?<![^\s<(["'`])[^\s<>"'`()[\]/?#]*[/?#]/g;
   const urlPrefix =
     /^(?:https?:\/\/|(?:www\.)?(?:github\.com|twitter\.com|x\.com|linkedin\.com\/in)\/)./i;
-  const linkTail = /(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)/y;
+  // Bound the title, so that links with unclosed titles cannot each rescan the rest of the text.
+  const linkTail =
+    /(?:\s+(?:"(?:\\.|[^"\\]){0,1000}"|'(?:\\.|[^'\\]){0,1000}'|\((?:\\.|[^)\\]){0,1000}\)))?\s*\)/y;
   for (let m = starts.exec(text); m !== null; m = starts.exec(text)) {
     let start = m.index;
     let end = starts.lastIndex;

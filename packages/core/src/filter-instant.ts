@@ -52,6 +52,21 @@ const MONTHS = [
   'dec',
 ] as const;
 
+/**
+ * No date is written in more characters than this: `Date.toString()` with its
+ * zone name takes about 90. The patterns above look back and forth over runs of
+ * spaces and digits, so their time grows with the square of the text, and one
+ * long value from a request would hold the process for minutes.
+ */
+const MAX_DATE_LENGTH = 256;
+
+/** The text of a value short enough to be a date, trimmed. */
+function dateText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text.length <= MAX_DATE_LENGTH ? text : undefined;
+}
+
 /** Keep an ISO source's fractional seconds without changing how the caller parsed legacy dates. */
 export function preciseIsoTimestamp(source: string, parsedIso?: string): string {
   if (parsedIso !== undefined && !/\.\d{4}/.test(source)) return parsedIso;
@@ -171,8 +186,8 @@ function isoOffset(zone: string | undefined): string {
  * instant.
  */
 export function filterInstant(value: unknown): { at: Date; text: string } | undefined {
-  if (typeof value !== 'string') return undefined;
-  const text = value.trim();
+  const text = dateText(value);
+  if (text === undefined) return undefined;
   const date = ISO_DATE.exec(text);
   if (date) {
     const [, y, m, d] = date.map(Number) as [number, number, number, number];
@@ -222,8 +237,8 @@ const YEAR_FIRST = new RegExp(`^\\d{4}[ ./-]${MONTH_NAME}[ ./-]\\d{1,2}$`, 'i');
 
 /** Only new bounds require a year. Saved filters can rely on V8 reading Dec 20 as 2001. */
 export function requestInstant(value: unknown): ReturnType<typeof filterInstant> {
-  if (typeof value !== 'string') return undefined;
-  const text = value.trim();
+  const text = dateText(value);
+  if (text === undefined) return undefined;
   if (ISO_DATE.test(text) || ISO_DATE_TIME.test(text)) return filterInstant(text);
   // Complete partial ISO dates before V8 can interpret a small year as a month.
   const partial = /^(\d{4}|[+-]\d{6})(?:-(\d{2}))?$/.exec(text);

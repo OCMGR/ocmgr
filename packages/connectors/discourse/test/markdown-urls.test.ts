@@ -38,3 +38,20 @@ it('uses the source positions of nested or quoted references', () => {
   ].join('\n');
   expect(markdownUrls(bio)).toEqual(['https://github.com/ada']);
 });
+
+it.each(['1. ', '*a_', '\n=', '[a](b ('])('reads a long post of repeated %j quickly', (chunk) => {
+  const started = performance.now();
+  markdownUrls(`[home]: /x\n\n${chunk.repeat(32_000 / chunk.length)}`);
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
+
+it('still finds links in a long post, and still ignores definitions nothing uses', () => {
+  const post = [
+    'word '.repeat(2_000),
+    'By [Ada](https://github.com/ada "title github.com/title") and github.com/grace.',
+    '',
+    '[unused]: https://github.com/unused',
+    '> [quoted]: https://github.com/quoted',
+  ].join('\n');
+  expect(markdownUrls(post)).toEqual(['https://github.com/ada', 'github.com/grace']);
+});

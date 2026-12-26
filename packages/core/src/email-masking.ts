@@ -53,6 +53,16 @@ const DOMAIN_TOKEN = new RegExp(
   String.raw`(?:[\p{L}\p{N}\p{M}\p{Pd}\u00b7\u05f3\u05f4\u0f0b\u30fb.\u3002\uff0e\uff61-]|(?!\p{ASCII})\p{S}|\u200c|\u200d|${IDNA_IGNORED_PATTERN})+`,
   'uy',
 );
+const RIGHT_TO_LEFT = String.raw`[\p{sc=Hebr}\p{sc=Arab}\p{sc=Syrc}\p{sc=Thaa}\p{sc=Nkoo}]`;
+/**
+ * Where text that touches an address can start: an emoji, a joiner outside an
+ * emoji, or letters that run right to left, which a label cannot mix with Latin
+ * ones.
+ */
+const SUFFIX_START = new RegExp(
+  String.raw`\p{Extended_Pictographic}|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])[\u200c\u200d]|(?<!${RIGHT_TO_LEFT})${RIGHT_TO_LEFT}`,
+  'gu',
+);
 const IGNORED_RUN = new RegExp(`${IDNA_IGNORED_PATTERN}+`, 'gu');
 
 function replaceMailboxes(text: string, replace: (email: string) => string): string {
@@ -64,6 +74,9 @@ function replaceMailboxes(text: string, replace: (email: string) => string): str
   for (let token = local.exec(text); token !== null; token = local.exec(text)) {
     const at = local.lastIndex;
     if (text[at] !== '@') continue;
+    // Quotes can also enclose prose that holds an address. If no domain follows
+    // them, read what is inside. The 64-character bound keeps this linear.
+    if (token[0].startsWith('"')) local.lastIndex = token.index + 1;
     DOMAIN_TOKEN.lastIndex = at + 1;
     // Consecutive separators cannot be part of a domain. Prose can follow
     // the address immediately, as in "person@example.org...thanks".
@@ -77,13 +90,16 @@ function replaceMailboxes(text: string, replace: (email: string) => string): str
     let candidate = firstDomain.slice(0, length);
     if (!candidate) continue;
     if (!isEmailDomain(candidate)) {
-      // A joined emoji can start a display-name suffix. Keep the longest
-      // valid host before one, including hosts that themselves contain emoji.
+      // Text can follow the address with no space. Keep the longest valid host
+      // before it, including hosts that themselves contain emoji.
       // Bound fallback probes to DNS's 253 characters, two UTF-16 units each.
-      const suffixes = [...candidate.slice(0, 2 * 253 + 2).matchAll(/\p{Extended_Pictographic}/gu)];
-      const suffix = suffixes.reverse().find((m) => isEmailDomain(candidate.slice(0, m.index)));
-      if (!suffix) continue;
-      candidate = candidate.slice(0, suffix.index);
+      const suffixes = [...candidate.slice(0, 2 * 253 + 2).matchAll(SUFFIX_START)];
+      const host = suffixes
+        .reverse()
+        .map((m) => candidate.slice(0, m.index).replace(/[.-]{1,508}$/, ''))
+        .find(isEmailDomain);
+      if (host === undefined) continue;
+      candidate = host;
     }
     // Restore the end offset in the original text, including format characters
     // in the mailbox, before passing its unmodified spelling to the caller.
