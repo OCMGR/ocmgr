@@ -1,3 +1,4 @@
+import { ENRICHMENT_MOVED_MESSAGES } from '@ocmgr/core';
 import { screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -146,6 +147,26 @@ it('drops even defaulted MCP settings when switching to Apollo', async () => {
       replace: true,
     }),
   );
+});
+
+it('says which credential to enter again when the server address changes', async () => {
+  const user = await fillMcp();
+  await user.type(screen.getByLabelText(/Provider API key/), 'synthetic-key');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  await screen.findByText('142 users on the first page');
+  server.use(
+    http.get('/v1/connections/:id', () => HttpResponse.json({ config: {} })),
+    http.patch('/v1/connections/:id', () =>
+      HttpResponse.json(
+        { error: { code: 'USAGE', message: ENRICHMENT_MOVED_MESSAGES.apiKey } },
+        { status: 400 },
+      ),
+    ),
+  );
+  await user.type(screen.getByLabelText('MCP server URL'), '/new');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  expect(await screen.findByText(/The stored API key or token was given for/)).toBeVisible();
+  expect(screen.getByText('Enter the one for the new address.')).toBeVisible();
 });
 
 it.each(['mode', 'provider', 'URL', 'client'])(
