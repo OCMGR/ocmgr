@@ -291,9 +291,12 @@ const automationsRoute = createRoute({
         ? { executor: text(search.executor)?.trim().slice(0, 256) }
         : {}),
       ...dayRange(search),
-      ...(isChoice(search.origin, ['datum', 'slack']) ? { origin: search.origin } : {}),
+      ...(isChoice(search.origin, ['datum', 'slack', 'tightknit'])
+        ? { origin: search.origin }
+        : {}),
       ...(isChoice(search.state, [
         'running',
+        'stalled',
         'waiting',
         'failed',
         'completed',

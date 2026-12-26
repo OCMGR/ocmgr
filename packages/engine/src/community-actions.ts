@@ -12,6 +12,7 @@ import {
 } from './community-action-holders.js';
 import { erasedGuard } from './erasedGuard.js';
 import { parseInstantBound } from './instant.js';
+import { JOURNEY_KIND, readJourney } from './journey-progress.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
@@ -43,6 +44,7 @@ const reportable = z.enum([
 const kind = z.enum([
   ...reportable.options,
   'slack_workflow',
+  JOURNEY_KIND,
   'journey_completed',
   'milestone_completed',
   'award_given',
@@ -69,7 +71,7 @@ export const actionInput = z.strictObject({
   parent_id: z.uuid().optional(),
 });
 const recordType = z.enum(['intervention', 'member_event', 'provider_execution']);
-const classification = sql`case when community_actions.principal='workspace' and community_actions.kind='slack_workflow' then 'provider_execution' when community_actions.principal='workspace' and community_actions.kind in ('journey_completed','milestone_completed','award_given','event_registered','event_unregistered') then 'member_event' else 'intervention' end`;
+const classification = sql`case when community_actions.principal='workspace' and community_actions.kind in ('slack_workflow','tightknit_journey') then 'provider_execution' when community_actions.principal='workspace' and community_actions.kind in ('journey_completed','milestone_completed','award_given','event_registered','event_unregistered') then 'member_event' else 'intervention' end`;
 export const actionQuery = z.strictObject({
   record_type: recordType.optional(),
   until: z.iso.datetime({ offset: true }).optional(),
@@ -102,6 +104,16 @@ const view = z.object({
 export const actionPage = z.object({ actions: z.array(view), nextCursor: z.uuid().nullable() });
 export const actionDetail = view.extend({
   history: z.array(z.object({ source: z.string(), state, at: z.string() })),
+  journey: z
+    .object({
+      name: z.string(),
+      state: z.enum(['running', 'stalled', 'completed']),
+      milestones: z.array(
+        z.object({ id: z.string(), name: z.string(), completed_at: z.string().nullable() }),
+      ),
+    })
+    .optional()
+    .describe('A Tightknit journey run: its milestones in order, finished or not.'),
 });
 function project(row: {
   liveRun: string | null;
@@ -112,7 +124,7 @@ function project(row: {
   return view.parse({
     id: r.id,
     record_type:
-      r.principal === 'workspace' && r.kind === 'slack_workflow'
+      r.principal === 'workspace' && (r.kind === 'slack_workflow' || r.kind === JOURNEY_KIND)
         ? 'provider_execution'
         : r.principal === 'workspace' && !reportable.safeParse(r.kind).success
           ? 'member_event'
@@ -341,8 +353,10 @@ async function readAction(tx: TenantTx, a: OperationsAccess, id: string) {
         : [],
     ),
   );
+  const journey = row.action.kind === JOURNEY_KIND ? await readJourney(tx, id) : undefined;
   return actionDetail.parse({
     ...(await namesFor(tx, a, [project(row)]))[0],
+    ...(journey ? { journey } : {}),
     history: facts.map((f) => ({
       source:
         f.source === 'workflow_step_execution_result' && numbers.has(f.evidenceKey.split(':')[1])
@@ -558,7 +572,7 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
  ), outreach as (
  select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence
  from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
- where ${visible(a)} and ${held}
+ where ${visible(a)} and ${held} and community_actions.kind<>${JOURNEY_KIND}
  )
  select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
  (select * from contributions where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
