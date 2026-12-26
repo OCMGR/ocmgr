@@ -11,6 +11,7 @@ import {
 } from '../api/passkeys.js';
 import { useSession, useSignOut } from '../api/session.js';
 import { localCallback } from '../api/two-factor.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -28,6 +29,7 @@ export function FactorFrame({
   description: string;
   children: ReactNode;
 }) {
+  usePageTitle(title);
   return (
     <ToastHost>
       <div className={styles.screen} data-brand="datum">

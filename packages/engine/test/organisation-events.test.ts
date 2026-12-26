@@ -35,8 +35,11 @@ import {
   tagOrganisation,
   untagOrganisation,
 } from '../src/organisations.js';
+import { refreshDerivedProfiles } from '../src/profile-derived.js';
+import { markDerivedDirty } from '../src/profile-dirty.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
+import { refreshSegment } from '../src/segment-membership.js';
 import { createSegment, segmentStatus } from '../src/segments.js';
 import { observeGithubMembership } from './github-membership-fixture.js';
 
@@ -197,6 +200,79 @@ describe.skipIf(databaseUrl() === null)('organisation life-cycle events', () => 
       // The rebuild recomputes the name from the domain, so a hand edit is
       // reverted — and the revert is itself a change a mapping would send.
       expect(renamed?.payload.changed).toContain('name');
+    });
+  });
+
+  it.each(['scoped rebuild', 'profile recompute', 'deferred refresh'])(
+    'updates a coworker’s search segment and its referrer after a name correction (%s)',
+    async (path) => {
+      const ws = await seedWorkspaceWithPersonalData(t.system);
+      const { ada, grace, segments } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        const run = await seedIngestRun(tx, connection);
+        const ada = await seedAt(tx, connection, run, 'ada@acme.io');
+        const grace = await seedAt(tx, connection, run, 'grace@acme.io');
+        await rebuildOrganisations(tx);
+        await tx.execute(
+          sql`update organisations set name = 'Old name' where key = 'domain:acme.io'`,
+        );
+        const search = await createSegment(tx, {
+          name: 'Acme people',
+          definition: { filter: { field: 'contact.search', op: 'contains', value: 'acme' } },
+        });
+        const outer = await createSegment(tx, {
+          name: 'Referrer',
+          definition: { filter: { field: 'contact.segments', op: 'any_of', value: [search.id] } },
+        });
+        if (path === 'deferred refresh') await markDerivedDirty(tx, [grace.memberId]);
+        return { ada, grace, segments: [search.id, outer.id].sort() };
+      });
+      const memberships = () =>
+        t.db.tenant(ws, async (tx) =>
+          (
+            await tx.execute<{ segment_id: string }>(sql`
+            select segment_id from segment_memberships
+            where member_id = ${ada.memberId}::uuid and left_at is null order by segment_id
+          `)
+          ).rows.map((row) => row.segment_id),
+        );
+      expect(await memberships()).toEqual([]);
+      if (path === 'deferred refresh') {
+        await t.db.tenant(ws, refreshDerivedProfiles);
+        const queued = await t.db.tenant(ws, (tx) =>
+          tx.execute<{ id: string }>(sql`
+            select id from segments where evaluated_at is null and refresh_queued_at is not null order by id
+          `),
+        );
+        expect(queued.rows.map((row) => row.id)).toEqual(segments);
+        for (const id of segments) await t.db.tenant(ws, (tx) => refreshSegment(tx, id));
+      } else if (path === 'profile recompute') {
+        await t.db.tenant(ws, (tx) => recomputeProfiles(tx, [grace.memberId]));
+      } else {
+        await t.db.tenant(ws, (tx) => refreshOrganisationsFor(tx, [grace.memberId]));
+      }
+      expect(await memberships()).toEqual(segments);
+    },
+  );
+
+  it('keeps search segments current when only the coworker count changes', async () => {
+    const ws = await seedWorkspaceWithPersonalData(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const run = await seedIngestRun(tx, connection);
+      await seedAt(tx, connection, run, 'ada@acme.io');
+      await rebuildOrganisations(tx);
+      await createSegment(tx, { name: 'Acme people', definition: { query: 'acme' } });
+      const grace = await seedAt(tx, connection, run, 'grace@acme.io');
+      await markDerivedDirty(tx, [grace.memberId]);
+    });
+    await t.db.tenant(ws, refreshDerivedProfiles);
+    await t.db.tenant(ws, async (tx) => {
+      const [org] = await tx.select().from(schema.organisations);
+      expect(org?.memberCount).toBe(2);
+      const [search] = await tx.select().from(schema.segments);
+      expect(search?.evaluatedAt).toBeInstanceOf(Date);
+      expect(search?.refreshQueuedAt).toBeNull();
     });
   });
 

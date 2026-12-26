@@ -97,6 +97,7 @@ import { organisationTagsChanged } from './organisation-tags-changed.js';
 import { organisationNameFromDomain } from './provenance.js';
 import { clampLimit, decodeCursor, encodeCursor } from './query-helpers.js';
 import {
+  evaluateCoworkers,
   evaluateSegmentsFor,
   INLINE_MEMBER_LIMIT,
   markSegmentsStale,
@@ -391,6 +392,8 @@ export interface RebuildOrganisationsOptions {
    * active members of every organisation that moved, other than the scope.
    */
   coworkers?: Set<string>;
+  /** The subset whose employer was renamed, so searches can change too. */
+  renamedCoworkers?: Set<string>;
   /** Historical imports derive organizations without announcing old facts. */
   historical?: boolean;
 }
@@ -890,48 +893,56 @@ export async function rebuildOrganisations(
       // its coworkers anyway would turn every profile write at a large employer
       // into a coworker scan, and past INLINE_MEMBER_LIMIT into marking every
       // filter segment stale, on each recompute of a backfill.
-      const moved = [...new Set([...touchedIds, ...after.keys(), ...before.keys()])].filter(
-        (id) => {
-          const was = before.get(id);
-          const now = after.get(id);
-          if (was === undefined || now === undefined) return true;
-          return SEGMENT_READABLE.some((field) => was[field] !== now[field]);
-        },
-      );
-      for (const slice of chunk(moved)) {
-        // One extra id is enough to request the deferred refresh of the
-        // segments a coworker can move. A large employer must not turn a
-        // one-member profile write into an unbounded coworker read.
-        if (coworkers.size > INLINE_MEMBER_LIMIT) break;
-        if (slice.length === 0) continue;
-        // Active members only: the merged-away ancestors the walk above added
-        // are nobody's coworkers.
-        const rows = await tx
-          .selectDistinct({ memberId: organisationMembers.memberId })
-          .from(organisationMembers)
-          .innerJoin(
-            members,
-            and(
-              eq(members.workspaceId, organisationMembers.workspaceId),
-              eq(members.id, organisationMembers.memberId),
-            ),
-          )
-          .where(
-            and(inArray(organisationMembers.organisationId, slice), eq(members.status, 'active')),
-          )
-          // The scope's own rows come back too and are not coworkers.
-          .limit(INLINE_MEMBER_LIMIT + 1 + scoped.size);
-        for (const row of rows) if (!scoped.has(row.memberId)) coworkers.add(row.memberId);
+      const renamed: string[] = [];
+      const moved: string[] = [];
+      for (const id of new Set([...touchedIds, ...after.keys(), ...before.keys()])) {
+        const was = before.get(id);
+        const now = after.get(id);
+        if (was && now && was.name !== now.name) renamed.push(id);
+        else if (!was || !now || SEGMENT_READABLE.some((field) => was[field] !== now[field]))
+          moved.push(id);
       }
+      // Bound the two lookups separately: a large count change must neither
+      // hide a rename nor send unrelated searches to the sweep.
+      const renamedCoworkers = options.renamedCoworkers ?? new Set<string>();
+      const collect = async (organisationIds: string[], target: Set<string>) => {
+        for (const slice of chunk(organisationIds)) {
+          // One extra id is enough to request the deferred refresh of the
+          // segments a coworker can move. A large employer must not turn a
+          // one-member profile write into an unbounded coworker read.
+          if (target.size > INLINE_MEMBER_LIMIT) break;
+          if (slice.length === 0) continue;
+          // Active members only: the merged-away ancestors the walk above added
+          // are nobody's coworkers.
+          const rows = await tx
+            .selectDistinct({ memberId: organisationMembers.memberId })
+            .from(organisationMembers)
+            .innerJoin(
+              members,
+              and(
+                eq(members.workspaceId, organisationMembers.workspaceId),
+                eq(members.id, organisationMembers.memberId),
+              ),
+            )
+            .where(
+              and(inArray(organisationMembers.organisationId, slice), eq(members.status, 'active')),
+            )
+            // The scope's own rows come back too and are not coworkers.
+            .limit(INLINE_MEMBER_LIMIT + 1 + scoped.size);
+          for (const row of rows) if (!scoped.has(row.memberId)) target.add(row.memberId);
+        }
+      };
+      if (renamed.length) {
+        await collect(renamed, renamedCoworkers);
+        for (const id of renamedCoworkers) coworkers.add(id);
+      }
+      await collect(moved, coworkers);
       if (options.evaluateSegments !== false) {
         // The members asked about against every segment, always inline; their
         // coworkers only against the segments an employer can move, deferred
         // past the bound.
         await evaluateSegmentsFor(tx, [...scoped], { by: 'organisations.refresh' });
-        await evaluateSegmentsFor(tx, [...coworkers], {
-          by: 'organisations.refresh',
-          organisationOnly: true,
-        });
+        await evaluateCoworkers(tx, coworkers, renamedCoworkers, { by: 'organisations.refresh' });
       }
     }
   }

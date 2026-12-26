@@ -525,6 +525,7 @@ function SetupForm({
         : {},
   );
   const [id, setId] = useState<string>();
+  const [storedSecrets, setStoredSecrets] = useState<string[]>([]);
   const saved = useRef<string | undefined>(undefined);
   const prepareWebhook = usePrepareConnectionWebhook(id ?? '');
   /*
@@ -805,6 +806,7 @@ function SetupForm({
         saved.current = created.id;
         if (setup.ownApp) savedApp.current = instance ? 'instance' : 'own';
         setId(created.id);
+        setStoredSecrets(created.credentials ?? []);
         setValues((previous) =>
           Object.fromEntries(
             Object.entries(previous).filter(
@@ -821,7 +823,7 @@ function SetupForm({
          * config, including authorization's keys, remove what the form cleared,
          * and replace each submitted value whole; nested inputs replace one leaf.
          */
-        const { config: stored } = await api
+        const { config: stored, credentials: names } = await api
           .GET('/v1/connections/{id}', { params: { path: { id: connectionId } } })
           .then(unwrap)
           .catch(() => {
@@ -846,7 +848,7 @@ function SetupForm({
           }
         }
         for (const [name, value] of filled) place(next, name, value);
-        await api
+        const updated = await api
           .PATCH('/v1/connections/{id}', {
             params: { path: { id: connectionId } },
             body: {
@@ -858,6 +860,7 @@ function SetupForm({
           })
           .then(unwrap)
           .catch(writeFailure);
+        setStoredSecrets(Array.isArray(updated.credentials) ? updated.credentials : (names ?? []));
         for (const name of cleared) sent.current.delete(name);
       }
       setValues((previous) =>
@@ -998,7 +1001,7 @@ function SetupForm({
           autoComplete={input.kind === 'secret' ? 'new-password' : 'off'}
           value={String(values[input.name] ?? '')}
           placeholder={
-            id && input.kind === 'secret'
+            input.kind === 'secret' && storedSecrets.includes(input.name)
               ? 'Stored in the vault'
               : setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
                 ? 'UC… or https://www.youtube.com/channel/UC…'
@@ -1009,12 +1012,16 @@ function SetupForm({
                     : undefined
           }
           required={
-            input.required &&
-            !id &&
-            // The post-authorization picker fills a Typeform's form, so it
-            // must not block Connect. Verify still refuses a single-form
-            // source with none.
-            !(typeform && input.name === 'form_id' && !authorized)
+            (mcpOAuth &&
+              values.auth === 'oauth2' &&
+              input.name === 'clientId' &&
+              !storedSecrets.includes('clientId')) ||
+            (input.required &&
+              !id &&
+              // The post-authorization picker fills a Typeform's form, so it
+              // must not block Connect. Verify still refuses a single-form
+              // source with none.
+              !(typeform && input.name === 'form_id' && !authorized))
           }
           disabled={inputDisabled(input)}
           onChange={(e) => {

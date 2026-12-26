@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import type { Workspace } from '../api/auth.js';
 import { useSwitchWorkspace } from '../api/session.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 
 /** Select on the server before any workspace queries are allowed to mount. */
 export function WorkspacePicker({ workspaces }: { workspaces: Workspace[] }) {
   const change = useSwitchWorkspace();
+  usePageTitle('Choose a workspace');
   const attempted = useRef<string | null>(null);
   const single = workspaces.length === 1 ? workspaces[0]?.id : undefined;
   const { mutate } = change;

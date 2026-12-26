@@ -9,6 +9,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ssoLookupOptions } from '../api/auth.js';
 import { docsUrl } from '../lib/docs.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { ssoProviderInfo } from '../lib/sso.js';
 
 /** The error code from `/?error=…`, when the page was reached by one. */
@@ -154,6 +155,7 @@ export function AuthErrorPage({ code, search = '' }: { code: string; search?: st
   });
   const label = data?.sso && data.providerId === providerId ? ssoProviderInfo(data).name : 'SSO';
   const { title, body, agent } = explain(code, validDomain ? domain : null, label);
+  usePageTitle(title);
   const restart = validProvider
     ? `/auth/sso/start?providerId=${encodeURIComponent(providerId)}`
     : '/';

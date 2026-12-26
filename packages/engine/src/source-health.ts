@@ -6,6 +6,7 @@ export function sourceHealth(input: {
   direction: 'source' | 'sink';
   /** This connection has a usable OAuth flow, not just a connector that supports one. */
   oauthConfigured?: boolean;
+  credentialFree?: boolean;
   status: string;
   missing: boolean;
   emailScopeMissing: boolean;
@@ -58,7 +59,8 @@ export function sourceHealth(input: {
       ...(input.gatewayRotation.since ? { since: input.gatewayRotation.since } : {}),
     };
   if (input.status === 'paused') return { state: 'paused' };
-  if (input.status === 'needs_reauth') return attention('reconnect_required', 'reconnect');
+  if (input.status === 'needs_reauth')
+    return attention('reconnect_required', input.credentialFree ? 'verify' : 'reconnect');
   const neverRan = !input.hasRun && !input.lastSuccessAt && !input.lastEventAt;
   if (input.status === 'disconnected' || input.missing) {
     const repair =

@@ -458,6 +458,61 @@ describe('Home digest', () => {
     ).toBeVisible();
   });
 
+  it('opens the enrichment sign-in from a reconnect repair', async () => {
+    const result = digestFixture();
+    const health = {
+      state: 'attention',
+      reason: 'reconnect_required',
+      fix: { action: 'reconnect' },
+    } as const;
+    result.needs_you = {
+      open: 1,
+      items: [
+        {
+          kind: 'sources',
+          open: true,
+          total: 1,
+          needing_attention: 1,
+          oldest_success_at: null,
+          problems: [
+            { connection_id: 'c1', kind: 'enrichment', name: 'Provider', health, since: null },
+          ],
+        },
+      ],
+    };
+    server.use(
+      http.get('/v1/digest', () => HttpResponse.json(result)),
+      http.get('/v1/connections', () =>
+        HttpResponse.json({
+          connections: [
+            {
+              id: 'c1',
+              kind: 'enrichment',
+              provider: 'mcp',
+              name: 'Provider',
+              authKind: 'oauth2',
+              status: 'needs_reauth',
+              health,
+            },
+          ],
+        }),
+      ),
+      http.post('/v1/connections/c1/connect', () =>
+        HttpResponse.json({ human_url: '/connect/enrichment/start?connection=c1' }),
+      ),
+    );
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { user } = mountAt('/');
+    await user.click(await screen.findByRole('button', { name: 'Reconnect →' }));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith(
+        'http://ocmgr.test/connect/enrichment/start?connection=c1&expected_workspace=ws-1&expected_user=user-1',
+        '_blank',
+        'noopener,noreferrer',
+      ),
+    );
+  });
+
   it('starts OAuth, verifies on return and refreshes the digest', async () => {
     server.use(
       http.get('/v1/connections', () =>

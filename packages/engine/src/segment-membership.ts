@@ -145,8 +145,12 @@ export interface EvaluateSegmentsOptions {
    * Only the segments whose filter reads an `organisation.*` field: the ones
    * an employer's change can move for somebody whose own record did not
    * change (a coworker). Past the inline bound only these are marked stale.
+   *
+   * `'own'` is for members whose own organisations may have changed. It adds
+   * the segments that search, because a search finds a member by the name of
+   * their organisation, and that is a coworker's concern only if a name moves.
    */
-  organisationOnly?: boolean;
+  organisationOnly?: true | 'own';
   /**
    * The caller's own `member.updated` for these members (a tag added or
    * removed), folded into the one this call records for anybody it moves, so a
@@ -170,6 +174,8 @@ interface LiveSegment {
   id: string;
   /** Whether the filter names an `organisation.*` field. */
   readsOrganisation: boolean;
+  /** Whether it reads a member's own organisations: the same, or a search. */
+  readsOwnOrganisation: boolean;
   name: string;
   definitionVersion: number;
   pendingClearing: boolean;
@@ -202,9 +208,13 @@ function idScope(ids: readonly string[]): SQL {
  * coworker's membership stale until the hourly sweep. Cycle-safe: saving and
  * compiling both refuse a segment that reaches itself, but a visited set costs
  * nothing.
+ *
+ * With `own`, whether it can change when the member's own organisations do. That
+ * adds a member search, which matches the name of an organisation they are in.
  */
 function organisationReader(
   rows: readonly { id: string; name: string; definition: unknown; statuses: unknown }[],
+  own = false,
 ): (id: string) => boolean {
   const byKey = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
@@ -227,6 +237,10 @@ function organisationReader(
     }
     return out;
   };
+  const searches = (definition: unknown, filters: string): boolean =>
+    filters.includes('"contact.search"') ||
+    // The legacy key for the same condition.
+    Boolean((definition as { query?: unknown } | null)?.query);
   const memo = new Map<string, boolean>();
   const reads = (id: string, visiting: Set<string>): boolean => {
     const known = memo.get(id);
@@ -234,10 +248,12 @@ function organisationReader(
     const row = byKey.get(id);
     if (row === undefined || visiting.has(id)) return false;
     visiting.add(id);
-    const own = [row.definition ?? {}, ...statusFilters(row.statuses)];
+    const filters = [row.definition ?? {}, ...statusFilters(row.statuses)];
+    const text = JSON.stringify(filters);
     const result =
-      JSON.stringify(own).includes('"organisation.') ||
-      references(own).some((ref) => {
+      text.includes('"organisation.') ||
+      (own && searches(row.definition, text)) ||
+      references(filters).some((ref) => {
         const target = byKey.get(ref);
         return target !== undefined && reads(target.id, visiting);
       });
@@ -269,7 +285,9 @@ async function liveSegments(
   // another segment later in this same transaction.
   const rows = await lockSegmentRows(tx, mode);
   const wanted = only === undefined ? null : new Set(only);
-  const readsOrganisation = organisationReader(rows.filter((r) => r.deletedAt === null));
+  const undeleted = rows.filter((r) => r.deletedAt === null);
+  const readsOrganisation = organisationReader(undeleted);
+  const readsOwnOrganisation = organisationReader(undeleted, true);
   const out: LiveSegment[] = [];
   const recovered: string[] = [];
   for (const row of rows) {
@@ -287,6 +305,9 @@ async function liveSegments(
       predicate = await segmentPredicate(
         tx,
         row.definition as unknown as Parameters<typeof segmentPredicate>[1],
+        undefined,
+        // Membership is only ever compared for a page of named members.
+        { fewMembers: true },
       );
       automatic = await compileAutomaticStatuses(tx, row.statuses);
     } catch (error) {
@@ -313,6 +334,7 @@ async function liveSegments(
       id: row.id,
       definition: row.definition as SegmentDefinition,
       readsOrganisation: readsOrganisation(row.id),
+      readsOwnOrganisation: readsOwnOrganisation(row.id),
       name: row.name,
       definitionVersion: row.definitionVersion,
       pendingClearing: row.announceLeftAt !== null,
@@ -458,11 +480,13 @@ export async function deferDerivedSegments(
   tx: TenantTx,
   coworkers: ReadonlySet<string>,
   evaluationRolledBack: boolean,
+  nameChanged: boolean,
 ): Promise<void> {
   await requireGraphFence(tx, 'profile.derived');
   const rows = await tx.select().from(segments).orderBy(segments.id).for('no key update');
   const live = rows.filter((row) => row.deletedAt === null);
-  const readsOrganisation = organisationReader(live);
+  // Rolled back, the profiled members' own evaluation is owed as well.
+  const readsOrganisation = organisationReader(live, evaluationRolledBack || nameChanged);
   // A truncated coworker lookup cannot prove a completed page is unaffected.
   const firstCoworker =
     coworkers.size <= INLINE_MEMBER_LIMIT ? [...coworkers].sort()[0] : undefined;
@@ -773,6 +797,26 @@ export async function evaluateSegmentsFor(
   return result;
 }
 
+/** A rename changes the names searchable for every member of that employer. */
+export async function evaluateCoworkers(
+  tx: TenantTx,
+  coworkers: ReadonlySet<string>,
+  renamed: ReadonlySet<string>,
+  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId'>,
+) {
+  if (renamed.size) {
+    await evaluateSegmentsFor(tx, [...renamed], { ...options, organisationOnly: 'own' });
+    if (renamed.size === coworkers.size || renamed.size > INLINE_MEMBER_LIMIT) return;
+  }
+  // Keep the overflow marker for a truncated lookup, even if some of the
+  // returned members were already evaluated for a rename.
+  const others =
+    coworkers.size > INLINE_MEMBER_LIMIT
+      ? [...coworkers]
+      : [...coworkers].filter((id) => !renamed.has(id));
+  await evaluateSegmentsFor(tx, others, { ...options, organisationOnly: true });
+}
+
 async function evaluateSegments(
   tx: TenantTx,
   memberIds: readonly string[],
@@ -790,7 +834,11 @@ async function evaluateSegments(
   const unevaluable: string[] = [];
   const newlyBroken: string[] = [];
   const live = (await liveSegments(tx, undefined, unevaluable, 'held', newlyBroken)).filter(
-    (segment) => options.organisationOnly !== true || segment.readsOrganisation,
+    (segment) =>
+      options.organisationOnly === undefined ||
+      (options.organisationOnly === 'own'
+        ? segment.readsOwnOrganisation
+        : segment.readsOrganisation),
   );
   await markBroken(tx, newlyBroken);
   result.segments = live.length;

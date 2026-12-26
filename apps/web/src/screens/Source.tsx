@@ -423,8 +423,14 @@ function ConnectionScreen({
   const runnable = !sink && !push && kind !== 'enrichment' && c.browserUpload !== true;
   const reconnect = reconnectHref(c);
   const auth = setup.data?.auth;
+  const noAuth =
+    kind === 'enrichment' &&
+    config.data?.config.provider === 'mcp' &&
+    config.data.config.auth === 'none';
+  const canCheck = !stopped || (noAuth && c.status === 'needs_reauth');
   const tokenInput = setup.data?.inputs.find(
     (input) =>
+      !noAuth &&
       input.kind === 'secret' &&
       ((auth?.kind === 'oauth2' && auth.tokenInputs?.includes(input.name)) ||
         (kind === 'segment' && input.name === 'publicApiToken') ||
@@ -648,7 +654,7 @@ function ConnectionScreen({
                     Matching settings
                   </Link>
                 )}
-                {!archivedJudgment && !stopped && kind !== 'slack-export' && isOwner && (
+                {!archivedJudgment && canCheck && kind !== 'slack-export' && isOwner && (
                   <Tooltip
                     content={`Re-checks the token and its scopes with ${connector?.name ?? kind} and updates this list.`}
                   >
