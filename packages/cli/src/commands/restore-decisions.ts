@@ -71,6 +71,7 @@ import {
   STOPPED_DELIVERY,
   STOPPED_STATUSES,
 } from '@ocmgr/engine';
+import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { CliError } from '../errors.js';
 import { DECISION_TABLES, majorVersion, pgDumpConnection, toolVersion } from './backup.js';
@@ -1199,7 +1200,11 @@ export async function overlayDecisions(
               workspaceId,
               { apply: true },
             );
-            await followJourneyAccounts(tx, result.repointed);
+            // This also restores into a database from before journeys were stored.
+            const { rows } = await tx.execute<{ stored: boolean }>(
+              sql`select to_regclass('public.provider_workflows') is not null as stored`,
+            );
+            if (rows[0]?.stored) await followJourneyAccounts(tx, result.repointed);
             return result;
           });
           membership.push({

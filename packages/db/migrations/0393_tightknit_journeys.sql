@@ -21,6 +21,6 @@ GRANT SELECT, INSERT ON provider_workflows TO ocmgr_app;--> statement-breakpoint
 GRANT UPDATE (name, steps, checked_at) ON provider_workflows TO ocmgr_app;
 --> statement-breakpoint
 -- Erasure finds a journey run by its account, not by when it was recorded.
-GRANT SELECT ON provider_workflows TO ocmgr_redactor;--> statement-breakpoint
+GRANT SELECT (workspace_id, connection_id, external_id) ON provider_workflows TO ocmgr_redactor;--> statement-breakpoint
 GRANT SELECT (id, workspace_id, principal, client_id, operation_key, kind) ON community_actions TO ocmgr_redactor;--> statement-breakpoint
 GRANT SELECT (action_id) ON community_action_subjects TO ocmgr_redactor;
