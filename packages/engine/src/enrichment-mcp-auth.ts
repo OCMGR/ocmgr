@@ -388,7 +388,11 @@ export async function enrichmentMcpToken(
     }
   }
   const current = await load(db, ws, id);
-  if (binding(current.config, current.credentials) !== expected)
+  const currentServer = current.credentials.mcp_server_url;
+  if (
+    binding(current.config, current.credentials) !== expected ||
+    (currentServer !== undefined && currentServer !== current.config.url)
+  )
     throw new ConnectionConfigChangedError();
   try {
     const token = OAuthTokensSchema.parse(

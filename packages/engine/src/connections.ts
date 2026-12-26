@@ -43,6 +43,7 @@ import {
   sameInstanceValue,
 } from '@ocmgr/core';
 import { lockWorkspace as lockGraph, schema, type TenantTx } from '@ocmgr/db';
+import { McpUrl } from '@ocmgr/enrichment-mcp';
 import { SEGMENT_NO_DELETION_TOKEN, s3Partition } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
@@ -775,7 +776,13 @@ export async function updateConnection(
   let changedCredentials: string[] = [];
   let replacedOAuthApp = false;
   const sheetsModeChanged = connectorName === 'piece:google-sheets' && before.app !== parsed.app;
-  if (input.credentials !== undefined || sheetsModeChanged) {
+  const credentialUpdate = input.credentials !== undefined || sheetsModeChanged;
+  const previousMcpUrl =
+    connectorName === 'enrichment' && before.provider === 'mcp'
+      ? McpUrl.parse(before.url)
+      : undefined;
+  const mcpMoved = previousMcpUrl !== undefined && previousMcpUrl !== parsed.url;
+  if (credentialUpdate || mcpMoved) {
     const patch = CredentialPatch.parse(input.credentials ?? {});
     const current = await readCredentials(tx, row.id);
     assertKnownCredentials(connector, patch, current);
@@ -834,10 +841,18 @@ export async function updateConnection(
     // Removing the ID takes its secret, or a later call could pair it with a new ID.
     if ((zoomAppChanged || sheetsAppChanged) && !next.clientId && !patch.clientSecret)
       delete next.clientSecret;
-    credentials = Object.keys(next).sort();
+    if (credentialUpdate) credentials = Object.keys(next).sort();
     changedCredentials = changedKeys(current, next);
-    if (changedCredentials.length)
+    // Bind a legacy grant before losing its server, after counting the caller's edits.
+    const stamp = mcpMoved && next.mcp_tokens && current.mcp_server_url === undefined;
+    if (stamp) next.mcp_server_url = previousMcpUrl;
+    if (credentials && changedCredentials.length)
       await setCredentials(tx, row.id, credentials.length ? next : null);
+    else if (stamp)
+      await setCredentials(tx, row.id, next, {
+        preserveConnectionVerification: true,
+        preserveSinkVerification: true,
+      });
     if (connectorName === 'segment' && Object.keys(patch).length && next.publicApiToken?.trim()) {
       // Cleanup remains due even while ordinary writes wait for sink verification.
       const { sinkDeliveries, sinks } = schema;

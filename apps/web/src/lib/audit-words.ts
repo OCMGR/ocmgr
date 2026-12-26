@@ -107,7 +107,7 @@ export const ACTION_WORDS: Record<string, string> = {
   'destination.created': 'added a destination',
   'destination.updated': 'changed a destination',
   'destination.archived': 'archived a destination',
-  'destination.enabled': 'turned a destination on',
+  'destination.enabled': 'turned on or restored a destination',
   'destination.disabled': 'turned a destination off',
   'destination.secret_rotated': 'replaced a destination’s signing secret',
   'destination.delivery_retried': 'requested a delivery retry',

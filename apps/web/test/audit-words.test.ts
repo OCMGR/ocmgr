@@ -15,6 +15,7 @@ describe('History wording', () => {
 it.each(
   Object.entries({
     'member.labels_adopted': 'reconciled details between member records',
+    'destination.enabled': 'turned on or restored a destination',
     'destination.test_sent': 'queued a test event for a destination',
     'destination.member_sent': 'recorded a member send attempt to an agent',
     'destination.organisation_sent': 'recorded an organization send attempt to an agent',
