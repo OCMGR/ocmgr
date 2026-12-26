@@ -63,7 +63,8 @@ function silenceCommanderErrors(command: Command, json: boolean): void {
  * right answer for a bug nobody classified.
  */
 export async function run(argv: readonly string[], io: Io = processIo): Promise<number> {
-  const json = argv.includes('--json');
+  const end = argv.indexOf('--');
+  const json = (end === -1 ? argv : argv.slice(0, end)).includes('--json');
   const program = buildProgram();
   silenceCommanderErrors(program, json);
   try {

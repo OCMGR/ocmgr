@@ -18,6 +18,7 @@ import { registerReports } from '../src/commands/reports.js';
 import { registerReview } from '../src/commands/review.js';
 import { registerRouting } from '../src/commands/routing.js';
 import { registerSinks } from '../src/commands/sinks.js';
+import { registerSlackExport } from '../src/commands/slack-export.js';
 import { toCliError } from '../src/errors.js';
 
 const mocks = vi.hoisted(() => ({ close: vi.fn(), readFile: vi.fn(), tenant: vi.fn() }));
@@ -148,6 +149,7 @@ describe('JSON flags and files outside the first sweep', () => {
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const program = new Command().option('--json').option('--workspace <id>');
     registerMigration(program);
+    registerSlackExport(program);
     registerWorkspaceSettings(program);
     registerDoctor(program);
     await program.parseAsync([...args, '--json', '--workspace', workspace], { from: 'user' });
@@ -157,7 +159,41 @@ describe('JSON flags and files outside the first sweep', () => {
     };
   }
 
+  it('rejects invalid UTF-8 inside JSON strings instead of changing the uploaded data', async () => {
+    const file = join(dir, 'corrupt.json');
+    await writeFile(
+      file,
+      Buffer.concat([
+        Buffer.from('{"secret":"private-example'),
+        Buffer.from([0xff]),
+        Buffer.from('"}'),
+      ]),
+    );
+    const result = await run(['slack-export', 'import', workspace, '--batch', file]);
+    expect(result.error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('UTF-8'),
+    });
+    expect(JSON.stringify(result)).not.toContain('private-example');
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('rejects oversized Slack export batches before reading their contents', async () => {
+    const file = join(dir, 'large.json');
+    await writeFile(file, Buffer.alloc(768 * 1024 + 1));
+    const result = await run(['slack-export', 'import', workspace, '--batch', file]);
+    expect(result.error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('768 KiB'),
+    });
+    expect(process.exitCode).toBe(2);
+  });
+
   it.each([
+    [
+      'slack-export --batch',
+      () => ['slack-export', 'import', workspace, '--batch', join(dir, 'broken.json')],
+    ],
     [
       'migration --page-file',
       () => ['migration', 'stage', workspace, '--page-file', join(dir, 'broken.json')],

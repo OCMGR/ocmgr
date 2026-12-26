@@ -7,6 +7,7 @@ import type { ToolContext } from '../src/context.js';
 import { EXPLORE_ALLOWLIST, EXPLORE_EXCLUSIONS } from '../src/explore/allowlist.js';
 import { ExploreEnvironment } from '../src/explore/config.js';
 import { compactSchema, HELP_BYTES, toolHelp } from '../src/explore/discovery.js';
+import { EXPLORE_LIMITS } from '../src/explore/protocol.js';
 import { runSandbox } from '../src/explore/runner.js';
 import { createMcpServer } from '../src/server.js';
 import { explore, exploreDispatch } from '../src/tools/explore.js';
@@ -24,6 +25,7 @@ const ctx: ToolContext = {
 };
 afterEach(() => vi.unstubAllEnvs());
 describe('explore explicit policy', () => {
+  const allowed = new Set<string>(EXPLORE_ALLOWLIST);
   it('names the refused request field without repeating its value', async () => {
     const result = await runSandbox(
       `return [
@@ -48,7 +50,6 @@ describe('explore explicit policy', () => {
   });
 
   it('classifies every read and permits only non-admin reads', () => {
-    const allowed = new Set<string>(EXPLORE_ALLOWLIST);
     expect(allowed.size).toBe(EXPLORE_ALLOWLIST.length);
     for (const name of allowed) {
       const tool = TOOLS.find((t) => t.name === name);
@@ -99,8 +100,18 @@ describe('explore explicit policy', () => {
         .map((t) => t.name)
         .sort(),
     );
-    for (const { name } of TOOLS) {
+    expect(Buffer.byteLength(JSON.stringify(found))).toBeLessThanOrEqual(
+      EXPLORE_LIMITS.returnBytes,
+    );
+    for (const { name, annotations } of TOOLS) {
       const help = await exploreDispatch(ctx, { id: 1, op: 'help', name });
+      const match = found.find((result) => result.name === name);
+      if (match) {
+        const callableInExplore = allowed.has(name);
+        expect(match, name).toMatchObject({ callableInExplore });
+        expect(help, name).toMatchObject({ callableInExplore });
+      }
+      expect(help, name).toHaveProperty('annotations', annotations);
       expect(help, name).not.toHaveProperty('error');
       expect(help, name).toHaveProperty('outputSchema');
       expect(Buffer.byteLength(JSON.stringify(help)), name).toBeLessThanOrEqual(HELP_BYTES);
@@ -127,7 +138,10 @@ describe('explore explicit policy', () => {
       const result = (await exploreDispatch(ctx, { id: 1, op: 'search', name: tool.name })) as {
         name: string;
       }[];
-      expect.soft(result[0]?.name, tool.name).toBe(tool.name);
+      expect.soft(result[0], tool.name).toMatchObject({
+        name: tool.name,
+        callableInExplore: allowed.has(tool.name),
+      });
     }
   });
 

@@ -57,7 +57,7 @@ export const add_trusted_issuer = defineTool({
     'Discover public OIDC metadata and signing keys and pin the JWKS URI. Choose allowedGrants explicitly; disabled by default. fromSso copies this workspace’s OIDC provider without credentials. Requires admin scope and owner. dry_run validates discovery and rolls back.',
   input: TrustedIssuerAdd,
   output: TrustedIssuerResult,
-  annotations: WRITE('Trust an identity issuer', false),
+  annotations: { ...WRITE('Trust an identity issuer', false), openWorldHint: true },
   write: true,
   adminOnly: true,
   cli: 'ocmgr idp trust add',

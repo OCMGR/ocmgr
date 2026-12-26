@@ -457,7 +457,8 @@ export function useMembersTable(filter: MembersFilter, include: string = MEMBER_
 export function membersExportHref(filter: MembersFilter): string {
   const params = new URLSearchParams({ format: 'csv', download: '1' });
   for (const [key, value] of Object.entries(memberQuery(filter))) {
-    if (key !== 'tag') params.set(key, String(value));
+    // The export refuses a blank filter; the table on screen treats it as none.
+    if (key !== 'tag' && value !== '') params.set(key, String(value));
   }
   for (const tag of filter.tags ?? []) params.append('tag', tag);
   return workspaceDownloadHref(`${BASE_URL}v1/export?${params.toString()}`);

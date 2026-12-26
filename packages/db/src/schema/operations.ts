@@ -10,7 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { workspaces } from './tables.js';
+import { connections, workspaces } from './tables.js';
 import {
   tenantPolicy,
   timestamptz,
@@ -172,6 +172,11 @@ export const communityActions = pgTable(
     state: str('state'),
     evidence: str('evidence'),
     parentId: uuid('parent_id'),
+    // The observed workflow this run belongs to: a row in provider_workflows.
+    providerWorkflowId: uuid('provider_workflow_id'),
+    // Observed workflow runs only: when it last moved. Null until the walk that
+    // found the run is complete, and its start date with it.
+    progressedAt: timestamptz('progressed_at'),
     occurredAt: timestamptz('occurred_at').notNull(),
   },
   (t) => [
@@ -179,6 +184,31 @@ export const communityActions = pgTable(
     uniqueIndex('action_operation').on(t.workspaceId, t.principal, t.clientId, t.operationKey),
     index('actions_by_run').on(t.workspaceId, t.runId, t.occurredAt).where(sql`run_id is not null`),
     index('action_timeline').on(t.workspaceId, t.occurredAt, t.id),
+  ],
+);
+/**
+ * A workflow that lives in a connected platform, as its admins describe it
+ * there: a Tightknit journey and its milestones. Names only, no member data.
+ */
+export const providerWorkflows = pgTable(
+  'provider_workflows',
+  {
+    ...base(),
+    connectionId: uuid('connection_id').notNull(),
+    externalId: str('external_id'),
+    name: str('name'),
+    steps: jsonb('steps').$type<{ id: string; name: string }[]>().notNull(),
+    /** Progress has been read up to here. */
+    checkedAt: timestamptz('checked_at'),
+  },
+  (t) => [
+    tenantPolicy(),
+    uniqueIndex('provider_workflow').on(t.workspaceId, t.connectionId, t.externalId),
+    foreignKey({
+      name: 'provider_workflows_connection_ref',
+      columns: [t.workspaceId, t.connectionId],
+      foreignColumns: [connections.workspaceId, connections.id],
+    }),
   ],
 );
 export const communityActionSubjects = pgTable(

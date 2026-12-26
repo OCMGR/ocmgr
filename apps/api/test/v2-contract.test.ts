@@ -30,6 +30,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_MAX_BODY_BYTES } from '../src/body.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
 
 const SPEC_PATH = fileURLToPath(
@@ -368,6 +369,36 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
     expect(await response.json()).toMatchObject({ data: { id: `l_${id}`, name: 'paged-tag-200' } });
   });
 
+  it.each([
+    { entityType: ['contact'] },
+    { entityType: 'typo' },
+    { description: 42 },
+    { objectTypeId: false },
+  ])('rejects malformed segment options %j without creating a contact segment', async (options) => {
+    const name = `Invalid segment ${JSON.stringify(options)}`;
+    const response = await h.request('/api/v2/segments', post({ name, ...options }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'invalid_parameters' },
+    });
+    expect(await h.json(`/api/v2/segments?query=${encodeURIComponent(name)}`)).toMatchObject({
+      data: [],
+    });
+  });
+
+  it.each(['object', 'organization'])(
+    'keeps the 501 response for unsupported %s segments',
+    async (entityType) => {
+      const response = await h.request(
+        '/api/v2/segments',
+        post({ name: 'Unsupported', entityType }),
+      );
+      expect(response.status).toBe(501);
+      expect(await response.json()).toMatchObject({ success: false, reason: 'not-implemented' });
+    },
+  );
+
   it('segments: create, list, get and rename all match their schemas', async () => {
     const created = await h.request('/api/v2/segments', post({ name: 'Advocates' }));
     expect(created.status, await created.clone().text()).toBe(201);
@@ -414,6 +445,47 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
     expect(body.data[0]?.serviceName).toBe('generic');
     expect(body).toMatchObject({ meta: { nextCursor: null } });
   });
+
+  it.each([
+    { problem: 'empty body', body: '' },
+    { problem: 'malformed JSON', body: '{' },
+    {
+      problem: 'invalid UTF-8',
+      body: Buffer.concat([
+        Buffer.from('{"sourceId":1,"note":"'),
+        Buffer.of(0xff),
+        Buffer.from('"}'),
+      ]),
+    },
+  ])('returns the documented data-available 400 for $problem', async ({ body }) => {
+    const res = await h.request('/api/v2/data-available', { method: 'POST', body });
+    expect(res.status).toBe(400);
+    const validate = validator(responseSchema('/data-available', 'post', '400'));
+    const failure = await res.json();
+    expect(validate(failure), errorsOf(validate)).toBe(true);
+    expect(failure).toMatchObject({ error: { code: 'invalid_parameters' } });
+  });
+
+  it('keeps the size error for an oversized data-available request', async () => {
+    const res = await h.request('/api/v2/data-available', {
+      method: 'POST',
+      body: ' '.repeat(DEFAULT_MAX_BODY_BYTES + 1),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it.each([false, 1.25, '2001', {}])(
+    'rejects a non-integer data-available sourceId %j',
+    async (sourceId) => {
+      const res = await h.request('/api/v2/data-available', post({ sourceId }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        success: false,
+        message: expect.stringContaining('sourceId'),
+        error: { code: 'invalid_parameters' },
+      });
+    },
+  );
 
   it('POST /data-available succeeds and does nothing', async () => {
     const res = await h.request('/api/v2/data-available', post({ sourceId: 2001 }));

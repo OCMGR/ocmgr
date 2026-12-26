@@ -45,7 +45,8 @@ export interface FeedFilter {
 export function activityExportHref(filter: FeedFilter): string {
   const params = new URLSearchParams({ format: 'csv', download: '1' });
   for (const [key, value] of Object.entries(filter)) {
-    if (value === undefined) continue;
+    // The export refuses a blank filter; the feed on screen treats it as none.
+    if (value === undefined || value === '') continue;
     if (key === 'sort') continue;
     if (key === 'tags' || key === 'actorTags' || key === 'excludeActivityTags') {
       for (const tag of value as string[])

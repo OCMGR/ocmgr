@@ -118,6 +118,21 @@ function conditionValue(
   return labels[String(value)] ?? String(value);
 }
 
+export function InvalidFilterNotice({ onRemove }: { onRemove: () => void }) {
+  return (
+    <ErrorLine className="px-4 py-2 md:px-6">
+      Couldn’t apply the advanced filter in this link. Only the other filters apply.{' '}
+      <button
+        type="button"
+        className="font-medium text-accent-text hover:underline"
+        onClick={onRemove}
+      >
+        Remove invalid filter
+      </button>
+    </ErrorLine>
+  );
+}
+
 export function FilterBuilder({
   savedFilter,
   referenceLabels = {},

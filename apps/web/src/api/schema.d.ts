@@ -1552,7 +1552,7 @@ export interface paths {
     };
     /**
      * List automation runs and pending reports
-     * @description List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.
+     * @description List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum. A Tightknit journey is one run per member, and stalled means no milestone for the days set on its source.
      *
      *     Needs the `read` scope. The same capability is `list_automations` over MCP and `ocmgr automations list` at a terminal.
      */
@@ -1602,7 +1602,7 @@ export interface paths {
     };
     /**
      * Inspect action evidence and outcome
-     * @description Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts.
+     * @description Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts. For a Tightknit journey, also lists its milestones, reached or not.
      *
      *     Needs the `read` scope. The same capability is `get_community_action` over MCP and `ocmgr actions show` at a terminal.
      */
@@ -12596,6 +12596,7 @@ export interface operations {
                     | 'contact'
                     | 'decision'
                     | 'slack_workflow'
+                    | 'tightknit_journey'
                     | 'journey_completed'
                     | 'milestone_completed'
                     | 'award_given'
@@ -12651,9 +12652,10 @@ export interface operations {
         limit?: number | null;
         id?: string;
         cursor?: string;
-        origin?: 'datum' | 'slack';
+        origin?: 'datum' | 'slack' | 'tightknit';
         state?:
           | 'running'
+          | 'stalled'
           | 'waiting'
           | 'failed'
           | 'completed'
@@ -12689,10 +12691,11 @@ export interface operations {
               /** @enum {string} */
               type: 'run' | 'pending_dispatch' | 'provider_execution';
               /** @enum {string} */
-              origin: 'datum' | 'slack';
+              origin: 'datum' | 'slack' | 'tightknit';
               /** @enum {string} */
               state:
                 | 'running'
+                | 'stalled'
                 | 'waiting'
                 | 'failed'
                 | 'completed'
@@ -12707,6 +12710,11 @@ export interface operations {
               evidence: 'agent_report' | 'delivery' | 'provider';
               revision: number | null;
               step: string | null;
+              /** @description Milestones finished out of those the journey has now. Tightknit journeys only. */
+              progress: {
+                done: number;
+                total: number;
+              } | null;
               subject: string | null;
               trigger: string | null;
               delivery: string | null;
@@ -12758,6 +12766,7 @@ export interface operations {
           | 'contact'
           | 'decision'
           | 'slack_workflow'
+          | 'tightknit_journey'
           | 'journey_completed'
           | 'milestone_completed'
           | 'award_given'
@@ -12815,6 +12824,7 @@ export interface operations {
                 | 'contact'
                 | 'decision'
                 | 'slack_workflow'
+                | 'tightknit_journey'
                 | 'journey_completed'
                 | 'milestone_completed'
                 | 'award_given'
@@ -12932,6 +12942,7 @@ export interface operations {
               | 'contact'
               | 'decision'
               | 'slack_workflow'
+              | 'tightknit_journey'
               | 'journey_completed'
               | 'milestone_completed'
               | 'award_given'
@@ -12965,6 +12976,17 @@ export interface operations {
                 | 'unknown';
               at: string;
             }[];
+            /** @description A Tightknit journey run: its milestones in order, finished or not. */
+            journey?: {
+              name: string;
+              /** @enum {string} */
+              state: 'running' | 'stalled' | 'completed';
+              milestones: {
+                id: string;
+                name: string;
+                completed_at: string | null;
+              }[];
+            };
             memberRef?: string;
             memberLabel?: string;
             memberResolvable?: string[];
@@ -13030,6 +13052,7 @@ export interface operations {
               | 'contact'
               | 'decision'
               | 'slack_workflow'
+              | 'tightknit_journey'
               | 'journey_completed'
               | 'milestone_completed'
               | 'award_given'
@@ -13063,6 +13086,17 @@ export interface operations {
                 | 'unknown';
               at: string;
             }[];
+            /** @description A Tightknit journey run: its milestones in order, finished or not. */
+            journey?: {
+              name: string;
+              /** @enum {string} */
+              state: 'running' | 'stalled' | 'completed';
+              milestones: {
+                id: string;
+                name: string;
+                completed_at: string | null;
+              }[];
+            };
             memberRef?: string;
             memberLabel?: string;
             memberResolvable?: string[];

@@ -575,3 +575,16 @@ it('carries B2 filters through feed, busy threads and exports without splitting 
     expect(url.searchParams.get('sort')).toBe(url.pathname === '/v1/activity' ? 'oldest' : null);
   }
 });
+
+it('leaves a blank filter out of the exports, which refuse one', async () => {
+  const { activityExportHref } = await import('../src/api/queries/activity.js');
+  const { membersExportHref } = await import('../src/api/queries/members.js');
+  for (const href of [
+    activityExportHref({ title: '', type: 'issue' }),
+    membersExportHref({ segment: '', source: 'github' }),
+  ]) {
+    const { searchParams } = new URL(href, 'http://localhost');
+    expect([...searchParams.values()]).not.toContain('');
+    expect(searchParams.get('type') ?? searchParams.get('source')).toMatch(/issue|github/);
+  }
+});

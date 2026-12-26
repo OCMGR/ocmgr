@@ -2,6 +2,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { inArray } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { recordMemberSplit } from './events-hooks.js';
+import { followJourneyAccounts } from './journey-progress.js';
 import { ensureSplitAnchors } from './member-anchor.js';
 
 /** Capture under the graph fence, anchoring legacy members before any removals. */
@@ -43,6 +44,7 @@ export async function recordFinalSplits(
       splits.set(source, split);
     }
   }
+  if (splits.size) await followJourneyAccounts(tx, [...before.keys()]);
   for (const [memberId, split] of splits)
     await recordMemberSplit(tx, {
       memberId,

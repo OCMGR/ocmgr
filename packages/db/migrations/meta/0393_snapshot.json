@@ -1,5 +1,5 @@
 {
-  "id": "16bb501e-ae44-48a6-94be-33e489f3ab52",
+  "id": "15c070f2-2ccb-4078-bf91-069120771013",
   "prevId": "03705419-57d7-480c-b65c-59647255f8d8",
   "version": "7",
   "dialect": "postgresql",
@@ -12592,6 +12592,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provider_workflow_id": {
+          "name": "provider_workflow_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "progressed_at": {
+          "name": "progressed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "occurred_at": {
           "name": "occurred_at",
           "type": "timestamp with time zone",
@@ -13115,6 +13127,126 @@
           "tableTo": "workspaces",
           "columnsFrom": ["workspace_id"],
           "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["public"],
+          "using": "workspace_id = nullif(current_setting('app.workspace_id', true), '')::uuid",
+          "withCheck": "workspace_id = nullif(current_setting('app.workspace_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.provider_workflows": {
+      "name": "provider_workflows",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "nullif(current_setting('app.workspace_id', true), '')::uuid"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        },
+        "connection_id": {
+          "name": "connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "external_id": {
+          "name": "external_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "steps": {
+          "name": "steps",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "provider_workflow": {
+          "name": "provider_workflow",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "external_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "provider_workflows_workspace_id_workspaces_id_fk": {
+          "name": "provider_workflows_workspace_id_workspaces_id_fk",
+          "tableFrom": "provider_workflows",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "provider_workflows_connection_ref": {
+          "name": "provider_workflows_connection_ref",
+          "tableFrom": "provider_workflows",
+          "tableTo": "connections",
+          "columnsFrom": ["workspace_id", "connection_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14024,76 +14156,6 @@
         "events_delivery_state_singleton": {
           "name": "events_delivery_state_singleton",
           "value": "\"ops\".\"events_delivery_state\".\"singleton\" = true"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "ops.hosting_state": {
-      "name": "hosting_state",
-      "schema": "ops",
-      "columns": {
-        "singleton": {
-          "name": "singleton",
-          "type": "boolean",
-          "primaryKey": true,
-          "notNull": true,
-          "default": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "read_only_at": {
-          "name": "read_only_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paused_at": {
-          "name": "paused_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "manage_url": {
-          "name": "manage_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "received_at": {
-          "name": "received_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "hosting_state_singleton": {
-          "name": "hosting_state_singleton",
-          "value": "\"ops\".\"hosting_state\".\"singleton\" = true"
-        },
-        "hosting_state_status_check": {
-          "name": "hosting_state_status_check",
-          "value": "\"ops\".\"hosting_state\".\"status\" in ('active', 'past_due', 'canceled')"
-        },
-        "hosting_state_order_check": {
-          "name": "hosting_state_order_check",
-          "value": "\"ops\".\"hosting_state\".\"paused_at\" is null or (\"ops\".\"hosting_state\".\"read_only_at\" is not null and \"ops\".\"hosting_state\".\"paused_at\" >= \"ops\".\"hosting_state\".\"read_only_at\")"
         }
       },
       "isRLSEnabled": false

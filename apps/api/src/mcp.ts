@@ -83,7 +83,7 @@ import {
   ToolAccessError,
 } from '@ocmgr/mcp';
 import { Hono } from 'hono';
-import { DEFAULT_MAX_BODY_BYTES, readBody } from './body.js';
+import { DEFAULT_MAX_BODY_BYTES, parseJsonBytes, readBodyBytes } from './body.js';
 import { ApiError } from './errors.js';
 import { chargeExplore, exploreAccess } from './explore-access.js';
 import { exemptFromGate, type HostingGate, paymentRequired } from './hosting-gate.js';
@@ -279,7 +279,7 @@ export function mcpRouter(deps: McpRouterOptions): Hono<ApiEnv> {
      * stream it cannot rewind.
      *
      * With a ceiling, and that is the whole point of doing it through
-     * `readBody` rather than `json()`: this route is reachable with no
+     * `readBodyBytes` rather than `json()`: this route is reachable with no
      * credential at all — it *has* to be, since the 401 is how a client
      * discovers where to authorise — so an unbounded read here would be a body
      * the size of the container's RAM from a stranger, buffered before the
@@ -287,7 +287,7 @@ export function mcpRouter(deps: McpRouterOptions): Hono<ApiEnv> {
      */
     let body: unknown;
     try {
-      body = JSON.parse(await readBody(c, deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES));
+      body = parseJsonBytes(await readBodyBytes(c, deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES));
     } catch (err) {
       if (err instanceof ApiError) {
         const verdict = charge(anonymous);

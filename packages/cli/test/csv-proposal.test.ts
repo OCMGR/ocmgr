@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,29 @@ describe.skipIf(databaseUrl() === null)('file import CLI', () => {
     if (out.status !== 0) throw new Error(out.stderr);
     return JSON.parse(out.stdout);
   }
+  it.skipIf(process.platform === 'win32')(
+    'rejects a named pipe without waiting for a writer',
+    () => {
+      const pipe = join(dir, 'batch.fifo');
+      execFileSync('mkfifo', [pipe]);
+      const result = spawnSync(
+        process.execPath,
+        [CLI_BIN, 'slack-export', 'import', ws, '--batch', pipe, '--json'],
+        {
+          timeout: 30_000,
+          encoding: 'utf8',
+          env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(2);
+      expect(JSON.parse(result.stderr).error).toMatchObject({
+        code: 'USAGE',
+        message: expect.stringContaining('regular JSON file'),
+      });
+    },
+  );
+
   it('previews, accepts, shows, edits and dry-runs without silently re-detecting', () => {
     const preview = cli([
       'connection',

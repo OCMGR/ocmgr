@@ -7,7 +7,7 @@
  */
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { encodeFilter } from '../src/lib/filter-url.js';
+import { decodeFilter, encodeFilter } from '../src/lib/filter-url.js';
 import { mountAt } from './render.js';
 import { recorded, reset } from './server.js';
 
@@ -168,13 +168,42 @@ describe('operations links', () => {
 });
 
 it.each([
+  ['members', { field: 'contact.company', op: 'contains', value: 'Acme' }],
+  ['organisations', { field: 'organisation.members', op: 'gte', value: 3 }],
+] as const)('keeps a JSON filter in a shared /%s link', async (page, filter) => {
+  mountAt(`/${page}?filter=${encodeURIComponent(JSON.stringify(filter))}`);
+  await waitFor(() => expect(sent(`/v1/${page}`)).toBeDefined());
+  expect(decodeFilter(sent(`/v1/${page}`)?.get('filter') ?? undefined)).toEqual(filter);
+  expect(screen.queryByText(/couldn’t apply the advanced filter/i)).toBeNull();
+});
+
+it.each(['%7B%7D', 'null', 'bad&filter=other'])(
+  'warns about a discarded filter in ?filter=%s',
+  async (filter) => {
+    mountAt(`/members?filter=${filter}`);
+    await waitFor(() => expect(sent('/v1/members')).toBeDefined());
+    expect(sent('/v1/members')?.has('filter')).toBe(false);
+    expect(screen.getByText(/couldn’t apply the advanced filter/i)).toBeVisible();
+  },
+);
+
+it.each([
   ['members', encodeFilter({ field: 'organisation.members', op: 'gte', value: 3 })],
   ['organisations', encodeFilter({ field: 'contact.company', op: 'contains', value: 'Acme' })],
 ])('ignores a filter from the wrong language on /%s', async (page, filter) => {
-  mountAt(`/${page}?filter=${filter}`);
+  const { user, router } = mountAt(`/${page}?filter=${filter}&team=true`);
   await waitFor(() => expect(sent(`/v1/${page}`)).toBeDefined());
   expect(sent(`/v1/${page}`)?.has('filter')).toBe(false);
+  expect(screen.getByText(/couldn’t apply the advanced filter/i)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Save as segment' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Remove invalid filter' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ team: true }));
+  expect(screen.queryByText(/couldn’t apply the advanced filter/i)).toBeNull();
+});
+
+it('warns when a shared segment draft opens without its filter', async () => {
+  mountAt('/segments?open=new&tab=filter&filter=broken');
+  expect(await screen.findByText(/couldn’t apply the advanced filter/i)).toBeVisible();
 });
 
 describe('an address no screen answers', () => {
@@ -183,4 +212,15 @@ describe('an address no screen answers', () => {
     expect(await screen.findByText('There is no page at this address.')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
   });
+});
+
+it.each([
+  ['/members?segment=++', 'segment'],
+  ['/members?tag=++', 'tag'],
+  ['/organisations?q=++', 'query'],
+  ['/activity?title=++', 'title'],
+])('keeps a blank filter out of the export link for %s', async (path, key) => {
+  mountAt(path);
+  const link = await screen.findByRole('link', { name: /^Export( CSV)?$/ });
+  expect(new URL(link.getAttribute('href') ?? '', location.href).searchParams.has(key)).toBe(false);
 });

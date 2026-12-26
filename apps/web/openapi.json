@@ -20051,6 +20051,7 @@
                                   "contact",
                                   "decision",
                                   "slack_workflow",
+                                  "tightknit_journey",
                                   "journey_completed",
                                   "milestone_completed",
                                   "award_given",
@@ -20201,7 +20202,7 @@
       "get": {
         "operationId": "list_automations",
         "summary": "List automation runs and pending reports",
-        "description": "List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.\n\nNeeds the `read` scope. The same capability is `list_automations` over MCP and `ocmgr automations list` at a terminal.",
+        "description": "List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum. A Tightknit journey is one run per member, and stalled means no milestone for the days set on its source.\n\nNeeds the `read` scope. The same capability is `list_automations` over MCP and `ocmgr automations list` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -20245,7 +20246,8 @@
               "type": "string",
               "enum": [
                 "datum",
-                "slack"
+                "slack",
+                "tightknit"
               ]
             },
             "required": false,
@@ -20257,6 +20259,7 @@
               "type": "string",
               "enum": [
                 "running",
+                "stalled",
                 "waiting",
                 "failed",
                 "completed",
@@ -20360,13 +20363,15 @@
                             "type": "string",
                             "enum": [
                               "datum",
-                              "slack"
+                              "slack",
+                              "tightknit"
                             ]
                           },
                           "state": {
                             "type": "string",
                             "enum": [
                               "running",
+                              "stalled",
                               "waiting",
                               "failed",
                               "completed",
@@ -20406,6 +20411,25 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "progress": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "done": {
+                                "type": "integer"
+                              },
+                              "total": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "done",
+                              "total"
+                            ],
+                            "description": "Milestones finished out of those the journey has now. Tightknit journeys only."
                           },
                           "subject": {
                             "type": [
@@ -20481,6 +20505,7 @@
                           "evidence",
                           "revision",
                           "step",
+                          "progress",
                           "subject",
                           "trigger",
                           "delivery",
@@ -20637,6 +20662,7 @@
                 "contact",
                 "decision",
                 "slack_workflow",
+                "tightknit_journey",
                 "journey_completed",
                 "milestone_completed",
                 "award_given",
@@ -20768,6 +20794,7 @@
                               "contact",
                               "decision",
                               "slack_workflow",
+                              "tightknit_journey",
                               "journey_completed",
                               "milestone_completed",
                               "award_given",
@@ -21029,6 +21056,7 @@
                         "contact",
                         "decision",
                         "slack_workflow",
+                        "tightknit_journey",
                         "journey_completed",
                         "milestone_completed",
                         "award_given",
@@ -21098,6 +21126,53 @@
                           "at"
                         ]
                       }
+                    },
+                    "journey": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "stalled",
+                            "completed"
+                          ]
+                        },
+                        "milestones": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "completed_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "completed_at"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "state",
+                        "milestones"
+                      ],
+                      "description": "A Tightknit journey run: its milestones in order, finished or not."
                     },
                     "memberRef": {
                       "type": "string",
@@ -21175,7 +21250,7 @@
       "get": {
         "operationId": "get_community_action",
         "summary": "Inspect action evidence and outcome",
-        "description": "Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts.\n\nNeeds the `read` scope. The same capability is `get_community_action` over MCP and `ocmgr actions show` at a terminal.",
+        "description": "Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts. For a Tightknit journey, also lists its milestones, reached or not.\n\nNeeds the `read` scope. The same capability is `get_community_action` over MCP and `ocmgr actions show` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -21262,6 +21337,7 @@
                         "contact",
                         "decision",
                         "slack_workflow",
+                        "tightknit_journey",
                         "journey_completed",
                         "milestone_completed",
                         "award_given",
@@ -21331,6 +21407,53 @@
                           "at"
                         ]
                       }
+                    },
+                    "journey": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "stalled",
+                            "completed"
+                          ]
+                        },
+                        "milestones": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "completed_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "completed_at"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "state",
+                        "milestones"
+                      ],
+                      "description": "A Tightknit journey run: its milestones in order, finished or not."
                     },
                     "memberRef": {
                       "type": "string",

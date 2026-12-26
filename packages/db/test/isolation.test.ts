@@ -157,6 +157,9 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
     .insert(schema.connectionRequestCounters)
     .values({ connectionId, period: '2026-11', attempts: 1 });
   await tx
+    .insert(schema.providerWorkflows)
+    .values({ connectionId, externalId: 'journey', name: 'Onboarding', steps: [] });
+  await tx
     .insert(schema.pieceStore)
     .values({ connectionId, key: 'state', value: { cursor: tx.workspaceId } });
   await tx.insert(schema.inboundEvents).values({

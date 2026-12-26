@@ -204,7 +204,7 @@ export function v1Router(
           'wholeTagNames',
           await deps.db.tenant(principal.workspaceId, (tx) => liveTagNames(tx, commaTagValues)),
         );
-        raw = route.input(c, body);
+        raw = queryInput(c, route, body);
       }
       if (deps.gate) {
         const error = await deps.gate.variantError(principal.workspaceId, route.tool, raw);
