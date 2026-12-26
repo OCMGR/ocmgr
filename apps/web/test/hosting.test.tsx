@@ -77,18 +77,19 @@ describe('on a hosted instance', () => {
       state: 'read_only',
       writes: false,
       readOnlyAt: '2026-08-01T00:00:00.000Z',
-      message: 'The subscription ended and the grace period has run out.',
+      message: 'The subscription has ended.',
     });
     mountAt('/settings?section=usage');
     const plan = await screen.findByTestId('hosting-plan');
     expect(plan).toHaveTextContent('Subscription: Cancelled');
-    expect(plan).toHaveTextContent('grace period has run out');
+    expect(plan).toHaveTextContent('The subscription has ended.');
     const banner = await screen.findByTestId('hosting-banner');
-    expect(banner).toHaveTextContent('read-only');
-    expect(banner).toHaveTextContent(/read, search and export data/i);
+    expect(banner).toHaveTextContent(
+      'You can still read, search and export, but you can’t make changes until you renew.',
+    );
   });
 
-  it('names the day writing stops, on every screen, while a payment is owed', async () => {
+  it('names the day changes stop, on every screen, while a payment is owed', async () => {
     setHosting({
       status: 'past_due',
       state: 'grace',
@@ -98,7 +99,7 @@ describe('on a hosted instance', () => {
     mountAt('/');
     const banner = await screen.findByTestId('hosting-banner');
     expect(banner).toHaveTextContent('Update the payment method');
-    expect(banner).toHaveTextContent('15 Aug 2026');
+    expect(banner).toHaveTextContent('Everything works until 15 Aug 2026.');
     expect(screen.getByRole('link', { name: 'See subscription' })).toHaveAttribute(
       'href',
       '/settings?section=usage',

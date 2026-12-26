@@ -76,15 +76,15 @@ export function hostingAccess(state: HostingState | null, now: Date = new Date()
   if (readOnlyAt !== null && now.getTime() >= readOnlyAt.getTime()) {
     const reason =
       status === 'past_due'
-        ? 'The last payment did not go through and the grace period has run out.'
-        : 'The subscription ended and the grace period has run out.';
+        ? 'The last payment did not go through.'
+        : 'The subscription has ended.';
     return {
       ...base,
       state: 'read_only',
       writes: false,
       message:
         state.pausedAt !== null && now >= state.pausedAt
-          ? `${reason} Imports and routine deliveries are paused. Webhooks expire after 14 days.`
+          ? `${reason} Imports and deliveries are paused. Datum keeps incoming webhooks for 14 days.`
           : reason,
     };
   }
@@ -96,13 +96,13 @@ export function hostingAccess(state: HostingState | null, now: Date = new Date()
     writes: true,
     message:
       status === 'past_due'
-        ? 'The last payment did not go through. Update the payment method.'
-        : 'The subscription has ended. Renew to keep writing after the grace period.',
+        ? 'The last payment did not go through. Update the payment method to keep using Datum.'
+        : 'The subscription has ended. Renew it to keep using Datum.',
   };
 }
 
 export const HOSTING_HINT =
-  'Pay or renew from Settings → Usage. Reads, search and export keep working, and normal retention periods still apply.';
+  'Pay or renew in Settings → Usage. Normal retention periods still apply.';
 
 /**
  * Whether ingest and background movement are stopped. The caller parks the work

@@ -167,7 +167,7 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
         error: { code: string; message: string; hint?: string; details?: unknown };
       };
       expect(error.code).toBe('PAYMENT_REQUIRED');
-      expect(error.message).toContain('reading, search and export');
+      expect(error.message).toContain('read, search and export');
       expect(error.hint).toContain('Settings → Usage');
       expect(error.details).toMatchObject({ status: 'canceled', manageUrl: MANAGE_URL });
     });
@@ -478,7 +478,7 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
       const body = (await response.json()) as { error: { message: string } };
       // The subscription's own sentence, not "not permitted": the fix is a payment, not a
       // scope and not `OCMGR_MCP_WRITE`.
-      expect(body.error.message).toContain('grace period');
+      expect(body.error.message).toContain('The subscription has ended.');
       expect(body.error.message).toContain('Settings → Usage');
     });
 
@@ -506,7 +506,7 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
             data: expect.objectContaining({ code: 'PAYMENT_REQUIRED' }),
           },
         });
-        expect(body.error.message).toContain('grace period');
+        expect(body.error.message).toContain('The subscription has ended.');
         expect(body.error.message).toContain('Settings → Usage');
         expect(body.error.message).not.toContain('must not execute');
       },
