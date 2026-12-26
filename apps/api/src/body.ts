@@ -13,6 +13,7 @@
  * chunked request carries no length and is caught by the running total, which
  * is why both halves are here.
  */
+import { isUtf8 } from 'node:buffer';
 import { currentIntakeDeadline, IntakeUnavailableError } from '@ocmgr/engine';
 import { ApiError, badRequest } from './errors.js';
 
@@ -143,7 +144,11 @@ export async function readJson(
   limit: number,
   options: { emptyIsAbsent?: boolean } = {},
 ): Promise<unknown> {
-  const text = await readBody(c, limit);
+  const bytes = await readBodyBytes(c, limit);
+  // A lossy decode can turn a malformed request into a successful write with
+  // different data. Check the complete body so multibyte characters may span chunks.
+  if (!isUtf8(bytes)) throw badRequest('The JSON request body must be valid UTF-8.');
+  const text = bytes.toString('utf8');
   // A write whose whole input is its path (`POST /v1/sinks/{id}/verify`) is
   // sent with no body at all by curl and most clients; that is no body, not
   // malformed JSON. A binding that needs one still refuses `undefined`.

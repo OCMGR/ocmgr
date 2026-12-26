@@ -368,6 +368,36 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
     expect(await response.json()).toMatchObject({ data: { id: `l_${id}`, name: 'paged-tag-200' } });
   });
 
+  it.each([
+    { entityType: ['contact'] },
+    { entityType: 'typo' },
+    { description: 42 },
+    { objectTypeId: false },
+  ])('rejects malformed segment options %j without creating a contact segment', async (options) => {
+    const name = `Invalid segment ${JSON.stringify(options)}`;
+    const response = await h.request('/api/v2/segments', post({ name, ...options }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'invalid_parameters' },
+    });
+    expect(await h.json(`/api/v2/segments?query=${encodeURIComponent(name)}`)).toMatchObject({
+      data: [],
+    });
+  });
+
+  it.each(['object', 'organization'])(
+    'keeps the 501 response for unsupported %s segments',
+    async (entityType) => {
+      const response = await h.request(
+        '/api/v2/segments',
+        post({ name: 'Unsupported', entityType }),
+      );
+      expect(response.status).toBe(501);
+      expect(await response.json()).toMatchObject({ success: false, reason: 'not-implemented' });
+    },
+  );
+
   it('segments: create, list, get and rename all match their schemas', async () => {
     const created = await h.request('/api/v2/segments', post({ name: 'Advocates' }));
     expect(created.status, await created.clone().text()).toBe(201);
@@ -414,6 +444,18 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
     expect(body.data[0]?.serviceName).toBe('generic');
     expect(body).toMatchObject({ meta: { nextCursor: null } });
   });
+
+  it.each([false, 1.25, '2001', {}])(
+    'rejects a non-integer data-available sourceId %j',
+    async (sourceId) => {
+      const res = await h.request('/api/v2/data-available', post({ sourceId }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        success: false,
+        message: expect.stringContaining('sourceId'),
+      });
+    },
+  );
 
   it('POST /data-available succeeds and does nothing', async () => {
     const res = await h.request('/api/v2/data-available', post({ sourceId: 2001 }));
