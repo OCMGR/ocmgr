@@ -40,6 +40,15 @@ interface BodyReader {
   };
 }
 
+/**
+ * JSON from a complete body. A lossy decode can turn a malformed request into a
+ * successful write with different data, so invalid UTF-8 is a syntax error here.
+ */
+export function parseJsonBytes(bytes: Buffer): unknown {
+  if (!isUtf8(bytes)) throw new SyntaxError('JSON must be valid UTF-8.');
+  return JSON.parse(bytes.toString('utf8'));
+}
+
 /** The body as text, refusing anything over `limit` bytes. */
 export async function readBody(c: BodyReader, limit: number): Promise<string> {
   return (await readBodyBytes(c, limit)).toString('utf8');
