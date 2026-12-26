@@ -20,6 +20,65 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.6.0] - 2026-12-26
+
+### Breaking changes
+
+- **Prevent missing CLI values from swallowing --dry-run and fix preview and import errors** ([#202](https://github.com/OCMGR/ocmgr/pull/202))
+
+  - An option no longer accepts a separate value that looks like a flag (a lowercase `--word`). If a script passes such a value, join it with an equals sign: change `--description --example` to `--description=--example`.
+  - `ocmgr slack-export import --batch` accepts regular files only. If a script pipes the batch in, for example `--batch <(jq …)`, write it to a file first and pass that path.
+
+- **Prevent full exports from empty ID lists and reject malformed API requests** ([#203](https://github.com/OCMGR/ocmgr/pull/203))
+
+  - Send at least one ID when specifying `member_ids` or `organisation_ids`. For an empty selection, skip the export. Omit the parameter only to export all rows matching the other filters.
+  - Encode JSON and base64url filter contents as UTF-8, on MCP and gateway requests too. For base64url filters, use canonical encoding with full padding or omit the padding.
+  - For `POST /api/v2/segments`, omit `entityType` or send `"contact"`. Supply strings for optional `description` and `objectTypeId` fields, or omit them. A `null` in any of the three used to be ignored and is now refused. For `POST /api/v2/data-available`, send an integer such as `{"sourceId":2001}`.
+
+- **Refuse blank filters on exports instead of exporting every row** ([#205](https://github.com/OCMGR/ocmgr/pull/205))
+
+  On an export, give every filter a value or leave it out. `GET /v1/export?segment=` and `export_members` with `{"filter":{"tags":[]}}` used to export every row and are now refused.
+
+- **Remove event-usage billing, keep the Usage page, and let hosted instances go read-only** ([#199](https://github.com/OCMGR/ocmgr/pull/199))
+
+  A self-hosted instance that never set `OCMGR_BILLING` needs no change unless it uses one of the fields or commands below.
+
+  - Remove `OCMGR_BILLING` and every `POLAR_*` variable. Datum no longer reads them. A hosted deployment sets `OCMGR_HOSTED=1` instead.
+  - `/v1/billing/*`, `/webhooks/polar` and `ocmgr billing status` are gone. Read `workspace_stats.hosting` for the subscription state.
+  - `set_workspace_settings`, `PATCH /v1/settings` and `ocmgr workspace settings set` no longer take a usage cap or alert (`usage_cap_events`, `usage_alert_fraction`, `--usage-cap-events`, `--usage-alert-fraction`). Remove them from your calls.
+  - `get_usage`, `GET /v1/usage` and `ocmgr usage` no longer return plan, allowance, cap, alert, state, `billed_at`, `submitted_count` or `estimated_billable_events`. The counts are unchanged.
+  - `workspace_stats.billing` is now `workspace_stats.hosting`. It has no `mode`, `tier`, `billingWorkspace` or `endsAt`; the `locked` state is now `read_only`; `status` can be null and is never `none` or `trialing`.
+  - `get_workspace_settings` no longer returns `billingWorkspace`, `usageCapEvents` or `usageAlertFraction`. `get_ops_status`, `GET /v1/ops` and `ocmgr jobs status` no longer return `usage.lastSyncAt` or `usage.allowance`.
+  - `family` in usage results loses `billingWorkspaceId`, `billingWorkspaceName` and `workspaces[].holdsPlan`.
+  - `publish_events`, `POST /v1/events/publish` and `ocmgr events publish` return `paused` and `deferredByPause` in place of `capped` and `deferredByCap`. Inbound receipts return `paused: true` in place of `usage_state: "capped"`.
+  - The details of a `402` are `status`, `readOnlyAt` and `manageUrl` in place of `planStatus` and `planEndedAt`.
+  - `ocmgr serve --dry-run --json` returns `hosted` in place of `billing`, and `OCMGR_HOSTED=1` now also refuses `ocmgr pieces install`.
+  - `ocmgr doctor` no longer has a `billing_polar` check.
+
+### Added
+
+- Follow members through Tightknit journeys in Automations ([#200](https://github.com/OCMGR/ocmgr/pull/200)). The source's API key needs access to journeys. If you run several machines, finish the upgrade on all of them before you turn journeys on.
+
+### Removed
+
+- **Breaking:** Remove event-usage billing, keep the Usage page, and let hosted instances go read-only ([#199](https://github.com/OCMGR/ocmgr/pull/199))
+
+### Fixed
+
+- Fix focus, wording, filters and setup faults in the web app ([#195](https://github.com/OCMGR/ocmgr/pull/195))
+- Keep Presence scoped to the selected member, restore bookmarked filters and fix SCIM setup prompts ([#194](https://github.com/OCMGR/ocmgr/pull/194))
+- Name pages in the browser tab, and find members by a company worked out from their email ([#196](https://github.com/OCMGR/ocmgr/pull/196)). Segments that search for a company name can gain members after you upgrade, and send the usual `segment.entered` events.
+- Keep activity pagination stable and clarify MCP tool discovery and external calls ([#201](https://github.com/OCMGR/ocmgr/pull/201))
+- **Breaking:** Prevent missing CLI values from swallowing --dry-run and fix preview and import errors ([#202](https://github.com/OCMGR/ocmgr/pull/202))
+- **Breaking:** Prevent full exports from empty ID lists and reject malformed API requests ([#203](https://github.com/OCMGR/ocmgr/pull/203))
+- **Breaking:** Refuse blank filters on exports instead of exporting every row ([#205](https://github.com/OCMGR/ocmgr/pull/205))
+- Keep Activity filters across milestones and warn when shared audience filters cannot be applied ([#204](https://github.com/OCMGR/ocmgr/pull/204))
+- Restoring a backup of a hosted database no longer stops on the `pg_stat_statements` views ([#199](https://github.com/OCMGR/ocmgr/pull/199))
+
+### Security
+
+- Keep enrichment credentials with the server they were given for ([#197](https://github.com/OCMGR/ocmgr/pull/197)). A change of an enrichment source's provider or MCP address now needs its key or client secret again.
+
 ## [0.5.0] - 2026-12-26
 
 ### Breaking changes
@@ -363,6 +422,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.6.0]: https://github.com/OCMGR/ocmgr/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/OCMGR/ocmgr/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/OCMGR/ocmgr/compare/v0.3.6...v0.4.0
 [0.3.6]: https://github.com/OCMGR/ocmgr/compare/v0.3.5...v0.3.6
