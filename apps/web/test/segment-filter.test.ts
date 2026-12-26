@@ -596,6 +596,12 @@ it('round-trips a depth-four not/all tree without adding a level', () => {
   expect(rebuilt).toEqual(filter);
 });
 
+it('labels a legacy source without changing its stored value', () => {
+  const definition = { source: 'github' } as const;
+  expect(legacyRows(definition)).toEqual([{ key: 'source', label: 'Source', value: 'GitHub' }]);
+  expect(definition.source).toBe('github');
+});
+
 it.each(SourceKind.options)('names the %s source as the rest of the app does', (source) => {
   // Core holds its own list, because the server writes these sentences too.
   expect(describeFilter({ field: 'contact.sources', op: 'any_of', value: [source] }, FIELDS)).toBe(

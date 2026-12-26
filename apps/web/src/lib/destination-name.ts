@@ -53,12 +53,16 @@ export function serviceValue(
   )
     return value;
   const typed = value.trim().toLowerCase();
-  const named = (name: string) => name.toLowerCase() === typed;
-  const matches = new Set(
-    items.filter((i) => named(attentionService(i, destinations))).map((i) => i.service),
-  );
+  const exact = new Set<string>();
+  const folded = new Set<string>();
+  function match(name: string, stored: string) {
+    if (name === value) exact.add(stored);
+    if (name.trim().toLowerCase() === typed) folded.add(stored);
+  }
+  for (const item of items) match(attentionService(item, destinations), item.service);
   // A previous filter may have taken the source off the current page.
-  for (const kind of Object.keys(manifest.kinds)) if (named(sourceName(kind))) matches.add(kind);
-  for (const d of destinations ?? []) if (named(destinationName(d))) matches.add(d.id);
+  for (const kind of Object.keys(manifest.kinds)) match(sourceName(kind), kind);
+  for (const d of destinations ?? []) match(destinationName(d), d.id);
+  const matches = exact.size ? exact : folded;
   return matches.size === 1 ? ([...matches][0] ?? value) : value;
 }

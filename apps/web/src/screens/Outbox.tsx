@@ -18,6 +18,7 @@ import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { agentSessionHref, zapHistory } from '../lib/href.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { byDay, clock, localFormatter, zone, zoneName } from '../lib/since.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from '../lib/sink-mappings.js';
 import { wording } from '../lib/workflow-labels.js';
@@ -234,6 +235,10 @@ export function Outbox() {
         }),
       ),
   });
+  const outcomeTitle = search.item ? 'Record unavailable' : 'Community outcomes';
+  const unavailable =
+    !found.isPending && (!found.data || found.data.record_type === 'intervention');
+  usePageTitle(record && (!search.item || unavailable) ? outcomeTitle : null);
   if (record) {
     if (search.item && found.isPending)
       return <p className="p-6 text-base text-muted">Finding the original record…</p>;
@@ -245,7 +250,7 @@ export function Outbox() {
       );
     return (
       <div className="flex flex-col items-start gap-4 p-6">
-        <SectionHeading title={search.item ? 'Record unavailable' : 'Community outcomes'} />
+        <SectionHeading title={outcomeTitle} />
         <Link className={textLink} to="/automations">
           Automation runs →
         </Link>

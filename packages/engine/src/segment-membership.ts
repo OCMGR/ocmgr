@@ -477,12 +477,13 @@ export async function deferDerivedSegments(
   tx: TenantTx,
   coworkers: ReadonlySet<string>,
   evaluationRolledBack: boolean,
+  nameChanged: boolean,
 ): Promise<void> {
   await requireGraphFence(tx, 'profile.derived');
   const rows = await tx.select().from(segments).orderBy(segments.id).for('no key update');
   const live = rows.filter((row) => row.deletedAt === null);
   // Rolled back, the profiled members' own evaluation is owed as well.
-  const readsOrganisation = organisationReader(live, evaluationRolledBack);
+  const readsOrganisation = organisationReader(live, evaluationRolledBack || nameChanged);
   // A truncated coworker lookup cannot prove a completed page is unaffected.
   const firstCoworker =
     coworkers.size <= INLINE_MEMBER_LIMIT ? [...coworkers].sort()[0] : undefined;
@@ -791,6 +792,26 @@ export async function evaluateSegmentsFor(
   if (fold !== undefined && !fold.recorded)
     await recordMembersUpdated(tx, fold.memberIds, fold.changed, options.now, fold.deltas);
   return result;
+}
+
+/** A rename changes the names searchable for every member of that employer. */
+export async function evaluateCoworkers(
+  tx: TenantTx,
+  coworkers: ReadonlySet<string>,
+  renamed: ReadonlySet<string>,
+  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId'>,
+) {
+  if (renamed.size) {
+    await evaluateSegmentsFor(tx, [...renamed], { ...options, organisationOnly: 'own' });
+    if (renamed.size === coworkers.size || renamed.size > INLINE_MEMBER_LIMIT) return;
+  }
+  // Keep the overflow marker for a truncated lookup, even if some of the
+  // returned members were already evaluated for a rename.
+  const others =
+    coworkers.size > INLINE_MEMBER_LIMIT
+      ? [...coworkers]
+      : [...coworkers].filter((id) => !renamed.has(id));
+  await evaluateSegmentsFor(tx, others, { ...options, organisationOnly: true });
 }
 
 async function evaluateSegments(

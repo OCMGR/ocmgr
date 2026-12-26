@@ -4,6 +4,7 @@ import {
   describeFilter,
   describeWhere,
   shortDate,
+  sourceName,
 } from '../src/segment-description.js';
 import { SEGMENT_FIELDS } from '../src/segment-filter.js';
 
@@ -31,6 +32,11 @@ describe('shared segment sentences', () => {
         { 'tag-id': 'Champion' },
       ),
     ).toBe('(company is Acme or tags is Champion) and sources is GitHub');
+  });
+
+  it('labels a single saved source and preserves unknown values', () => {
+    expect(sourceName('github')).toBe('GitHub');
+    expect(sourceName('constructor')).toBe('constructor');
   });
 
   it('names sources and organization kinds in the words the app uses', () => {

@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { routineLabel, routinePage } from '../src/lib/claude-routine.js';
+import { serviceValue } from '../src/lib/destination-name.js';
 import { agentSessionHref } from '../src/lib/href.js';
 import { agentSendToast } from '../src/screens/member/send-card.js';
 import { eventSummary } from '../src/screens/OutboxHistory.js';
@@ -1370,6 +1371,32 @@ it('describes changes to seen dates without claiming activity', () => {
   expect(eventSummary('member.updated', { changed: ['first_seen', 'last_seen'] })).toBe(
     'Changed first seen, last seen',
   );
+});
+
+it('prefers stored values, then exact service names, and never guesses between matches', () => {
+  const destinations = ['Welcome', 'WELCOME', 'Welcome back', 'Welcome back', ' Farewell '].map(
+    (workflow, i) => ({
+      id: String(i),
+      type: 'routine',
+      target: null,
+      config: { workflow },
+      topics: [],
+      disabledAt: null,
+      createdAt: null,
+      recentFailures: null,
+      lastAttemptStatus: null,
+      deliveryStats: null,
+    }),
+  );
+  const resolve = (name: string) => serviceValue(name, [], destinations);
+  expect.soft(resolve('Welcome')).toBe('0');
+  expect.soft(resolve('WELCOME')).toBe('1');
+  expect(resolve('welcome')).toBe('welcome');
+  expect(resolve('Welcome back')).toBe('Welcome back');
+  expect(serviceValue('Welcome', [{ source: 'gateway', service: 'Welcome' }], destinations)).toBe(
+    'Welcome',
+  );
+  expect(resolve(' farewell')).toBe('4');
 });
 
 it('filters attention by shown service names while keeping stored values and unknowns', async () => {

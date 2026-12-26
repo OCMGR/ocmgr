@@ -54,6 +54,7 @@ export class Boundary extends Component<Props, State> {
 
 /** Safe for route failures and for the outer boundary, before a session exists. */
 export function ScreenFailure({ reset }: { reset: () => void }) {
+  usePageTitle('We couldn’t load this screen');
   return (
     <div role="alert" className="flex grow flex-col items-center justify-center gap-4 px-8 py-16">
       <p className="max-w-[52ch] text-center text-nav text-ink">

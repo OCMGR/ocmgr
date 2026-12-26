@@ -107,8 +107,10 @@ export async function refreshDerivedProfiles(
   const memberIds = [...active].filter((id) => !erased.has(id));
   if (memberIds.length) {
     const coworkers = new Set<string>();
+    const renamedCoworkers = new Set<string>();
     await refreshOrganisationsFor(tx, memberIds, {
       coworkers,
+      renamedCoworkers,
       evaluateSegments: false,
       sharedDerived: true,
     });
@@ -128,7 +130,7 @@ export async function refreshDerivedProfiles(
     }
     await teamMembershipChanged(tx, memberIds, { deferredCoworkers: coworkers });
     if (evaluationRolledBack || coworkers.size)
-      await deferDerivedSegments(tx, coworkers, evaluationRolledBack);
+      await deferDerivedSegments(tx, coworkers, evaluationRolledBack, renamedCoworkers.size > 0);
     await requestEligibleEnrichment(tx, memberIds);
   }
   const cleared = await clearDerivedDirty(tx, completed);

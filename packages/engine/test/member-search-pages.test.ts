@@ -67,22 +67,26 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
         const org = await member({ name: 'Edsger' });
         const erased = await member({ name: 'Barbara' });
         const none = await member({ name: 'Alan', email: ['alan@zephyr-labs.example'] });
+        const { memberId: noProfile } = await seedIdentity(tx, connection);
+        // An erasure takes away its own membership, not a coworker's: the members
+        // list goes on showing the company beside them.
         const labs = await company('domain:zephyr-labs.example', 'email_domain', 'Zephyr Labs', [
           inferred,
           both,
+          noProfile,
           erased,
         ]);
         await company('github:zephyr', 'github_org', 'zephyr', [org, both]);
         await tx.execute(sql`update organisation_members set erasure_pending = true
           where organisation_id = ${labs}::uuid and member_id = ${erased}::uuid`);
-        return { inferred, both, org, none };
+        return { inferred, both, org, none, noProfile, erased };
       });
     const mine = await seedCompanies(ws);
     const theirs = await seedCompanies(other);
     await t.db.tenant(ws, async (tx) => {
       const cases: [string, string[]][] = [
-        ['zephyr', [mine.inferred, mine.both, mine.org]],
-        ['ZEPHYR labs', [mine.inferred, mine.both]],
+        ['zephyr', [mine.inferred, mine.both, mine.org, mine.noProfile]],
+        ['ZEPHYR labs', [mine.inferred, mine.both, mine.noProfile]],
         // Whole words, as for a company somebody stated.
         ['zeph', []],
         // A domain is not a name; contact.email_domain is the condition for one.
@@ -109,7 +113,7 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
               left join member_profiles p on p.member_id = m.id
               where m.status = 'active' and ${predicate}`)
           ).rows.map((r) => r.id);
-          for (const id of [mine.inferred, mine.both, mine.org, mine.none])
+          for (const id of Object.values(mine))
             expect(ids.includes(id), `${not ? 'NOT ' : ''}${query}`).toBe(
               people.includes(id) !== not,
             );

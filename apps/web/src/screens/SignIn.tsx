@@ -512,7 +512,7 @@ export function AcceptInvitation({ id }: { id: string }) {
     },
   });
 
-  usePageTitle('Invitation');
+  usePageTitle(signedIn && !invitation.isPending ? 'Invitation' : null);
 
   if (session.isPending) return <div className="min-h-screen bg-ground" />;
 

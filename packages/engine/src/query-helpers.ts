@@ -360,5 +360,9 @@ export function memberSearchSql(
   // the original predicate or the company match is. Segments wrap each leaf in
   // coalesce(…, false), so an unknown original and a false candidate test both
   // mean "not a match".
-  return sql`(${candidates} and (${recheck} or m.id in (${companies})))`;
+  // Keep the recheck on organisation_members_member_idx. OFFSET 0 prevents
+  // Postgres from hashing another workspace-wide set of company matches.
+  return sql`(${candidates} and (${recheck} or exists (
+    ${companies} and om.workspace_id = m.workspace_id and om.member_id = m.id offset 0
+  )))`;
 }

@@ -57,6 +57,10 @@ function labelOf(labels: Readonly<Record<string, string>> | undefined, value: st
   return labels !== undefined && Object.hasOwn(labels, value) ? (labels[value] as string) : value;
 }
 
+export function sourceName(source: string): string {
+  return labelOf(SOURCE_LABELS, source);
+}
+
 export function isAll(node: SegmentFilter): node is { all: SegmentFilter[] } {
   return Array.isArray((node as { all?: unknown }).all);
 }
@@ -177,7 +181,7 @@ function valueText(
 export function describeWhere(where: ActivityWhere | undefined): string {
   if (where === undefined) return '';
   const parts: string[] = [];
-  if (where.source !== undefined) parts.push(labelOf(SOURCE_LABELS, where.source));
+  if (where.source !== undefined) parts.push(sourceName(where.source));
   if (where.types !== undefined && where.types.length > 0) parts.push(list(where.types));
   if (where.channel !== undefined) parts.push(`in ${where.channel}`);
   if (where.within_last_days !== undefined) {
