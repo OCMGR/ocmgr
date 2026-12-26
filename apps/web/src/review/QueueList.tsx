@@ -275,7 +275,7 @@ export function QueueList(props: QueueListProps) {
           {props.filter.status === 'open' && (
             <div className="flex items-center justify-between border-b border-rule px-4 pt-4 pb-2">
               <span className="text-base font-semibold text-ink">
-                Needs judgement{' '}
+                Needs judgment{' '}
                 <span className="text-fine font-normal text-muted">
                   · {props.judgementTotal?.toLocaleString('en-GB') ?? '—'}
                 </span>

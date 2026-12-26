@@ -12,6 +12,7 @@ import {
   type TestDatabase,
   userActor,
 } from '../../db/test/harness.js';
+import { ConnectionConfigChangedError } from '../src/errors.js';
 import {
   createGatewayServer,
   gatewayServerRow,
@@ -217,6 +218,51 @@ describe.skipIf(databaseUrl() === null)('gateway OAuth state and encrypted grant
     });
     expect(await t.db.tenant(s.ws, (tx) => gatewayServerRow(tx, s.id))).toMatchObject({
       status: 'needs_auth',
+    });
+  });
+  it('does not save a refresh onto an address changed while it was saving', async () => {
+    const s = await setup();
+    await t.db.tenant(s.ws, async (tx) => {
+      const row = await gatewayServerRow(tx, s.id);
+      await saveGatewayCredentials(tx, s.id, {
+        ...(await readGatewayCredentials(tx, row)),
+        mcp_public_url: 'https://datum.example',
+        mcp_expires_at: '0',
+        mcp_tokens: JSON.stringify({
+          access_token: 'old',
+          refresh_token: 'refresh',
+          token_type: 'Bearer',
+        }),
+      });
+    });
+    let edited = () => {};
+    const release = new Promise<void>((resolve) => {
+      edited = resolve;
+    });
+    let edit: Promise<unknown> = Promise.resolve();
+    mocked.mockImplementationOnce(async (provider) => {
+      await provider.tokens();
+      // An address-only edit is under way, uncommitted, when the refresh saves.
+      await new Promise<void>((started) => {
+        edit = t.db.tenant(s.ws, async (tx) => {
+          await updateGatewayServer(tx, { id: s.id, url: 'https://other.example/mcp' }, userActor);
+          started();
+          await release;
+        });
+      });
+      const saving = provider.saveTokens({ access_token: 'new', token_type: 'Bearer' });
+      setTimeout(edited, 300);
+      await saving;
+      return 'AUTHORIZED';
+    });
+    await expect(gatewayUpstreamToken(t.db, s.ws, s.id)).rejects.toThrow(
+      ConnectionConfigChangedError,
+    );
+    await edit;
+    expect(await t.db.tenant(s.ws, (tx) => gatewayServerRow(tx, s.id))).toMatchObject({
+      url: 'https://other.example/mcp',
+      status: 'pending',
+      credentialsEnc: null,
     });
   });
   it('none returns no token; a missing OAuth grant persists needs_auth', async () => {

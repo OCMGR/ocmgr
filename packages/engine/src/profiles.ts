@@ -27,7 +27,11 @@ import { assertIngestMembersLocked, IdentityMembershipChanged } from './ingest-m
 import { loadProfileIdentities } from './load.js';
 import { rebuildOrganisations, refreshOrganisationsFor } from './organisations.js';
 import { markDerivedDirty } from './profile-dirty.js';
-import { evaluateSegmentsFor, recoverBrokenSegments } from './segment-membership.js';
+import {
+  evaluateCoworkers,
+  evaluateSegmentsFor,
+  recoverBrokenSegments,
+} from './segment-membership.js';
 import type { AccountCountChange } from './segment-transition-details.js';
 import { teamMembershipChanged } from './team-membership-changed.js';
 
@@ -88,6 +92,7 @@ export async function recomputeProfiles(
   }
   /** Members of every employer this pass moved, outside the pass itself. */
   const coworkers = new Set<string>();
+  const renamedCoworkers = new Set<string>();
   let written = 0;
   for (const slice of chunk(memberIds, 100)) {
     const identityRows = await tx
@@ -187,6 +192,7 @@ export async function recomputeProfiles(
       await refreshOrganisationsFor(tx, slice, {
         evaluateSegments: false,
         coworkers,
+        renamedCoworkers,
         historical: false,
       });
   }
@@ -222,8 +228,7 @@ export async function recomputeProfiles(
   if (!options.historical) {
     // The recomputed members against every segment, always inline (unless the
     // pass itself is past the bound); their coworkers only against segments
-    // that read an `organisation.*` field, so a big employer defers those
-    // segments, not the recomputed member's own.
+    // that read an `organisation.*` field or search a renamed employer.
     if (memberIds.length)
       await evaluateSegmentsFor(tx, memberIds, {
         by: 'profile.recompute',
@@ -231,10 +236,12 @@ export async function recomputeProfiles(
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
       });
     if (!deferred) {
-      const others = [...coworkers].filter((id) => !memberIds.includes(id));
-      await evaluateSegmentsFor(tx, others, {
+      for (const id of memberIds) {
+        coworkers.delete(id);
+        renamedCoworkers.delete(id);
+      }
+      await evaluateCoworkers(tx, coworkers, renamedCoworkers, {
         by: 'profile.recompute',
-        organisationOnly: true,
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
       });
       await requestEligibleEnrichment(tx, memberIds);

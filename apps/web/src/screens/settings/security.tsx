@@ -306,11 +306,14 @@ function OwnerSecurity() {
           </Confirm>
         )}
       </SettingsSection>
-      <ScimSection
-        key={current?.providerId ?? 'none'}
-        provider={current}
-        defaultRole={settings.data?.ssoDefaultRole ?? 'member'}
-      />
+      {/* An unanswered provider request says nothing about whether SSO is configured. */}
+      {provider.data !== undefined && (
+        <ScimSection
+          key={current?.providerId ?? 'none'}
+          provider={current}
+          defaultRole={settings.data?.ssoDefaultRole ?? 'member'}
+        />
+      )}
       <TrustedProviders isOwner sso={current} />
       <GatewayClients />
       <SettingsSection

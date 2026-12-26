@@ -147,6 +147,7 @@ async function connectionForCredentials(
   return connection;
 }
 interface CredentialOptions {
+  deferEnrichmentActivation?: boolean;
   dryRun?: boolean;
   expectedKind?: string;
   onSnapshot?: (stored: Record<string, string>, ciphertext?: Buffer | null) => void;
@@ -471,6 +472,7 @@ export async function resolveConnectionCredentials(
       options.dryRun,
       expectedNamespace,
       options.onSnapshot,
+      options.deferEnrichmentActivation,
     );
     return { apiKey };
   }

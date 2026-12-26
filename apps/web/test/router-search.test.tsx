@@ -17,6 +17,36 @@ const sent = (path: string) =>
   recorded.find((r) => r.path === path && (path !== '/v1/members' || r.search.has('include')))
     ?.search;
 
+describe('bookmarked views', () => {
+  it.each([
+    [
+      '/organisations?open=domain:acme.com&team=true&sort=name',
+      '/organisations/domain:acme.com',
+      { team: true },
+    ],
+    [
+      '/sources?open=c-generic&tab=intake&intake=018F0000-0000-7000-8000-000000000010',
+      '/sources/c-generic',
+      { tab: 'intake', intake: '018f0000-0000-7000-8000-000000000010' },
+    ],
+    [
+      '/presence?connection=source-1&days=7&team=true&member=018F0000-0000-7000-8000-000000000010&view=all&tag=test',
+      '/activity',
+      {
+        view: 'presence',
+        connection: 'source-1',
+        days: 7,
+        team: true,
+        member: '018f0000-0000-7000-8000-000000000010',
+      },
+    ],
+  ] as const)('keeps the destination’s supported filters from %s', async (url, path, search) => {
+    const { router } = mountAt(url);
+    await waitFor(() => expect(decodeURIComponent(router.state.location.pathname)).toBe(path));
+    expect(router.state.location.search).toEqual(search);
+  });
+});
+
 describe('/members', () => {
   it('reads ?q=404 as the text 404 rather than crashing the search box', async () => {
     mountAt('/members?q=404');

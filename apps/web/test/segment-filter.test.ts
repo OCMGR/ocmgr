@@ -14,8 +14,9 @@
  * uses: an operator with no phrase falls through to its own snake-cased name,
  * which reads as a bug rather than as English.
  */
-import { SEGMENT_FIELDS, safeParseSegmentFilter } from '@ocmgr/core';
+import { SEGMENT_FIELDS, SourceKind, safeParseSegmentFilter } from '@ocmgr/core';
 import { describe, expect, it, vi } from 'vitest';
+import { sourceName } from '../src/lib/language.js';
 import {
   type BuilderNode,
   conditionFor,
@@ -166,9 +167,9 @@ describe('describeFilter', () => {
     expect(say('contact.company', 'is_empty')).toBe('company is empty');
     expect(say('contact.company', 'is_not_empty')).toBe('company is not empty');
     expect(say('contact.sources', 'any_of', ['github', 'slack'])).toBe(
-      'sources is github or slack',
+      'sources is GitHub or Slack',
     );
-    expect(say('contact.sources', 'none_of', ['github'])).toBe('sources is not github');
+    expect(say('contact.sources', 'none_of', ['github'])).toBe('sources is not GitHub');
     expect(say('contact.identity_count', 'eq', 2)).toBe('accounts is 2');
     expect(say('contact.identity_count', 'ne', 2)).toBe('accounts is not 2');
     expect(say('contact.identity_count', 'gt', 2)).toBe('accounts is more than 2');
@@ -206,7 +207,7 @@ describe('describeFilter', () => {
         types: ['pull_request'],
         within_last_days: 30,
       }),
-    ).toBe('activity count is at least 1 (github, pull_request, in the last 30 days)');
+    ).toBe('activity count is at least 1 (GitHub, pull_request, in the last 30 days)');
   });
 
   it('brackets a nested group and does not bracket the top one', () => {
@@ -227,7 +228,7 @@ describe('describeFilter', () => {
     // "a and b or c" is two different filters; a summary that cannot tell them
     // apart is worse than no summary.
     expect(sentence).toBe(
-      'company contains Acme and (sources is github or last seen in the last 30 days)',
+      'company contains Acme and (sources is GitHub or last seen in the last 30 days)',
     );
   });
 
@@ -266,7 +267,7 @@ describe('describeFilter', () => {
         },
         FIELDS,
       ),
-    ).toBe('not (sources is github or company is Acme)');
+    ).toBe('not (sources is GitHub or company is Acme)');
   });
 
   it('reads the language and the legacy keys as one sentence when a definition has both', () => {
@@ -277,7 +278,7 @@ describe('describeFilter', () => {
         { filter: { field: 'contact.company', op: 'is', value: 'Acme' }, source: 'github' },
         FIELDS,
       ),
-    ).toBe('company is Acme and sources is github');
+    ).toBe('company is Acme and sources is GitHub');
   });
 });
 
@@ -593,4 +594,17 @@ it('round-trips a depth-four not/all tree without adding a level', () => {
   const rebuilt = toFilter(toBuilderRoot(filter));
   expect(safeParseSegmentFilter(rebuilt).ok).toBe(true);
   expect(rebuilt).toEqual(filter);
+});
+
+it('labels a legacy source without changing its stored value', () => {
+  const definition = { source: 'github' } as const;
+  expect(legacyRows(definition)).toEqual([{ key: 'source', label: 'Source', value: 'GitHub' }]);
+  expect(definition.source).toBe('github');
+});
+
+it.each(SourceKind.options)('names the %s source as the rest of the app does', (source) => {
+  // Core holds its own list, because the server writes these sentences too.
+  expect(describeFilter({ field: 'contact.sources', op: 'any_of', value: [source] }, FIELDS)).toBe(
+    `sources is ${sourceName(source)}`,
+  );
 });

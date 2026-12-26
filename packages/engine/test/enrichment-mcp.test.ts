@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Connector } from '@ocmgr/core';
+import { type Connector, ENRICHMENT_MOVED_MESSAGES } from '@ocmgr/core';
 import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { configureEgress } from '@ocmgr/egress';
 import { createMcp, McpConfig } from '@ocmgr/enrichment-mcp';
@@ -16,6 +16,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { fakeMcpServer } from '../../enrichment/mcp/test/server.js';
+import { connectionNeedsReauth } from '../src/connection-activation.js';
 import { HELD_UNTIL_ACTIVE } from '../src/connection-status.js';
 import {
   prepareConnectionCreate,
@@ -39,7 +40,7 @@ import { organisationsForMember, rebuildOrganisations } from '../src/organisatio
 import { recomputeProfiles } from '../src/profiles.js';
 import { getMember } from '../src/query.js';
 import { redactMember } from '../src/redact.js';
-import { type SetupRuntime, verifyConnection } from '../src/setup.js';
+import { type SetupRuntime, verifyConnection, verifyConnections } from '../src/setup.js';
 import { setWorkspaceSettings } from '../src/team.js';
 
 describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authorization', () => {
@@ -547,17 +548,17 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       mapping: 'mcp-example',
     });
   });
+  const runtime: SetupRuntime = {
+    connectorFor: () => enrichmentConnector as unknown as Connector,
+    credentialsFor: (_connector, stored) => stored,
+    publicUrl: 'http://localhost:3000',
+  };
   it('reports why authorization is unavailable instead of always saying reconnect', async () => {
     // A setup probe that swallows every `OAuthClientError` into "reconnect"
     // sends an operator to redo an OAuth flow that would not fix a `secret`
     // connection whose bearer token was never pasted — and `verify` stores the
     // sentence it chose in `last_verify_detail`, where Settings keeps showing
     // it. Each reason says what it means; only `invalid_grant` says reconnect.
-    const runtime: SetupRuntime = {
-      connectorFor: () => enrichmentConnector as unknown as Connector,
-      credentialsFor: (_connector, stored) => stored,
-      publicUrl: 'http://localhost:3000',
-    };
     const missingSecret = await setup('secret');
     await missingSecret.run((tx) => setCredentials(tx, missingSecret.connectionId, {}));
     expect(await verifyConnection(missingSecret.run, missingSecret.connectionId, runtime)).toEqual({
@@ -931,7 +932,10 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
     expect(request).not.toHaveBeenCalled();
   });
 
-  async function setupGrant(grant: 'bound' | 'legacy' | 'expired' = 'legacy') {
+  async function setupGrant(
+    grant: 'bound' | 'legacy' | 'expired' = 'legacy',
+    extra: Record<string, string> = {},
+  ) {
     const s = await setup('oauth2');
     const connection = () =>
       s.run(async (tx) => {
@@ -944,7 +948,7 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       });
     const credentials = {
       clientId: 'customer-client',
-      clientSecret: 'fake-client-secret',
+      ...extra,
       mcp_public_url: 'https://ocmgr.example',
       ...(grant === 'bound' ? { mcp_server_url: s.config.url } : {}),
       mcp_tokens: JSON.stringify({
@@ -967,7 +971,24 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       });
       return s.run((tx) => updateConnection(tx, prepared));
     };
-    return { ...s, credentials, connection, update };
+    const verify = (dryRun = false) => verifyConnection(s.run, s.connectionId, runtime, { dryRun });
+    const hold = () =>
+      s.run((tx) =>
+        tx.insert(schema.enrichmentRequests).values({
+          memberId: s.memberId,
+          nextAttemptAt: HELD_UNTIL_ACTIVE,
+          lastStatus: 'busy',
+        }),
+      );
+    const checkHold = async (held = true) => {
+      const [request] = await s.run((tx) => tx.select().from(schema.enrichmentRequests));
+      expect(request).toMatchObject({ manual: false, pending: true, memberId: s.memberId });
+      if (held) expect(request?.nextAttemptAt).toEqual(HELD_UNTIL_ACTIVE);
+      else expect(request?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now());
+      expect(s.state.calls).toBe(0);
+      expect(await s.run((tx) => tx.select().from(schema.enrichmentUsage))).toEqual([]);
+    };
+    return { ...s, credentials, connection, update, verify, hold, checkHold };
   }
 
   it.each(['bound', 'legacy', 'expired'] as const)('refuses a moved %s grant', async (grant) => {
@@ -990,27 +1011,290 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       ...s.credentials,
       mcp_server_url: s.config.url,
     });
+    const beforeDryRun = await s.connection();
     await expect(
       enrichmentMcpToken(t.db, s.ws, s.connectionId, undefined, true),
     ).rejects.toMatchObject({ reason: 'invalid_grant' });
-    // A dry run asks without changing anything.
-    expect((await s.connection()).status).toBe('active');
+    expect(await s.connection()).toEqual(beforeDryRun);
     const request = vi.fn<typeof fetch>();
     await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId, request)).rejects.toMatchObject({
       reason: 'invalid_grant',
     });
     expect(request).not.toHaveBeenCalled();
-    expect((await s.connection()).status).toBe('needs_reauth');
   });
 
-  it('keeps the original server through a switch to Apollo and back to MCP elsewhere', async () => {
+  it('leaves an active legacy row untouched when a dry-run token read finds a mismatch', async () => {
+    const s = await setupGrant('bound');
+    await s.run((tx) =>
+      setCredentials(tx, s.connectionId, { ...s.credentials, mcp_server_url: `${s.url}/other` }),
+    );
+    const before = await s.connection();
+    expect(before.status).toBe('active');
+    await expect(
+      enrichmentMcpToken(t.db, s.ws, s.connectionId, undefined, true),
+    ).rejects.toMatchObject({ reason: 'invalid_grant' });
+    expect(await s.connection()).toEqual(before);
+  });
+
+  it('holds automatic requests after moving back until the grant verifies', async () => {
+    const s = await setupGrant('bound');
+    expect(await s.update({ url: `${s.url}/moved` })).toMatchObject({ status: 'needs_reauth' });
+    expect((await s.connection()).status).toBe('needs_reauth');
+    await s.hold();
+    expect(await s.verify()).toMatchObject({
+      ok: false,
+      message: 'Reconnect from Settings → Sources.',
+    });
+    expect(await s.update({ tool: 'other' })).toMatchObject({ status: 'needs_reauth' });
+    expect(await s.update({ url: s.url })).toMatchObject({ status: 'needs_reauth' });
+    expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe('first-server-token');
+    await s.checkHold();
+    s.state.bearer = 'first-server-token';
+    expect(await s.verify()).toMatchObject({ ok: false });
+    expect((await s.connection()).status).toBe('needs_reauth');
+    await s.checkHold();
+    s.state.tool = 'other';
+    expect(await s.verify()).toMatchObject({ ok: true });
+    expect((await s.connection()).status).toBe('active');
+    expect((await s.connection()).config).not.toHaveProperty('_reauthPriorStatus');
+    await s.checkHold(false);
+    // The provider refused this one, so an unrelated edit does not bring it back.
+    await s.run((tx) => connectionNeedsReauth(tx, s.connectionId));
+    expect(await s.update({ tool: 'third' })).toMatchObject({ status: 'needs_reauth' });
+  });
+
+  it.each([
+    ['client ID', {}, { clientId: 'replacement-client' }],
+    ['sign-in method', { auth: 'cimd' }, undefined],
+  ] as const)('ends a sign-in when its %s changes', async (_what, config, credentials) => {
+    const s = await setupGrant('bound');
+    const updated = await s.update(config, credentials ? { credentials } : {});
+    expect(updated).toMatchObject({ status: 'needs_reauth' });
+    expect(updated.credentials).toEqual(['clientId']);
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual({
+      clientId: credentials?.clientId ?? 'customer-client',
+    });
+  });
+
+  it.each(['active', 'paused'] as const)(
+    'restores an %s source only once the replacement key verifies',
+    async (status) => {
+      const s = await setupGrant('bound');
+      if (status === 'paused')
+        await s.run((tx) =>
+          tx
+            .update(schema.connections)
+            .set({ status })
+            .where(eq(schema.connections.id, s.connectionId)),
+        );
+      await s.run((tx) => connectionNeedsReauth(tx, s.connectionId));
+      await s.hold();
+      expect(await s.update({ auth: 'secret' })).toMatchObject({ status: 'needs_reauth' });
+      expect(await s.verify()).toMatchObject({ ok: false, details: { missing: ['apiKey'] } });
+      expect(await s.update({}, { credentials: { apiKey: 'fake-key' } })).toMatchObject({
+        status: 'needs_reauth',
+        credentials: ['apiKey', 'clientId'],
+      });
+      await s.checkHold();
+      expect(await s.verify()).toMatchObject({ ok: false });
+      expect((await s.connection()).status).toBe('needs_reauth');
+      await s.checkHold();
+      s.state.bearer = 'fake-key';
+      const before = await s.connection();
+      expect(await s.verify(true)).toMatchObject({ ok: true });
+      expect(await s.connection()).toEqual(before);
+      await s.checkHold();
+      expect(await s.verify()).toMatchObject({ ok: true });
+      await s.checkHold(status === 'paused');
+      expect((await s.connection()).status).toBe(status);
+      expect((await s.connection()).config).not.toHaveProperty('_reauthPriorStatus');
+    },
+  );
+
+  it('keeps a key provider stopped on a retryable probe and recovers on verify-all', async () => {
+    const s = await setupGrant('bound');
+    await s.run((tx) => connectionNeedsReauth(tx, s.connectionId));
+    await s.hold();
+    await s.update(
+      { provider: 'apollo' },
+      { replace: true, credentials: { apiKey: 'replacement-key' } },
+    );
+    const before = await s.connection();
+    expect(before.status).toBe('needs_reauth');
+    const verify = vi
+      .fn<Connector['verify']>()
+      .mockResolvedValueOnce({ ok: false, message: 'Busy', details: { retryable: true } })
+      .mockResolvedValueOnce({ ok: true, message: 'Accepted', details: {} });
+    const setup = {
+      ...runtime,
+      connectorFor: (row: { kind: string }) =>
+        row.kind === 'enrichment' ? { ...enrichmentConnector, verify } : undefined,
+    };
+    expect(await verifyConnection(s.run, s.connectionId, setup)).toMatchObject({
+      details: { retryable: true },
+    });
+    expect(await s.connection()).toEqual(before);
+    await s.checkHold();
+    const { results } = await verifyConnections(s.run, setup);
+    expect(results.find((r) => r.id === s.connectionId)?.result.ok).toBe(true);
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentials: expect.objectContaining({ apiKey: 'replacement-key' }),
+      }),
+    );
+    expect((await s.connection()).status).toBe('active');
+    await s.checkHold(false);
+  });
+
+  it('does not release holds when refresh succeeds but the tool check fails', async () => {
+    const s = await setupGrant('expired');
+    await s.run((tx) => connectionNeedsReauth(tx, s.connectionId));
+    await s.hold();
+    s.state.tool = 'different';
+    expect(await s.verify()).toMatchObject({ ok: false });
+    expect(s.state.refreshRequests).toBe(1);
+    expect((await s.connection()).status).toBe('needs_reauth');
+    await s.checkHold();
+  });
+
+  it('keeps a disconnected source disconnected on grant loss and verification', async () => {
+    const s = await setupGrant('bound');
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ status: 'disconnected' })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    await s.hold();
+    expect(await s.update({ url: `${s.url}/other` })).toMatchObject({ status: 'disconnected' });
+    expect(await s.verify()).toMatchObject({ ok: false });
+    expect((await s.connection()).status).toBe('disconnected');
+    expect(await s.update({ url: s.url })).toMatchObject({ status: 'disconnected' });
+    s.state.bearer = 'first-server-token';
+    expect(await s.verify()).toMatchObject({ ok: true });
+    expect((await s.connection()).status).toBe('disconnected');
+    await s.checkHold();
+  });
+
+  it('repairs an unreadable URL without attributing an unbound grant to the new server', async () => {
+    const s = await setupGrant('legacy', { clientSecret: 'old-secret' });
+    const row = await s.connection();
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ config: { ...row.config, url: 'broken' } })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    await expect(s.update({ url: s.url })).rejects.toMatchObject({
+      message: ENRICHMENT_MOVED_MESSAGES.clientSecret,
+    });
+    expect(
+      await s.update({ url: s.url }, { credentials: { clientId: 'customer-client' } }),
+    ).toMatchObject({
+      status: 'needs_reauth',
+      credentials: ['clientId'],
+    });
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual({
+      clientId: 'customer-client',
+    });
+  });
+
+  it('does not mark a first OAuth setup as a lost sign-in', async () => {
+    const s = await setup('oauth2');
+    const input = await prepareConnectionUpdate(s.run, {
+      connectionId: s.connectionId,
+      connectorFor: () => enrichmentConnector,
+      config: { url: `${s.url}/new` },
+      credentials: { clientId: 'new-client' },
+    });
+    expect(await s.run((tx) => updateConnection(tx, input))).toMatchObject({ status: 'active' });
+  });
+
+  it('does not send a stored client secret to a changed server address', async () => {
+    const s = await setupGrant('bound', { clientSecret: 'fake-client-secret' });
+    const url = `${s.url}/moved`;
+    const before = await s.connection();
+    await expect(s.update({ url })).rejects.toMatchObject({
+      code: 'USAGE',
+      message: ENRICHMENT_MOVED_MESSAGES.clientSecret,
+    });
+    expect(await s.connection()).toEqual(before);
+    // An unrelated edit, and the same address spelled differently, keep it.
+    await s.update({ tool: 'other', url: s.url.replace('http:', 'HTTP:') });
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual(s.credentials);
+
+    await s.update({ url }, { credentials: { clientSecret: 'new-server-secret' } });
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toMatchObject({
+      clientSecret: 'new-server-secret',
+    });
+    // A client ID on its own has no secret, and neither does a removed one.
+    const again = await s.update(
+      { url: `${url}/2` },
+      { credentials: { clientId: 'public-client' } },
+    );
+    expect(again.changedCredentials).toContain('clientSecret');
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual({
+      clientId: 'public-client',
+    });
+  });
+
+  it('does not keep a client secret for a later sign-in at another address', async () => {
+    const s = await setupGrant('bound', { clientSecret: 'fake-client-secret' });
+    const updated = await s.update({ url: `${s.url}/moved`, auth: 'cimd' });
+    expect(updated.credentials).toEqual(['clientId']);
+    await s.update({ auth: 'oauth2' });
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual({
+      clientId: 'customer-client',
+    });
+  });
+
+  it('does not send a stored API key to another provider or server', async () => {
+    const s = await setup('secret');
+    const update = async (
+      config: Record<string, unknown>,
+      options: Pick<UpdateConnectionInput, 'replace' | 'credentials'> = {},
+    ) => {
+      const prepared = await prepareConnectionUpdate(s.run, {
+        connectionId: s.connectionId,
+        connectorFor: () => enrichmentConnector,
+        config,
+        ...options,
+      });
+      return s.run((tx) => updateConnection(tx, prepared));
+    };
+    const refused = { code: 'USAGE', message: ENRICHMENT_MOVED_MESSAGES.apiKey };
+    await expect(update({ url: `${s.url}/moved` })).rejects.toMatchObject(refused);
+    await expect(update({ provider: 'pdl' }, { replace: true })).rejects.toMatchObject(refused);
+    await update({ provider: 'pdl' }, { replace: true, credentials: { apiKey: 'pdl-key' } });
+    await expect(update({ provider: 'apollo' }, { replace: true })).rejects.toMatchObject(refused);
+    // Removing it is an answer too.
+    expect(
+      await update({ provider: 'apollo' }, { replace: true, credentials: { apiKey: null } }),
+    ).toMatchObject({ credentials: [] });
+  });
+
+  it('lets nobody write the address or token a sign-in stored', async () => {
+    const s = await setupGrant('bound');
+    for (const credentials of [
+      { mcp_server_url: `${s.url}/other` },
+      { mcp_tokens: '{"access_token":"pasted","token_type":"Bearer"}' },
+    ])
+      await expect(s.update({}, { credentials })).rejects.toMatchObject({ code: 'USAGE' });
+    expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual(s.credentials);
+    // Removing part of a sign-in ends it, or a token could outlive its address.
+    expect(await s.update({}, { credentials: { mcp_server_url: null } })).toMatchObject({
+      status: 'needs_reauth',
+      credentials: ['clientId'],
+    });
+  });
+
+  it('does not reuse a sign-in after a switch to Apollo and back to MCP elsewhere', async () => {
     const s = await setupGrant();
     const updated = await s.update(
       { provider: 'apollo' },
       { replace: true, credentials: { apiKey: 'fake-apollo-key' } },
     );
-    expect(updated.changedCredentials).toEqual(['apiKey']);
-    expect(updated.credentials).not.toContain('mcp_server_url');
+    expect(updated.credentials).toEqual(['apiKey', 'clientId']);
     await s.update({ ...s.config, provider: 'mcp', url: `${s.url}/other` }, { replace: true });
     await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId)).rejects.toMatchObject({
       reason: 'invalid_grant',
