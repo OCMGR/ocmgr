@@ -4,7 +4,7 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { grants } from '@ocmgr/db';
 import { z } from 'zod';
 import { TOOL_UI } from './chart-app.js';
-import { EXPLORE_ALLOWLIST } from './explore/allowlist.js';
+import { callableInExplore } from './explore/discovery.js';
 import { type AnyToolDefinition, TOOLS } from './tools.js';
 
 export const McpToolsEnvironment = z.object({
@@ -160,17 +160,19 @@ export function toolList(
 export function compactDiscoveryInstructions(scopes?: readonly string[]): string {
   const unlisted = TOOLS.filter(
     (tool) =>
-      !listedInMode(tool, 'compact') && (scopes === undefined || listedForScopes(tool, scopes)),
+      tool.annotations.readOnlyHint &&
+      !tool.adminOnly &&
+      !listedInMode(tool, 'compact') &&
+      (scopes === undefined || listedForScopes(tool, scopes)),
   );
-  const allowed = new Set<string>(EXPLORE_ALLOWLIST);
-  return `Compact tools/list is the default: explore, eleven essential reads, submit_feedback, and permitted write/admin tools. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs. Unlisted reads remain directly callable by name. Use explore with ocmgr.search(query), ocmgr.help(name), and ocmgr.call(name,args) for these reads: ${
+  return `Compact tools/list is the default: explore, eleven essential reads, submit_feedback, and permitted write/admin tools. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs. Unlisted reads remain directly callable by name. Check callableInExplore on search results and annotations in ocmgr.help(name) before calling. Use explore with ocmgr.search(query), ocmgr.help(name), and ocmgr.call(name,args) for these reads: ${
     unlisted
-      .filter((t) => allowed.has(t.name))
+      .filter(callableInExplore)
       .map((t) => t.name)
       .join(', ') || 'none'
   }.\nThese unlisted reads are outside the sandbox allowlist; discover with ocmgr.search and ocmgr.help, then call directly: ${
     unlisted
-      .filter((t) => !allowed.has(t.name))
+      .filter((t) => !callableInExplore(t))
       .map((t) => t.name)
       .join(', ') || 'none'
   }.\nFor charts: show the user Datum's own render with run_report. Reuse a report from list_reports, or save one with create_report (SQL from describe_analytics, get_metric or run_query, plus a Vega-Lite spec), then call run_report. Clients that support MCP Apps display the chart under the call; do not redraw it or explain how it was drawn. Other clients receive the PNG in the same result. Draw a chart yourself only without write access to save a report, styled with chart_style or run_report's vega config, not client defaults. Exclude team unless asked and never chart personal data.\nFor the full scope-allowed list use ?tools=full on the hosted URL or OCMGR_MCP_TOOLS=full for stdio. No permission changes.\nIf a Datum tool fails, confuses you or is missing something you need, report it with submit_feedback and tell the user the submission id.`;

@@ -69,7 +69,8 @@ export const redact_member = defineTool({
     readOnlyHint: false,
     destructiveHint: true,
     idempotentHint: false,
-    openWorldHint: false,
+    // Confirmation schedules cleanup for downstream copies, including archived sinks.
+    openWorldHint: true,
   },
   write: true,
   adminOnly: true,

@@ -34,6 +34,38 @@ describe.skipIf(databaseUrl() === null)('explore recovery over tenant activity r
     });
   });
   afterAll(async () => t?.close());
+  it('keeps the activity position when adding or dropping local daily counts', async () => {
+    const ctx = directContext({ db: t.db, workspaceId });
+    const page = (args: Record<string, unknown>) =>
+      exploreDispatch(ctx, {
+        id: 1,
+        op: 'call',
+        name: 'list_activity',
+        args,
+      }) as Promise<{ events: { id: string }[]; nextCursor?: string; daily?: unknown[] }>;
+    const first = await page({ limit: 1 });
+    expect(first.nextCursor).toBeDefined();
+    const chart = await page({
+      cursor: first.nextCursor,
+      limit: 2,
+      sort: 'newest',
+      include: ['daily'],
+      tz: 'Europe/London',
+      days: 7,
+    });
+    expect(chart.daily).toHaveLength(7);
+    expect(chart.nextCursor).toBeDefined();
+    const last = await page({ cursor: chart.nextCursor, limit: 1 });
+    expect(last.daily).toBeUndefined();
+    expect([...first.events, ...chart.events, ...last.events]).toEqual(
+      (await page({ limit: 4 })).events,
+    );
+    for (const change of [{ sort: 'oldest' }, { filters: { type: 'message' } }]) {
+      expect(await page({ cursor: chart.nextCursor, ...change })).toMatchObject({
+        error: { code: 'USAGE' },
+      });
+    }
+  });
   it.each(['calls', 'time', 'bytes'] as const)(
     'resumes after %s without missing or duplicating fixture rows',
     async (mode) => {

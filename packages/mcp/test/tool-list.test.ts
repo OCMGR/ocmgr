@@ -90,6 +90,80 @@ describe('scope-aware discovery', () => {
     expect(instructions).not.toContain('list_event_subscriptions');
   });
 
+  it('distinguishes external calls and queued sends from local reads in SDK discovery', async () => {
+    const { result } = await toolListFixture(true, true, { toolListMode: 'full' });
+    const annotations = new Map(result.tools.map((tool) => [tool.name, tool.annotations]));
+    for (const name of [
+      'get_ops_status',
+      'list_gateway_actions',
+      'inspect_migration',
+      'test_sso_provider',
+      'list_event_subscriptions',
+      'get_delivery_attempt',
+      'list_destination_types',
+    ]) {
+      expect
+        .soft(annotations.get(name), name)
+        .toMatchObject({ openWorldHint: true, readOnlyHint: true });
+    }
+    for (const name of [
+      'sync_presence',
+      'create_signal_webhook',
+      'manage_signal_webhook',
+      'revoke_api_key',
+      'resolve_review_item',
+      'resolve_review_items',
+      'merge_members',
+      'unmerge_link',
+      'bulk_unmerge',
+      'undo_bulk_action',
+      'split_identity',
+      'redact_member',
+      'send_member_card',
+      'send_organisation_card',
+      'send_routing_test',
+      'send_sink_test',
+      'send_to_sink',
+      'verify_sink',
+      'prepare_connection_webhook',
+      'publish_events',
+      'send_destination_test',
+      'start_migration',
+      'enrich_member',
+      'add_note',
+      'update_note',
+      'create_routing_rule',
+      'update_routing_rule',
+      'add_trusted_issuer',
+      'add_enterprise_client',
+      'update_enterprise_client',
+      'create_tracked_link',
+      'resume_migration',
+      'tag_activity',
+    ]) {
+      expect
+        .soft(annotations.get(name), name)
+        .toMatchObject({ openWorldHint: true, readOnlyHint: false });
+    }
+    for (const name of [
+      'search_members',
+      'list_activity',
+      'list_sink_deliveries',
+      'list_outbox_deliveries',
+    ]) {
+      expect(annotations.get(name), name).toMatchObject({
+        openWorldHint: false,
+        readOnlyHint: true,
+      });
+    }
+  });
+
+  it('excludes terminal diagnostics and grant changes from unlisted read guidance', () => {
+    expect(compactDiscoveryInstructions()).not.toMatch(
+      /(?:get|reset)_db_statements|reconnect_agent/,
+    );
+  });
+
   it('warns about irreversible operations during MCP initialization', async () => {
     const { instructions } = await toolListFixture(true, true);
     expect(instructions).not.toContain('Nothing deletes');
@@ -291,7 +365,8 @@ describe('scope-aware discovery', () => {
         hostedScopes: ['read'],
       });
       for (const t of TOOLS.filter(
-        (t) => listedForScopes(t, ['read']) && !listedInMode(t, 'compact'),
+        (t) =>
+          t.annotations.readOnlyHint && listedForScopes(t, ['read']) && !listedInMode(t, 'compact'),
       ))
         expect(instructions).toContain(t.name);
       expect(instructions).toContain('outside the sandbox allowlist');

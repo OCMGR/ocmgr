@@ -1,5 +1,13 @@
 import { z } from 'zod';
 import type { AnyToolDefinition } from '../tools/shared.js';
+import { EXPLORE_ALLOWLIST } from './allowlist.js';
+
+const allowed = new Set<string>(EXPLORE_ALLOWLIST);
+
+/** Tool-level eligibility only. Scopes, privacy and argument checks still apply. */
+export function callableInExplore(tool: AnyToolDefinition): boolean {
+  return allowed.has(tool.name) && !tool.write && !tool.adminOnly;
+}
 
 export const HELP_BYTES = 48 * 1024;
 export const SEARCH_LIMIT = 12;
@@ -53,6 +61,8 @@ export function toolHelp(tool: AnyToolDefinition) {
   for (const depth of [10, 8, 6, 4, 2, 0]) {
     const help = {
       name: tool.name,
+      annotations: tool.annotations,
+      callableInExplore: callableInExplore(tool),
       description: tool.description.slice(0, 4000),
       inputSchema: compactSchema(input, depth),
       outputSchema: compactSchema(output, depth),
@@ -82,6 +92,7 @@ export function searchTools(tools: AnyToolDefinition[], query: string) {
   return tools
     .map((tool) => ({
       name: tool.name,
+      callableInExplore: callableInExplore(tool),
       description: (tool.description.split(/\n|(?<=\.)\s/)[0] ?? '').slice(0, 240),
       score: terms.reduce(
         (score, term) =>
