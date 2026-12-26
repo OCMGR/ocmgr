@@ -213,8 +213,8 @@ the one to read carefully: it means the job ran and had nowhere to write —
 no bucket and no writable `/data` — so **no second copy exists**. That is a
 supported way to run Datum and a bad way to run it.
 
-`skipped` is fixed by configuring the destination, which is six variables in
-`deploy/.env`:
+`skipped` is fixed by configuring the destination and its independent manifest
+signer in `deploy/.env`:
 
 ```sh
 age-keygen -pq -o backup-key.txt      # NOT on this machine; age 1.3+
@@ -223,7 +223,12 @@ age-keygen -pq -o backup-key.txt      # NOT on this machine; age 1.3+
 `OCMGR_BACKUP_PUBKEY` is the `age1pq1…` public half (post-quantum; `doctor`
 fails a classic `age1…` key). `OCMGR_BACKUP_S3_URL`
 (plus `_ENDPOINT`, `_REGION` and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`)
-is the bucket. Then `$COMPOSE up -d` and `ocmgr doctor --json` turns
+is the bucket. Generate a dedicated Ed25519 key as DER: put the one-line base64
+PKCS#8 private value in `OCMGR_BACKUP_SIGNING_KEY` and the one-line base64 SPKI
+public value in `OCMGR_BACKUP_VERIFY_KEYS`. Keep the private value outside the
+bucket and separate from its credential; retain old public values,
+comma-separated, until their backups expire. Then `$COMPOSE up -d` and `ocmgr
+doctor --json` turns
 `backup_target` from skipped to ok.
 
 **Never put the private half on the machine being backed up.** It is what turns
@@ -267,6 +272,8 @@ otherwise *silent*; a restore that errors needs no test. It needs `CREATEDB` on
 the role and the private key (`--privkey ./backup-key.txt`, or
 `OCMGR_BACKUP_PRIVKEY` for the length of the command), which is the one
 moment the private half is allowed near this machine.
+The restore runner also needs `OCMGR_BACKUP_VERIFY_KEYS`; it rejects unsigned,
+modified or moved remote manifests before age or PostgreSQL sees the archive.
 
 For hourly-decision evidence, use the nightly and a later hourly archive:
 

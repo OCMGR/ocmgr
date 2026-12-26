@@ -136,16 +136,30 @@ docker run --rm --entrypoint age-keygen "$TAG" -pq 2> /dev/null > "$WORK/backup-
 OCMGR_BACKUP_PUBKEY=$(grep -o 'age1[0-9a-z]*' "$WORK/backup-key.txt" | head -1)
 OCMGR_BACKUP_PRIVKEY=$(grep '^AGE-SECRET-KEY' "$WORK/backup-key.txt")
 export OCMGR_BACKUP_PUBKEY OCMGR_BACKUP_PRIVKEY
+# Use an ephemeral signer for both archives. Only the verification key reaches restore.
+OCMGR_BACKUP_SIGNING_KEY=$(node -e '
+  const { privateKey } = require("node:crypto").generateKeyPairSync("ed25519");
+  process.stdout.write(privateKey.export({format: "der", type: "pkcs8"}).toString("base64"));
+')
+export OCMGR_BACKUP_SIGNING_KEY
+OCMGR_BACKUP_VERIFY_KEYS=$(node -e '
+  const key = Buffer.from(process.env.OCMGR_BACKUP_SIGNING_KEY, "base64");
+  const publicKey = require("node:crypto").createPublicKey({key, format: "der", type: "pkcs8"});
+  process.stdout.write(publicKey.export({format: "der", type: "spki"}).toString("base64"));
+')
+export OCMGR_BACKUP_VERIFY_KEYS
 s3() { docker run --rm --network "$NET" \
   -e OCMGR_BACKUP_S3_URL=s3://ocmgr-backups/nightly -e "OCMGR_BACKUP_S3_ENDPOINT=http://$S3:9000" \
   -e OCMGR_BACKUP_S3_REGION=us-east-1 -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY "$@"; }
 # DUMPER_URL: the backup is taken by the role that can read nothing on its own.
-s3 -e DATABASE_URL="$DUMPER_URL" -e OCMGR_BACKUP_PUBKEY "$TAG" backup --json > "$WORK/backup.json"
+s3 -e DATABASE_URL="$DUMPER_URL" -e OCMGR_BACKUP_PUBKEY -e OCMGR_BACKUP_SIGNING_KEY "$TAG" backup --json > "$WORK/backup.json"
 jsassert "$WORK/backup.json" '
   const m = r.manifest;
   assert.equal(m.encrypted, true, "the dump is not encrypted");
   assert.equal(m.snapshot, true, "row counts not taken in the dump snapshot");
   assert.equal(m.remote?.verified, true);
+  assert.equal(m.version, 3);
+  assert.equal(m.signature?.algorithm, "ed25519");
   // Non-zero: the dumping role really read past row-level security.
   assert.ok(m.rows.members > 0); assert.ok(m.rows.workspace_keys > 0 && m.rows.vault_canary > 0);
 '
@@ -153,20 +167,22 @@ jsassert "$WORK/backup.json" '
 section "an hourly archive after an authored change"
 # A row absent from the nightly makes this an overlay proof.
 run tags create "After nightly" --json > /dev/null
-s3 -e DATABASE_URL="$DUMPER_URL" -e OCMGR_BACKUP_PUBKEY "$TAG" backup --decisions --json > "$WORK/decisions-backup.json"
+s3 -e DATABASE_URL="$DUMPER_URL" -e OCMGR_BACKUP_PUBKEY -e OCMGR_BACKUP_SIGNING_KEY "$TAG" backup --decisions --json > "$WORK/decisions-backup.json"
 NIGHTLY_TAGS=$(jsfield "$WORK/backup.json" 'r.manifest.rows.tags') jsassert "$WORK/decisions-backup.json" '
   const m = r.manifest;
   assert.equal(m.encrypted, true); assert.equal(m.snapshot, true);
   assert.ok(m.onlyTables?.includes("tags"));
   assert.equal(m.rows.tags, Number(process.env.NIGHTLY_TAGS) + 1);
   assert.equal(m.remote?.verified, true);
+  assert.equal(m.version, 3);
+  assert.equal(m.signature?.algorithm, "ed25519");
 '
 DECISIONS_ARCHIVE="s3://ocmgr-backups/$(jsfield "$WORK/decisions-backup.json" 'r.manifest.remote.key')"
 
 section "restore it from the bucket and check it"
 # Nothing local is used: the dump comes back out of the bucket.
 VERIFY_OUTCOME=failure
-s3 -e DATABASE_URL -e OCMGR_BACKUP_PRIVKEY -e OCMGR_MASTER_KEYS -e OCMGR_BACKUP_DIR=/nonexistent \
+s3 -e DATABASE_URL -e OCMGR_BACKUP_PRIVKEY -e OCMGR_BACKUP_VERIFY_KEYS -e OCMGR_MASTER_KEYS -e OCMGR_BACKUP_DIR=/nonexistent \
   "$TAG" restore-test --decisions "$DECISIONS_ARCHIVE" --json > "$WORK/restore-test.json" || true
 jsassert "$WORK/restore-test.json" '
   for (const c of r.checks) console.error(`${c.ok ? "ok" : "FAILED"}  ${c.name}  ${c.detail}`);

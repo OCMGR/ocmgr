@@ -59,7 +59,10 @@ import {
   toolVersion,
 } from '../commands/backup.js';
 import { hasUsableIdentity } from '../commands/backup-identity.js';
-import { BackupManifestSchema } from '../commands/backup-manifest.js';
+import {
+  BackupTimestampSchema,
+  backupVerificationKeysProblem,
+} from '../commands/backup-manifest.js';
 import { backupNameMatcher, backupSnapshotTime, newestLocalDump } from '../commands/backup-name.js';
 import {
   headObject,
@@ -1421,7 +1424,7 @@ async function newestBackupRun(url: string, target: S3Target | null, dir: string
      * snapshot time falls back to the run's start. Use the manifest's validator:
      * Date.parse alone accepts local times and normalizes impossible dates.
      */
-    const snapshot = BackupManifestSchema.shape.startedAt.safeParse(row.snapshot_at);
+    const snapshot = BackupTimestampSchema.safeParse(row.snapshot_at);
     return {
       at: snapshot.success ? new Date(snapshot.data) : row.started_at,
       offMachine: row.off_machine,
@@ -1500,7 +1503,7 @@ export async function backupTargetCheck(
       'backups',
     );
   }
-  const uploadProblem = backupUploadProblem(target, recipient);
+  const uploadProblem = backupUploadProblem(target, recipient, env.OCMGR_BACKUP_SIGNING_KEY);
   if (uploadProblem)
     return failed('backup_target', uploadProblem.detail, uploadProblem.hint, 'backups');
   if (target !== null) {
@@ -1845,6 +1848,17 @@ export async function restoreReadyCheck(
       'Install age-keygen and supply a native identity or readable identity file on the restore runner. When OCMGR_BACKUP_PUBKEY is set, its matching private key must be present.',
       'restore-ready',
     );
+  }
+  if ((env.OCMGR_BACKUP_S3_URL ?? '') !== '') {
+    const verificationProblem = backupVerificationKeysProblem(env.OCMGR_BACKUP_VERIFY_KEYS);
+    if (verificationProblem !== null) {
+      return failed(
+        'restore_ready',
+        verificationProblem.detail,
+        verificationProblem.hint,
+        'restore-ready',
+      );
+    }
   }
   if ((env.OCMGR_BACKUP_S3_URL ?? '') === '') {
     return failed(

@@ -7,8 +7,8 @@
 // redirects, but its hookdeck client does.) This is the forward proxy it is
 // pointed at under OCMGR_EGRESS_PRIVATE=deny. It
 //
-// - listens on loopback only, and forwards plain HTTP (absolute-form requests)
-//   and CONNECT tunnels for HTTPS, nothing else;
+// - listens on loopback only, refuses plain HTTP (absolute-form requests),
+//   and forwards CONNECT tunnels for HTTPS, nothing else;
 // - resolves every destination itself and refuses it unless *every* address is
 //   public, then connects to the address it checked, so a second lookup cannot
 //   rebind the name between the check and the connection;
@@ -225,25 +225,14 @@ export async function isPublicHost(hostname, lookup) {
 // ---------------------------------------------------------------------------
 
 /** Outpost maps these to `network_unreachable`, `dns_error`, `connection_refused`, `timeout`. */
-const FLAGS = { denied: 'NR', dns: 'DF', connect: 'UF', timeout: 'UT' };
+const FLAGS = { denied: 'NR', plaintext: 'NR', dns: 'DF', connect: 'UF', timeout: 'UT' };
 const DETAILS = {
   denied: 'ocmgr_egress_private_destination',
+  plaintext: 'ocmgr_egress_https_required',
   dns: 'ocmgr_egress_unresolved_destination',
   connect: 'ocmgr_egress_upstream_connect_failed',
   timeout: 'ocmgr_egress_upstream_timeout',
 };
-const HOP_BY_HOP = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-]);
-
 function defaultConnect(address, port) {
   return netConnect({ host: address, port });
 }
@@ -268,33 +257,6 @@ export function parseAuthority(authority) {
     return null;
   }
   return { host: bareIp(hostname), port };
-}
-
-/** Headers to send on: no hop-by-hop headers, none named in Connection, no proxy credentials. */
-function forwardHeaders(headers) {
-  const named = new Set(
-    String(headers.connection ?? '')
-      .split(',')
-      .map((h) => h.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  const out = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (value === undefined || HOP_BY_HOP.has(key) || named.has(key)) continue;
-    out[key] = value;
-  }
-  return out;
-}
-
-/**
- * A destination's response headers, minus hop-by-hop ones and any
- * `x-envoy-*`: Outpost reads those flags on plain HTTP as this proxy's own
- * verdict, so only a refusal written here may carry them.
- */
-function upstreamHeaders(headers) {
-  const out = forwardHeaders(headers);
-  for (const key of Object.keys(out)) if (key.startsWith('x-envoy-')) delete out[key];
-  return out;
 }
 
 /**
@@ -394,8 +356,8 @@ export function createEgressProxy(options = {}) {
     );
   }
 
-  /** Plain HTTP: an absolute-form request, forwarded to the checked address. */
-  async function onRequest(req, res) {
+  /** Plain HTTP is never safe for event bodies or credential-bearing headers. */
+  function onRequest(req, res) {
     let target;
     try {
       target = new URL(req.url ?? '');
@@ -407,73 +369,11 @@ export function createEgressProxy(options = {}) {
     // sent CONNECT. Neither is something Outpost sends.
     if (target === null || target.protocol !== 'http:' || target.username || target.password) {
       res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('absolute http:// request or CONNECT required\n');
+      res.end('CONNECT required\n');
       return;
     }
-    const host = bareIp(target.hostname);
-    const port = Number(target.port || 80);
-    const release = await acquire(res);
-    if (release === null) return;
-    res.once('close', release);
-    const verdict = await check(host, port);
-    if (!verdict.ok) {
-      req.resume();
-      refuseRequest(res, verdict.kind);
-      return;
-    }
-    const headers = forwardHeaders(req.headers);
-    headers.host = target.host;
-    const upstream = http.request({
-      method: req.method,
-      path: `${target.pathname}${target.search}`,
-      headers,
-      setHost: false,
-      // No agent: with `createConnection` and no agent, Node dials exactly this
-      // socket, to the address that was checked, once per request.
-      createConnection: () => connect(verdict.address, port),
-    });
-    let answered = false;
-    upstream.setTimeout(connectTimeoutMs + idleTimeoutMs, () => {
-      upstream.destroy(Object.assign(new Error('upstream timeout'), { code: 'ETIMEDOUT' }));
-    });
-    upstream.on('response', (up) => {
-      answered = true;
-      const status = up.statusCode ?? 0;
-      // The destination is not trusted to speak valid HTTP. A status or header
-      // Node will not write back must not throw here, where it would reach
-      // `uncaughtException` and stop delivery for everybody; it is the
-      // destination's failure instead. The reason phrase is not forwarded.
-      try {
-        if (status < 200 || status > 599) throw new Error(`status ${status}`);
-        res.writeHead(status, upstreamHeaders(up.headers));
-      } catch {
-        if (!res.headersSent) refuseRequest(res, 'connect');
-        else res.destroy();
-        up.destroy();
-        upstream.destroy();
-        return;
-      }
-      up.pipe(res);
-      up.on('error', () => res.destroy());
-    });
-    // A 101 is not something a webhook gets to turn this connection into.
-    upstream.on('upgrade', (_up, upSocket) => {
-      answered = true;
-      if (!res.headersSent) refuseRequest(res, 'connect');
-      upSocket.destroy();
-    });
-    res.on('close', () => {
-      if (!res.writableFinished) upstream.destroy();
-    });
-    upstream.on('error', (err) => {
-      if (answered || res.headersSent) {
-        res.destroy();
-        return;
-      }
-      refuseRequest(res, err.code === 'ETIMEDOUT' ? 'timeout' : 'connect');
-    });
-    req.pipe(upstream);
-    req.on('error', () => upstream.destroy());
+    req.resume();
+    refuseRequest(res, 'plaintext');
   }
 
   /** HTTPS: a CONNECT tunnel to the checked address; TLS stays end to end. */
@@ -544,10 +444,12 @@ export function createEgressProxy(options = {}) {
   }
 
   const server = http.createServer((req, res) => {
-    onRequest(req, res).catch(() => {
+    try {
+      onRequest(req, res);
+    } catch {
       if (!res.headersSent) refuseRequest(res, 'connect');
       else res.destroy();
-    });
+    }
   });
   server.on('connect', (req, socket, head) => {
     onConnect(req, socket, head).catch(() => socket.destroy());

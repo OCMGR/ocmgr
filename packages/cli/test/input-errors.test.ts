@@ -181,8 +181,8 @@ describe('JSON flags and files outside the first sweep', () => {
   });
 
   it.each([
-    ['{"version":3}', /manifest is version 3/],
-    ['{"version":2}', /invalid or missing fields/],
+    ['{"version":4}', /manifest is version 4/],
+    ['{"version":3}', /invalid or missing fields/],
   ] as const)(
     'checks the manifest format before inspecting the restore database',
     async (body, message) => {

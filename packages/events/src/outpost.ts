@@ -869,6 +869,7 @@ function createOutpostClientImpl(
     // Only the empty string clears the map; the service refuses whitespace.
     if (type === 'webhook' && config?.custom_headers) assertWebhookHeaders(config.custom_headers);
     if (type === 'webhook' && config?.url) {
+      const deny = deliveryEgressDenied();
       let url: URL | undefined;
       try {
         url = new URL(config.url);
@@ -885,11 +886,16 @@ function createOutpostClientImpl(
           'A webhook destination’s url is an http(s) URL with no user name or password in it.',
           'Send the endpoint as https://host/path; put a credential in custom_headers instead.',
         );
+      if (deny && url.protocol !== 'https:')
+        throw new DestinationConfigError(
+          'A webhook destination’s url must use HTTPS while private-network egress is denied.',
+          'Send the endpoint as https://host/path. Plain HTTP delivery is available only with OCMGR_EGRESS_PRIVATE=allow.',
+        );
       // Early feedback only: the boundary re-checks every delivery and every
       // redirect hop when it is sent. This is a tenant path, so it names no
       // call site — a URL equal to the delivery service's own origin is
       // refused here like any other private address.
-      if (deliveryEgressDenied())
+      if (deny)
         await assertPublicDestination(url, 'deny').catch(() => {
           throw new DestinationEgressError('address');
         });

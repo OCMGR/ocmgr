@@ -433,6 +433,13 @@ envVarGroups:
       # a long-lived R2 or S3 key.
       # Optional: AWS_SESSION_TOKEN
 
+      # An Ed25519 key independent of the bucket credential authenticates each
+      # manifest. Put the base64 PKCS#8 private key only on backup writers and
+      # the comma-separated base64 SPKI public key list on restore runners.
+      # Retain old public keys until the backups they signed expire.
+      # Optional: OCMGR_BACKUP_SIGNING_KEY
+      # Optional: OCMGR_BACKUP_VERIFY_KEYS
+
       # The PRIVATE half, and the one value here worth hesitating over: an
       # instance holding the key to its own backups is one compromise away from
       # both. Leave it empty, and prove the dumps from outside, with

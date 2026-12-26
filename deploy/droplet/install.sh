@@ -481,7 +481,7 @@ print(json.dumps({
          "what_to_say": "Create a GitHub token with read:org, read:user, user:email and public_repo, put it in GITHUB_TOKEN in deploy/.env, and restart."},
         {"human_url": "https://api.slack.com/apps",
          "what_to_say": "Create a Slack app from deploy/slack-manifest.yaml, install it, and put the xoxb- token in SLACK_BOT_TOKEN in deploy/.env."},
-        {"what_to_say": "Set up the second copy (ADR 0014). `age-keygen -pq -o backup-key.txt` (age 1.3 or later) somewhere that is NOT this machine; put the age1pq1... PUBLIC half in OCMGR_BACKUP_PUBKEY in deploy/.env, and the bucket in OCMGR_BACKUP_S3_URL / _ENDPOINT / _REGION with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Restart, run `docker compose -f deploy/docker-compose.yml exec app ocmgr backup --json` to take the first full backup, then check backup_target with `ocmgr doctor --json`. Keep the private half off this machine: it is what turns a dump back into a database, and an instance holding the key to its own backups is one compromise away from both."},
+        {"what_to_say": "Set up the second copy (ADR 0014). `age-keygen -pq -o backup-key.txt` (age 1.3 or later) somewhere that is NOT this machine; put the age1pq1... PUBLIC half in OCMGR_BACKUP_PUBKEY in deploy/.env, and the bucket in OCMGR_BACKUP_S3_URL / _ENDPOINT / _REGION with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Follow deploy/.env.example to generate a separate Ed25519 key. Set OCMGR_BACKUP_SIGNING_KEY on the backup writer and OCMGR_BACKUP_VERIFY_KEYS on the restore runner. Restart, run `docker compose -f deploy/docker-compose.yml exec app ocmgr backup --json` to take the first full backup, then check backup_target with `ocmgr doctor --json`. Keep the age private key off this machine: it is what turns a dump back into a database, and an instance holding the key to its own backups is one compromise away from both."},
         {"what_to_say": "Nothing to schedule: the worker inside the app container takes the whole database at 03:00 and a decisions-only dump hourly. `docker compose -f deploy/docker-compose.yml exec app ocmgr jobs status --json | jq .backups` is when it last ran."},
     ],
 }, indent=2))
@@ -524,9 +524,12 @@ Next, in ${INSTALL_DIR}:
        age-keygen -pq -o backup-key.txt      # NOT on this machine; age 1.3+
      Put the \`age1pq1…\` PUBLIC half in OCMGR_BACKUP_PUBKEY and a bucket in
      OCMGR_BACKUP_S3_URL (plus _ENDPOINT, _REGION and the AWS_* keys) in
-     deploy/.env, then restart and take the first full backup:
+     deploy/.env. Follow deploy/.env.example to generate a separate Ed25519 key.
+     Set OCMGR_BACKUP_SIGNING_KEY on the backup writer and
+     OCMGR_BACKUP_VERIFY_KEYS on the restore runner.
+     Restart and take the first full backup:
        docker compose -f deploy/docker-compose.yml exec app ocmgr backup --json
-     Check backup_target with the Doctor command below. Keep the matching
+     Check backup_target with the Doctor command below. Keep the age
      private key in a password manager off this box for as long as you keep the dumps.
      There is nothing to schedule — the worker takes the whole database at
      03:00 and a decisions-only dump hourly.

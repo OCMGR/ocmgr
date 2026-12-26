@@ -479,6 +479,10 @@ export const EnvSchema = z.object({
   AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
   AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   AWS_SESSION_TOKEN: z.string().min(1).optional(),
+  /** Base64 PKCS#8 Ed25519 private key used only to authenticate new manifests. */
+  OCMGR_BACKUP_SIGNING_KEY: z.string().min(1).optional(),
+  /** Comma-separated base64 SPKI Ed25519 public keys accepted during restore. */
+  OCMGR_BACKUP_VERIFY_KEYS: z.string().min(1).optional(),
   /**
    * The private half, read only by `restore` and `restore-test`. Either the key
    * itself or the path to the file `age-keygen -o` wrote, which is why the

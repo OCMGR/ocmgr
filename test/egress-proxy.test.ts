@@ -6,9 +6,9 @@
  * tests hold its classifier to `@ocmgr/egress`'s (it is a copy, on purpose),
  * and drive the real server over loopback: plain HTTP and CONNECT, refusals in
  * the vocabulary Outpost classifies as a failed attempt, an allowed public name
- * (resolved by a stub and connected to a loopback server, so nothing reaches
- * the internet), and a redirect from an allowed hop to a private one, each hop
- * sent through the proxy the way Go's client sends it.
+ * over CONNECT (resolved by a stub and connected to a loopback server, so
+ * nothing reaches the internet), sent through the proxy the way Go's client
+ * sends it.
  */
 import { spawn } from 'node:child_process';
 import { createSocket } from 'node:dgram';
@@ -204,16 +204,6 @@ describe('the proxy', () => {
   beforeAll(async () => {
     upstream = createServer((req, res) => {
       upstreamHits.push(`${req.method} ${req.headers.host} ${req.url}`);
-      if (req.url === '/redirect-to-private') {
-        res.writeHead(307, { location: 'http://internal.example/hook' });
-        res.end();
-        return;
-      }
-      if (req.url === '/redirect-to-metadata') {
-        res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' });
-        res.end();
-        return;
-      }
       res.writeHead(200, { 'content-type': 'text/plain', connection: 'keep-alive' });
       res.end('delivered');
     });
@@ -247,7 +237,14 @@ describe('the proxy', () => {
     return new Promise<{ status: number; headers: Record<string, unknown>; body: string }>(
       (resolve, reject) => {
         const req = request(
-          { host: '127.0.0.1', port: proxyPort, method: 'POST', path: url, agent: false },
+          {
+            host: '127.0.0.1',
+            port: proxyPort,
+            method: 'POST',
+            path: url,
+            headers: { authorization: 'Bearer SECRET-MARKER' },
+            agent: false,
+          },
           (res) => {
             let body = '';
             res.on('data', (c) => {
@@ -284,6 +281,7 @@ describe('the proxy', () => {
 
   it('refuses a plain-HTTP request to a loopback destination as a failed destination', async () => {
     const before = upstreamHits.length;
+    const beforeDialled = dialled.length;
     for (const url of [
       'http://127.0.0.1:3333/api/v1/tenants',
       'http://localhost:6379/',
@@ -299,15 +297,16 @@ describe('the proxy', () => {
       expect(r.headers['x-envoy-response-flags'], url).toBe('NR');
     }
     expect(upstreamHits.length).toBe(before);
-    expect(logged.some((l) => l.startsWith('refused 127.0.0.1:3333'))).toBe(true);
-    // A refusal names the host, never the path.
+    expect(dialled.length).toBe(beforeDialled);
+    // A plaintext refusal never logs the credential-bearing target path.
     expect(logged.join('\n')).not.toContain('/api/v1/tenants');
   });
 
-  it('calls an unresolvable name a DNS failure, not a proxy fault', async () => {
-    const r = await viaProxy('http://nowhere.example/hook');
-    expect(r.status).toBe(502);
-    expect(r.headers['x-envoy-response-flags']).toBe('DF');
+  it('calls an unresolvable HTTPS name a DNS failure, not a proxy fault', async () => {
+    const { head, socket } = await tunnel('nowhere.example:443');
+    socket.destroy();
+    expect(head).toMatch(/^HTTP\/1\.1 502 /);
+    expect(head.toLowerCase()).toContain('x-envoy-response-flags: df');
   });
 
   it('refuses a CONNECT to a loopback destination without ever answering 401, 403 or 407', async () => {
@@ -348,29 +347,15 @@ describe('the proxy', () => {
     expect(upstreamHits.at(-1)).toBe(`GET ${PUBLIC_NAME} /through-tunnel`);
   });
 
-  it('forwards plain HTTP to a public name and passes the answer back', async () => {
+  it('refuses plain HTTP to a public name without opening an upstream connection', async () => {
     dialled.length = 0;
+    const before = upstreamHits.length;
     const r = await viaProxy(`http://${PUBLIC_NAME}/hook?x=1`);
-    expect(r).toMatchObject({ status: 200, body: 'delivered' });
-    expect(dialled).toEqual([`${PUBLIC_ADDRESS}:80`]);
-    expect(upstreamHits.at(-1)).toBe(`POST ${PUBLIC_NAME} /hook?x=1`);
-  });
-
-  it('refuses a redirect from an allowed hop to a private address, because each hop is a new request', async () => {
-    for (const [path, next] of [
-      ['/redirect-to-private', 'http://internal.example/hook'],
-      ['/redirect-to-metadata', 'http://169.254.169.254/latest/meta-data/'],
-    ] as const) {
-      const first = await viaProxy(`http://${PUBLIC_NAME}${path}`);
-      expect(first.status).toBeGreaterThanOrEqual(300);
-      expect(first.headers.location).toBe(next);
-      // A redirect-following client sends the next hop through the proxy too.
-      const hits = upstreamHits.length;
-      const second = await viaProxy(String(first.headers.location));
-      expect(second.status).toBe(502);
-      expect(second.headers['x-envoy-response-flags']).toBe('NR');
-      expect(upstreamHits.length).toBe(hits);
-    }
+    expect(r.status).toBe(502);
+    expect(r.headers['x-envoy-response-flags']).toBe('NR');
+    expect(r.headers['x-envoy-response-code-details']).toBe('ocmgr_egress_https_required');
+    expect(dialled).toEqual([]);
+    expect(upstreamHits).toHaveLength(before);
   });
 
   it('reports an upstream that refuses the connection as the destination’s failure', async () => {
@@ -409,97 +394,6 @@ describe('the proxy', () => {
   });
 });
 
-describe('a destination that misbehaves (review of PR #43)', () => {
-  const PUBLIC_ADDRESS = '93.184.215.14';
-  let reply = '';
-  let upstream: ReturnType<typeof createNetServer>;
-  let proxy: Server;
-  let proxyPort: number;
-  const closed: number[] = [];
-
-  beforeAll(async () => {
-    upstream = createNetServer((socket) => {
-      socket.on('error', () => {});
-      socket.on('close', () => closed.push(Date.now()));
-      socket.once('data', () => socket.write(reply));
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
-    const port = (upstream.address() as AddressInfo).port;
-    proxy = createEgressProxy({
-      lookup: async () => [PUBLIC_ADDRESS],
-      connect: () => connect({ host: '127.0.0.1', port }),
-      log: () => {},
-    });
-    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-    proxyPort = (proxy.address() as AddressInfo).port;
-  });
-  afterAll(async () => {
-    await new Promise((r) => proxy.close(r));
-    await new Promise((r) => upstream.close(r));
-  });
-
-  function send() {
-    return new Promise<string>((resolve, reject) => {
-      const socket = connect({ host: '127.0.0.1', port: proxyPort }, () =>
-        socket.write(
-          'POST http://hooks.example.com/hook HTTP/1.1\r\nHost: hooks.example.com\r\n' +
-            'content-length: 2\r\n\r\n{}',
-        ),
-      );
-      let text = '';
-      socket.on('data', (c) => {
-        text += c.toString('latin1');
-        if (text.includes('\r\n\r\n')) {
-          socket.destroy();
-          resolve(text);
-        }
-      });
-      socket.on('error', reject);
-    });
-  }
-
-  it('answers a status line Node cannot write back as the destination’s failure, without crashing', async () => {
-    const uncaught: unknown[] = [];
-    const onUncaught = (err: unknown) => uncaught.push(err);
-    process.on('uncaughtException', onUncaught);
-    try {
-      for (const r of [
-        'HTTP/1.1 099 Weird\r\ncontent-length: 0\r\n\r\n',
-        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n',
-      ]) {
-        reply = r;
-        const head = await send();
-        expect(head, JSON.stringify(r)).toMatch(/^HTTP\/1\.1 502 /);
-        expect(head.toLowerCase(), JSON.stringify(r)).toContain('x-envoy-response-flags: uf');
-      }
-      // A reason phrase is never forwarded, so one Node would refuse to write is moot.
-      reply = 'HTTP/1.1 200 \x01bad\r\ncontent-length: 0\r\n\r\n';
-      expect(await send()).toMatch(/^HTTP\/1\.1 200 OK\r\n/);
-      reply = 'HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n';
-      expect(await send()).toMatch(/^HTTP\/1\.1 200 /);
-      expect(uncaught).toEqual([]);
-    } finally {
-      process.off('uncaughtException', onUncaught);
-    }
-  });
-
-  it('never passes a destination’s own x-envoy flags through as if they were its verdict', async () => {
-    reply =
-      'HTTP/1.1 200 OK\r\nx-envoy-response-flags: NR\r\nx-envoy-response-code-details: x\r\n' +
-      'content-length: 0\r\n\r\n';
-    const head = await send();
-    expect(head).toMatch(/^HTTP\/1\.1 200 /);
-    expect(head.toLowerCase()).not.toContain('x-envoy-');
-  });
-
-  it('closes the upstream when the client goes away mid-response', async () => {
-    reply = 'HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n1\r\na\r\n';
-    const before = closed.length;
-    await send();
-    await expect.poll(() => closed.length, { timeout: 2000, interval: 20 }).toBeGreaterThan(before);
-  });
-});
-
 describe('the connection ceiling', () => {
   const PUBLIC_NAME = 'hooks.example.com';
   const PUBLIC_ADDRESS = '93.184.215.14';
@@ -509,28 +403,18 @@ describe('the connection ceiling', () => {
   let proxyPort: number;
   const dialled: string[] = [];
   const logged: string[] = [];
-  /** Callbacks to answer the plain-HTTP requests the upstream is holding. */
-  const held: ((body: string) => void)[] = [];
-  let httpUpstream: Server;
-  let httpUpstreamPort: number;
 
   beforeAll(async () => {
     // A TLS stand-in: accepts and holds the connection, echoing what it gets.
     upstream = createNetServer((socket) => socket.pipe(socket));
     await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
     upstreamPort = (upstream.address() as AddressInfo).port;
-    httpUpstream = createServer((req, res) => {
-      req.resume();
-      held.push((body) => res.end(body));
-    });
-    await new Promise<void>((resolve) => httpUpstream.listen(0, '127.0.0.1', resolve));
-    httpUpstreamPort = (httpUpstream.address() as AddressInfo).port;
     proxy = createEgressProxy({
       lookup: async (host) =>
         host === PUBLIC_NAME ? [PUBLIC_ADDRESS] : Promise.reject(new Error('ENOTFOUND')),
       connect: (address, port) => {
         dialled.push(`${address}:${port}`);
-        return connect({ host: '127.0.0.1', port: port === 80 ? httpUpstreamPort : upstreamPort });
+        return connect({ host: '127.0.0.1', port: upstreamPort });
       },
       log: (line) => logged.push(line),
       connectTimeoutMs: 2000,
@@ -542,8 +426,6 @@ describe('the connection ceiling', () => {
   afterAll(async () => {
     await new Promise((r) => proxy.close(r));
     await new Promise((r) => upstream.close(r));
-    httpUpstream.closeAllConnections();
-    await new Promise((r) => httpUpstream.close(r));
   });
 
   /** A CONNECT; `head` resolves with the status line block once one arrives. */
@@ -598,43 +480,6 @@ describe('the connection ceiling', () => {
     // The quitter must not be dialled when a slot opens.
     expect(dialled).toHaveLength(2);
     next.socket.destroy();
-  });
-
-  it('queues plain HTTP the same way, and frees the slot when the response ends', async () => {
-    dialled.length = 0;
-    held.length = 0;
-    const post = () =>
-      new Promise<{ status: number; body: string }>((resolve, reject) => {
-        const req = request(
-          {
-            host: '127.0.0.1',
-            port: proxyPort,
-            method: 'POST',
-            path: `http://${PUBLIC_NAME}/hook`,
-            agent: false,
-          },
-          (res) => {
-            let body = '';
-            res.on('data', (c) => {
-              body += c;
-            });
-            res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
-          },
-        );
-        req.on('error', reject);
-        req.end('{}');
-      });
-    const first = post();
-    const second = post();
-    await settle();
-    expect(held).toHaveLength(1);
-    expect(dialled).toHaveLength(1);
-    held[0]?.('one');
-    expect(await first).toEqual({ status: 200, body: 'one' });
-    await settle();
-    expect(held).toHaveLength(2);
-    held[1]?.('two');
-    expect(await second).toEqual({ status: 200, body: 'two' });
   });
 
   /*
