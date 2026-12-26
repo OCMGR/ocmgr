@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type { ActivityEvent } from '../src/api/client.js';
 import { feedKey } from '../src/api/queries/keys.js';
 import { collapseActivity, stripRange } from '../src/screens/Activity.js';
@@ -289,6 +289,40 @@ it('clears filters from shared activity links while keeping the chosen view and 
   await waitFor(() =>
     expect(router.state.location.search).toEqual({ view: 'all', sort: 'oldest' }),
   );
+});
+
+it('keeps the selected tab in view when the counts beside it widen the strip', async () => {
+  const resized = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) {
+        resized.set(element, this.callback);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  mountAt('/activity?view=presence&member=018f0000-0000-7000-8000-000000000010');
+  const tab = await screen.findByRole('button', { name: 'Presence' });
+  const strip = screen.getByRole('group', { name: 'Activity view' });
+  const edges = (left: number, right: number) => ({ left, right }) as DOMRect;
+  vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(edges(0, 320));
+  vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(edges(283, 370));
+  // A count loading resizes its own tab, not the strip around it.
+  resized.get(screen.getByRole('button', { name: /^Needs a reply/ }))?.();
+  expect(strip.scrollLeft).toBe(66);
+});
+
+it('says on a phone that the feed is narrowed to one member', async () => {
+  const { user } = mountAt('/activity?view=all&member=018f0000-0000-7000-8000-000000000010');
+  const filters = await screen.findByRole('button', { name: 'Filters & actions · Member' });
+  await user.click(screen.getByRole('button', { name: 'Remove filter: Member' }));
+  await waitFor(() => expect(filters).toHaveTextContent(/^Filters & actions$/));
 });
 
 it('gives every server-side job, brush and ordering filter its own cache entry', () => {

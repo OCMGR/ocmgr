@@ -740,6 +740,7 @@ const networkRoute = createRoute({
   path: '/network',
   component: screen(() => import('./screens/Network.js').then((m) => m.Network)),
 });
+/** Presence's member, scope, source and range: a preset, or a custom pair of days. */
 function presenceSearch(search: Record<string, unknown>) {
   const connection = text(search.connection);
   const days = decimal(search.days);
@@ -804,7 +805,6 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
     ...(isChoice(search.view, ['presence', 'milestones', 'threads', 'reply', 'first', 'all'])
       ? { view: search.view as 'presence' | 'milestones' | 'threads' | 'reply' | 'first' | 'all' }
       : {}),
-    // Presence's range and source: a preset, or a custom pair of days.
   };
 });
 const activityRoute = createRoute({

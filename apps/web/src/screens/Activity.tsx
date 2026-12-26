@@ -136,6 +136,7 @@ function ViewTabs({
   const enabled = useSession().data?.workflows;
   const tabs = useRef<HTMLFieldSetElement>(null);
   // A profile opens the last tab directly, often beyond the visible strip.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `enabled` and `presence` add tabs to observe.
   useLayoutEffect(() => {
     const row = tabs.current;
     if (!row) return;
@@ -148,10 +149,12 @@ function ViewTabs({
       else if (tab.left < bounds.left) row.scrollLeft -= bounds.left - tab.left + 16;
     };
     reveal();
+    // The tabs widen when their counts load, which leaves the strip's own size alone.
     const observer = new ResizeObserver(reveal);
     observer.observe(row);
+    for (const tab of row.querySelectorAll('button')) observer.observe(tab);
     return () => observer.disconnect();
-  }, [view]);
+  }, [view, enabled, presence]);
   return (
     <fieldset
       ref={tabs}
@@ -530,7 +533,8 @@ function ActivityList({
             aria-expanded={phoneFilters}
             onClick={() => setPhoneFilters(!phoneFilters)}
           >
-            Filters & actions
+            {/* The chip is folded away with the filters here, so the button names it. */}
+            Filters & actions{search.member && ' · Member'}
           </button>
         )}
         {view === 'presence' && <div ref={setPresenceControls} className="ml-auto pr-6" />}
