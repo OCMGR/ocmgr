@@ -27,6 +27,25 @@ async function withoutDatabaseUrl<T>(fn: () => Promise<T>): Promise<T> {
 
 describe('run()', () => {
   it.each([
+    ['--actor', ['tags', 'create', 'demo', '--actor', '--dry-run']],
+    ['--actor', ['--actor', '--dry-run', 'tags', 'create', 'demo', '--actor', 'operator']],
+    ['--actor', ['members', 'search', '--actor']],
+    ['--company', ['members', 'search', '--company', '--team']],
+    ['--company', ['members', 'search', '--company', '--limit=2']],
+    ['--company', ['members', 'search', '--company', '--dry-run', 'demo']],
+    ['--actor', ['members', 'search', '--actor', '--']],
+    ['--tag', ['members', 'search', '--tag', '--team']],
+  ] as const)('requires a value for %s before the next option in %j', async (flag, args) => {
+    const io = capture();
+    const code = await withoutDatabaseUrl(() => run([...args, '--json'], io));
+    expect(code).toBe(2);
+    expect(io.out).toEqual([]);
+    expect(JSON.parse(io.err.join(''))).toMatchObject({
+      error: { code: 'USAGE', message: expect.stringContaining(flag) },
+    });
+  });
+
+  it.each([
     'not-a-url',
     'https://user:restore-secret@example.com/database',
     'postgres://example.com:invalid/database',

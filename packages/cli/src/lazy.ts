@@ -1,5 +1,6 @@
 /** Lazy actions keep command implementations out of the help/flag parsing graph. */
 import { Command, Option, type ParseOptions } from 'commander';
+import { CliError } from './cli-error.js';
 import { collectOption } from './option-parsers.js';
 
 export type Register = (program: Command) => void;
@@ -61,6 +62,35 @@ export interface CommandSpec {
   registration?: string;
 }
 
+// Commander takes the token after a required value option even when it's
+// another flag. Check the original tokens before dispatch: --actor --dry-run
+// must never turn a preview into a write, even if --actor is repeated later.
+function checkOptionValues(argv: readonly string[], command: Command): void {
+  const flags = new Set(['--help', '-h', '--']);
+  const requiresValue = new Set<string>();
+  for (let current: Command | null = command; current; current = current.parent) {
+    for (const option of current.options) {
+      for (const flag of [option.long, option.short]) {
+        if (!flag) continue;
+        flags.add(flag);
+        if (option.required) requiresValue.add(flag);
+      }
+    }
+  }
+  for (const [index, flag] of argv.entries()) {
+    if (flag === '--') break;
+    if (!requiresValue.has(flag)) continue;
+    const next = argv[index + 1]?.split('=', 1)[0];
+    if (next && flags.has(next)) {
+      throw new CliError(
+        'USAGE',
+        `${flag} needs a value before the next option.`,
+        `Use ${flag}=VALUE for a literal value that looks like an option.`,
+      );
+    }
+  }
+}
+
 /**
  * Parse help and usage against metadata. On an action, load just its registrar
  * and let Commander parse the original invocation against the real command.
@@ -97,12 +127,14 @@ export class LazyCommand extends Command {
    * `--help`, an unknown flag, a usage error.
    */
   private actionStarted = false;
+  private tokens: readonly string[] = [];
 
   constructor(
     private readonly root: () => Command,
     private readonly registrations: Registrations,
   ) {
     super('ocmgr');
+    this.hook('preAction', (_root, command) => checkOptionValues(this.tokens, command));
   }
 
   private invocation(argv: readonly string[] | undefined, options: ParseOptions | undefined): void {
@@ -112,6 +144,7 @@ export class LazyCommand extends Command {
       );
     }
     this.parsing = true;
+    this.tokens = argv ?? process.argv;
     this.actionStarted = false;
     const parse = Symbol('parse');
     this.current = parse;

@@ -69,10 +69,15 @@ describe.skipIf(databaseUrl() === null)('reports and analytics CLI', () => {
 
   it('creates tagged reports, appends tags and filters the operator’s stars', async () => {
     const ws = await seedWorkspace(t.system);
+    expect(
+      cli(['reports', 'create', 'Weekly', '--sql', 'select 1', '--dry-run'], ws),
+    ).toMatchObject({ dryRun: true, name: 'Weekly' });
+    expect(cli(['reports', 'list'], ws).reports).toHaveLength(0);
     const report = cli(
       ['reports', 'create', 'Weekly', '--sql', 'select 1', '--tags', '["Growth"]'],
       ws,
     );
+    expect(report).not.toHaveProperty('dryRun');
     expect(report.tags).toEqual(['Growth']);
     cli(['reports', 'update', report.id, '--add-tags', '["Review"]', '--star'], ws);
     expect(cli(['reports', 'list', '--tag', 'review', '--starred'], ws).reports).toMatchObject([
