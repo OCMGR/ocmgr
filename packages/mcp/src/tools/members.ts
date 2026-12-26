@@ -55,6 +55,7 @@ import {
   ListBusyThreadsOutput,
   ListMemberReviewInput,
   ListMemberReviewOutput,
+  refuseBlankFilters,
   SearchMembersInput,
   SearchMembersOutput,
 } from '../schemas.js';
@@ -361,7 +362,7 @@ export const export_activity = defineTool({
   title: 'Export activity',
   description:
     'Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.',
-  input: ExportActivityInput,
+  input: ExportActivityInput.superRefine(refuseBlankFilters),
   output: ExportActivityOutput,
   annotations: READ('Export activity'),
   write: false,
@@ -415,7 +416,7 @@ export const export_members = defineTool({
   title: 'Export members',
   description:
     'Export the members matching a filter as CSV (one row per member, for a spreadsheet) or JSON (the full golden records with their identities). Small exports come back inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope, so narrow its filters or use the authenticated REST download. Requires write scope and records one count-only member.emails_revealed audit per non-empty export. The export contains personal data — names, handles and email addresses — so filter it to what is actually needed.',
-  input: ExportMembersInput,
+  input: ExportMembersInput.superRefine(refuseBlankFilters),
   output: ExportMembersOutput,
   annotations: WRITE('Export members', false),
   write: true,

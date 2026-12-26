@@ -57,6 +57,21 @@ export function rejectUnreadBody(body: unknown, accepted: readonly string[]): vo
   );
 }
 
+/**
+ * Elsewhere a blank filter can mean "no filter". On an export that hands over
+ * every row when a script's variable was unset, so it has to be left out.
+ */
+export function rejectBlankQuery(c: Context<ApiEnv>): void {
+  const blank = Object.entries(c.req.queries())
+    .filter(([, values]) => values.some((value) => /^[\s,]*$/.test(value)))
+    .map(([key]) => key);
+  if (blank.length > 0)
+    throw badRequest(
+      `No value was given for: ${blank.join(', ')}. Nothing was exported.`,
+      'Give each parameter a value, or leave it out to export without that filter.',
+    );
+}
+
 export function rejectUnknownQuery(c: Context<ApiEnv>, accepted: readonly string[]): void {
   const query = c.req.queries();
   // A blank filter can mean "no filter". A blank or conflicting preview

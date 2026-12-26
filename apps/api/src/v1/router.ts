@@ -39,7 +39,7 @@ import { apiKeyCapabilities } from './api-keys.js';
 import { object, TAG_PARAMS } from './bindings/shared.js';
 import { boundRoutes } from './bindings.js';
 import { openThenUnlink } from './csv-download.js';
-import { queryInput, rejectUnknownQuery } from './query.js';
+import { queryInput, rejectBlankQuery, rejectUnknownQuery } from './query.js';
 
 export { actorFor } from '../principal.js';
 
@@ -192,6 +192,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
       // tag's name; only that question needs the database, and only when a
       // value has a comma in it to ask about.
       let raw = queryInput(c, route, body);
+      if (route.definition.name.startsWith('export_')) rejectBlankQuery(c);
       const commaTagValues =
         route.method === 'GET'
           ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
