@@ -159,6 +159,25 @@ describe('JSON flags and files outside the first sweep', () => {
     };
   }
 
+  it('rejects invalid UTF-8 inside JSON strings instead of changing the uploaded data', async () => {
+    const file = join(dir, 'corrupt.json');
+    await writeFile(
+      file,
+      Buffer.concat([
+        Buffer.from('{"secret":"private-example'),
+        Buffer.from([0xff]),
+        Buffer.from('"}'),
+      ]),
+    );
+    const result = await run(['slack-export', 'import', workspace, '--batch', file]);
+    expect(result.error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('UTF-8'),
+    });
+    expect(JSON.stringify(result)).not.toContain('private-example');
+    expect(process.exitCode).toBe(2);
+  });
+
   it('rejects oversized Slack export batches before reading their contents', async () => {
     const file = join(dir, 'large.json');
     await writeFile(file, Buffer.alloc(768 * 1024 + 1));

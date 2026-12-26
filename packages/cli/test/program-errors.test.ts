@@ -33,7 +33,7 @@ describe('run()', () => {
     ['--company', ['members', 'search', '--company', '--team']],
     ['--company', ['members', 'search', '--company', '--limit=2']],
     ['--company', ['members', 'search', '--company', '--dry-run', 'demo']],
-    ['--actor', ['members', 'search', '--actor', '--']],
+    ['--actor', ['members', 'search', '--json', '--actor', '--']],
     ['--tag', ['members', 'search', '--tag', '--team']],
   ] as const)('requires a value for %s before the next option in %j', async (flag, args) => {
     const io = capture();
@@ -172,6 +172,12 @@ describe('run()', () => {
     expect(error.code).toBe('USAGE');
     expect(error.message).not.toContain('outputHelp');
     expect(error.message).toContain('subcommand');
+  });
+
+  it('does not mistake a positional --json for a request for machine-readable errors', async () => {
+    const io = capture();
+    expect(await run(['members', 'search', '--company', '--team', '--', '--json'], io)).toBe(2);
+    expect(io.err.join('')).toMatch(/^error \(USAGE\): --company/);
   });
 
   it('still renders a commander usage error as the envelope', async () => {
