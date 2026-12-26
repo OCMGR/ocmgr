@@ -23,7 +23,7 @@ export function Scope({
 }: {
   value: ScopeValue;
   onChange: (value: ScopeValue) => void;
-  options?: readonly ScopeValue[];
+  options?: readonly ScopeValue[] | undefined;
   extra?: (close: () => void) => ReactNode;
 }) {
   return (

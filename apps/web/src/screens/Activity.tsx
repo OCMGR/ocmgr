@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Fragment,
   lazy,
+  type ReactNode,
   Suspense,
   useEffect,
   useId,
@@ -70,7 +71,7 @@ import {
   More,
   Tag,
 } from '../ui/primitives.js';
-import { Scope, ScopeStatus, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
+import { Scope, ScopeStatus, type ScopeValue, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
 import { grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { Skeleton } from '../ui/Skeleton.js';
 import { SlackTargetPicker } from '../ui/SlackTargetPicker.js';
@@ -226,52 +227,114 @@ const Actions = lazy(async () => ({
 export function Activity() {
   const search = useSearch({ from: '/activity' });
   const workflows = useSession().data?.workflows;
+  if (workflows && search.view === 'milestones') return <Milestones search={search} />;
+  return <ActivityList search={search} />;
+}
+
+/** The feed's filters that say nothing about a milestone, as a reader knows them. */
+function feedOnlyFilters(search: ActivitySearch): string[] {
+  const named: [unknown, string][] = [
+    [search.type, 'type'],
+    [search.tone, 'tone'],
+    [search.tag ?? search.exclude_activity_tag, 'activity tag'],
+    [search.title, 'title'],
+    [search.started, 'who started it'],
+  ];
+  return named.filter(([value]) => value).map(([, name]) => name);
+}
+
+function Milestones({ search }: { search: ActivitySearch & { item?: string | undefined } }) {
   const navigate = useNavigate();
-  if (workflows && search.view === 'milestones')
-    return (
-      <>
-        <PageHeader title="Activity" />
+  const [phoneFilters, setPhoneFilters] = useState(false);
+  const go = (patch: Partial<typeof search>, replace = false) =>
+    void navigate({
+      to: '/activity',
+      search: Object.fromEntries(
+        Object.entries({ ...search, ...patch }).filter(([, value]) => value !== undefined),
+      ),
+      replace,
+    });
+  const set = (patch: Partial<ActivitySearch>) => go({ ...patch, item: undefined });
+  const ignored = feedOnlyFilters(search);
+  const chosen = [
+    search.team,
+    search.member,
+    search.organisation,
+    search.source,
+    search.segment,
+    search.actor_tag,
+    search.since,
+    search.until,
+  ].filter(Boolean).length;
+  return (
+    <>
+      <PageHeader title="Activity" />
+      <div className="flex min-h-toolbar shrink-0 flex-wrap items-center justify-between border-b border-rule">
         <ViewTabs
           view="milestones"
           counts={{ reply: undefined, first: undefined }}
-          onChange={(view) =>
-            void navigate({
-              to: '/activity',
-              search: { ...search, view, item: undefined, reply: undefined, first: undefined },
-            })
-          }
+          onChange={(view) => set({ view, reply: undefined, first: undefined })}
         />
-        <ScrollPage>
-          <Suspense
-            fallback={
-              <div role="status" className="p-6 text-muted">
-                Loading…
-              </div>
-            }
-          >
-            <Actions
-              initial={search.item}
-              milestones={{
-                member: search.member ?? '',
-                onMemberChange: (member) =>
-                  void navigate({
-                    to: '/activity',
-                    search: { ...search, member: member || undefined, item: undefined },
-                  }),
-                onItemChange: (item) =>
-                  void navigate({
-                    to: '/activity',
-                    search: { ...search, item: item || undefined },
-                    replace: !item,
-                  }),
-              }}
-            />
-          </Suspense>
-        </ScrollPage>
-      </>
-    );
-  return <ActivityList search={search} />;
+        <button
+          type="button"
+          className="px-4 pb-2 text-fine text-muted md:hidden"
+          aria-expanded={phoneFilters}
+          onClick={() => setPhoneFilters(!phoneFilters)}
+        >
+          {/* They are folded away here, so the button says how many are on. */}
+          Filters{chosen > 0 && ` · ${chosen}`}
+        </button>
+      </div>
+      <ScrollPage>
+        <Suspense
+          fallback={
+            <div role="status" className="p-6 text-muted">
+              Loading…
+            </div>
+          }
+        >
+          <Actions
+            initial={search.item}
+            milestones={{
+              filter: {
+                ...(search.team === true ? {} : { team: search.team === 'only' }),
+                ...(search.source
+                  ? { source: search.source as NonNullable<FeedFilter['source']> }
+                  : {}),
+                ...(search.segment ? { segment: search.segment } : {}),
+                ...(search.organisation ? { organisation: search.organisation } : {}),
+                ...(search.actor_tag ? { actor_tags: search.actor_tag } : {}),
+              },
+              controls: (
+                <>
+                  <MemberFilters search={search} set={set} />
+                  <TagMenu
+                    label="Actor tag"
+                    value={search.actor_tag}
+                    onChange={(actor_tag) => set({ actor_tag })}
+                  />
+                </>
+              ),
+              hideControlsOnPhone: !phoneFilters,
+              since: search.since ?? '',
+              onSinceChange: (since) => set({ since: since || undefined }),
+              until: search.until ?? '',
+              onUntilChange: (until) => set({ until: until || undefined }),
+              member: search.member ?? '',
+              onMemberChange: (member) => set({ member: member || undefined }),
+              onItemChange: (item) => go({ item: item || undefined }, !item),
+              note:
+                ignored.length > 0
+                  ? `Your ${ignored.length === 1 ? 'filter' : 'filters'} on ${new Intl.ListFormat('en-GB').format(ignored)} only ${ignored.length === 1 ? 'applies' : 'apply'} to contributions.`
+                  : undefined,
+            }}
+          />
+        </Suspense>
+      </ScrollPage>
+    </>
+  );
 }
+
 export function SegmentActivity({ id }: { id: string }) {
   const [search, setSearch] = useState<ActivitySearch>({ segment: id });
   return (
@@ -400,8 +463,6 @@ function ActivityList({
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const stats = useStats();
-  const tags = useAllTags();
-  const segments = useSegments();
   const events = query.data?.pages.flatMap((p) => p.events) ?? [];
   const deliveries = useDeliveriesFor(events.map((e) => e.id));
   const byActivity = new Map<string, Delivery[]>();
@@ -576,45 +637,16 @@ function ActivityList({
               !phoneFilters && 'max-md:hidden',
             )}
           >
-            <Scope
-              value={scopeFromSearch(team)}
-              options={
-                view === 'threads' ? ['community', 'team'] : ['community', 'everyone', 'team']
-              }
-              onChange={(value) => set({ team: scopeSearch(value) })}
-            />
-            {search.member && (
-              <FilterChip label="Member" onRemove={() => set({ member: undefined })} />
-            )}
-            {/* An organisation's "All" link narrows the feed; say so. */}
-            {search.organisation && (
-              <FilterChip
-                label={`Organization: ${search.organisation.replace(/^[a-z]+:/, '')}`}
-                onRemove={() => set({ organisation: undefined })}
-              />
-            )}
-            <ChoiceMenu
-              sourceIcons
-              label="Source"
-              value={search.source}
-              display={search.source ? sourceName(search.source) : undefined}
-              options={Object.keys(stats.data?.identities.bySource ?? {})
-                .sort()
-                .map((value) => ({ value, label: sourceName(value) }))}
-              onChange={(source) => set({ source })}
-            />
-            {!scoped && (
-              <ChoiceMenu
-                label="Segment"
-                value={search.segment}
-                display={segments.data?.segments.find((s) => s.id === search.segment)?.name}
-                options={(segments.data?.segments ?? []).map((s) => ({
-                  value: s.id,
-                  label: s.name,
-                }))}
-                onChange={(segment) => set({ segment })}
-              />
-            )}
+            <MemberFilters
+              search={{ ...search, team }}
+              set={set}
+              scopes={view === 'threads' ? ['community', 'team'] : undefined}
+              scoped={scoped}
+            >
+              {search.member && (
+                <FilterChip label="Member" onRemove={() => set({ member: undefined })} />
+              )}
+            </MemberFilters>
             <ChoiceMenu
               label="Type"
               value={search.type}
@@ -642,18 +674,14 @@ function ActivityList({
                     )}
                     onChange={(tone) => set({ tone: tone as ShownTone | undefined })}
                   />
-                  <ChoiceMenu
+                  <TagMenu
                     label="Actor tag"
                     value={search.actor_tag}
-                    display={undefined}
-                    options={(tags.data ?? []).map((t) => ({ value: t.name, label: t.name }))}
                     onChange={(actor_tag) => set({ actor_tag })}
                   />
-                  <ChoiceMenu
+                  <TagMenu
                     label="Activity tag"
                     value={search.tag}
-                    display={undefined}
-                    options={(tags.data ?? []).map((t) => ({ value: t.name, label: t.name }))}
                     onChange={(tag) => set({ tag })}
                   />
                   <TitleBox value={search.title} onChange={(title) => set({ title })} />
@@ -825,6 +853,85 @@ function groupByDay(events: ActivityEvent[]): { day: string; events: ActivityEve
 }
 
 /** A picker that is a chip once something is chosen, as on Members. */
+/**
+ * Who, and from where: the filters the contribution views and the milestones
+ * share. `children` follow the scope.
+ */
+function MemberFilters({
+  search,
+  set,
+  scopes,
+  scoped = false,
+  children,
+}: {
+  search: ActivitySearch;
+  set: (patch: Partial<ActivitySearch>) => void;
+  scopes?: readonly ScopeValue[] | undefined;
+  /** On a segment's own page, where the segment is not a choice. */
+  scoped?: boolean;
+  children?: ReactNode;
+}) {
+  const stats = useStats();
+  const segments = useSegments();
+  return (
+    <>
+      <Scope
+        value={scopeFromSearch(search.team)}
+        options={scopes}
+        onChange={(value) => set({ team: scopeSearch(value) })}
+      />
+      {children}
+      {/* An organisation's "All" link narrows the feed; say so. */}
+      {search.organisation && (
+        <FilterChip
+          label={`Organization: ${search.organisation.replace(/^[a-z]+:/, '')}`}
+          onRemove={() => set({ organisation: undefined })}
+        />
+      )}
+      <ChoiceMenu
+        sourceIcons
+        label="Source"
+        value={search.source}
+        display={search.source ? sourceName(search.source) : undefined}
+        options={Object.keys(stats.data?.identities.bySource ?? {})
+          .sort()
+          .map((value) => ({ value, label: sourceName(value) }))}
+        onChange={(source) => set({ source })}
+      />
+      {!scoped && (
+        <ChoiceMenu
+          label="Segment"
+          value={search.segment}
+          display={segments.data?.segments.find((s) => s.id === search.segment)?.name}
+          options={(segments.data?.segments ?? []).map((s) => ({ value: s.id, label: s.name }))}
+          onChange={(segment) => set({ segment })}
+        />
+      )}
+    </>
+  );
+}
+
+function TagMenu({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string | undefined;
+  onChange: (value: string | undefined) => void;
+}) {
+  const tags = useAllTags();
+  return (
+    <ChoiceMenu
+      label={label}
+      value={value}
+      display={undefined}
+      options={(tags.data ?? []).map((t) => ({ value: t.name, label: t.name }))}
+      onChange={onChange}
+    />
+  );
+}
+
 function ChoiceMenu({
   label,
   sourceIcons = false,

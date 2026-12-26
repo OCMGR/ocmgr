@@ -130,6 +130,79 @@ it('keeps a member and the feed filters across the milestones tab', async () => 
   expect(router.state.location.search.member).toBeUndefined();
 });
 
+it('narrows milestones by the filters chosen on the other tabs', async () => {
+  setAuth({ workflows: true });
+  const reads: URLSearchParams[] = [];
+  server.use(
+    http.get('/v1/community-actions', ({ request }) => {
+      reads.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ actions: [], nextCursor: null });
+    }),
+  );
+  const filters = `source=github&segment=seg-1&organisation=domain%3Aacme.io&actor_tag=Champion&since=${day(-9)}&until=${day(-2)}`;
+  const { user, router } = mountAt(`/activity?view=all&${filters}&team=only&tone=negative&title=a`);
+  await user.click(await screen.findByRole('button', { name: 'Milestones & events' }));
+  await screen.findByText(
+    'No milestones or events match these filters. Datum reads them from Tightknit.',
+  );
+  const last = () => Object.fromEntries(reads.at(-1) ?? []);
+  expect(last()).toEqual({
+    record_type: 'member_event',
+    source: 'github',
+    segment: 'seg-1',
+    organisation: 'domain:acme.io',
+    actor_tags: 'Champion',
+    team: 'true',
+    since: new Date(`${day(-9)}T00:00:00`).toISOString(),
+    // The last day is included.
+    until: new Date(`${day(-1)}T00:00:00`).toISOString(),
+  });
+  expect(
+    screen.getByText('Your filters on tone and title only apply to contributions.'),
+  ).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Remove filter: Organization: acme.io' }));
+  await user.click(screen.getByRole('button', { name: 'Remove filter: Champion' }));
+  await waitFor(() => expect(last()).not.toHaveProperty('actor_tags'));
+  expect(last()).not.toHaveProperty('organisation');
+  await user.click(screen.getByRole('button', { name: 'Team only' }));
+  await user.click(await screen.findByRole('menuitemradio', { name: 'Everyone' }));
+  await waitFor(() => expect(last()).not.toHaveProperty('team'));
+  await user.clear(screen.getByLabelText('To'));
+  await waitFor(() => expect(last()).not.toHaveProperty('until'));
+
+  // What was changed here holds on the other tabs, and theirs are kept.
+  await user.click(screen.getByRole('button', { name: 'Contributions' }));
+  await waitFor(() => expect(router.state.location.search.view).toBe('all'));
+  expect(router.state.location.search).toEqual({
+    view: 'all',
+    source: 'github',
+    segment: 'seg-1',
+    since: day(-9),
+    team: true,
+    tone: 'negative',
+    title: 'a',
+  });
+});
+
+it('leaves staff out of milestones by default, as the other tabs do', async () => {
+  setAuth({ workflows: true });
+  const reads: URLSearchParams[] = [];
+  server.use(
+    http.get('/v1/community-actions', ({ request }) => {
+      reads.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ actions: [], nextCursor: null });
+    }),
+  );
+  mountAt('/activity?view=milestones');
+  await screen.findByText(/No milestones or events yet/);
+  expect(Object.fromEntries(reads[0] ?? [])).toEqual({
+    record_type: 'member_event',
+    team: 'false',
+  });
+  expect(screen.getByRole('button', { name: 'Community' })).toBeVisible();
+});
+
 it('labels a shared oldest-first contribution feed with its actual order', async () => {
   mountAt('/activity?view=all&sort=oldest');
   await screen.findByText('Question a');

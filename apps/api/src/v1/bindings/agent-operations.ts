@@ -1,5 +1,5 @@
 import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
-import { bindTool, int, object, only, str } from './shared.js';
+import { bindTool, bool, int, object, only, str, tagNames } from './shared.js';
 export const operationBindings = [
   bindTool(TOOL_DEFINITIONS.list_outcomes, {
     method: 'GET',
@@ -177,6 +177,11 @@ export const operationBindings = [
         actor: str(c, 'actor'),
         evidence: str(c, 'evidence'),
         since: str(c, 'since'),
+        source: str(c, 'source'),
+        team: bool(c, 'team'),
+        segment: str(c, 'segment'),
+        organisation: str(c, 'organisation'),
+        actor_tags: tagNames(c, 'actor_tags'),
         limit: int(c, 'limit'),
         cursor: str(c, 'cursor'),
       }),

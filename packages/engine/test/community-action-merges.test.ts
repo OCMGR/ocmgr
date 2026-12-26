@@ -16,10 +16,12 @@ import { reportingReference } from '../../events/src/workflow-dispatch.js';
 import { projectAttention } from '../src/attention-job.js';
 import { subjectHolders } from '../src/community-action-holders.js';
 import {
+  addToSegment,
   bindContactDelivery,
   checkTeamCard,
   configureReporting,
   confirmTeamCard,
+  createSegment,
   getAction,
   listActions,
   memberTimeline,
@@ -29,6 +31,7 @@ import {
   reportAction,
   sendToSink,
   startRun,
+  tagMember,
 } from '../src/index.js';
 import { rebuildKeys } from '../src/keys.js';
 import { matchIdentities } from '../src/match.js';
@@ -539,6 +542,45 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     });
     for (const member_id of [survivor, moved])
       expect((await report(member_id, `parent_${survivor}`)).id).toBe(survivorParent);
+  });
+
+  it('filters on the member who holds an action today, after a merge, a split and a handover', async () => {
+    const { ws, actor, survivor, moved, during, parent, survivorParent, stranger } =
+      await handedOver();
+    // `survivorParent` is stored under the survivor's id and is about `moved`;
+    // `parent` is stored under a merged-away id and is about the survivor.
+    const { segment, key } = await t.db.tenant(ws, async (tx) => {
+      const segment = await createSegment(tx, { name: 'Moved people' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [moved] });
+      const [organisation] = await tx
+        .insert(schema.organisations)
+        .values({ key: 'domain:survivor.example', kind: 'email_domain', name: 'Survivor' })
+        .returning();
+      await tx
+        .insert(schema.organisationMembers)
+        .values({ organisationId: organisation?.id as string, memberId: survivor });
+      await tagMember(tx, { memberId: moved, tag: 'team' });
+      return { segment: segment.id, key: 'domain:survivor.example' };
+    });
+    const listed = (filters: Partial<Parameters<typeof listActions>[2]>) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listActions(tx, actor, { ...filters, limit: 50 });
+        return new Map(page.actions.map((row) => [row.id, row.member_id]));
+      });
+    for (const filters of [{ segment }, { team: true }, { actor_tags: ['team'] }]) {
+      const rows = await listed(filters);
+      expect(new Set(rows.values())).toEqual(new Set([moved]));
+      expect(rows.has(survivorParent)).toBe(true);
+    }
+    const company = await listed({ organisation: key });
+    expect(new Set(company.values())).toEqual(new Set([survivor]));
+    expect([company.has(parent), company.has(during)]).toEqual([true, true]);
+    const community = await listed({ team: false });
+    expect(community).toEqual(company);
+    // Together with the member filter, both follow the same person.
+    expect((await listed({ member_id: moved, segment })).has(survivorParent)).toBe(true);
+    expect((await listed({ member_id: survivor, segment })).size).toBe(0);
+    expect((await listed({ member_id: stranger, team: false })).size).toBe(0);
   });
 
   it.each([false, true])(

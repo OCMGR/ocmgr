@@ -1,11 +1,13 @@
-import { RequestRefusedError } from '@ocmgr/core';
+import { RequestRefusedError, SourceKind } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
+import { activityTagIds } from './activity-tags.js';
 import {
   type SwappedReference,
   subjectHeldBy,
+  subjectHolderSql,
   subjectHolders,
   swappedReferences,
   swappedSubjects,
@@ -23,8 +25,14 @@ import {
   pageInput,
   unavailable,
 } from './operations-access.js';
+import { resolveOrganisationKey } from './organisation-alias-resolution.js';
 import { activityFrom, activityWhere } from './query.js';
-import { getWorkspaceSettings } from './team-state.js';
+import { getSegment } from './segment-store.js';
+import {
+  getWorkspaceSettings,
+  isOutsideCommunitySetSql,
+  isTeamMemberSetSql,
+} from './team-state.js';
 import { workflowAccess } from './workflow.js';
 
 const actions = schema.communityActions,
@@ -86,6 +94,33 @@ export const actionQuery = z.strictObject({
   actor: z.string().max(250).optional(),
   evidence: z.enum(['reported', 'confirmed']).optional(),
   since: z.iso.datetime({ offset: true }).optional(),
+  source: SourceKind.optional().describe(
+    'Only what a connected source of this kind reported, named as list_activity names it: Tightknit is `generic`, a Slack workflow run is `slack`. Leaves out actions reported by agents and people.',
+  ),
+  team: z
+    .boolean()
+    .optional()
+    .describe(
+      'false leaves out your own staff and accounts classified as bots; true is your staff alone; omit it for everybody. A record with no member, such as a Slack workflow run, is not staff.',
+    ),
+  segment: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Only members in this segment now, by id or name.'),
+  organisation: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Only people in this organisation, by key ("domain:acme.io", "github:acme") or id.'),
+  actor_tags: z
+    .array(z.string().trim().min(1))
+    .min(1)
+    .max(20)
+    .optional()
+    .describe('Only members with any of these tags, by name or id.'),
 });
 const view = z.object({
   record_type: recordType,
@@ -254,6 +289,46 @@ export async function listActions(
   return readPage(tx, () => actionList(tx, a, q));
 }
 
+/**
+ * Filters on the member an action is about, read from who holds it today
+ * (`subjectHolderSql`). Each is a set the member is in, and `coalesce` keeps
+ * it one: as a bare condition Postgres may join it instead, and read the
+ * segment again for every action when the statistics are stale.
+ */
+async function memberFilters(
+  tx: TenantTx,
+  q: Pick<z.infer<typeof actionQuery>, 'team' | 'segment' | 'organisation' | 'actor_tags'>,
+): Promise<SQL[]> {
+  const holder = sql`held.member_id`;
+  const parts: SQL[] = [];
+  const among = (members: SQL) => parts.push(sql`coalesce(${holder} in (${members}), false)`);
+  if (q.team !== undefined) {
+    const settings = await getWorkspaceSettings(tx);
+    parts.push(
+      q.team
+        ? isTeamMemberSetSql(settings, holder)
+        : sql`not ${isOutsideCommunitySetSql(settings, holder)}`,
+    );
+  }
+  if (q.segment !== undefined) {
+    const segment = await getSegment(tx, q.segment);
+    among(sql`select sm.member_id from segment_memberships sm
+      where sm.segment_id = ${segment.id}::uuid and sm.left_at is null`);
+  }
+  if (q.organisation !== undefined) {
+    const key = await resolveOrganisationKey(tx, q.organisation);
+    among(sql`select om.member_id from organisation_members om
+      join organisations o on o.id = om.organisation_id
+      where not om.erasure_pending and (o.key = ${key} or o.id::text = ${key})`);
+  }
+  if (q.actor_tags !== undefined) {
+    const tags = await activityTagIds(tx, q.actor_tags, 'actor_tags');
+    among(sql`select mt.member_id from member_tags mt
+      where mt.tag_id = any(${sql.param(tags)}::uuid[])`);
+  }
+  return parts;
+}
+
 async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof actionQuery>) {
   const filter = q.member_id
     ? await subjectHeldBy(
@@ -285,16 +360,31 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
   if (q.evidence) checks.push(eq(actions.evidence, q.evidence));
   if (q.since)
     checks.push(sql`${actions.occurredAt}>=${parseInstantBound('since', q.since)}::timestamptz`);
+  if (q.source)
+    checks.push(
+      sql`(${actions.principal}='workspace' and ${actions.clientId} in (select c.id::text from connections c where c.kind=${q.source}))`,
+    );
   if (q.cursor)
     checks.push(
       sql`(${actions.occurredAt},${actions.id})<(select community_actions.occurred_at,community_actions.id from community_actions join community_action_subjects on community_action_subjects.action_id=community_actions.id where community_actions.id=${q.cursor} and ${visible(a)})`,
+    );
+  const people = await memberFilters(tx, q);
+  const held = people.length ? await subjectHolderSql(tx, and(...checks)) : undefined;
+  if (held)
+    checks.push(
+      sql`exists (select 1 from (select ${held.holder} as member_id offset 0) held where ${sql.join(people, sql` and `)})`,
     );
   const rows = await select(tx)
     .where(and(...checks))
     .orderBy(desc(actions.occurredAt), desc(actions.id))
     .limit(q.limit + 1);
   return {
-    actions: await namesFor(tx, a, rows.slice(0, q.limit).map(project), filter?.swaps),
+    actions: await namesFor(
+      tx,
+      a,
+      rows.slice(0, q.limit).map(project),
+      held?.swaps ?? filter?.swaps,
+    ),
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }

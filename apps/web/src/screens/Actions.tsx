@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
@@ -61,10 +61,20 @@ export function Actions({
   initial,
 }: {
   member?: string;
+  /** The Activity page's milestones, narrowed by the filters its other tabs share. */
   milestones?: {
+    filter: Pick<Query, 'source' | 'team' | 'segment' | 'organisation' | 'actor_tags'>;
+    controls: ReactNode;
+    hideControlsOnPhone: boolean;
+    since: string;
+    onSinceChange: (day: string) => void;
+    /** The last day shown. */
+    until: string;
+    onUntilChange: (day: string) => void;
     member: string;
     onMemberChange: (member: string) => void;
     onItemChange: (item: string) => void;
+    note: string | undefined;
   };
   initial?: string | undefined;
 }) {
@@ -88,7 +98,9 @@ export function Actions({
     const choice = next ? { item: next } : {};
     void navigate({ to: '/automations', search: { view: 'actions', ...choice }, replace: !next });
   }
-  const [since, setSince] = useState('');
+  const [localSince, setLocalSince] = useState('');
+  const since = milestones?.since ?? localSince;
+  const setSince = milestones?.onSinceChange ?? setLocalSince;
   const [actor, setActor] = useState('');
   const [localMember, setLocalMember] = useState('');
   const memberFilter = milestones?.member ?? localMember;
@@ -98,7 +110,9 @@ export function Actions({
   const [evidence, source] = useState<Query['evidence']>();
   const filter = {
     record_type: outcomes ? ('member_event' as const) : ('intervention' as const),
+    ...milestones?.filter,
     ...(since ? { since: localMidnight(since) } : {}),
+    ...(milestones?.until ? { until: localMidnight(milestones.until, true) } : {}),
     ...(actor ? { actor } : {}),
     ...(!member && memberFilter ? { member_id: memberFilter } : {}),
     ...(member ? { member_id: member } : {}),
@@ -106,6 +120,10 @@ export function Actions({
     ...(state ? { state } : {}),
     ...(evidence ? { evidence } : {}),
   };
+  // Leaving staff out is the default view, not a choice worth explaining.
+  const narrowed = Object.entries(filter).some(
+    ([name, value]) => name !== 'record_type' && value !== undefined && value !== false,
+  );
   const list = useInfiniteQuery({
     queryKey: ['community-actions', session?.activeWorkspaceId, filter],
     initialPageParam: '',
@@ -131,12 +149,22 @@ export function Actions({
       <Toolbar
         label={outcomes ? 'Milestone filters' : 'Action filters'}
         gutter={!member}
-        className={cx(member && 'border-b-0 py-0')}
+        className={cx(
+          member && 'border-b-0 py-0',
+          milestones?.hideControlsOnPhone && 'max-md:hidden',
+        )}
       >
+        {milestones?.controls}
         <label className="flex items-center gap-2 text-fine text-muted">
           From
           <DateFilterInput value={since} onChange={setSince} />
         </label>
+        {milestones && (
+          <label className="flex items-center gap-2 text-fine text-muted">
+            To
+            <DateFilterInput value={milestones.until} onChange={milestones.onUntilChange} />
+          </label>
+        )}
         {!member && (
           <MemberCondition
             value={memberFilter}
@@ -243,6 +271,11 @@ export function Actions({
           </Link>
         )}
       </p>
+      {milestones?.note && (
+        <p className="border-b border-rule px-4 py-2.5 text-base text-muted md:px-6">
+          {milestones.note}
+        </p>
+      )}
       <Table
         label={outcomes ? 'Milestones and events' : 'Agent actions'}
         ref={rowLinks}
@@ -280,8 +313,10 @@ export function Actions({
               ) : (
                 'Loading actions…'
               )
+            ) : outcomes && narrowed ? (
+              'No milestones or events match these filters. Datum reads them from Tightknit.'
             ) : outcomes ? (
-              'No matching outcomes yet. Connect Tightknit in Settings → Sources, then run a sync.'
+              'No milestones or events yet. Connect Tightknit in Settings → Sources, then run a sync.'
             ) : (
               'No recorded actions in this view.'
             )}
