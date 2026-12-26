@@ -4,6 +4,7 @@ import {
   describeFilter,
   describeWhere,
   shortDate,
+  sourceName,
 } from '../src/segment-description.js';
 import { SEGMENT_FIELDS } from '../src/segment-filter.js';
 
@@ -30,7 +31,36 @@ describe('shared segment sentences', () => {
         SEGMENT_FIELDS,
         { 'tag-id': 'Champion' },
       ),
-    ).toBe('(company is Acme or tags is Champion) and sources is github');
+    ).toBe('(company is Acme or tags is Champion) and sources is GitHub');
+  });
+
+  it('labels a single saved source and preserves unknown values', () => {
+    expect(sourceName('github')).toBe('GitHub');
+    expect(sourceName('constructor')).toBe('constructor');
+  });
+
+  it('names sources and organization kinds in the words the app uses', () => {
+    const say = (filter: Parameters<typeof describeFilter>[0]) =>
+      describeFilter(filter, SEGMENT_FIELDS);
+    expect(
+      say({ field: 'contact.sources', op: 'none_of', value: ['gainsight-cc', 'csv', 'generic'] }),
+    ).toBe('sources is not Gainsight Customer Communities, CSV import or Push API');
+    expect(
+      say({
+        field: 'activity.count',
+        op: 'gte',
+        value: 3,
+        where: { source: 'stackoverflow', within_last_days: 30 },
+      }),
+    ).toMatch(/ is at least 3 \(Stack Overflow, in the last 30 days\)$/);
+    expect(say({ field: 'organisation.kind', op: 'any_of', value: ['github_org'] })).toMatch(
+      / is GitHub organization$/,
+    );
+    // A value the list does not know, and a text value that matches a source id, stay as typed.
+    expect(
+      say({ field: 'contact.sources', op: 'any_of', value: ['newthing', 'constructor'] }),
+    ).toBe('sources is newthing or constructor');
+    expect(say({ field: 'contact.company', op: 'is', value: 'github' })).toBe('company is github');
   });
 });
 

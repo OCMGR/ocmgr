@@ -31,7 +31,7 @@ function Presence({ member }: { member: Member }) {
   return (
     <section
       aria-label="Community presence"
-      className="flex items-center gap-2 border-l border-rule pl-3"
+      className="flex items-center gap-2 md:border-l md:border-rule md:pl-3"
     >
       <h3>
         <Tooltip
@@ -221,15 +221,15 @@ function Calendar({ member, source, phone, days }: Props & { days: number }) {
             select={(i) => setSelectedDate(i === undefined ? undefined : first + i * DAY)}
           />
           <div className="flex flex-wrap items-center justify-between gap-3 text-muted">
-            {!phone && (
-              <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {!phone && (
                 <span className="font-medium text-ink">
                   {number.format(sum(counts.slice(-7)))}{' '}
                   {offset ? `in 7 days to ${shortDate.format(last)}` : 'in the last 7 days'}
                 </span>
-                {!offset && <Presence member={member} />}
-              </div>
-            )}
+              )}
+              {!offset && <Presence member={member} />}
+            </div>
             <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-md:mx-auto">
               Per day
               {levels.map((label, i) => (
