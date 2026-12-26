@@ -281,6 +281,12 @@ export const filterTree = (c: Context<ApiEnv>): Record<string, unknown> | undefi
   let parsed = attempt(raw);
   if (parsed === undefined && /^[A-Za-z0-9_-]+={0,2}$/.test(raw)) {
     const bytes = Buffer.from(raw, 'base64url');
+    // Buffer silently drops an incomplete final digit and ignores bad padding.
+    // Accept both encodings of the same tree, with or without full padding.
+    const encoded = bytes.toString('base64url');
+    if (raw !== encoded && raw !== encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=')) {
+      throw badRequest('filter must contain valid base64url-encoded JSON.');
+    }
     if (!isUtf8(bytes)) throw badRequest('filter must contain valid UTF-8 JSON.');
     parsed = attempt(bytes.toString('utf8'));
   }

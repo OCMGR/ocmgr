@@ -211,6 +211,25 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
       await expect(tool('search_members', { filter: bad })).rejects.toThrow(/all\[1\]\.op/);
     });
 
+    it('accepts a padded base64url tree and rejects incomplete padding', async () => {
+      const encoded = Buffer.from(JSON.stringify(COMMUNITY)).toString('base64url');
+      expect((await h.request(`/v1/members?filter=${encoded}==`)).status).toBe(200);
+      expect((await h.request(`/v1/members?filter=${encoded}=`)).status).toBe(400);
+    });
+
+    it('refuses a trailing base64url digit that the decoder would silently discard', async () => {
+      // Complete the last three-byte group with JSON whitespace.
+      const json = JSON.stringify(COMMUNITY);
+      const encoded = Buffer.from(json.padEnd(Math.ceil(json.length / 3) * 3)).toString(
+        'base64url',
+      );
+      const res = await h.request(`/v1/export?filter=${encoded}A`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: { code: 'USAGE', message: expect.stringContaining('filter') },
+      });
+    });
+
     it('refuses a base64url tree with invalid UTF-8 instead of silently changing the filter', async () => {
       const filter = Buffer.concat([
         Buffer.from('{"field":"contact.name","op":"contains","value":"'),

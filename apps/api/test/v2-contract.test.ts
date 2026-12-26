@@ -30,6 +30,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_MAX_BODY_BYTES } from '../src/body.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
 
 const SPEC_PATH = fileURLToPath(
@@ -445,6 +446,34 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
     expect(body).toMatchObject({ meta: { nextCursor: null } });
   });
 
+  it.each([
+    { problem: 'empty body', body: '' },
+    { problem: 'malformed JSON', body: '{' },
+    {
+      problem: 'invalid UTF-8',
+      body: Buffer.concat([
+        Buffer.from('{"sourceId":1,"note":"'),
+        Buffer.of(0xff),
+        Buffer.from('"}'),
+      ]),
+    },
+  ])('returns the documented data-available 400 for $problem', async ({ body }) => {
+    const res = await h.request('/api/v2/data-available', { method: 'POST', body });
+    expect(res.status).toBe(400);
+    const validate = validator(responseSchema('/data-available', 'post', '400'));
+    const failure = await res.json();
+    expect(validate(failure), errorsOf(validate)).toBe(true);
+    expect(failure).toMatchObject({ error: { code: 'invalid_parameters' } });
+  });
+
+  it('keeps the size error for an oversized data-available request', async () => {
+    const res = await h.request('/api/v2/data-available', {
+      method: 'POST',
+      body: ' '.repeat(DEFAULT_MAX_BODY_BYTES + 1),
+    });
+    expect(res.status).toBe(413);
+  });
+
   it.each([false, 1.25, '2001', {}])(
     'rejects a non-integer data-available sourceId %j',
     async (sourceId) => {
@@ -453,6 +482,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
       expect(await res.json()).toMatchObject({
         success: false,
         message: expect.stringContaining('sourceId'),
+        error: { code: 'invalid_parameters' },
       });
     },
   );

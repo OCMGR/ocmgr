@@ -574,10 +574,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   app.post('/data-available', requireScope('write'), async (c) => {
     const result = DataAvailableBody.safeParse(await readJson(c, maxBody));
     if (!result.success) {
-      return c.json(
-        { success: false, message: 'sourceId is required and must be an integer' },
-        400,
-      );
+      throw v2Error('invalid_parameters', 'sourceId is required and must be an integer');
     }
     return c.json({ success: true });
   });
