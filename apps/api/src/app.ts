@@ -61,7 +61,7 @@ import { controlSignInRouter } from './control-sign-in.js';
 import { controlSsoDomainsRouter } from './control-sso-domains.js';
 import { ApiError, retryAfterSeconds, toApiError } from './errors.js';
 import { gatewayRouter } from './gateway.js';
-import { hostingGate, refuseLapsedWrites } from './hosting-gate.js';
+import { hostingGate, paymentRequired, refuseLapsedWrites } from './hosting-gate.js';
 import { inboundWebhookRouter, safeRequestPath } from './inbound-webhooks.js';
 import {
   LinkRedirector,
@@ -674,7 +674,7 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
       ...(options.requestLog !== undefined ? { log: options.requestLog } : {}),
     });
   }
-  // One gate for the whole process: four surfaces, one cached answer.
+  // One gate for the whole process: one cached subscription state.
   const gate =
     options.hosted === true
       ? hostingGate({ db: options.db, cacheMs: options.hostingCacheMs })
@@ -781,11 +781,25 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
     );
   });
   app.use('/connect/*', auth);
+  // These browser navigations spend OAuth state or change credentials, even on GET.
+  if (gate)
+    app.use('/connect/:kind/:action{start|callback|manifest|setup}', async (c, next) => {
+      const principal = c.get('principal');
+      if (principal?.kind === 'session' && (c.req.method === 'GET' || c.req.method === 'POST')) {
+        const access = await gate.access(principal.workspaceId);
+        if (!access.writes) {
+          c.header('cache-control', 'no-store');
+          c.header('referrer-policy', 'no-referrer');
+          throw paymentRequired(access);
+        }
+      }
+      await next();
+    });
   app.route('/', manifestConnectRouter(options));
   app.route('/', connectRouter(options));
   app.use('/v1/*', auth);
   if (gate !== undefined) app.use('/v1/*', refuseLapsedWrites(gate));
-  app.route('/v1', v1Router({ ...options, limiter }));
+  app.route('/v1', v1Router({ ...options, limiter, gate }));
 
   /*
    * The compatibility surfaces answer reads in Common Room's shapes, which the

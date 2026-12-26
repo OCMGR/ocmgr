@@ -29,7 +29,7 @@ export interface HostingState {
   readOnlyAt: Date | null;
   pausedAt: Date | null;
   manageUrl: string | null;
-  /** When the control plane signed it. Older states never replace newer ones. */
+  /** When the control plane signed it. Only strictly newer timestamps replace the stored state. */
   sentAt: Date;
 }
 
@@ -114,7 +114,7 @@ export async function movementPaused(
 }
 
 export interface HostingWriter {
-  /** Store a state. `false` means a newer one is already stored. */
+  /** Store a state. `false` means the same or a newer timestamp is already stored. */
   write(state: HostingState): Promise<boolean>;
 }
 
@@ -130,7 +130,7 @@ export function createHostingWriter(pool: Pool): HostingWriter {
         .onConflictDoUpdate({
           target: hostingState.singleton,
           set: values,
-          setWhere: sql`${hostingState.sentAt} <= excluded.sent_at`,
+          setWhere: sql`${hostingState.sentAt} < excluded.sent_at`,
         })
         .returning({ singleton: hostingState.singleton });
       return written.length > 0;

@@ -221,7 +221,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
         ),
       );
     });
-  const tracking = trackingJob(() => eventsClientFromEnv(env));
+  const tracking = trackingJob(() => eventsClientFromEnv(env), hosted);
   const attention = attentionJob({
     descriptor: connectionHealthDescriptor,
     setup: {
@@ -597,7 +597,12 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     db: options.db,
     connectionString: options.connectionString,
     jobs: catalogue,
-    retiredQueues: RETIRED_INBOUND_QUEUES,
+    // These core cron ticks only uploaded usage or refreshed billing. Usage
+    // stays in usage_days and the control plane now supplies subscription state.
+    retiredQueues: [
+      ...RETIRED_INBOUND_QUEUES,
+      ...['usage.sync', 'billing.reconcile'].filter(consume),
+    ],
     onFailure: (error, context) =>
       auditErasureRefusal((fn) => options.db.tenant(context.workspaceId, fn), error, {
         actor: { type: 'system', id: context.jobId },

@@ -556,7 +556,7 @@ async function serveInternal(
   body: unknown,
   ctx: {
     workspaceId: string;
-    /** The widest scope this request needs; `write` is what the hosting gate stops. */
+    /** The widest authorization scope this request needs. */
     needed: McpScope | null;
     scopes: readonly string[];
     writeEnabled: boolean;
@@ -579,12 +579,31 @@ async function serveInternal(
    * handler becomes a tool result a client cannot branch on. Reached only once a
    * credential has resolved, so a stranger learns nothing from it.
    */
-  if (deps.hostingGate !== undefined && ctx.needed === 'write' && !exemptToolCall(body)) {
-    const access = await deps.hostingGate.access(ctx.workspaceId);
-    if (!access.writes) {
-      const error = paymentRequired(access);
-      return jsonRpc(402, `${error.message} ${error.hint ?? ''}`.trim());
+  const message = body as { method?: string; params?: { arguments?: unknown } } | null;
+  // Subscribing (including refresh) changes a destination but still uses read scope.
+  if (deps.hostingGate && (ctx.needed === 'write' || message?.method === 'events/subscribe')) {
+    let error: ApiError | undefined;
+    if (exemptToolCall(body)) {
+      const tool = calledTool(body);
+      // Let the handler refuse a non-admin before looking up a delivery.
+      if (tool !== 'retry_sink_delivery' || ctx.adminEnabled)
+        error = await deps.hostingGate.variantError(
+          ctx.workspaceId,
+          tool,
+          message?.params?.arguments,
+        );
+    } else {
+      const access = await deps.hostingGate.access(ctx.workspaceId);
+      if (!access.writes) error = paymentRequired(access);
     }
+    if (error)
+      return jsonRpc(
+        402,
+        `${error.message} ${error.hint ?? ''}`.trim(),
+        {},
+        -32000,
+        error.body.error,
+      );
   }
   // July clients can skip initialize entirely. Both handshakes need the
   // workspace name and the caller's agent privacy instructions.
@@ -789,8 +808,9 @@ export const jsonRpc = (
   message: string,
   headers: Record<string, string> = {},
   code = -32000,
+  data?: unknown,
 ): Response =>
-  new Response(JSON.stringify({ jsonrpc: '2.0', error: { code, message }, id: null }), {
+  new Response(JSON.stringify({ jsonrpc: '2.0', error: { code, message, data }, id: null }), {
     status,
     headers: { 'content-type': 'application/json', ...headers },
   });

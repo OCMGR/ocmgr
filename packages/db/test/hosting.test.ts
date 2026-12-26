@@ -72,7 +72,8 @@ describe.skipIf(databaseUrl() === null)('the stored hosting state', () => {
       pausedAt: new Date(now.getTime() + 30 * day),
     });
     expect(await writer.write(ended)).toBe(true);
-    expect(await writer.write(ended)).toBe(true);
+    expect(await writer.write(ended)).toBe(false);
+    expect(await writer.write(state())).toBe(false);
     expect(await writer.write(state({ sentAt: new Date(now.getTime() - 1) }))).toBe(false);
     expect(await read()).toEqual(ended);
 

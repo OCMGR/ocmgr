@@ -10,8 +10,8 @@
  *
  * It is mounted on `/v1`, `/community/v1` and `/api/v2`. `/mcp/{workspace}` is
  * not middleware-shaped (one POST carries the tool name that decides whether it
- * writes), so `mcp.ts` asks the same {@link HostingGate} itself. All four share
- * one gate and one cached answer.
+ * writes), so `mcp.ts` asks the same {@link HostingGate} itself. Connection setup shares
+ * this gate too. Only the stored state is cached.
  *
  * "Write" is the tool's own word for itself rather than the HTTP method.
  * `POST /v1/segments/preview` is a read that has to be a POST, so the scope comes
@@ -22,7 +22,9 @@
  * - **`/v1/api-keys`.** Credentials are how somebody gets their data out.
  * - **`DELETE /v1/events/subscriptions/{id}`.** Cancelling an agent's delivery
  *   stops a copy leaving the workspace.
- * - **SCIM.** Removing a person's access must not wait for an invoice.
+ * - **Automation callbacks** for existing deliveries and unsubscription.
+ * - **Sink cleanup** decisions and retries for redactions and dissolutions.
+ * - **Agent disconnection and SCIM.** Removing a person's access must not wait for an invoice.
  * - **Erasure routes.** `POST /v1/members/{id}/erase` and the compatibility
  *   `DELETE /community/v1/user/{email}`. Erasure is owed to a third party
  *   (ADR 0016) and does not become optional because an invoice was not paid.
@@ -30,17 +32,21 @@
 import {
   HOSTING_HINT,
   type HostingAccess,
+  type HostingState,
   hostingAccess,
   readHostingState,
+  schema,
   type TenantDb,
 } from '@ocmgr/db';
+import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
+import { eq } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { ApiError } from './errors.js';
 import type { ApiEnv } from './principal.js';
 import { boundRoutes, openApiPath } from './v1/bindings.js';
 
 /**
- * How long an answer is reused, in milliseconds. Without it every
+ * How long the state is reused, in milliseconds. Without it every
  * `/community/v1` push would open a second transaction to ask. Ten seconds is
  * short enough that paying unlocks the instance while the customer is still
  * looking at the screen. Per process, in memory.
@@ -54,28 +60,55 @@ export interface HostingGateOptions {
   cacheMs?: number | undefined;
 }
 
-/** "May this instance be written to?", cached. One per process, shared by four surfaces. */
+/** "May this instance be written to?", evaluated on every request. */
 export interface HostingGate {
   /** The workspace only opens the transaction; the answer is the instance's. */
   access(workspaceId: string): Promise<HostingAccess>;
-  /** Forget the cached answer, after a new state is stored. */
+  /** Exempt routes with a write variant need their input before we can decide. */
+  variantError(
+    workspaceId: string,
+    tool: string | null,
+    input: unknown,
+  ): Promise<ApiError | undefined>;
+  /** Forget the cached state, after a new state is stored. */
   reset(): void;
 }
 
 export function hostingGate(options: HostingGateOptions): HostingGate {
   const now = options.now ?? Date.now;
   const ttl = options.cacheMs ?? HOSTING_CACHE_MS;
-  let cached: { at: number; access: HostingAccess } | undefined;
+  let cached: { at: number; state: HostingState | null } | undefined;
+  let generation = 0;
   return {
     async access(workspaceId) {
       const at = now();
-      if (cached !== undefined && at - cached.at < ttl) return cached.access;
+      if (cached !== undefined && at - cached.at < ttl)
+        return hostingAccess(cached.state, new Date(at));
+      const started = generation;
       const state = await options.db.tenant(workspaceId, readHostingState);
-      const access = hostingAccess(state, new Date(at));
-      cached = { at, access };
-      return access;
+      if (started === generation) cached = { at, state };
+      return hostingAccess(state, new Date(now()));
+    },
+    async variantError(workspaceId, tool, input) {
+      if (tool === 'automation_callback') {
+        if ((input as { action?: unknown } | null)?.action !== 'subscribe') return;
+      } else if (tool !== 'retry_sink_delivery') return;
+      const access = await this.access(workspaceId);
+      if (access.writes) return;
+      if (tool === 'retry_sink_delivery') {
+        const parsed = TOOL_DEFINITIONS.retry_sink_delivery.input.safeParse(input);
+        if (parsed.success) {
+          const d = schema.sinkDeliveries;
+          const [row] = await options.db.tenant(workspaceId, (tx) =>
+            tx.select({ action: d.action }).from(d).where(eq(d.id, parsed.data.delivery_id)),
+          );
+          if (row?.action === 'redact' || row?.action === 'dissolve') return;
+        }
+      }
+      return paymentRequired(access);
     },
     reset() {
+      generation++;
       cached = undefined;
     },
   };
@@ -134,6 +167,12 @@ export function exemptFromGate(method: string, path: string): boolean {
   if (method === 'DELETE' && path.startsWith('/v1/events/subscriptions/')) return true;
   if (method === 'DELETE' && path.startsWith('/community/v1/user/')) return true;
   if (method === 'POST' && /^\/v1\/members\/[^/]+\/erase$/.test(path)) return true;
+  if (method === 'POST') {
+    if (path === '/v1/agent-connections/disconnect') return true;
+    // variantError checks subscription registration and the stored retry action.
+    if (path === '/v1/automations/callback') return true;
+    if (/^\/v1\/sink-deliveries\/[^/]+\/(retry|close-erasure)$/.test(path)) return true;
+  }
   // A read that had to be a POST is still a read, and reads never stop.
   const address = `${method.toUpperCase()} ${path}`;
   return readScopedUnsafeRoutes().some((pattern) => pattern.test(address));

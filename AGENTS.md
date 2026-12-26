@@ -1002,20 +1002,22 @@ is the one Polar file left: the control plane imports its signature functions, a
 **One row, sent by the control plane.** On an instance with `OCMGR_HOSTED=1` and
 `OCMGR_POLAR_FORWARD_SECRET`, `POST /webhooks/control/hosting` takes a signed
 `{status, readOnlyAt, pausedAt, manageUrl, sentAt}` and stores it in
-`ops.hosting_state`. An older `sentAt` never replaces a newer one, so a replay is
-harmless. The control plane computes both dates; the app only compares them with
-the clock. No row means fully open, so a cell whose control plane is unreachable
-keeps working, and a self-hosted instance mounts neither the route nor the gate.
+`ops.hosting_state`. Only a strictly newer `sentAt` replaces the row. The receiver
+rejects a `sentAt` more than five minutes ahead of its clock. The control plane
+sets both cutoffs, which may be in the future. No row means fully open, so a
+cell whose control plane is unreachable keeps working. A self-hosted instance
+mounts neither the route nor the gate.
 
-**The gate stops writes and never stops reads.** From `readOnlyAt`, every write on
-`/v1`, `/community/v1`, `/api/v2` and hosted MCP answers `402 PAYMENT_REQUIRED`.
-Every read, search, export and the whole web UI keep working, and nothing is
-deleted for non-payment, ever. The exemptions are in `apps/api/src/hosting-gate.ts`:
-the API-key routes (a credential is how somebody leaves with their data),
-cancelling an event subscription (it stops a copy leaving), SCIM (removing access
-must not wait for an invoice) and both erasure routes (erasure is owed to a third
-party). From `pausedAt`, ingest, publication, sinks and routines wait as well;
-`member.redacted` still goes out. `movementPaused` is that second test.
+**The gate stops writes and never stops reads.** From `readOnlyAt`, writes on
+`/v1`, `/community/v1`, `/api/v2`, connection setup and hosted MCP (including
+subscription creation and refresh) answer `402 PAYMENT_REQUIRED`. Reads, search,
+export and the web UI stay available. API keys, SCIM, agent disconnection,
+subscription cancellation, existing automation callbacks, member erasure and
+sink erasure decisions still work. Sink retries require a stored `redact` or
+`dissolve` action. From `pausedAt`, ingest, publication, sinks and routines wait
+too. Erasure notices (`member.redacted` and `subject.erased`) and sink cleanup
+still go out. Non-payment never deletes data. Normal retention periods still
+apply, including 14 days for signal deliveries. See `apps/api/src/hosting-gate.ts` and `movementPaused`.
 
 **Nothing inside `db.tenant()` can change it.** `ocmgr_app` may only read the row;
 `createHostingWriter` holds the owner-role handle, and the signed route is its only

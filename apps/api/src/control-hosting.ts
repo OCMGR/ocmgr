@@ -10,7 +10,7 @@
  * message with (`OCMGR_POLAR_FORWARD_SECRET`), over `<timestamp>.<id>.<body>`
  * with a five-minute window. The id starts with {@link CONTROL_HOSTING_PREFIX},
  * so no other signed control message can be replayed here. Replaying this one
- * changes nothing: a state is stored only when its `sentAt` is not older than
+ * changes nothing: a state is stored only when its `sentAt` is strictly newer than
  * the stored one.
  */
 import { PolarSignatureError, verifyForward } from '@ocmgr/auth/polar-webhook';
@@ -25,16 +25,21 @@ import { verifiedWebhook } from './rate-limit.js';
 export const CONTROL_HOSTING_PREFIX = 'hosting:';
 
 const Instant = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
-const Body = z.strictObject({
-  status: z.enum(HOSTING_STATUSES),
-  readOnlyAt: Instant.nullable(),
-  pausedAt: Instant.nullable(),
-  manageUrl: z
-    .url({ protocol: /^https$/ })
-    .max(2048)
-    .nullable(),
-  sentAt: Instant,
-});
+const Body = z
+  .strictObject({
+    status: z.enum(HOSTING_STATUSES),
+    readOnlyAt: Instant.nullable(),
+    pausedAt: Instant.nullable(),
+    manageUrl: z
+      .url({ protocol: /^https$/ })
+      .max(2048)
+      .nullable(),
+    sentAt: Instant,
+  })
+  .refine(
+    ({ readOnlyAt, pausedAt }) =>
+      pausedAt === null || (readOnlyAt !== null && pausedAt >= readOnlyAt),
+  );
 
 export function controlHostingRouter(deps: {
   writer: HostingWriter;
@@ -48,11 +53,12 @@ export function controlHostingRouter(deps: {
     const raw = await readWebhookBody(c, 8192);
     const headers: Record<string, string> = {};
     for (const [name, value] of c.req.raw.headers) headers[name.toLowerCase()] = value;
+    const now = deps.now?.() ?? Date.now();
     const id = headers['webhook-id'] ?? '';
     try {
       if (!id.startsWith(CONTROL_HOSTING_PREFIX) || id.length > 128)
         throw new PolarSignatureError('not a hosting state');
-      verifyForward(raw, headers, deps.controlSecret, deps.now?.() ?? Date.now());
+      verifyForward(raw, headers, deps.controlSecret, now);
     } catch (error) {
       if (!(error instanceof PolarSignatureError)) throw error;
       throw new ApiError(
@@ -68,6 +74,8 @@ export function controlHostingRouter(deps: {
     } catch {
       throw badRequest('expected {status, readOnlyAt, pausedAt, manageUrl, sentAt}');
     }
+    if (state.sentAt.getTime() > now + 5 * 60_000)
+      throw badRequest('sentAt must be at most five minutes ahead of the receiver clock');
     const stored = await deps.writer.write(state);
     if (stored) deps.onChange?.();
     return c.json({ stored }, 202);

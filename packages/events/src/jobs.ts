@@ -45,7 +45,7 @@
  * Spending the retry window proving that the same bytes are still the wrong shape is
  * how a real outage gets buried under a configuration mistake.
  */
-import { isDatabaseFailoverError } from '@ocmgr/db';
+import { isDatabaseFailoverError, movementPaused } from '@ocmgr/db';
 import {
   deferWhilePaused,
   defineSystemJob,
@@ -184,6 +184,35 @@ const BOUNDARY_LOGGED = 20;
  * in five seconds while there is more.
  */
 export const BOUNDARY_SLICE_MS = 30_000;
+
+// One seek in the pending index skips a workspace's entire ordinary backlog.
+async function nextMcpWorkspace(ctx: JobContext, after?: string) {
+  return ctx.db.sweeper(async (tx) => {
+    const result = await tx.execute<{ id: string }>(sql`
+      select workspace_id as id from mcp_event_deliveries
+      where published_at is null and failed_at is null
+        ${after ? sql`and workspace_id > ${after}::uuid` : sql``}
+      order by workspace_id limit 1`);
+    return result.rows[0]?.id;
+  });
+}
+
+// Seek erasures by topic, then deliveries by (workspace_id, event_id, principal).
+// A principal beyond the page in any one event cannot make the combined page.
+export function pausedMcpDeliveriesQuery(now: Date, afterPrincipal: string, limit: number) {
+  return sql`
+    select principal, event_id, attempts, n::int from (
+      select d.*, dense_rank() over (order by principal) as group_number,
+        row_number() over (partition by principal order by last_attempt_at nulls first, event_id) as n
+      from outbound_events e cross join lateral (
+        select event_id, principal, attempts, last_attempt_at from mcp_event_deliveries
+        where workspace_id = e.workspace_id and event_id = e.id and principal > ${afterPrincipal}
+          and published_at is null and failed_at is null and ${mcpRetryDue(now)}
+        order by principal limit ${limit}
+      ) d
+      where e.topic = 'member.redacted'
+    ) ranked where group_number <= ${limit} and n <= 10 order by principal, n`;
+}
 
 export function eventsJobs(runtime: EventsRuntime) {
   const publicationsBackfill = publicationsBackfillJob();
@@ -536,6 +565,45 @@ export function eventsJobs(runtime: EventsRuntime) {
       );
     },
   });
+  async function sweepPausedMcp(ctx: JobContext, first: string, afterPrincipal = '') {
+    const pending = [];
+    let remaining = 100;
+    let full = false;
+    let id: string | undefined = first;
+    for (let i = 0; id && i < 100; i++) {
+      const workspaceId = id;
+      const rows = await ctx.db.tenant(workspaceId, async (tx) => {
+        const result = await tx.execute<{
+          principal: string;
+          event_id: string;
+          attempts: number;
+          n: number;
+        }>(pausedMcpDeliveriesQuery(ctx.now(), afterPrincipal, remaining));
+        for (const row of result.rows)
+          if (row.attempts >= 9) await closeMcpFailures(tx, row.principal, ctx.now(), row.event_id);
+        return result.rows;
+      });
+      for (const row of rows) {
+        if (row.n === 1) remaining--;
+        full ||= row.n === 10;
+        if (row.attempts < 9)
+          pending.push({ workspaceId, principal: row.principal, eventId: row.event_id });
+      }
+      if (!remaining) {
+        afterPrincipal = rows.at(-1)?.principal ?? '';
+        break;
+      }
+      afterPrincipal = '';
+      id = await nextMcpWorkspace(ctx, workspaceId);
+    }
+    await enqueueBatch(ctx, mcpPublish, pending);
+    await ctx.enqueue(mcpReconcile, {});
+    // Continue an ordinary-only workspace page at the normal sweep cadence.
+    if (id || full)
+      await ctx.enqueue(mcpSweep, id ? { afterWorkspace: id, afterPrincipal } : {}, {
+        startAfter: pending.length ? 5 : 60,
+      });
+  }
   const mcpSweep: SystemJobDefinition<{
     afterWorkspace?: string | undefined;
     afterPrincipal?: string | undefined;
@@ -558,6 +626,11 @@ export function eventsJobs(runtime: EventsRuntime) {
           where coalesce(published_at, failed_at) < now() - interval '30 days'
           order by coalesce(published_at, failed_at) limit 1000)`),
       );
+      if (runtime.hosted) {
+        const first = payload.afterWorkspace ?? (await nextMcpWorkspace(ctx));
+        if (first && (await ctx.db.tenant(first, (tx) => movementPaused(tx, true, ctx.now()))))
+          return sweepPausedMcp(ctx, first, payload.afterPrincipal);
+      }
       // Keyset rotation across principal/workspace pairs, at most ten events each.
       // The cursor travels with the job, so a different worker continues the walk.
       const groups = await ctx.db.sweeper(
@@ -626,6 +699,7 @@ export function eventsJobs(runtime: EventsRuntime) {
         payload.after,
         (workspaceId) => ctx.log('events: MCP subscription cleanup will retry', { workspaceId }),
         runtime.publicUrl?.() ?? 'http://localhost:3000',
+        runtime.hosted,
       );
       if (after) await ctx.enqueue(mcpReconcile, { after }, { startAfter: 5 });
     },

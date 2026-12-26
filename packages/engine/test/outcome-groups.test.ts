@@ -14,9 +14,11 @@ import {
   databaseUrl,
   freshDatabase,
   linkPair,
+  pauseHosting,
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { automationCallback } from '../src/automation-callback.js';
@@ -993,6 +995,37 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       expect(rows).toEqual([{ state: 'met' }]);
       expect((await tx.execute(sql`select id from signal_deliveries`)).rows).toEqual([]);
     });
+  });
+
+  it('claims erasures ahead of ordinary signals without spending held attempts', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      await listen(tx, 'outcome.enrolled', 'subject.erased');
+      await tx.execute(sql`insert into signal_deliveries(hook_id,topic,data,state,next_try)
+        select id,'outcome.enrolled','{}',s,now()-interval '1 hour'
+        from signal_webhooks cross join unnest(array['queued','retry','waiting']) s`);
+      await tx.execute(sql`insert into signal_deliveries(hook_id,topic,data)
+        select id,'subject.erased','{}' from signal_webhooks`);
+    });
+    const publish = vi.fn<EventsClient['publish']>();
+    const client = { publish, attempts: async () => ({ attempts: [] }) } as unknown as EventsClient;
+    await pauseHosting(t);
+    try {
+      expect(await drainSignals(t.db, ws, client, 1, true)).toBe(1);
+      expect(publish.mock.calls[0]?.[0].topic).toBe('subject.erased');
+      expect(await drainSignals(t.db, ws, client, 1, true)).toBe(0);
+      const held = await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`
+        select state, attempts from signal_deliveries where topic='outcome.enrolled' order by state`),
+      );
+      expect(held.rows).toEqual(
+        ['queued', 'retry', 'waiting'].map((state) => ({ state, attempts: 0 })),
+      );
+    } finally {
+      await setHosting(t, null);
+    }
+    expect(await drainSignals(t.db, ws, client, 3, true)).toBe(3);
+    expect(publish.mock.calls[1]?.[0].topic).toBe('outcome.enrolled');
   });
 
   it('publishes an example subject and workflow for an outcome test delivery', async () => {

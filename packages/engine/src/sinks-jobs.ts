@@ -539,7 +539,7 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
       // back off. Only an open activity page may send them inline.
       const batch = page.subject === 'activity' && page.deliveries.length > 0;
       const paused =
-        batch &&
+        (batch || !page.done) &&
         runtime.hosted === true &&
         (await ctx.db.tenant(payload.workspaceId, (tx) => movementPaused(tx, true, ctx.now())));
       if (batch && !paused) {
@@ -583,7 +583,9 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
           ...(row.memberId === undefined ? {} : { memberId: row.memberId }),
         })),
       );
-      if (!page.done) {
+      // Every unfinished variant commits its run and cursor on the sink.
+      // sync.sweep resumes it without creating another chain during a pause.
+      if (!page.done && !paused) {
         /*
          * `page.run` rather than `payload.run`, which is undefined on the first
          * page. Every page of one walk has to use the same run or

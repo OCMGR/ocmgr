@@ -28,6 +28,42 @@ const connector: Connector = {
 };
 
 describe.skipIf(databaseUrl() === null)('partition canaries', () => {
+  it('retires pending billing jobs and their schedules on core worker startup only', async () => {
+    const t = await freshDatabase();
+    const opts = { db: t.db, connectionString: t.url, env: {} };
+    const names = ['usage.sync', 'billing.reconcile'];
+    const producer = buildWorker({ ...opts, work: false }).worker;
+    try {
+      await producer.start();
+      for (const name of names) {
+        await producer.boss.createQueue(name);
+        await producer.boss.schedule(name, '0 0 1 1 *', {});
+        await producer.boss.send(name, {});
+      }
+      for (const queues of ['all', 'pieces', 'core'] as const) {
+        const worker = buildWorker({ ...opts, work: queues !== 'all', queues }).worker;
+        try {
+          await worker.start();
+          const schedules = (await producer.boss.getSchedules()).map((s) => s.name);
+          for (const name of names) {
+            expect(schedules.includes(name)).toBe(queues !== 'core');
+            expect((await producer.boss.getQueue(name)) === null).toBe(queues === 'core');
+          }
+          const jobs = await t.pool.query(
+            'select name from pgboss.job where name = any($1::text[])',
+            [names],
+          );
+          expect(jobs.rows).toHaveLength(queues === 'core' ? 0 : 2);
+        } finally {
+          await worker.stop();
+        }
+      }
+    } finally {
+      await producer.stop();
+      await t.close();
+    }
+  });
+
   it.each(['core', 'pieces', 'all'] as const)(
     '%s workers admit only backfills whose partition has completed a canary',
     async (queues) => {

@@ -860,6 +860,11 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
       memberId: f.memberId,
     };
     expect(enqueue).toHaveBeenCalledWith(jobs.deliver, delivery);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    enqueue.mockClear();
+    // Another sweep while the first page is pending must not start a retry chain.
+    await jobs.backfillPage.run(page, ctx);
+    expect(enqueue).not.toHaveBeenCalled();
     for (const [capDeferrals, startAfter] of [
       [0, 60],
       [1, 120],
@@ -875,7 +880,11 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
     await setHosting(t, null);
     await jobs.deliver.run({ ...delivery, capDeferrals: 2 }, ctx);
     expect(f.writes()).toBe(1);
-    await jobs.backfillPage.run(page, ctx);
+    enqueue.mockClear();
+    await jobs.sweep.run({ workspaceId: f.ws, prune: false }, ctx);
+    const resume = { workspaceId: f.ws, sinkId: f.sink.id };
+    expect(enqueue).toHaveBeenCalledWith(jobs.backfillPage, resume);
+    await jobs.backfillPage.run(resume, ctx);
     expect(f.writes()).toBe(2);
   });
   it.each([

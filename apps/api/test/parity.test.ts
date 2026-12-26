@@ -498,6 +498,10 @@ describe('route ↔ tool', () => {
         path.startsWith('/v1/sso/scim/') ||
         path.startsWith('/v1/api-keys') ||
         (route.method === 'DELETE' && path.startsWith('/v1/events/subscriptions/')) ||
+        route.route === 'POST /v1/agent-connections/disconnect' ||
+        route.route === 'POST /v1/automations/callback' ||
+        route.route === 'POST /v1/sink-deliveries/{id}/retry' ||
+        route.route === 'POST /v1/sink-deliveries/{id}/close-erasure' ||
         route.route === 'POST /v1/members/{id}/erase';
       if (route.route === 'DELETE /v1/events/subscriptions/{id}') expect(gated).toBe(false);
       expect(gated || alwaysExempt, route.route).toBe(true);

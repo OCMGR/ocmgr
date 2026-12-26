@@ -15,6 +15,7 @@ import { rotateMaster, rotateWorkspace } from '@ocmgr/vault';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { pauseHosting, setHosting } from '../../../packages/db/test/harness.js';
 import { parseTrustProxy } from '../src/trusted-proxy.js';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 
@@ -75,6 +76,7 @@ describe.skipIf(databaseUrl() === null)('workspace source OAuth security', () =>
     h = await apiHarness({
       oauthRelay: { origin: 'https://login.ocmgr.com', slug: 'acme' },
       auth: true,
+      hosted: true,
       now: () => new Date(current),
       trustProxy: parseTrustProxy('1'),
     });
@@ -214,6 +216,36 @@ describe.skipIf(databaseUrl() === null)('workspace source OAuth security', () =>
         .status,
     ).toBe(403);
     expect(provider).not.toHaveBeenCalled();
+  });
+  it('blocks setup and an outstanding OAuth callback after the cutoff, keeping metadata public', async () => {
+    const state = await start();
+    const before = await h.t.db.tenant(h.workspaceId, (tx) => readCredentials(tx, id));
+    await pauseHosting(h.t);
+    try {
+      expect((await callback(state)).status).toBe(402);
+      for (const path of [
+        `fixture-oauth/start?connection=${id}`,
+        'github/manifest',
+        'github/setup',
+        'slack/start',
+        'discord/callback',
+        'slack/manifest',
+      ]) {
+        const response = await h.request(`/connect/${path}`, {
+          cookies: owner,
+          method: path === 'slack/manifest' ? 'POST' : 'GET',
+        });
+        expect(response.status, path).toBe(402);
+        expect(await response.json()).toMatchObject({ error: { code: 'PAYMENT_REQUIRED' } });
+      }
+      expect(
+        (await h.request('/connect/gateway/client-metadata.json', { token: null })).status,
+      ).toBe(200);
+      expect(provider).not.toHaveBeenCalled();
+      expect(await h.t.db.tenant(h.workspaceId, (tx) => readCredentials(tx, id))).toEqual(before);
+    } finally {
+      await setHosting(h.t, null);
+    }
   });
   it('refuses HEAD before creating a source authorization attempt', async () => {
     const before = await h.t.db.tenant(h.workspaceId, (tx) => tx.select().from(schema.oauthStates));

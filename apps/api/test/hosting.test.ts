@@ -108,6 +108,13 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
       await setHosting(h.t, null);
       const now = Date.now();
       await send(h, body({ sentAt: new Date(now).toISOString() }));
+      const repeat = await send(
+        h,
+        body({ status: 'canceled', sentAt: new Date(now).toISOString() }),
+      );
+      expect(repeat.status).toBe(202);
+      expect(await repeat.json()).toEqual({ stored: false });
+      expect(await hosting()).toMatchObject({ status: 'active' });
       const late = await send(
         h,
         body({
@@ -139,6 +146,11 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
       ['an unknown status', body({ status: 'trialing' })],
       ['a link that is not https', body({ manageUrl: 'javascript:alert(1)' })],
       ['a date without a zone', body({ readOnlyAt: '2026-12-26' })],
+      ['pause without read-only', body({ pausedAt: new Date().toISOString() })],
+      [
+        'pause before read-only',
+        body({ pausedAt: new Date(0).toISOString(), readOnlyAt: new Date(1).toISOString() }),
+      ],
       ['an unknown field', body({ tier: 'pro' })],
       ['a missing field', { status: 'active' }],
     ])('refuses %s', async (_name, payload) => {
@@ -383,6 +395,61 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }),
       });
 
+    it('refuses callback registration with matching details and allows other callback actions', async () => {
+      await readOnly(h);
+      const subscription = 'cr_test';
+      for (const action of [
+        'subscribe',
+        'verify',
+        'claim',
+        'checkpoint',
+        'unsubscribe',
+        'refresh',
+      ]) {
+        const input = { subscription, action };
+        const rest = await h.request('/v1/automations/callback', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        const mcp = await call({
+          method: 'tools/call',
+          params: { name: 'automation_callback', arguments: input },
+        });
+        if (action === 'subscribe') {
+          expect(rest.status).toBe(402);
+          expect(mcp.status).toBe(402);
+          const { error } = (await rest.json()) as { error: unknown };
+          expect(error).toMatchObject({
+            code: 'PAYMENT_REQUIRED',
+            hint: expect.stringContaining('Settings'),
+            details: { manageUrl: MANAGE_URL },
+          });
+          expect(await mcp.json()).toMatchObject({ error: { data: error } });
+        } else {
+          expect(rest.status, action).not.toBe(402);
+          expect(mcp.status, action).toBe(200);
+        }
+      }
+    });
+
+    it('allows agent disconnection on both surfaces and still requires admin scope', async () => {
+      await readOnly(h);
+      const input = { client_id: randomUUID(), user_id: randomUUID() };
+      const rest = (token: string) =>
+        h.request('/v1/agent-connections/disconnect', {
+          method: 'POST',
+          token,
+          body: JSON.stringify(input),
+        });
+      expect((await rest(h.token)).status).toBe(403);
+      expect((await rest(h.adminToken)).status).toBe(404);
+      const mcp = await call(
+        { method: 'tools/call', params: { name: 'disconnect_agent', arguments: input } },
+        h.adminToken,
+      );
+      expect(mcp.status).toBe(200);
+    });
+
     it('keeps workspace creation behind the gate on REST and MCP', async () => {
       await readOnly(h);
       const rest = await h.request('/v1/workspaces', {
@@ -433,7 +500,11 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
         expect(body).toEqual({
           jsonrpc: '2.0',
           id: null,
-          error: { code: -32000, message: expect.any(String) },
+          error: {
+            code: -32000,
+            message: expect.any(String),
+            data: expect.objectContaining({ code: 'PAYMENT_REQUIRED' }),
+          },
         });
         expect(body.error.message).toContain('grace period');
         expect(body.error.message).toContain('Settings → Usage');
