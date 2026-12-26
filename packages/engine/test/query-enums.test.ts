@@ -1,10 +1,13 @@
 import { SourceKind } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it, vi } from 'vitest';
 import { assertPersonalSelectionAllowed, withPseudonymousSelection } from '../src/agent-privacy.js';
 import { updateConnection } from '../src/connections.js';
 import { classifyError } from '../src/errors.js';
 import { listInbound } from '../src/inbound.js';
+import { listTags } from '../src/labels.js';
 import { listMemberIds, listMembers } from '../src/members-list.js';
 import { communityPulse } from '../src/pulse.js';
 import {
@@ -16,6 +19,7 @@ import {
   searchMemberIds,
   searchMembers,
 } from '../src/query.js';
+import { encodeCursor } from '../src/query-helpers.js';
 import { loadReviewQueue } from '../src/review-export.js';
 import { listDeliveries } from '../src/routing/queries.js';
 import { createRoutingRule, listRoutingRules } from '../src/routing/rules.js';
@@ -80,6 +84,31 @@ it('refuses personal text search and name sorting in agent transactions', async 
   ).rejects.toMatchObject({ code: 'FORBIDDEN' });
   expect(databaseAccess).not.toHaveBeenCalled();
 });
+
+it.each([
+  { spellings: ['contact', 'member'] },
+  { spellings: ['company', 'organisation', 'organization'] },
+  { spellings: ['activity'] },
+])(
+  'uses every stored spelling of $spellings for the tag cursor, count and page',
+  async ({ spellings }) => {
+    const dialect = new PgDialect();
+    for (const entityType of spellings) {
+      const filters: unknown[][] = [];
+      const reader = {
+        select: () => ({ from: () => ({ leftJoin: () => ({ limit: () => [] }) }) }),
+        execute: async (query: SQL) => {
+          const { sql, params } = dialect.sqlToQuery(query);
+          if (sql.includes('t.entity_types')) filters.push(params.flat());
+          return { rows: [] };
+        },
+      } as unknown as TenantTx;
+      await listTags(reader, { entityType, cursor: encodeCursor(1), legacyUnfilteredCursor: true });
+      expect(filters).toHaveLength(3);
+      for (const params of filters) expect(params).toEqual(expect.arrayContaining(spellings));
+    }
+  },
+);
 
 describe('Postgres enum input boundaries', () => {
   it.each(['foo', 'pushapi', '', 'GitHub'])('rejects source %j before a query', async (source) => {

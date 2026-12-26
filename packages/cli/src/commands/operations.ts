@@ -7,61 +7,63 @@ import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
-function register<I extends z.ZodType, O extends z.ZodType>(
+function register<I extends z.ZodObject, O extends z.ZodType>(
   root: Command,
   name: string,
   title: string,
   tool: ToolDefinition<I, O>,
 ) {
-  root
+  const command = root
     .command(name)
     .description(title)
-    .option('--input <json>', 'JSON object matching the REST or MCP input')
-    .option('--id <uuid>', 'Record identifier')
-    .option('--limit <n>', 'Page size')
-    .option('--cursor <cursor>', 'Next page')
-    .action(
-      withOutput(
-        async (
-          out,
-          opts: GlobalOptions & { input?: string; limit?: string; cursor?: string; id?: string },
-        ) => {
-          let body: unknown = {};
-          try {
-            body = JSON.parse(opts.input ?? '{}');
-          } catch {
-            throw new CliError('USAGE', 'Provide a JSON object with --input.');
-          }
-          if (!body || typeof body !== 'object' || Array.isArray(body))
-            throw new CliError('USAGE', 'Provide a JSON object with --input.');
-          const q = tool.input.parse({
-            ...body,
-            ...(opts.limit ? { limit: Number(opts.limit) } : {}),
-            ...(opts.cursor ? { cursor: opts.cursor } : {}),
-            ...(opts.id ? { id: opts.id } : {}),
+    .option('--input <json>', 'JSON object matching the REST or MCP input');
+  // Only the shorthands this input takes; the others would be refused after being advertised.
+  const fields = tool.input.shape;
+  if ('id' in fields) command.option('--id <uuid>', 'Record identifier');
+  if ('limit' in fields) command.option('--limit <n>', 'Page size');
+  if ('cursor' in fields) command.option('--cursor <cursor>', 'Next page');
+  command.action(
+    withOutput(
+      async (
+        out,
+        opts: GlobalOptions & { input?: string; limit?: string; cursor?: string; id?: string },
+      ) => {
+        let body: unknown = {};
+        try {
+          body = JSON.parse(opts.input ?? '{}');
+        } catch {
+          throw new CliError('USAGE', 'Provide a JSON object with --input.');
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body))
+          throw new CliError('USAGE', 'Provide a JSON object with --input.');
+        const q = tool.input.parse({
+          ...body,
+          ...(opts.limit ? { limit: Number(opts.limit) } : {}),
+          ...(opts.cursor ? { cursor: opts.cursor } : {}),
+          ...(opts.id ? { id: opts.id } : {}),
+        });
+        if (opts.dryRun && tool.write) {
+          out.result({ dryRun: true, action: tool.name });
+          return;
+        }
+        const h = openHandles();
+        try {
+          const ctx = directContext({
+            db: h.db,
+            workspaceId: requireWorkspace(opts.workspace),
+            actor: terminalActor(),
+            adminEnabled: true,
+            eventsClient: () => eventsClientFromEnv(),
+            writeEnabled: true,
+            surface: 'cli',
           });
-          if (opts.dryRun && tool.write) {
-            out.result({ dryRun: true, action: tool.name });
-            return;
-          }
-          const h = openHandles();
-          try {
-            const ctx = directContext({
-              db: h.db,
-              workspaceId: requireWorkspace(opts.workspace),
-              actor: terminalActor(),
-              adminEnabled: true,
-              eventsClient: () => eventsClientFromEnv(),
-              writeEnabled: true,
-              surface: 'cli',
-            });
-            out.result(await tool.handler(ctx, q));
-          } finally {
-            await h.close();
-          }
-        },
-      ),
-    );
+          out.result(await tool.handler(ctx, q));
+        } finally {
+          await h.close();
+        }
+      },
+    ),
+  );
 }
 export function gatewayCommands(root: Command) {
   register(

@@ -916,6 +916,12 @@ function v2CodeFor(err: ApiError): string {
     // Their v2 error vocabulary has no "too big", and `invalid_parameters` is
     // the closest true thing: the request as sent cannot be served.
     case 'PAYLOAD_TOO_LARGE':
+    // Nor any word for a refused credential. Beside a 401, 402 or 403 their
+    // `internal_server_error` tells a client to retry what cannot succeed.
+    case 'UNAUTHENTICATED':
+    case 'FORBIDDEN':
+    case 'TWO_FACTOR_REQUIRED':
+    case 'PAYMENT_REQUIRED':
       return 'invalid_parameters';
     case 'NOT_FOUND':
       return 'contact_not_found';

@@ -38,9 +38,10 @@ function isSuccessfulExit(err: CommanderError): boolean {
  * Subcommands copy the root's output configuration when they are created, so
  * this has to reach every command already registered, not just the root.
  */
-function silenceCommanderStderr(command: Command): void {
-  command.configureOutput({ writeErr: () => {} });
-  for (const sub of command.commands) silenceCommanderStderr(sub);
+function silenceCommanderErrors(command: Command, json: boolean): void {
+  // A person still sees the help a group prints when it is run on its own.
+  command.configureOutput(json ? { writeErr: () => {} } : { outputError: () => {} });
+  for (const sub of command.commands) silenceCommanderErrors(sub, json);
 }
 
 /**
@@ -48,8 +49,8 @@ function silenceCommanderStderr(command: Command): void {
  *
  * Commander writes its own usage errors ("unknown option '--nope'") as plain
  * text on stderr, which under `--json` breaks the one promise the error contract
- * makes: a failure is a single `{"error": …}` object on stderr. Suppress
- * commander's stderr in that mode and re-emit its message through `Output`.
+ * makes: a failure is a single `{"error": …}` object on stderr. Suppress them
+ * and re-emit the message once through `Output`, in both modes.
  * `--json` is read off argv rather than the parsed options because the parse is
  * exactly what failed.
  *
@@ -64,7 +65,7 @@ function silenceCommanderStderr(command: Command): void {
 export async function run(argv: readonly string[], io: Io = processIo): Promise<number> {
   const json = argv.includes('--json');
   const program = buildProgram();
-  if (json) silenceCommanderStderr(program);
+  silenceCommanderErrors(program, json);
   try {
     await program.parseAsync([...argv], { from: 'user' });
   } catch (err) {
@@ -76,7 +77,10 @@ export async function run(argv: readonly string[], io: Io = processIo): Promise<
       // A group run with no subcommand: commander prints the help (silenced
       // under --json) and throws with the placeholder `(outputHelp)`, which
       // is no message at all for an agent reading the envelope.
-      const message = err.code === 'commander.help' ? 'a subcommand is required here' : err.message;
+      const message =
+        err.code === 'commander.help'
+          ? 'a subcommand is required here'
+          : err.message.replace(/^error: /, '');
       new Output(json, io).error(
         new CliError('USAGE', message, 'Run with --help for usage.', { commander: err.code }),
       );

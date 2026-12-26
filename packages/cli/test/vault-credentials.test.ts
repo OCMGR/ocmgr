@@ -111,10 +111,10 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
       const id = JSON.parse(created.stdout).id;
       const updated = run(
         ['connection', 'update', id, '--secret-file', '-'],
-        '{"webhookSecret":"stdin-private-value"}',
+        '{"webhook_secret":"stdin-private-value"}',
       );
       expect(updated.status).toBe(0);
-      expect(JSON.parse(updated.stdout).credentials).toEqual(['token', 'webhookSecret']);
+      expect(JSON.parse(updated.stdout).credentials).toEqual(['token', 'webhook_secret']);
       expect(updated.stdout + updated.stderr).not.toContain('stdin-private-value');
       for (const input of ['{"token":"malformed-private-value"', '{"token":42}', '[]']) {
         const bad = run(['connection', 'update', id, '--secret-file', '-'], input);
@@ -151,7 +151,7 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
         '--secret-file',
         '-',
       ],
-      '{"token":"keep-private","webhookSecret":"remove-private"}',
+      '{"token":"keep-private","webhook_secret":"remove-private"}',
     );
     expect(created.status).toBe(0);
     const id = JSON.parse(created.stdout).id;
@@ -160,18 +160,18 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
       'update',
       id,
       '--credentials',
-      '{"webhookSecret":null}',
+      '{"webhook_secret":null}',
       '--dry-run',
     ]);
     expect(dry.status).toBe(0);
     expect(JSON.parse(dry.stdout)).toMatchObject({ dryRun: true, credentials: ['token'] });
     expect(JSON.parse(run(['connection', 'show', id]).stdout).credentials).toEqual([
       'token',
-      'webhookSecret',
+      'webhook_secret',
     ]);
     const removed = run(
       ['connection', 'update', id, '--secret-file', '-'],
-      '{"webhookSecret":null}',
+      '{"webhook_secret":null}',
     );
     expect(removed.status).toBe(0);
     expect(JSON.parse(removed.stdout).credentials).toEqual(['token']);
@@ -203,14 +203,14 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
       '--config',
       '{"org":"example"}',
       '--secret',
-      'webhookSecret=read-private-webhook',
+      'webhook_secret=read-private-webhook',
       '--secret',
       'token=read-private-token',
     ]);
     expect(created.status, created.stderr).toBe(0);
     const shown = run(['connection', 'show', JSON.parse(created.stdout).id]);
     expect(shown.status, shown.stderr).toBe(0);
-    expect(JSON.parse(shown.stdout).credentials).toEqual(['token', 'webhookSecret']);
+    expect(JSON.parse(shown.stdout).credentials).toEqual(['token', 'webhook_secret']);
     for (const secret of ['read-private-webhook', 'read-private-token']) {
       expect(shown.stdout + shown.stderr).not.toContain(secret);
     }
@@ -226,10 +226,10 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
       '--secret',
       'token=private-value',
       '--secret',
-      'webhookSecret=other-private-value',
+      'webhook_secret=other-private-value',
     ]);
     expect(created.status, created.stderr).toBe(0);
-    expect(JSON.parse(created.stdout).credentials).toEqual(['token', 'webhookSecret']);
+    expect(JSON.parse(created.stdout).credentials).toEqual(['token', 'webhook_secret']);
     expect(created.stdout + created.stderr).not.toContain('private-value');
     const dry = run(['keys', 'rotate-workspace', ws, '--dry-run']);
     expect(dry.status, dry.stderr).toBe(0);

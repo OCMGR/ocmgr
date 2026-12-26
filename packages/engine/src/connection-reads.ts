@@ -197,7 +197,7 @@ export async function listConnectionRuns(
                 then 'deferred'
               else 'succeeded' end status,
             case when bool_or(status = 'running') then null else max(finished_at) end finished_at,
-            case when bool_or(error = ${MISSING_IMPORT_FILE} or error like '%(ENOENT)' or error like 'No file or folder at % on the Datum server%') then ${MISSING_IMPORT_FILE}
+            case when bool_or(error like '%(ENOENT)' or error like 'The server import file or folder is missing.%' or error like 'No file or folder at % on the Datum server%') then ${MISSING_IMPORT_FILE}
               when bool_or(error = ${IMPORT_PATH_OUTSIDE_IMPORT_DIR} or error like ${IMPORT_PATH_OUTSIDE_STORED_PATTERN}) then ${IMPORT_PATH_OUTSIDE_IMPORT_DIR}
               when bool_or(error is not null) then ${SAFE_IMPORT_ERROR} end error,
             count(*) filter (where status <> 'deferred' and ${NOT_ZERO_PAGE_CLOSE})::int pages,

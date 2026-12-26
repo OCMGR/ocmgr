@@ -23,7 +23,7 @@ export const bindingToneEval = bindTool(TOOL_DEFINITIONS.evaluate_tone, {
       const values = c.req.queries('labels') ?? [];
       labels =
         values.length === 0
-          ? null
+          ? undefined
           : values.flatMap((value) => {
               const parsed: unknown = JSON.parse(value);
               return Array.isArray(parsed) ? parsed : [parsed];

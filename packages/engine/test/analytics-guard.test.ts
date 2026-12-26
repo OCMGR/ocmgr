@@ -525,3 +525,7 @@ it('round-trips shipped and compiled responsiveness, including nested bindings',
   );
   expect(() => boundQuery(nested, { 1: 1, 2: 2 }, { allowArraySelect: true })).not.toThrow();
 });
+
+it('refuses a NUL character, which Postgres would answer by ending the connection', () => {
+  expect(() => validateQuery('select 1 \0')).toThrow(/NUL character/);
+});

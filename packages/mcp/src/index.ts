@@ -23,7 +23,7 @@ export {
 export * from './explore/allowlist.js';
 export { ExploreEnvironment } from './explore/config.js';
 export { ExploreInput, ExploreOutput } from './explore/protocol.js';
-export { guidanceText } from './guidance.js';
+export { guidanceText, withoutTerminalAsides } from './guidance.js';
 export { providedInputKeys } from './input-aliases.js';
 export * from './parity.js';
 export * from './prompts.js';

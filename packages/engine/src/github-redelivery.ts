@@ -46,7 +46,7 @@ export async function githubRedeliverFailed(
   const args = GitHubRedeliverInput.parse(input);
   const now = options.now?.() ?? Date.now();
   if (Date.parse(args.since) < now - 86_400_000 || Date.parse(args.since) > now)
-    throw new RequestRefusedError('USAGE', 'Use --since within the last 24 hours.');
+    throw new RequestRefusedError('USAGE', 'since must be within the last 24 hours.');
   const target = await loadRedelivery(run, args.id, actor, now);
   if (!target.pem) {
     return GitHubRedeliverOutput.parse(
@@ -91,7 +91,7 @@ async function loadRedelivery(run: TenantRun, connectionId: string, actor: Actor
     const loaded = await readCredentialsForReceipt(tx, connectionId);
     if (!loaded.connection) throw new ConnectionNotFoundError(connectionId);
     if (loaded.connection.kind !== 'github' || loaded.connection.status !== 'active')
-      throw new RequestRefusedError('CONFIG', 'An active GitHub App connection is required.');
+      throw new RequestRefusedError('USAGE', 'An active GitHub App connection is required.');
     return loaded;
   });
   const installationId = loaded.connection?.config.installation_id;
@@ -101,13 +101,13 @@ async function loadRedelivery(run: TenantRun, connectionId: string, actor: Actor
     installationId <= 0
   )
     throw new RequestRefusedError(
-      'CONFIG',
+      'USAGE',
       'Verify the GitHub App connection to pin its installation first.',
     );
   const credentials = githubAppCredentials(loaded.credentials, connectionId, installationId);
   if (!credentials.app_id || (!credentials.pem && credentials.app_owner !== 'instance'))
     throw new RequestRefusedError(
-      'CONFIG',
+      'USAGE',
       'GitHub App credentials are required; a PAT cannot redeliver app hooks.',
     );
   const appId = credentials.app_id;

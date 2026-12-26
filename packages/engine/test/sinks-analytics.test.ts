@@ -450,7 +450,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       t.db.tenant(f.ws, (tx) =>
         createSink(tx, { name: 'Email', mapping: 'amplitude', connectionId: f.connection.id }),
       ),
-    ).rejects.toMatchObject({ code: 'CONFIG' });
+    ).rejects.toMatchObject({ code: 'USAGE' });
     await expect(
       t.db.tenant(f.ws, (tx) =>
         updateSink(tx, f.sink.id, { config: { user_key: 'verified_email' } }),

@@ -10,18 +10,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -33,18 +21,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -60,14 +36,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -110,10 +78,6 @@
             "description": "JSON object matching the REST or MCP input"
           },
           {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
             "flags": "--limit <n>",
             "description": "Page size"
           },
@@ -131,18 +95,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -158,14 +110,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -183,18 +127,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -260,10 +192,6 @@
             "description": "JSON object matching the REST or MCP input"
           },
           {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
             "flags": "--limit <n>",
             "description": "Page size"
           },
@@ -285,14 +213,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -304,18 +224,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -335,10 +243,6 @@
             "description": "JSON object matching the REST or MCP input"
           },
           {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
             "flags": "--limit <n>",
             "description": "Page size"
           },
@@ -356,18 +260,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -383,14 +275,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -406,14 +290,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -425,18 +301,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -448,18 +312,6 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
-          },
-          {
-            "flags": "--id <uuid>",
-            "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerOperations"
@@ -962,14 +814,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerGateway"
@@ -985,14 +829,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerGateway"
@@ -1008,14 +844,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerGateway"
@@ -1031,14 +859,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerGateway"
@@ -1242,7 +1062,7 @@
           },
           {
             "flags": "--since <instant>",
-            "description": "ISO timestamp lower bound"
+            "description": "Only resolutions at or after this date or timestamp"
           },
           {
             "flags": "--limit <n>",
@@ -1810,7 +1630,7 @@
           },
           {
             "flags": "--since <instant>",
-            "description": "Conversions and clicks at or after this ISO 8601 instant"
+            "description": "Conversions and clicks at or after this date or timestamp"
           },
           {
             "flags": "--team",
@@ -1841,7 +1661,7 @@
           },
           {
             "flags": "--since <instant>",
-            "description": "Conversions at or after this ISO 8601 instant"
+            "description": "Conversions at or after this date or timestamp"
           },
           {
             "flags": "--team",
@@ -1904,7 +1724,7 @@
           },
           {
             "flags": "--since <instant>",
-            "description": "Only conversions at or after this ISO 8601 instant"
+            "description": "Only conversions at or after this date or timestamp"
           }
         ],
         "registration": "registerAttribution"
@@ -6534,18 +6354,6 @@
               {
                 "flags": "--input <json>",
                 "description": "JSON object matching the REST or MCP input"
-              },
-              {
-                "flags": "--id <uuid>",
-                "description": "Record identifier"
-              },
-              {
-                "flags": "--limit <n>",
-                "description": "Page size"
-              },
-              {
-                "flags": "--cursor <cursor>",
-                "description": "Next page"
               }
             ],
             "registration": "registerEvents"
@@ -6557,18 +6365,6 @@
               {
                 "flags": "--input <json>",
                 "description": "JSON object matching the REST or MCP input"
-              },
-              {
-                "flags": "--id <uuid>",
-                "description": "Record identifier"
-              },
-              {
-                "flags": "--limit <n>",
-                "description": "Page size"
-              },
-              {
-                "flags": "--cursor <cursor>",
-                "description": "Next page"
               }
             ],
             "registration": "registerEvents"
@@ -6584,14 +6380,6 @@
               {
                 "flags": "--id <uuid>",
                 "description": "Record identifier"
-              },
-              {
-                "flags": "--limit <n>",
-                "description": "Page size"
-              },
-              {
-                "flags": "--cursor <cursor>",
-                "description": "Next page"
               }
             ],
             "registration": "registerEvents"
@@ -6603,18 +6391,6 @@
               {
                 "flags": "--input <json>",
                 "description": "JSON object matching the REST or MCP input"
-              },
-              {
-                "flags": "--id <uuid>",
-                "description": "Record identifier"
-              },
-              {
-                "flags": "--limit <n>",
-                "description": "Page size"
-              },
-              {
-                "flags": "--cursor <cursor>",
-                "description": "Next page"
               }
             ],
             "registration": "registerEvents"
@@ -6630,14 +6406,6 @@
               {
                 "flags": "--id <uuid>",
                 "description": "Record identifier"
-              },
-              {
-                "flags": "--limit <n>",
-                "description": "Page size"
-              },
-              {
-                "flags": "--cursor <cursor>",
-                "description": "Next page"
               }
             ],
             "registration": "registerEvents"
@@ -6653,14 +6421,6 @@
               {
                 "flags": "--id <uuid>",
                 "description": "Record identifier"
-              },
-              {
-                "flags": "--limit <n>",
-                "description": "Page size"
-              },
-              {
-                "flags": "--cursor <cursor>",
-                "description": "Next page"
               }
             ],
             "registration": "registerEvents"
@@ -6678,14 +6438,6 @@
           {
             "flags": "--id <uuid>",
             "description": "Record identifier"
-          },
-          {
-            "flags": "--limit <n>",
-            "description": "Page size"
-          },
-          {
-            "flags": "--cursor <cursor>",
-            "description": "Next page"
           }
         ],
         "registration": "registerEvents"

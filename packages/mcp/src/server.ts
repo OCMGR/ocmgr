@@ -23,7 +23,7 @@ import { WORKSPACE_PERSON_HINT } from '@ocmgr/core';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { type CallToolResult, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { auditErasureRefusal, classifyError, isDryRunArgs } from '@ocmgr/engine';
+import { auditErasureRefusal, classifyError, isDryRunArgs, pgError } from '@ocmgr/engine';
 import { invokeTool } from './agent-privacy.js';
 import {
   CHART_APP_HTML,
@@ -38,7 +38,7 @@ import { ToolAccessError, type ToolContext } from './context.js';
 import { type HostedEventsOptions, registerEventsProtocol } from './events-protocol.js';
 import { guidanceText } from './guidance.js';
 import { SETUP_PROMPT_ARGS, setupPromptText } from './prompts.js';
-import { publicError } from './public-error.js';
+import { publicError, renderErrorMessage } from './public-error.js';
 import { DOC_RESOURCES, HOSTED_DOC_RESOURCES, readDoc, resolveDocsDir } from './resources.js';
 import {
   actDiscoveryInstructions,
@@ -100,10 +100,13 @@ export function renderError(err: unknown): { code: string; message: string; hint
     return { code: err.code, message: err.message, ...(hint !== undefined ? { hint } : {}) };
   }
   const classified = classifyError(err);
-  const hint = hintOf(err) ?? classified.hint;
+  // A driver hint can quote the same stored value as the rejected row.
+  const hint = /^(22|23)/.test(pgError(err)?.code ?? '')
+    ? classified.hint
+    : (hintOf(err) ?? classified.hint);
   return {
     code: classified.code,
-    message: guidanceText(classified.message, 'mcp'),
+    message: renderErrorMessage(classified, (text) => guidanceText(text, 'mcp')),
     ...(hint !== undefined ? { hint: guidanceText(hint, 'mcp') } : {}),
   };
 }

@@ -781,7 +781,7 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
       ).toEqual({
         ok: false,
         message:
-          'The OAuth token needs a refresh. Run connection verify without --dry-run, or reconnect from Settings → Sources, then retry the dry run.',
+          'The OAuth token needs a refresh. Verify the connection without a dry run, or reconnect from Settings → Sources, then retry the dry run.',
         details: {},
       });
       expect(verify).not.toHaveBeenCalled();

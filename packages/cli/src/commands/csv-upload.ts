@@ -6,14 +6,34 @@ import { mapCsvUpload, proposeCsvMapping } from '@ocmgr/connectors';
 import { sendCsvUploadBatch } from '@ocmgr/core';
 import { CSV_UPLOAD_ROWS, importCsvBatch } from '@ocmgr/engine';
 import type { Command } from 'commander';
+import { z } from 'zod';
 import { terminalActor } from '../actor.js';
-import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
+import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
 import { submitInbound } from '../worker.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 /** Under the 768 KiB batch cap once JSON quoting is added. */
 const BATCH_CELL_BYTES = 512 * 1024;
+
+const StringArray = z.array(z.string());
+
+function parseStringArray(raw: string, flag: string): string[] {
+  const parsed = StringArray.safeParse(parseJsonFlag(raw, flag));
+  if (!parsed.success)
+    throw new CliError('USAGE', `${flag} must be a JSON array of strings, such as '["Email"]'.`);
+  return parsed.data;
+}
+
+function parseRows(raw: string): string[][] {
+  const parsed = z.array(StringArray).safeParse(parseJsonFlag(raw, '--rows'));
+  if (!parsed.success)
+    throw new CliError(
+      'USAGE',
+      `--rows must be a JSON array of rows, each an array of strings, such as '[["ada@example.com"]]'.`,
+    );
+  return parsed.data;
+}
 
 export function registerCsvUpload(program: Command) {
   const csv = program.command('csv').description('Propose columns or upload CSV rows');
@@ -37,10 +57,10 @@ export function registerCsvUpload(program: Command) {
             relaxColumnCount: true,
           };
           const headers = opts.headers
-            ? JSON.parse(opts.headers)
+            ? parseStringArray(opts.headers, '--headers')
             : await readHeader(opts.file, options);
           if (!headers) throw new CliError('USAGE', 'The CSV has no header row.');
-          const rows: string[][] = opts.headers ? JSON.parse(opts.rows) : [];
+          const rows = opts.headers ? parseRows(opts.rows) : [];
           if (!opts.headers)
             for await (const row of scanRows(opts.file, options)) {
               rows.push(row);
@@ -73,7 +93,7 @@ export function registerCsvUpload(program: Command) {
           const delimiter = opts.delimiter === '\\t' ? '\t' : opts.delimiter;
           const options = { delimiter, relaxColumnCount: true };
           const headers = await readHeader(opts.file, options);
-          if (!headers) throw new Error(`${basename(opts.file)} has no header row.`);
+          if (!headers) throw new CliError('USAGE', `${basename(opts.file)} has no header row.`);
           const fileHash = createHash('sha256')
             .update(await readFile(opts.file))
             .digest('hex');
@@ -123,9 +143,12 @@ export function registerCsvUpload(program: Command) {
                   id: receipt.inbound_event_id,
                 }).catch(() => undefined);
               }
-              out.note(
-                `batch ${receipts.length}: ${receipt.rows} rows ${opts.dryRun ? 'would be queued (dry run)' : 'queued'}`,
-              );
+              const outcome = receipt.duplicate
+                ? 'already imported from this file'
+                : opts.dryRun
+                  ? 'would be queued (dry run)'
+                  : 'queued';
+              out.note(`batch ${receipts.length}: ${receipt.rows} rows ${outcome}`);
             });
           };
           try {
@@ -145,6 +168,11 @@ export function registerCsvUpload(program: Command) {
               bytes += size;
             }
             if (batch.length > 0) await send(batch);
+            if (receipts.length === 0)
+              throw new CliError(
+                'USAGE',
+                `${basename(opts.file)} has a header row and no rows under it; nothing was queued.`,
+              );
             out.result({
               file: basename(opts.file),
               batches: receipts.length,

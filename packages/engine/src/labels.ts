@@ -225,10 +225,12 @@ export async function listTags(
   const q = options.query?.trim();
   if (q !== undefined && q !== '') parts.push(sql`t.name ilike ${`%${likeEscape(q)}%`}`);
   if (options.entityType !== undefined) {
-    const matchesType =
-      options.entityType === 'organization' || options.entityType === 'organisation'
-        ? sql`t.entity_types && array['organization', 'organisation']::text[]`
-        : sql`${options.entityType} = any(t.entity_types)`;
+    const type = TAG_ENTITY_ALIASES.get(options.entityType) ?? options.entityType;
+    const spellings = [type];
+    for (const [alias, canonical] of TAG_ENTITY_ALIASES) {
+      if (canonical === type) spellings.push(alias);
+    }
+    const matchesType = sql`t.entity_types && ${sql.param(spellings)}::text[]`;
     if (options.legacyUnfilteredCursor && offset > 0) {
       // Translate unfiltered offsets to resume at the same tag. Filtered
       // cursors already count matching rows and skip this translation.
@@ -380,9 +382,14 @@ async function tagToApply(
   });
 }
 
-/** Historical British spelling is an input alias, never a second entity type. */
+/** Other names for the two entity types: input aliases, never a further type. */
+const TAG_ENTITY_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['member', 'contact'],
+  ['organisation', 'organization'],
+  ['company', 'organization'],
+]);
 export function normaliseTagEntityTypes(types: readonly string[]): string[] {
-  return [...new Set(types.map((type) => (type === 'organisation' ? 'organization' : type)))];
+  return [...new Set(types.map((type) => TAG_ENTITY_ALIASES.get(type) ?? type))];
 }
 
 export interface CreateTagInput {
