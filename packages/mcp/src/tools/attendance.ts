@@ -29,7 +29,7 @@ export const export_event_attendance = defineTool({
   privacy: TOOL_PRIVACY.export_event_attendance,
   title: 'Export observed event attendance',
   description:
-    'Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.',
+    'Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.',
   input: ExportAttendanceInput,
   output: ExportAttendanceOutput,
   annotations: READ('Export observed event attendance'),

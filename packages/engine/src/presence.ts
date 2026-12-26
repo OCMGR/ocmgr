@@ -121,7 +121,13 @@ export const ListPresenceInput = z
       ),
   })
   .superRefine((v, c) => {
-    if (v.from && v.to && v.from > v.to)
+    if (
+      v.from &&
+      v.to &&
+      v.from > v.to &&
+      CalendarDay.safeParse(v.from).success &&
+      CalendarDay.safeParse(v.to).success
+    )
       c.addIssue({ code: 'custom', message: 'from must precede to' });
   });
 export const PresencePerson = z.strictObject({

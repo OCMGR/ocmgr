@@ -2445,7 +2445,7 @@
   {
     "name": "create_gateway_server",
     "title": "create gateway server",
-    "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.",
+    "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.",
     "group": "gateway",
     "write": true,
     "scope": "admin",
@@ -2673,7 +2673,7 @@
   {
     "name": "update_gateway_server",
     "title": "update gateway server",
-    "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.",
+    "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.",
     "group": "gateway",
     "write": true,
     "scope": "admin",
@@ -3653,7 +3653,7 @@
   {
     "name": "export_event_attendance",
     "title": "Export observed event attendance",
-    "description": "Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.",
+    "description": "Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.",
     "group": "attendance",
     "write": false,
     "scope": "admin",
@@ -6704,7 +6704,7 @@
   {
     "name": "export_presence",
     "title": "Export community presence",
-    "description": "Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.",
+    "description": "Export all observed member/community rows as CSV. REST returns a text/csv attachment, and the CLI writes a private file. Local MCP has no admin access, so it refuses this tool. Hosted MCP points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.",
     "group": "presence",
     "write": false,
     "scope": "admin",
@@ -7253,14 +7253,20 @@
           "minLength": 1
         },
         "memberId": {
+          "description": "Required unless member_id is given.",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "member_id": {
+          "description": "Alias for memberId; use either spelling.",
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
       "required": [
-        "segment",
-        "memberId"
+        "segment"
       ],
       "additionalProperties": false
     }
@@ -7294,6 +7300,7 @@
       "type": "object",
       "properties": {
         "connectionId": {
+          "description": "Required unless connection_id is given.",
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -11904,10 +11911,10 @@
       "type": "object",
       "properties": {
         "member_id": {
+          "description": "The member to explain. Merged ids are followed to the survivor. Required unless memberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "The member to explain. Merged ids are followed to the survivor."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "memberId": {
           "description": "Alias for member_id; use either spelling.",
@@ -12121,16 +12128,16 @@
       "type": "object",
       "properties": {
         "member_id": {
+          "description": "One of the two members. A merged-away id follows to its survivor. Required unless memberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "One of the two members. A merged-away id follows to its survivor."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "other_member_id": {
+          "description": "The other member: the same person, by your account. Required unless otherMemberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "The other member: the same person, by your account."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "reason": {
           "description": "Optional explanation of why they are one person. When supplied, it is stored on the link and audit row.",
@@ -12336,7 +12343,7 @@
   {
     "name": "export_activity",
     "title": "Export activity",
-    "description": "Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.",
+    "description": "Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.",
     "group": "members",
     "write": false,
     "scope": "admin",
@@ -12905,10 +12912,10 @@
       "type": "object",
       "properties": {
         "member_id": {
+          "description": "A member id as returned by search_members or get_member. Ids of merged members keep working: the survivor is returned instead. Required unless memberId is given.",
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "A member id as returned by search_members or get_member. Ids of merged members keep working: the survivor is returned instead."
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "tag": {
           "type": "string",
@@ -17200,7 +17207,7 @@
   {
     "name": "list_event_triggers",
     "title": "List agent event triggers",
-    "description": "Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling.",
+    "description": "Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling. To fit the 64 KB explore return limit, use {pick:[\"events.name\",\"events.label\"]}.",
     "group": "mcp-events",
     "write": false,
     "scope": "read",
@@ -18605,7 +18612,6 @@
             {
               "type": "string",
               "maxLength": 8192,
-              "format": "starts_with",
               "pattern": "^ap1\\..*"
             }
           ]

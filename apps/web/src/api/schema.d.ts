@@ -926,7 +926,7 @@ export interface paths {
     };
     /**
      * Export observed event attendance
-     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
+     * @description Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.
      *
      *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
@@ -1748,7 +1748,7 @@ export interface paths {
     put?: never;
     /**
      * create gateway server
-     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.
+     * @description Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.
      *
      *     Needs the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.
      */
@@ -1786,7 +1786,7 @@ export interface paths {
     head?: never;
     /**
      * update gateway server
-     * @description Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.
+     * @description Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.
      *
      *     Needs the `admin` scope. The same capability is `update_gateway_server` over MCP and `ocmgr gateway update` at a terminal.
      */
@@ -2405,7 +2405,7 @@ export interface paths {
     };
     /**
      * Export community presence
-     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.
+     * @description Export all observed member/community rows as CSV. REST returns a text/csv attachment, and the CLI writes a private file. Local MCP has no admin access, so it refuses this tool. Hosted MCP points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.
      *
      *     Over REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.
      *
@@ -3831,7 +3831,7 @@ export interface paths {
     };
     /**
      * Export activity
-     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.
+     * @description Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.
      *
      *     Returns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.
      *
@@ -5409,7 +5409,7 @@ export interface paths {
     };
     /**
      * List agent event triggers
-     * @description Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling.
+     * @description Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling. To fit the 64 KB explore return limit, use {pick:["events.name","events.label"]}.
      *
      *     Needs the `read` scope. The same capability is `list_event_triggers` over MCP and `ocmgr events subscriptions triggers` at a terminal.
      */
@@ -20110,7 +20110,7 @@ export interface operations {
         'application/json': {
           /**
            * Format: uuid
-           * @description The other member: the same person, by your account.
+           * @description The other member: the same person, by your account. Required unless otherMemberId is given.
            */
           other_member_id?: string;
           /** @description Optional explanation of why they are one person. When supplied, it is stored on the link and audit row. */
@@ -20383,6 +20383,20 @@ export interface operations {
               status: string;
               /** @description True when the item already carried this decision, so nothing new was written. */
               alreadyDecided: boolean;
+              a: {
+                identityId: string;
+                memberId: string;
+                memberRef?: string;
+                memberLabel?: string;
+                memberResolvable?: string[];
+              };
+              b: {
+                identityId: string;
+                memberId: string;
+                memberRef?: string;
+                memberLabel?: string;
+                memberResolvable?: string[];
+              };
               /** @description After a merge: the member that now holds both sides. */
               memberId?: string;
               /** @description After a merge: the link that was written. Remove it to undo. */
@@ -20541,6 +20555,20 @@ export interface operations {
             status: string;
             /** @description True when the item already carried this decision, so nothing new was written. */
             alreadyDecided: boolean;
+            a: {
+              identityId: string;
+              memberId: string;
+              memberRef?: string;
+              memberLabel?: string;
+              memberResolvable?: string[];
+            };
+            b: {
+              identityId: string;
+              memberId: string;
+              memberRef?: string;
+              memberLabel?: string;
+              memberResolvable?: string[];
+            };
             /** @description After a merge: the member that now holds both sides. */
             memberId?: string;
             /** @description After a merge: the link that was written. Remove it to undo. */
@@ -20641,10 +20669,14 @@ export interface operations {
             previousValue?: unknown;
             /** @description The member the fragment now belongs to. */
             memberId: string;
+            /** @description The id you passed, when a merge has moved its accounts to memberId. */
+            requestedMemberId?: string;
             /** @description The identity the observation was written to: one per member per source label. */
             identityId: string;
             /** @description The connection that carries this source’s provenance. */
             connectionId: string;
+            /** @description The ingest run the observation was recorded under. */
+            ingestRunId: string;
             /** @description The source label recorded. */
             source: string;
             /** @description The attribute recorded. */
@@ -28577,7 +28609,10 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
-          /** Format: uuid */
+          /**
+           * Format: uuid
+           * @description Required unless connection_id is given.
+           */
           connectionId?: string;
           /** @enum {string} */
           transport: 'rest' | 'mcp' | 'bundle';

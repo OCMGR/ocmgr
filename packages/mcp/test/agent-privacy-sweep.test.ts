@@ -23,6 +23,8 @@ import {
   valueNorm,
 } from '@ocmgr/engine';
 import type { DestinationView, EventsClient } from '@ocmgr/events';
+import { Ajv } from 'ajv';
+import addFormats from 'ajv-formats';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -37,6 +39,7 @@ import {
 } from '../../db/test/harness.js';
 import { invokeTool } from '../src/agent-privacy.js';
 import { directContext } from '../src/context.js';
+import { toolList } from '../src/tool-list.js';
 import { TOOLS, TOOLS_BY_NAME } from '../src/tools/index.js';
 
 const NAME = 'Quillon Varnstrand';
@@ -937,7 +940,15 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
       sample: [{ memberId: ids.member }],
     });
     const leaks: string[] = [];
-    let answered = 0;
+    const mismatches: string[] = [];
+    const ajv = new Ajv({ strict: false });
+    addFormats.default(ajv);
+    const published = new Map(
+      toolList(undefined, 'full').tools.flatMap(({ name, outputSchema }) =>
+        outputSchema ? [[name, ajv.compile(outputSchema)] as const] : [],
+      ),
+    );
+    const answered = new Set<string>();
     // Reads first, so no write changes what they see.
     for (const tool of [...TOOLS.filter((t) => !t.write), ...TOOLS.filter((t) => t.write)]) {
       const entry = entries[tool.name];
@@ -946,17 +957,21 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
       const args = tool.input.parse(entry);
       let text: string;
       try {
-        text = JSON.stringify(
-          await invokeTool(
-            tool,
-            {
-              ...context(ws, true),
-              ...(tool.name === 'get_usage' ? { billingMode: 'polar' as const } : {}),
-            },
-            args,
-          ),
+        const result = await invokeTool(
+          tool,
+          {
+            ...context(ws, true),
+            ...(tool.name === 'get_usage' ? { billingMode: 'polar' as const } : {}),
+          },
+          args,
         );
-        answered++;
+        text = JSON.stringify(result);
+        answered.add(tool.name);
+        // An MCP client checks the answer against the listed schema and throws
+        // away one with a key the schema does not name.
+        const matches = published.get(tool.name);
+        if (matches && !matches(JSON.parse(text)))
+          mismatches.push(`${tool.name}: ${JSON.stringify(matches.errors?.slice(0, 3))}`);
       } catch (error) {
         const e = error as { message?: unknown; hint?: unknown; code?: unknown };
         text = JSON.stringify([e.code, e.message, e.hint]);
@@ -968,8 +983,16 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
         if (lower.includes(canary.toLowerCase())) leaks.push(`${tool.name}: ${canary}`);
     }
     expect(leaks).toEqual([]);
+    expect(mismatches).toEqual([]);
     // Most of the catalogue answers rather than refusing, or the sweep proves little.
-    expect(answered).toBeGreaterThan(90);
+    expect(answered.size).toBeGreaterThan(90);
+    for (const name of [
+      'resolve_review_item',
+      'resolve_review_items',
+      'add_identity_fragment',
+      'list_event_subscriptions',
+    ])
+      expect(answered.has(name), name).toBe(true);
     expect(await readdir(exportDir)).toEqual([]);
   });
 });

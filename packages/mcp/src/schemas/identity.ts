@@ -313,6 +313,8 @@ export const ReviewMergePreview = z.object({
   }),
 });
 
+const ReviewedAccount = z.object({ identityId: z.string(), memberId: z.string() });
+
 export const ResolveReviewItemOutput = z.object({
   dryRun: z
     .boolean()
@@ -331,6 +333,8 @@ export const ResolveReviewItemOutput = z.object({
   alreadyDecided: z
     .boolean()
     .describe('True when the item already carried this decision, so nothing new was written.'),
+  a: ReviewedAccount.describe('The first account of the pair, and the member it was on.'),
+  b: ReviewedAccount.describe('The second account of the pair, and the member it was on.'),
   memberId: z.string().optional().describe('After a merge: the member that now holds both sides.'),
   linkId: z
     .string()

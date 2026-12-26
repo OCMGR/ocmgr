@@ -11,12 +11,13 @@ import {
   SsoTestOutput,
 } from '../sso-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function access(ctx: ToolContext) {
+  if (ctx.surface === 'mcp' && !ctx.hosted && !ctx.ssoAccess) throw signInUnavailable(ctx);
   if (!ctx.adminEnabled)
     throw new RequestRefusedError('FORBIDDEN', 'SSO administration requires admin scope.');
-  if (!ctx.ssoAccess) throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (!ctx.ssoAccess) throw signInUnavailable(ctx);
   return ctx.ssoAccess;
 }
 async function run<T>(

@@ -30,10 +30,21 @@ export const ActivityReadControls = z.object({
     .describe('Daily buckets ending today in tz; 1–90, default 30.'),
 });
 
-export function activityRangeValid(input: {
+type ActivityRange = {
   since?: string | undefined;
   until?: string | undefined;
-}): boolean {
+};
+
+export function activityRangeValid(input: ActivityRange): boolean {
+  if (
+    !ActivityReadControls.shape.since.safeParse(input.since).success ||
+    !ActivityReadControls.shape.until.safeParse(input.until).success
+  )
+    return true;
+  return activityRangeOrdered(input);
+}
+
+function activityRangeOrdered(input: ActivityRange): boolean {
   if (input.since === undefined || input.until === undefined) return true;
   const since = instantParts(input.since);
   const until = instantParts(input.until);
@@ -51,7 +62,7 @@ export const ActivityReadValidation = ActivityReadControls.omit({ since: true, u
     since: z.string().optional(),
     until: z.string().optional(),
   })
-  .refine(activityRangeValid, ACTIVITY_RANGE_ERROR);
+  .refine(activityRangeOrdered, ACTIVITY_RANGE_ERROR);
 
 function instantParts(value: string): { seconds: number; fraction: string } {
   const fraction = /\.(\d+)/.exec(value)?.[1] ?? '';

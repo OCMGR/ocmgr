@@ -20,7 +20,7 @@ import {
   updateGatewayServer,
 } from '@ocmgr/engine';
 import { z } from 'zod';
-import { ToolAccessError } from '../context.js';
+import { ToolAccessError, type ToolContext } from '../context.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
 import {
   bindBrowserConnectStep,
@@ -30,12 +30,32 @@ import {
   WRITE,
 } from './shared.js';
 
+const OWNER_REVIEW = {
+  register:
+    'An agent cannot register a gateway server. Ask a workspace owner to add it in Settings → Agents & privacy → Gateways, or with `ocmgr gateway create` at a terminal. After the owner connects it, call list_gateway_actions for the action fingerprints, then propose_gateway_policy.',
+  change:
+    'An agent cannot change a gateway server. Ask a workspace owner to change it in Settings → Agents & privacy → Gateways, or with `ocmgr gateway update` at a terminal. After the owner connects it, call list_gateway_actions for the action fingerprints, then propose_gateway_policy.',
+  policy:
+    'An agent cannot set a gateway policy. Call list_gateway_actions, then propose_gateway_policy, and a workspace owner reviews the request.',
+} as const;
+
+/** With workflows on, an owner reviews what a gateway may reach, whatever the agent's scope. */
+function requireOwnerReview(ctx: ToolContext, action: keyof typeof OWNER_REVIEW): void {
+  if (
+    process.env.OCMGR_WORKFLOWS !== 'off' &&
+    (ctx.agentChannel ||
+      ctx.surface === 'mcp' ||
+      (ctx.surface === 'rest' && ctx.actor.type === 'user'))
+  )
+    throw new ToolAccessError('FORBIDDEN', OWNER_REVIEW[action]);
+}
+
 export const create_gateway_server = defineTool({
   name: 'create_gateway_server',
   privacy: TOOL_PRIVACY.create_gateway_server,
   title: 'create gateway server',
   description:
-    'Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.',
+    'Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.',
   input: GatewayCreateInput,
   output: GatewayView,
   annotations: WRITE('create gateway server', false),
@@ -44,13 +64,7 @@ export const create_gateway_server = defineTool({
   cli: 'ocmgr gateway create',
   route: 'POST /v1/gateway-servers',
   handler: (ctx, input) => {
-    if (
-      process.env.OCMGR_WORKFLOWS !== 'off' &&
-      (ctx.agentChannel ||
-        ctx.surface === 'mcp' ||
-        (ctx.surface === 'rest' && ctx.actor.type === 'user'))
-    )
-      throw new ToolAccessError('FORBIDDEN', 'Propose an access request for owner review instead.');
+    requireOwnerReview(ctx, 'register');
     requireConnectionAdmin(ctx);
     return ctx.run((tx) => createGatewayServer(tx, input, ctx.actor, ctx.publicUrl));
   },
@@ -61,7 +75,7 @@ export const update_gateway_server = defineTool({
   privacy: TOOL_PRIVACY.update_gateway_server,
   title: 'update gateway server',
   description:
-    'Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.',
+    'Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.',
   input: GatewayUpdateInput,
   output: GatewayView,
   annotations: WRITE('update gateway server', true),
@@ -70,13 +84,7 @@ export const update_gateway_server = defineTool({
   cli: 'ocmgr gateway update',
   route: 'PATCH /v1/gateway-servers/{id}',
   handler: (ctx, input) => {
-    if (
-      process.env.OCMGR_WORKFLOWS !== 'off' &&
-      (ctx.agentChannel ||
-        ctx.surface === 'mcp' ||
-        (ctx.surface === 'rest' && ctx.actor.type === 'user'))
-    )
-      throw new ToolAccessError('FORBIDDEN', 'Propose an access request for owner review instead.');
+    requireOwnerReview(ctx, 'change');
     requireConnectionAdmin(ctx);
     return ctx.run((tx) => updateGatewayServer(tx, input, ctx.actor, ctx.publicUrl));
   },
@@ -172,13 +180,7 @@ export const set_gateway_policy = defineTool({
   cli: 'ocmgr gateway policy',
   route: 'PUT /v1/gateway-servers/{id}/policy',
   handler: (ctx, input) => {
-    if (
-      process.env.OCMGR_WORKFLOWS !== 'off' &&
-      (ctx.agentChannel ||
-        ctx.surface === 'mcp' ||
-        (ctx.surface === 'rest' && ctx.actor.type === 'user'))
-    )
-      throw new ToolAccessError('FORBIDDEN', 'Propose an access request for owner review instead.');
+    requireOwnerReview(ctx, 'policy');
     requireConnectionAdmin(ctx);
     return ctx.run((tx) => setGatewayPolicy(tx, input.id, input.policy, ctx.actor, ctx.publicUrl));
   },

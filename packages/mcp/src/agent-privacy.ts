@@ -407,7 +407,16 @@ function scrubError(error: unknown, mode: Exclude<AgentPrivacyMode, 'standard'>)
     mode === 'pseudonymous' ? maskPhonesIn(maskEmailsIn(text)) : maskEmailsIn(text);
   error.message = scrub(error.message);
   const withHint = error as Error & { hint?: unknown };
-  if (typeof withHint.hint === 'string') withHint.hint = scrub(withHint.hint);
+  const hint = withHint.hint;
+  if (typeof hint === 'string') {
+    if (Object.hasOwn(error, 'hint')) withHint.hint = scrub(hint);
+    else
+      Object.defineProperty(error, 'hint', {
+        value: scrub(hint),
+        configurable: true,
+        writable: true,
+      });
+  }
   return error;
 }
 

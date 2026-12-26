@@ -360,7 +360,7 @@ export const export_activity = defineTool({
   privacy: TOOL_PRIVACY.export_activity,
   title: 'Export activity',
   description:
-    'Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.',
+    'Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.',
   input: ExportActivityInput,
   output: ExportActivityOutput,
   annotations: READ('Export activity'),

@@ -651,6 +651,16 @@ export function bindBrowserConnectStep(
   return { ...step, human_url: url.href };
 }
 
+/** Tools about people need somebody signed in, which a local server never has. */
+export function signInUnavailable(ctx: ToolContext): RequestRefusedError {
+  return new RequestRefusedError(
+    'CONFIG',
+    ctx.hosted || ctx.surface !== 'mcp'
+      ? 'Workspace sign-in is unavailable on this instance.'
+      : 'A local MCP server has no signed-in person. Use the hosted MCP address, or Settings in the browser.',
+  );
+}
+
 export function requireConnectionAdmin(ctx: ToolContext): void {
   if (!ctx.adminEnabled)
     throw new ToolAccessError(

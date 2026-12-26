@@ -275,6 +275,13 @@ describe('explore sandbox security', { timeout: L.wallMs * 2 }, () => {
     expect(peak).toBe(2);
     expect(result.value).toEqual([1, 1, { error: { code: 'LIMIT', message: expect.any(String) } }]);
   });
+  it('says what pick accepts when it is not a list', async () => {
+    const result = await runSandbox(
+      `return await ocmgr.call("test", {}, {pick:"members.name"})`,
+      async () => ({}),
+    );
+    expect(JSON.stringify(result)).toContain('pick must be an array of at most 100 field paths');
+  });
   it('projects before the per-call byte cap and selects nested array fields per element', async () => {
     const result = await runSandbox(
       `return await ocmgr.call("test", {}, {pick:["members.name","members.sources.kind","nextCursor","missing","constructor.secret"]})`,

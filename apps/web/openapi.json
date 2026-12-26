@@ -11074,7 +11074,7 @@
       "get": {
         "operationId": "export_event_attendance",
         "summary": "Export observed event attendance",
-        "description": "Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.\n\nNeeds the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.",
+        "description": "Export every observed attendance confirmation for a member across events and connections, or one connection/event roster, as CSV or JSON. Current identity ownership and erasure are checked on each committed page; this is a live walk, not a snapshot across concurrent merges/splits. observedAt is receipt time and occurredAt remains null. No email or provider member IDs. Admin gates bulk export only: list_event_attendance returns the same names a page at a time at read scope. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.\n\nNeeds the `admin` scope. The same capability is `export_event_attendance` over MCP and `ocmgr attendance export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -22874,7 +22874,7 @@
       "post": {
         "operationId": "create_gateway_server",
         "summary": "create gateway server",
-        "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.\n\nNeeds the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.",
+        "description": "Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted. With workflows on, only a person does this, in Settings or at a terminal.\n\nNeeds the `admin` scope. The same capability is `create_gateway_server` over MCP and `ocmgr gateway create` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -23641,7 +23641,7 @@
       "patch": {
         "operationId": "update_gateway_server",
         "summary": "update gateway server",
-        "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection.\n\nNeeds the `admin` scope. The same capability is `update_gateway_server` over MCP and `ocmgr gateway update` at a terminal.",
+        "description": "Update a gateway server. Replacing URL, auth mode or credentials clears the grant and requires reconnection. With workflows on, only a person does this, in Settings or at a terminal.\n\nNeeds the `admin` scope. The same capability is `update_gateway_server` over MCP and `ocmgr gateway update` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -31859,7 +31859,7 @@
       "get": {
         "operationId": "export_presence",
         "summary": "Export community presence",
-        "description": "Export all observed member/community rows as CSV. REST returns a text/csv attachment; local MCP and CLI return a private server file. Hosted MCP refuses a server-local file and points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.\n\nNeeds the `admin` scope. The same capability is `export_presence` over MCP and `ocmgr presence export` at a terminal.",
+        "description": "Export all observed member/community rows as CSV. REST returns a text/csv attachment, and the CLI writes a private file. Local MCP has no admin access, so it refuses this tool. Hosted MCP points to the authenticated REST download. Requires admin because it exports names. No emails or message text; only observed days.\n\nOver REST, streams the CSV as a text/csv attachment with Content-Disposition; no server path is returned.\n\nNeeds the `admin` scope. The same capability is `export_presence` over MCP and `ocmgr presence export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -41254,7 +41254,7 @@
                   "other_member_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "The other member: the same person, by your account."
+                    "description": "The other member: the same person, by your account. Required unless otherMemberId is given."
                   },
                   "reason": {
                     "type": "string",
@@ -41993,6 +41993,62 @@
                             "type": "boolean",
                             "description": "True when the item already carried this decision, so nothing new was written."
                           },
+                          "a": {
+                            "type": "object",
+                            "properties": {
+                              "identityId": {
+                                "type": "string"
+                              },
+                              "memberId": {
+                                "type": "string"
+                              },
+                              "memberRef": {
+                                "type": "string",
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                              },
+                              "memberLabel": {
+                                "type": "string"
+                              },
+                              "memberResolvable": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "identityId",
+                              "memberId"
+                            ]
+                          },
+                          "b": {
+                            "type": "object",
+                            "properties": {
+                              "identityId": {
+                                "type": "string"
+                              },
+                              "memberId": {
+                                "type": "string"
+                              },
+                              "memberRef": {
+                                "type": "string",
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                              },
+                              "memberLabel": {
+                                "type": "string"
+                              },
+                              "memberResolvable": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "identityId",
+                              "memberId"
+                            ]
+                          },
                           "memberId": {
                             "type": "string",
                             "description": "After a merge: the member that now holds both sides."
@@ -42043,6 +42099,8 @@
                           "decision",
                           "status",
                           "alreadyDecided",
+                          "a",
+                          "b",
                           "auditIds",
                           "profilesRebuilt"
                         ]
@@ -42502,6 +42560,62 @@
                       "type": "boolean",
                       "description": "True when the item already carried this decision, so nothing new was written."
                     },
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "identityId": {
+                          "type": "string"
+                        },
+                        "memberId": {
+                          "type": "string"
+                        },
+                        "memberRef": {
+                          "type": "string",
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                        },
+                        "memberLabel": {
+                          "type": "string"
+                        },
+                        "memberResolvable": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "identityId",
+                        "memberId"
+                      ]
+                    },
+                    "b": {
+                      "type": "object",
+                      "properties": {
+                        "identityId": {
+                          "type": "string"
+                        },
+                        "memberId": {
+                          "type": "string"
+                        },
+                        "memberRef": {
+                          "type": "string",
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                        },
+                        "memberLabel": {
+                          "type": "string"
+                        },
+                        "memberResolvable": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "identityId",
+                        "memberId"
+                      ]
+                    },
                     "memberId": {
                       "type": "string",
                       "description": "After a merge: the member that now holds both sides."
@@ -42552,6 +42666,8 @@
                     "decision",
                     "status",
                     "alreadyDecided",
+                    "a",
+                    "b",
                     "auditIds",
                     "profilesRebuilt"
                   ]
@@ -42717,6 +42833,10 @@
                       "type": "string",
                       "description": "The member the fragment now belongs to."
                     },
+                    "requestedMemberId": {
+                      "type": "string",
+                      "description": "The id you passed, when a merge has moved its accounts to memberId."
+                    },
                     "identityId": {
                       "type": "string",
                       "description": "The identity the observation was written to: one per member per source label."
@@ -42724,6 +42844,10 @@
                     "connectionId": {
                       "type": "string",
                       "description": "The connection that carries this source’s provenance."
+                    },
+                    "ingestRunId": {
+                      "type": "string",
+                      "description": "The ingest run the observation was recorded under."
                     },
                     "source": {
                       "type": "string",
@@ -42767,6 +42891,7 @@
                     "memberId",
                     "identityId",
                     "connectionId",
+                    "ingestRunId",
                     "source",
                     "field",
                     "observationsWritten",
@@ -52751,7 +52876,7 @@
       "get": {
         "operationId": "export_activity",
         "summary": "Export activity",
-        "description": "Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export; local MCP may return a private server path. Hosted MCP refuses an oversized envelope.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.\n\nNeeds the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.",
+        "description": "Export all activity matching the list_activity filters as CSV or JSON. Names and metadata only, never message text. Requires admin. Small exports are inline. REST attachments stream the whole export, and the CLI writes it to a file. Local MCP has no admin access, so it refuses this tool. Hosted MCP refuses an oversized envelope.\n\nReturns a JSON envelope by default. With format=csv (the default), send Accept: text/csv or download=1 for a text/csv attachment. With format=json, download=1 returns the JSON document as an attachment. The attachment holds the whole export at any size. An export over the inline size limit is refused as an envelope, so ask for the attachment.\n\nNeeds the `admin` scope. The same capability is `export_activity` over MCP and `ocmgr activity export` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -56508,7 +56633,8 @@
                 },
                 {
                   "type": "string",
-                  "maxLength": 8192
+                  "maxLength": 8192,
+                  "pattern": "^ap1\\..*"
                 }
               ]
             },
@@ -63709,7 +63835,8 @@
                 "properties": {
                   "connectionId": {
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "description": "Required unless connection_id is given."
                   },
                   "transport": {
                     "type": "string",
@@ -74427,7 +74554,7 @@
       "get": {
         "operationId": "list_event_triggers",
         "summary": "List agent event triggers",
-        "description": "Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling.\n\nNeeds the `read` scope. The same capability is `list_event_triggers` over MCP and `ocmgr events subscriptions triggers` at a terminal.",
+        "description": "Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling. To fit the 64 KB explore return limit, use {pick:[\"events.name\",\"events.label\"]}.\n\nNeeds the `read` scope. The same capability is `list_event_triggers` over MCP and `ocmgr events subscriptions triggers` at a terminal.",
         "security": [
           {
             "ApiKey": []

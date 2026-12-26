@@ -192,6 +192,7 @@ export const PushSourceData = z.strictObject({
     ),
   payload: z
     .unknown()
+    .refine((value) => value !== undefined, 'Give the records to push as `payload`.')
     .describe(
       'Generic mapping input: in the standard format, `{"users":[…],"activities":[…]}`; each activity needs `id`, `userId`, `type` and `occurredAt` (ISO timestamp), and may carry a `threadId` shared by its thread root and replies, and a `title` of at most 200 characters, a short label such as a topic title and never message text. Over REST this is the whole request body, not wrapped in `payload`. For a generic Manual connection configured with manual:true, strict metadata {member_id,id,type,title,ref?,occurred_at}; no message body is accepted.',
     ),

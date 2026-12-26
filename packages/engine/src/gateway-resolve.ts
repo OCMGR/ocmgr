@@ -125,7 +125,7 @@ export function findReferences(args: unknown, embed = false): GatewayReference[]
       } catch {
         throw new RequestRefusedError(
           'USAGE',
-          `${path}: malformed or bare reference from the closed vocabulary.`,
+          `${path}: a reference must be datum:<member id>.<field> in double braces, with a field the gateway policy can name, or a masked value this server returned.`,
         );
       }
       for (const { start, end, ...ref } of found) {

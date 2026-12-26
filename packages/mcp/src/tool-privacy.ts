@@ -548,11 +548,20 @@ export const TOOL_PRIVACY = {
     ],
   },
   resolve_review_item: {
-    members: ['', 'preview.member'],
+    members: ['', 'a', 'b', 'preview.member'],
+    identities: ['a', 'b'],
     organisations: ['preview.member.organisation'],
   },
   resolve_review_items: {
-    members: ['', 'decided[]', 'decided[].preview.member', 'preview[].preview.member'],
+    members: [
+      '',
+      'decided[]',
+      'decided[].a',
+      'decided[].b',
+      'decided[].preview.member',
+      'preview[].preview.member',
+    ],
+    identities: ['decided[].a', 'decided[].b'],
     organisations: [
       'decided[].preview.member.organisation',
       'preview[].preview.member.organisation',

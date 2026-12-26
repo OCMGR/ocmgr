@@ -345,7 +345,7 @@ server. Results retain both `structuredContent` and a JSON text block.
 For multi-vendor workflows, use `?tools=act` or `OCMGR_MCP_TOOLS=act`.
 This profile lists `explore`, the eleven essential reads, `submit_feedback`, and `act` with write access.
 For local writes, set `OCMGR_MCP_WRITE=1`. Use `explore` for reads and `act` for gateway
-calls with `bindings`, `dry_run` and `plan_hash`. Use a normal connection, REST
+calls with `dry_run` and `plan_hash`. Use a normal connection, REST
 or the CLI for administration.
 
 The statements report and reset are excluded from compact/act discovery and explore; use direct calls or full discovery with admin scope.

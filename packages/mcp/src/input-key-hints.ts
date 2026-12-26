@@ -1,5 +1,31 @@
 import { z } from 'zod';
 
+const UNION_MESSAGE_LIMIT = 600;
+
+/** What each alternative of a union wanted. Zod's own message is "Invalid input". */
+function unionMessage(errors: readonly (readonly z.core.$ZodIssue[])[]): string | undefined {
+  const first = errors.flatMap((issues) => issues.slice(0, 1));
+  const wanted = new Set(
+    first.map(({ message, path }) => (path.length ? `${path.join('.')}: ${message}` : message)),
+  );
+  // Zod states each simple branch in full; say what was received once.
+  const kinds = first.map(({ code, path, message }) =>
+    !path.length && (code === 'invalid_type' || code === 'invalid_value')
+      ? /^Invalid input: expected (.+?)(?:, received (\w+))?$/.exec(message)
+      : null,
+  );
+  const expected = new Set(kinds.map((kind) => kind?.[1]));
+  const received = new Set(kinds.flatMap((kind) => (kind?.[2] ? [kind[2]] : [])));
+  const message =
+    kinds.every((kind) => kind !== null) && received.size === 1
+      ? `Invalid input: expected ${[...expected].join(' or ')}, received ${[...received][0]}`
+      : [...wanted].join('; or ');
+  if (!message) return undefined;
+  return message.length > UNION_MESSAGE_LIMIT
+    ? `${message.slice(0, UNION_MESSAGE_LIMIT - 1)}…`
+    : message;
+}
+
 /** Add key guidance to the existing validators, including nested input objects.
  * Clone instead of mutating engine schemas also used for output serialization. */
 export function inputKeyHints<I extends z.ZodType>(input: I, toolName: string): I {
@@ -47,6 +73,11 @@ export function inputKeyHints<I extends z.ZodType>(input: I, toolName: string): 
           const inner = schema.def.getter();
           return inner instanceof z.ZodType ? visit(inner) : inner;
         };
+      const previous = def.error as z.core.$ZodErrorMap | undefined;
+      if (schema instanceof z.ZodUnion)
+        def.error = (issue: z.core.$ZodRawIssue) =>
+          previous?.(issue) ??
+          (issue.code === 'invalid_union' ? unionMessage(issue.errors) : undefined);
       result = schema.clone(def);
     }
     const metadata = schema.meta();

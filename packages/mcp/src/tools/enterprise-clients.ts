@@ -11,7 +11,7 @@ import {
   EnterpriseClientUpdate,
 } from '../enterprise-client-schemas.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
-import { accessRefusal, defineTool, READ, WRITE } from './shared.js';
+import { accessRefusal, defineTool, READ, signInUnavailable, WRITE } from './shared.js';
 
 async function run<T>(
   ctx: ToolContext,
@@ -19,18 +19,20 @@ async function run<T>(
   secretCommand: 'add' | 'rotate-secret' | false,
   fn: (service: EnterpriseClientAccess) => Promise<T>,
 ): Promise<T> {
+  const advice =
+    secretCommand &&
+    `Issue client secrets in Settings → Security → Gateway clients or run \`ocmgr idp client ${secretCommand}\` at a terminal.`;
+  if (ctx.surface === 'mcp' && !ctx.hosted && !ctx.enterpriseClientAccess) {
+    if (advice) throw new RequestRefusedError('CONFIG', advice);
+    throw signInUnavailable(ctx);
+  }
   if (!ctx.adminEnabled)
     throw new RequestRefusedError(
       'FORBIDDEN',
       'Gateway client administration requires admin scope.',
     );
-  if (secretCommand && ctx.hosted)
-    throw new RequestRefusedError(
-      'FORBIDDEN',
-      `Issue client secrets in Settings → Security → Gateway clients or run \`ocmgr idp client ${secretCommand}\` at a terminal.`,
-    );
-  if (!ctx.enterpriseClientAccess)
-    throw new RequestRefusedError('CONFIG', 'Workspace sign-in is unavailable.');
+  if (advice && ctx.hosted) throw new RequestRefusedError('FORBIDDEN', advice);
+  if (!ctx.enterpriseClientAccess) throw signInUnavailable(ctx);
   try {
     const service = ctx.enterpriseClientAccess(dryRun);
     await service.assertOwner();

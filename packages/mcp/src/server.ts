@@ -53,7 +53,6 @@ import { WORKFLOW_PROMPTS, workflowPromptText } from './workflow-prompts.js';
 /** The product name clients show for this server; code identifiers stay `ocmgr`. */
 export const SERVER_NAME = 'datum';
 export const SERVER_TITLE = 'Datum';
-export const SERVER_VERSION = '0.1.0';
 
 /**
  * What the server tells a client it is for. Clients show this to the model
@@ -224,6 +223,8 @@ export type ErrorDisclosure = 'public' | 'local';
 export interface McpServerOptions {
   agentPrivacy?: 'standard' | 'masked' | 'pseudonymous';
   toolListMode?: ToolListMode;
+  /** The running build's version, as `/healthz` and `ocmgr --version` report it. */
+  version?: string;
   /** Authenticated workspace name, resolved through its tenant transaction. */
   workspaceName?: string;
   /** Effective live scopes, already intersected with role/consent. Absent on stdio. */
@@ -247,6 +248,11 @@ export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}
   // stop at the inline cap instead of leaving a spool file behind.
   if (hosted) ctx = { ...ctx, hosted: true, retainExportFile: false };
   const mode = options.toolListMode ?? 'compact';
+  const serverInfo = {
+    name: SERVER_NAME,
+    title: SERVER_TITLE,
+    version: options.version ?? '0.0.0',
+  };
   const instructions = [
     SERVER_INSTRUCTIONS,
     ...(options.agentPrivacy === 'masked'
@@ -273,16 +279,13 @@ export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}
           hostedDiscoveryInstructions(options.hostedScopes),
         ]),
   ].join('\n\n');
-  const server = new McpServer(
-    { name: SERVER_NAME, title: SERVER_TITLE, version: SERVER_VERSION },
-    {
-      // GHSA-46jr-4wx8-v453: byte limits alone do not bound schema validation.
-      // Hosted calls count nested array elements and object keys before Zod;
-      // local stdio retains the operator's existing bulk-input behaviour.
-      ...(options.hostedScopes === undefined ? {} : { maxToolInputElements: 10_000 }),
-      instructions,
-    },
-  );
+  const server = new McpServer(serverInfo, {
+    // GHSA-46jr-4wx8-v453: byte limits alone do not bound schema validation.
+    // Hosted calls count nested array elements and object keys before Zod;
+    // local stdio retains the operator's existing bulk-input behaviour.
+    ...(options.hostedScopes === undefined ? {} : { maxToolInputElements: 10_000 }),
+    instructions,
+  });
   for (const tool of TOOLS)
     register(server, ctx, tool, options.errorDisclosure ?? 'public', options.onToolFailure);
 
@@ -378,7 +381,7 @@ export function createMcpServer(ctx: ToolContext, options: McpServerOptions = {}
   if (options.hostedEvents)
     registerEventsProtocol(server, options.hostedEvents, {
       instructions,
-      serverInfo: { name: SERVER_NAME, title: SERVER_TITLE, version: SERVER_VERSION },
+      serverInfo,
     });
   return server;
 }

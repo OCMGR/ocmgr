@@ -734,7 +734,7 @@ directly. Scope-withheld tools still return FORBIDDEN (or the write-scope HTTP
 Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for agent workflows: `explore`, the eleven
 essential reads, `submit_feedback`, and `act` only with write access. Hosted lists have 13/14/14
 tools for read/read+write/admin; stdio has 13 without writes or 14 with them.
-Use explore for reads and act for gateway vendor calls with `bindings`, `dry_run`
+Use explore for reads and act for gateway vendor calls with `dry_run`
 and `plan_hash`. Use a normal connection, REST or the CLI for administration;
 unlisted permitted tools remain callable by name.
 Use `?tools=full` on the hosted URL or `OCMGR_MCP_TOOLS=full` for all allowed

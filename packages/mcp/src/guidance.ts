@@ -69,15 +69,20 @@ export function guidanceText(text: string, surface: 'rest' | 'mcp' | 'cli'): str
     result = result.replace(/--cursor null/g, 'cursor: null');
   }
   if (surface !== 'mcp')
-    result = result.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (name) => {
+    result = result.replace(/(?<!\b(?:config|credentials)\.)\b[a-z]+(?:_[a-z]+)+\b/g, (name) => {
       const tool = PARAMETER_NAMES.has(name) ? undefined : vocabulary.get(name);
       return tool ? nameFor(tool) : name;
     });
   // "the tool or its command" names one route twice once both are rendered.
   if (surface === 'rest')
-    result = result.replace(
-      /(`?)((?:GET|POST|PUT|PATCH|DELETE) \/v1\/[\w/{}:-]+)\1(?:,? or `?\2(?![\w/{}:-])`?| \(`?\2(?![\w/{}:-])`?\))/g,
-      '$1$2$1',
-    );
+    result = result
+      .replace(
+        'Give the records to push as `payload`.',
+        'Send the records to push as the JSON request body.',
+      )
+      .replace(
+        /(`?)((?:GET|POST|PUT|PATCH|DELETE) \/v1\/[\w/{}:-]+)\1(?:,? or `?\2(?![\w/{}:-])`?| \(`?\2(?![\w/{}:-])`?\))/g,
+        '$1$2$1',
+      );
   return result;
 }
