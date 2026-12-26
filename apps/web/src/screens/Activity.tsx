@@ -236,6 +236,8 @@ export function Activity() {
 /** The feed's filters that say nothing about a milestone, as a reader knows them. */
 function feedOnlyFilters(search: ActivitySearch): string[] {
   const named: [unknown, string][] = [
+    // Every milestone comes from Tightknit, so a source could only empty the list.
+    [search.source, 'source'],
     [search.type, 'type'],
     [search.tone, 'tone'],
     [search.tag ?? search.exclude_activity_tag, 'activity tag'],
@@ -264,7 +266,6 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
     search.team,
     search.member,
     search.organisation,
-    search.source,
     search.segment,
     search.actor_tag,
     search.since,
@@ -304,16 +305,13 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
             milestones={{
               filter: {
                 ...(search.team === true ? {} : { team: search.team === 'only' }),
-                ...(search.source
-                  ? { source: search.source as NonNullable<FeedFilter['source']> }
-                  : {}),
                 ...(search.segment ? { segment: search.segment } : {}),
                 ...(search.organisation ? { organisation: search.organisation } : {}),
                 ...(search.actor_tag ? { actor_tags: search.actor_tag } : {}),
               },
               controls: (
                 <>
-                  <MemberFilters search={search} set={set} />
+                  <MemberFilters search={search} set={set} sources={false} />
                   <TagMenu
                     label="Actor tag"
                     value={search.actor_tag}
@@ -860,14 +858,15 @@ function groupByDay(events: ActivityEvent[]): { day: string; events: ActivityEve
 }
 
 /**
- * Who, and from where: the filters the contribution views and the milestones
- * share. `children` follow the scope.
+ * The filters the contribution views and the milestones share, with the source
+ * for contributions. `children` follow the scope.
  */
 function MemberFilters({
   search,
   set,
   scopes,
   scoped = false,
+  sources = true,
   children,
 }: {
   search: ActivitySearch;
@@ -875,6 +874,7 @@ function MemberFilters({
   scopes?: readonly ScopeValue[] | undefined;
   /** On a segment's own page, where the segment is not a choice. */
   scoped?: boolean;
+  sources?: boolean;
   children?: ReactNode;
 }) {
   const stats = useStats();
@@ -894,16 +894,18 @@ function MemberFilters({
           onRemove={() => set({ organisation: undefined })}
         />
       )}
-      <ChoiceMenu
-        sourceIcons
-        label="Source"
-        value={search.source}
-        display={search.source ? sourceName(search.source) : undefined}
-        options={Object.keys(stats.data?.identities.bySource ?? {})
-          .sort()
-          .map((value) => ({ value, label: sourceName(value) }))}
-        onChange={(source) => set({ source })}
-      />
+      {sources && (
+        <ChoiceMenu
+          sourceIcons
+          label="Source"
+          value={search.source}
+          display={search.source ? sourceName(search.source) : undefined}
+          options={Object.keys(stats.data?.identities.bySource ?? {})
+            .sort()
+            .map((value) => ({ value, label: sourceName(value) }))}
+          onChange={(source) => set({ source })}
+        />
+      )}
       {!scoped && (
         <ChoiceMenu
           label="Segment"

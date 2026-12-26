@@ -148,7 +148,6 @@ it('narrows milestones by the filters chosen on the other tabs', async () => {
   const last = () => Object.fromEntries(reads.at(-1) ?? []);
   expect(last()).toEqual({
     record_type: 'member_event',
-    source: 'github',
     segment: 'seg-1',
     organisation: 'domain:acme.io',
     actor_tags: 'Champion',
@@ -158,7 +157,7 @@ it('narrows milestones by the filters chosen on the other tabs', async () => {
     until: new Date(`${day(-1)}T00:00:00`).toISOString(),
   });
   expect(
-    screen.getByText('Your filters on tone and title only apply to contributions.'),
+    screen.getByText('Your filters on source, tone and title only apply to contributions.'),
   ).toBeVisible();
 
   await user.click(screen.getByRole('button', { name: 'Remove filter: Organization: acme.io' }));

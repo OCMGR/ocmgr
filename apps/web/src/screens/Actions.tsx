@@ -64,7 +64,7 @@ export function Actions({
   member?: string;
   /** The Activity page's milestones, narrowed by the filters its other tabs share. */
   milestones?: {
-    filter: Pick<Query, 'source' | 'team' | 'segment' | 'organisation' | 'actor_tags'>;
+    filter: Pick<Query, 'team' | 'segment' | 'organisation' | 'actor_tags'>;
     controls: ReactNode;
     hideControlsOnPhone: boolean;
     since: string;

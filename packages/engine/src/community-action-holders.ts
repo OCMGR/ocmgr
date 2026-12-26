@@ -231,12 +231,20 @@ function splitAccounts(split: Split) {
 /** Merges first at one instant: the window ends where the merge began. */
 const order = (change: Change) => (change.kind === 'merge' ? 0 : 1);
 
-/** The member a window gives the subject row, or null when none covers it. */
+/**
+ * The member a window gives the subject row, or null when none covers it.
+ * Keyed by member, so a row reads its own windows and not every split's.
+ */
 function swapHolder(swaps: readonly SwappedReference[], subject: SQL): SQL {
+  const windows: Record<string, Omit<SwappedReference, 'member'>[]> = {};
+  for (const { member, ...window } of swaps) {
+    windows[member] ??= [];
+    windows[member].push(window);
+  }
   return sql`(select w.holder
-    from jsonb_to_recordset(${JSON.stringify(swaps)}::jsonb)
-      as w(member uuid, since timestamptz, until timestamptz, holder uuid)
-    where w.member = ${subject}.member_id and ${subject}.created_at < w.until
+    from jsonb_to_recordset(${JSON.stringify(windows)}::jsonb -> ${subject}.member_id::text)
+      as w(since timestamptz, until timestamptz, holder uuid)
+    where ${subject}.created_at < w.until
       and (w.since is null or ${subject}.created_at >= w.since) limit 1)`;
 }
 
@@ -276,9 +284,7 @@ export async function subjectHolderSql(tx: TenantTx, scope: SQL | undefined) {
   const ids = retired.rows.map((row) => row.id);
   const holders = ids.length ? await resolveMemberIds(tx, ids, 'omit') : new Map<string, string>();
   const reads: SQL[] = [];
-  if (swaps.length)
-    reads.push(sql`case when ${subject}.member_id = any(${sql.param([...new Set(swaps.map((w) => w.member))])}::uuid[])
-      then ${swapHolder(swaps, subject)} end`);
+  if (swaps.length) reads.push(swapHolder(swaps, subject));
   // An object, not rows: a key lookup per subject stays cheap however many
   // members have merged.
   if (holders.size)

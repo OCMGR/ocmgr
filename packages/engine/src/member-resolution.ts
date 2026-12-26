@@ -61,15 +61,22 @@ export async function resolveMemberIds(
     // Read those holders together, leaving legacy and rebuilt anchors to memberAnchor.
     const anchored = new Map<string, string>();
     if (divided && aliases.length) {
-      const accounts = await tx.execute<{ id: string; member_id: string }>(sql`
-        select m.id, i.member_id from members m
+      const accounts = await tx.execute<{ id: string; account: string; member_id: string }>(sql`
+        select m.id, i.id as account, i.member_id from members m
         join identities i on i.id = m.anchor_identity_id
-        join audit_events a on a.action = 'member.merged' and a.subjects->>'loser' = m.id::text
-        where m.id = any(${sql.param(aliases)}::uuid[])
+        where m.id = any(${sql.param(aliases)}::uuid[])`);
+      const anchors = Object.fromEntries(accounts.rows.map((r) => [r.id, r.account]));
+      // One pass over the merges, looking each loser up. Joined to the ids above,
+      // a poor estimate compares every merge with every id.
+      const proven = await tx.execute<{ id: string }>(sql`
+        select a.subjects->>'loser' as id from audit_events a
+        where a.action = 'member.merged'
+          and a.subjects->>'loser' = any(${sql.param(Object.keys(anchors))}::text[])
           and jsonb_typeof(a.subjects->'linkId') = 'string'
           and jsonb_typeof(a.subjects->'moved') = 'array'
-          and a.subjects->'moved' ? i.id::text`);
-      for (const account of accounts.rows) anchored.set(account.id, account.member_id);
+          and a.subjects->'moved' ? (${JSON.stringify(anchors)}::jsonb ->> (a.subjects->>'loser'))`);
+      const holds = new Map(accounts.rows.map((r) => [r.id, r.member_id]));
+      for (const { id } of proven.rows) anchored.set(id, holds.get(id) as string);
     }
     for (const row of found) {
       const holder = anchored.get(row.id);
