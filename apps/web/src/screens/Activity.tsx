@@ -383,7 +383,7 @@ function ActivityList({
   });
   const actions = (
     <div className="flex items-center gap-2">
-      {isOwner && (view !== 'presence' || presenceExport) && (
+      {isOwner && (view !== 'presence' || (!search.member && presenceExport)) && (
         <Tooltip
           content="Every row matching these filters, as CSV. Titles and metadata only, never message text."
           docsHref={docsUrl(view === 'presence' ? 'activity/presence' : 'activity')}
@@ -451,7 +451,9 @@ function ActivityList({
           }
           summary={
             view === 'presence' ? (
-              presenceSummary
+              search.member ? undefined : (
+                presenceSummary
+              )
             ) : (
               <>
                 {view === 'reply' && (
@@ -517,6 +519,9 @@ function ActivityList({
               }
               onChange={(value) => set({ team: scopeSearch(value) })}
             />
+            {search.member && (
+              <FilterChip label="Member" onRemove={() => set({ member: undefined })} />
+            )}
             {/* An organisation's "All" link narrows the feed; say so. */}
             {search.organisation && (
               <FilterChip
@@ -652,6 +657,8 @@ function ActivityList({
       )}
       {view === 'presence' ? (
         <Presence
+          memberId={search.member}
+          onClearMember={() => set({ member: undefined })}
           onSummary={setPresenceSummary}
           onExport={setPresenceExport}
           controlsContainer={presenceControls}
@@ -692,6 +699,12 @@ function ActivityList({
               since: undefined,
               until: undefined,
               started: undefined,
+              member: undefined,
+              organisation: undefined,
+              exclude_activity_tag: undefined,
+              first: undefined,
+              reply: undefined,
+              team: undefined,
               ...(!scoped ? { segment: undefined } : {}),
             })
           }

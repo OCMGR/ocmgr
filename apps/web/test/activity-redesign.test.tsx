@@ -279,6 +279,18 @@ it('downloads the active job and brush filters, and retains empty job tabs', asy
   expect(screen.getByRole('button', { name: /Needs a reply/ })).toBeVisible();
 });
 
+it('clears filters from shared activity links while keeping the chosen view and ordering', async () => {
+  rows = [];
+  server.use(http.get('/v1/activity/tone-summary', () => new HttpResponse(null, { status: 503 })));
+  const { user, router } = mountAt(
+    '/activity?view=all&member=018f0000-0000-7000-8000-000000000010&organisation=domain:acme.io&team=only&exclude_activity_tag=hidden&first=true&sort=oldest',
+  );
+  await user.click(await screen.findByRole('button', { name: 'Clear filters' }));
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ view: 'all', sort: 'oldest' }),
+  );
+});
+
 it('gives every server-side job, brush and ordering filter its own cache entry', () => {
   const base = feedKey({ team: false });
   for (const extra of [

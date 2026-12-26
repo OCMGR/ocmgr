@@ -111,6 +111,17 @@ it.skipIf(process.env.OCMGR_PRESENCE_VISUAL !== '1' || databaseUrl() === null)(
       const members = page.getByRole('table');
       await members.getByText('Alex Reader', { exact: true }).waitFor();
       expect(await members.getByText('Sam Contributor', { exact: true }).count()).toBe(0);
+      // The visit link on a profile must show that person, even when the
+      // workspace has other visitors in the same community on the same day.
+      await members.getByText('Alex Reader', { exact: true }).click();
+      await page.getByRole('region', { name: 'Community presence' }).getByRole('link').click();
+      const history = page.getByRole('region', { name: 'Community presence' });
+      await history.getByRole('link', { name: 'Alex Reader' }).waitFor();
+      await history.getByRole('table', { name: 'Days this community saw them' }).waitFor();
+      expect(await page.getByText('Sam Contributor', { exact: true }).count()).toBe(0);
+      expect(await page.getByRole('link', { name: 'Export CSV' }).count()).toBe(0);
+      await history.getByRole('button', { name: 'Clear member' }).click();
+      await present.getByText('Sam Contributor', { exact: true }).waitFor();
     } finally {
       await browser.close();
       await h.close();

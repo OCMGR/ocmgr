@@ -49,6 +49,45 @@ beforeEach(() => {
   server.use(http.get('/v1/presence', () => HttpResponse.json(PRESENCE)));
 });
 
+it('opens the member profile’s presence link without workspace totals or exports', async () => {
+  const member = '018f0000-0000-7000-8000-000000000010';
+  const visits: URLSearchParams[] = [];
+  let summaries = 0;
+  server.use(
+    http.get('/v1/presence', ({ request }) => {
+      visits.push(new URL(request.url).searchParams);
+      return HttpResponse.json(PRESENCE);
+    }),
+    http.get('/v1/presence/summary', () => {
+      summaries++;
+      return new HttpResponse(null, { status: 503 });
+    }),
+  );
+  const { user, router } = mountAt(
+    `/activity?view=presence&member=${member}&connection=source-1&from=2026-09-01&to=2026-09-12`,
+  );
+  await waitFor(() => expect(visits).toHaveLength(1));
+  expect(Object.fromEntries(visits[0] ?? [])).toMatchObject({
+    memberId: member,
+    includeTeam: 'true',
+    by: 'day',
+    connectionId: 'source-1',
+    from: '2026-09-01',
+    to: '2026-09-12',
+  });
+  expect(await screen.findByRole('table', { name: 'Days this community saw them' })).toBeVisible();
+  expect(summaries).toBe(0);
+  expect(screen.queryByRole('link', { name: 'Export CSV' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Clear member' }));
+  await screen.findByRole('table', { name: 'People seen' });
+  expect(router.state.location.search).not.toHaveProperty('member');
+  expect(router.state.location.search).toMatchObject({
+    connection: 'source-1',
+    from: '2026-09-01',
+    to: '2026-09-12',
+  });
+});
+
 it('shows visits apart from contributions, and exposes collection uncertainty', async () => {
   mountAt('/activity?view=presence');
   expect(await screen.findByText('Quiet member')).toBeVisible();
@@ -177,10 +216,29 @@ it('names itself on a member page and not on Activity', async () => {
   expect(await screen.findByRole('heading', { name: 'Activity' })).toBeVisible();
 });
 
-it('names itself on a member page', async () => {
-  mountAt('/members/mem-1');
-  expect(await screen.findByRole('heading', { name: 'Presence' })).toBeVisible();
-});
+it.for(['desktop', 'phone'])(
+  'links to this member’s visits on %s',
+  async (device, { onTestFinished }) => {
+    if (device === 'phone') {
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener() {},
+        removeEventListener() {},
+      }));
+    }
+    mountAt('/members/mem-1');
+    const region = await screen.findByRole('region', { name: 'Community presence' });
+    expect(within(region).getByRole('heading', { name: 'Presence' })).toBeVisible();
+    expect(within(region).getByRole('link')).toHaveAttribute(
+      'href',
+      '/activity?view=presence&member=mem-1',
+    );
+  },
+);
 
 /*
  * The selected underline tab must not carry a second colour class.

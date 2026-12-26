@@ -1,6 +1,6 @@
 /**
  * Presence: the other view of Activity (`/activity?view=presence`), and the
- * presence block on a member's page.
+ * member visit history linked from each profile.
  *
  * Activity's tabs supply the heading, while the page header says how many
  * people were here in the window. Under the filters are three numbers, the
@@ -163,23 +163,48 @@ type Visitor = {
   history: Answer['days'];
 };
 
-function MemberPresence({
-  memberId,
-  onSummary,
-}: {
-  memberId?: string;
-  /** The page header's line on Activity: how many people were here. */
-  onSummary?: (summary: string | undefined) => void;
-}) {
-  // Fixed for the life of the view: a `from` derived from a bare `Date.now()`
-  // is a new cache key on every render (`lib/since.ts` has the story).
+function usePresenceWindow(
+  givenScope?: PresenceScope,
+  onScopeChange?: (patch: PresenceScope) => void,
+) {
   const [today] = useState(() => isoDay(Date.now()));
-  const [range, setRange] = useState<Range>({ days: 30 });
-  const [connectionId, setConnection] = useState('');
-  const [quiet, setQuiet] = useState(false);
-  const [minDays, setMinDays] = useState(1);
+  // Local only when no caller keeps it (Activity keeps it in the URL).
+  const [localScope, setLocalScope] = useState<PresenceScope>({});
+  const scope = givenScope ?? localScope;
+  const setScope = (patch: PresenceScope) =>
+    onScopeChange ? onScopeChange(patch) : setLocalScope((s) => ({ ...s, ...patch }));
+  const range: Range =
+    scope.from && scope.to ? { from: scope.from, to: scope.to } : { days: scope.days ?? 30 };
+  const setRange = (next: Range) =>
+    setScope(
+      'days' in next
+        ? { days: next.days === 30 ? undefined : next.days, from: undefined, to: undefined }
+        : { days: undefined, from: next.from, to: next.to },
+    );
+  const connectionId = scope.connection ?? '';
+  const setConnection = (id: string) => setScope({ connection: id || undefined });
   const from = 'days' in range ? addDays(today, 1 - range.days) : range.from;
   const to = 'days' in range ? today : range.to;
+  return { scope, setScope, today, from, to, range, setRange, connectionId, setConnection };
+}
+
+function MemberPresence({
+  memberId,
+  scope,
+  onScopeChange,
+  onClearMember,
+}: {
+  memberId: string;
+  scope?: PresenceScope | undefined;
+  onScopeChange?: ((patch: PresenceScope) => void) | undefined;
+  onClearMember: () => void;
+}) {
+  const { today, from, to, range, setRange, connectionId, setConnection } = usePresenceWindow(
+    scope,
+    onScopeChange,
+  );
+  const [quiet, setQuiet] = useState(false);
+  const [minDays, setMinDays] = useState(1);
   const connections = useConnections();
   const query = useInfiniteQuery({
     queryKey: ['presence', memberId, connectionId, quiet, minDays, from, to],
@@ -193,11 +218,11 @@ function MemberPresence({
               to,
               quiet,
               minDays,
-              // The table is one row per person and community, folded from
-              // one row per day: the largest page folds into the most people.
+              memberId,
+              includeTeam: true,
+              by: 'day',
               limit: 100,
               ...(connectionId ? { connectionId } : {}),
-              ...(memberId ? { memberId, includeTeam: true } : {}),
               ...(pageParam ? { cursor: pageParam } : {}),
             },
           },
@@ -254,52 +279,9 @@ function MemberPresence({
    * and only the first page carries it.
    */
   const perDay = answer?.perDay ?? [];
-  // Counted from the rows, so exact only once every page is in; until then it
-  // is a floor, and says so with a "+".
-  const complete = query.isSuccess && !query.hasNextPage;
-  const contributionsByPerson = new Map<string, number>();
-  for (const v of visitors)
-    contributionsByPerson.set(
-      v.memberId,
-      (contributionsByPerson.get(v.memberId) ?? 0) + v.contributions,
-    );
-  const headcount = contributionsByPerson.size;
-  const people = `${grouped(headcount)}${complete ? '' : '+'}`;
-  // Over the days with a reading: an unobserved day is unknown, not empty.
-  const average =
-    perDay.length > 0
-      ? Math.round(perDay.reduce((sum, d) => sum + d.members, 0) / perDay.length)
-      : undefined;
-  // A share of a partial list would be a share of whoever was seen most
-  // recently, so it waits for the whole list.
-  const quietShare =
-    complete && headcount > 0
-      ? Math.round(
-          ([...contributionsByPerson.values()].filter((n) => n === 0).length / headcount) * 100,
-        )
-      : undefined;
   const windowLength = answer ? windowDays(answer.from, answer.to).length : 1;
-
-  const summary = !query.isSuccess
-    ? undefined
-    : `${people} ${headcount === 1 && complete ? 'person was' : 'people were'} here ${
-        'days' in range
-          ? `in the last ${range.days} days`
-          : `between ${shortDay(range.from)} and ${shortDay(range.to)}`
-      }`;
-  useEffect(() => {
-    onSummary?.(summary);
-  }, [summary, onSummary]);
-
-  const onActivity = memberId === undefined;
-
   const filters = (
-    <div
-      className={cx(
-        'flex flex-wrap items-center gap-2',
-        onActivity && 'shrink-0 border-b border-rule px-6 py-2.5',
-      )}
-    >
+    <div className="flex flex-wrap items-center gap-2">
       <RangeMenu range={range} from={from} to={to} onChange={setRange} />
       <Menu
         align="left"
@@ -342,23 +324,6 @@ function MemberPresence({
   const body = (
     <>
       <div className="flex flex-wrap items-end gap-x-12 gap-y-4">
-        {onActivity && (
-          <>
-            <Stat
-              label="People present"
-              value={query.isError ? 'Unavailable' : query.isSuccess ? people : undefined}
-            />
-            {(query.isPending || average !== undefined) && (
-              <Stat
-                label="On an average day"
-                value={average === undefined ? undefined : grouped(average)}
-              />
-            )}
-            {quietShare !== undefined && (
-              <Stat label="Visited without contributing" value={`${quietShare}%`} />
-            )}
-          </>
-        )}
         <div className="grow" />
         {sources.length > 0 && (
           <ul className="flex flex-col items-end gap-1">
@@ -401,8 +366,7 @@ function MemberPresence({
       {(query.isPending || visitors.length > 0) && (
         <Table label="Days this community saw them" aria-busy={query.isPending} framed>
           <TableHead>
-            {onActivity && <Th>Person</Th>}
-            <Th width={onActivity ? 'w-44' : undefined}>Community</Th>
+            <Th>Community</Th>
             <Th width="w-63">Days here</Th>
             <Th align="right" width="w-31.5">
               Contributions
@@ -415,27 +379,13 @@ function MemberPresence({
             {query.isPending &&
               SKELETON_ROWS.map((row) => (
                 <TableRow key={row} density="compact">
-                  <Td colSpan={onActivity ? 5 : 4}>
+                  <Td colSpan={4}>
                     <Skeleton className="h-3.5 w-64" />
                   </Td>
                 </TableRow>
               ))}
             {visitors.map((v) => (
               <TableRow key={v.key} density="compact">
-                {onActivity && (
-                  <Td kind="anchor">
-                    <Link
-                      to="/members/$id"
-                      params={{ id: v.memberId }}
-                      className="inline-flex max-w-full items-center gap-2.5 text-row font-medium text-ink hover:underline"
-                    >
-                      <Avatar name={v.name ?? undefined} size={24} />
-                      <span className="truncate" title={v.name ?? undefined}>
-                        {v.name ?? 'Member'}
-                      </span>
-                    </Link>
-                  </Td>
-                )}
                 <Td wrap>{communityName(v.connectionId)}</Td>
                 <Td wrap>
                   <span className="flex items-center gap-2.5">
@@ -492,28 +442,25 @@ function MemberPresence({
     </>
   );
 
-  if (!onActivity)
-    return (
-      <section className="flex flex-col gap-4" aria-label="Community presence">
-        {/*
-         * A heading on the member page and none on Activity. On a member, this
-         * is one block among `LinkedAccounts`, `Profile`, `CrmFacts` and
-         * `Notes`, each of which names itself — an unlabelled filter row and
-         * table between two labelled sections is not shorter, it is
-         * unattributed.
-         */}
-        <h2 className="text-nav font-semibold text-ink">Community presence</h2>
+  return (
+    <section className="min-h-0 grow overflow-auto" aria-label="Community presence">
+      <div className="flex flex-col gap-4 p-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            to="/members/$id"
+            params={{ id: memberId }}
+            className="text-base font-semibold text-accent-text hover:underline"
+          >
+            {visitors[0]?.name ?? 'View member'}
+          </Link>
+          <Control variant="ghost" onClick={onClearMember}>
+            Clear member
+          </Control>
+        </div>
         {filters}
         {body}
-      </section>
-    );
-  return (
-    <>
-      {filters}
-      <div className="grow overflow-y-auto">
-        <div className="flex flex-col gap-6 p-6">{body}</div>
       </div>
-    </>
+    </section>
   );
 }
 
@@ -533,13 +480,15 @@ export interface PresenceScope {
 
 export function Presence({
   memberId,
+  onClearMember,
   onSummary,
   onExport,
   controlsContainer,
   scope,
   onScopeChange,
 }: {
-  memberId?: string;
+  memberId: string | undefined;
+  onClearMember: () => void;
   controlsContainer?: HTMLElement | null;
   onSummary?: (summary: string | undefined) => void;
   onExport?: (href: string | undefined) => void;
@@ -547,7 +496,13 @@ export function Presence({
   onScopeChange?: (patch: PresenceScope) => void;
 }) {
   return memberId ? (
-    <MemberPresence memberId={memberId} />
+    <MemberPresence
+      key={memberId}
+      memberId={memberId}
+      onClearMember={onClearMember}
+      scope={scope}
+      onScopeChange={onScopeChange}
+    />
   ) : (
     <WorkspacePresence
       onSummary={onSummary}
@@ -572,28 +527,12 @@ function WorkspacePresence({
   scope?: PresenceScope | undefined;
   onScopeChange?: ((patch: PresenceScope) => void) | undefined;
 }) {
-  const [today] = useState(() => isoDay(Date.now()));
-  // Local only when no caller keeps it (Activity keeps it in the URL).
-  const [localScope, setLocalScope] = useState<PresenceScope>({});
-  const scope = givenScope ?? localScope;
-  const setScope = (patch: PresenceScope) =>
-    onScopeChange ? onScopeChange(patch) : setLocalScope((s) => ({ ...s, ...patch }));
-  const range: Range =
-    scope.from && scope.to ? { from: scope.from, to: scope.to } : { days: scope.days ?? 30 };
-  const setRange = (next: Range) =>
-    setScope(
-      'days' in next
-        ? { days: next.days === 30 ? undefined : next.days, from: undefined, to: undefined }
-        : { days: undefined, from: next.from, to: next.to },
-    );
-  const connectionId = scope.connection ?? '';
-  const setConnection = (id: string) => setScope({ connection: id || undefined });
+  const { scope, setScope, today, from, to, range, setRange, connectionId, setConnection } =
+    usePresenceWindow(givenScope, onScopeChange);
   const includeTeam = scope.team === true;
   const setTeam = (on: boolean) => setScope({ team: on || undefined });
   const [sort, setSort] = useState<PresenceSort>('last_seen');
   const [day, setDay] = useState<string>();
-  const from = 'days' in range ? addDays(today, 1 - range.days) : range.from;
-  const to = 'days' in range ? today : range.to;
   const filter: PresenceFilter = {
     from,
     to,
@@ -1337,21 +1276,6 @@ function PresenceDay({
       )}
       <Control onClick={onClose}>Close</Control>
     </Overlay>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string | undefined }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-fine text-muted">{label}</span>
-      {value === undefined ? (
-        <Skeleton className="my-1 h-[26px] w-14" />
-      ) : (
-        <span className="text-[28px] leading-[34px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
-          {value}
-        </span>
-      )}
-    </div>
   );
 }
 

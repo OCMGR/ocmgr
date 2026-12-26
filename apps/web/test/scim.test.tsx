@@ -6,7 +6,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScimConnection } from '../src/api/scim.js';
 import type { SsoProvider } from '../src/api/sso.js';
-import { mountAt, watchMutations } from './render.js';
+import { deferredResponse, mountAt, watchMutations } from './render.js';
 import { recorded, server, setAuth } from './server.js';
 
 const provider: SsoProvider = {
@@ -134,6 +134,28 @@ function mockScim(connected = true, lastRequestAt: string | null = now()) {
 }
 
 describe('Provisioning (SCIM)', () => {
+  it('does not tell owners to set up SSO while the provider is loading or unavailable', async () => {
+    const loading = deferredResponse();
+    server.use(
+      http.get('/v1/sso/provider', async () => {
+        await loading.promise;
+        return HttpResponse.json(
+          { error: { code: 'DATABASE', message: 'Unavailable' } },
+          { status: 503 },
+        );
+      }),
+    );
+    mountAt('/settings?section=security');
+    try {
+      await screen.findByText('Loading single sign-on…');
+      expect(screen.queryByText('Set up single sign-on first.')).toBeNull();
+    } finally {
+      loading.resolve();
+    }
+    await screen.findByText(/Couldn’t load single sign-on/);
+    expect(screen.queryByText('Set up single sign-on first.')).toBeNull();
+    expect(recorded.some((r) => r.path === '/v1/sso/scim')).toBe(false);
+  });
   it('requires verified SSO before requesting SCIM settings', async () => {
     mountAt('/settings?section=security');
     expect(await screen.findByText('Set up single sign-on first.')).toBeVisible();
