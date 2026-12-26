@@ -6,6 +6,7 @@ import { schema } from '@ocmgr/db';
 import {
   createConnection,
   credentialsForConnector,
+  instanceAppConflict,
   readCredentials,
   resolveConnectionCredentials,
   setCredentials,
@@ -840,4 +841,186 @@ describe.skipIf(databaseUrl() === null)('workspace source OAuth security', () =>
     );
     expect(row?.status).toBe('needs_reauth');
   });
+});
+
+describe.skipIf(databaseUrl() === null)('shared app installation confirmation', () => {
+  const oauthRelay = { origin: 'https://login.ocmgr.com', slug: 'acme' };
+  const provider = vi.fn<typeof fetch>();
+  let h: ApiHarness;
+  let owner: string[];
+
+  beforeAll(async () => {
+    for (const [name, value] of Object.entries({
+      OCMGR_MASTER_KEYS: `broker:${randomBytes(32).toString('base64')}`,
+      OCMGR_AUTH_SECRET: randomBytes(32).toString('base64'),
+      OCMGR_CELL_SLUG: oauthRelay.slug,
+      OCMGR_OAUTH_RELAY_URL: oauthRelay.origin,
+      OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64),
+      OCMGR_SLACK_APP_ID: 'A42',
+      OCMGR_SLACK_APP_CLIENT_ID: 'slack-client',
+      OCMGR_SLACK_APP_CLIENT_SECRET: 'slack-secret',
+      OCMGR_SLACK_APP_SIGNING_SECRET: 'slack-signing',
+      OCMGR_HUBSPOT_APP_ID: '4242',
+      OCMGR_HUBSPOT_APP_CLIENT_ID: 'hubspot-client',
+      OCMGR_HUBSPOT_APP_CLIENT_SECRET: 'hubspot-secret',
+    }))
+      vi.stubEnv(name, value);
+    vi.stubGlobal('fetch', provider);
+    h = await apiHarness({ auth: true, oauthRelay });
+    owner = (await h.signIn?.('broker-owner@example.test', { role: 'owner' })) ?? [];
+  });
+  beforeEach(() => {
+    provider.mockReset();
+  });
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await h?.close();
+  });
+
+  async function start(kind: string, config = {}, credentials = {}) {
+    const { id } = await h.t.db.tenant(h.workspaceId, (tx) =>
+      createConnection(tx, { kind, config, credentials }, CONNECTORS[kind] as Connector),
+    );
+    const response = await h.request(`/connect/${kind}/start?connection=${id}`, { cookies: owner });
+    expect(response.status).toBe(302);
+    const consent = new URL(response.headers.get('location') ?? '');
+    const state = consent.searchParams.get('state');
+    return {
+      id,
+      consent,
+      callback: () =>
+        h.request(`/connect/${kind}/callback?code=install&state=${state}`, { cookies: owner }),
+    };
+  }
+
+  const stored = (id: string) =>
+    h.t.db.tenant(h.workspaceId, async (tx) => {
+      const [row] = await tx.select().from(schema.connections).where(eq(schema.connections.id, id));
+      const claims = await tx
+        .select()
+        .from(schema.instanceAppInstallations)
+        .where(eq(schema.instanceAppInstallations.connectionId, id));
+      const events = await tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'connection.connected'));
+      return {
+        row,
+        credentials: await readCredentials(tx, id),
+        claims,
+        audit: events.filter((event) => event.subjects.connectionId === id),
+      };
+    });
+
+  describe.each([
+    {
+      kind: 'slack',
+      vendor: 'Slack',
+      payload: { ok: true, team: { id: 'T42' }, bot_user_id: 'UBOT', access_token: 'xoxb-fresh' },
+      request: { op: 'slack.connect', appId: 'A42', teamId: 'T42', token: 'xoxb-fresh' },
+      config: { teamId: 'T42' },
+    },
+    {
+      kind: 'piece:hubspot',
+      vendor: 'HubSpot',
+      payload: { hub_id: 123, access_token: 'fresh-access', refresh_token: 'fresh-refresh' },
+      request: { op: 'hubspot.connect', appId: '4242', portalId: '123', token: 'fresh-access' },
+      config: { hubspotPortalId: '123' },
+    },
+  ] as const)('$vendor', ({ kind, vendor, payload, request, config }) => {
+    it('confirms the fresh token once and stores the installation', async () => {
+      const { id, callback } = await start(kind);
+      provider
+        .mockResolvedValueOnce(Response.json(payload))
+        .mockResolvedValueOnce(Response.json({ ok: true }));
+      expect((await callback()).status).toBe(302);
+      expect(provider).toHaveBeenCalledTimes(2);
+      const [url, init] = provider.mock.calls[1] ?? [];
+      expect(String(url)).toBe(`${oauthRelay.origin}/internal/app-broker`);
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ cell: oauthRelay.slug, request });
+      expect(await stored(id)).toMatchObject({
+        row: { status: 'active', config: { ...config, app: 'instance' } },
+        credentials: { app_owner: 'instance', access_token: payload.access_token },
+        claims: [{ kind, tenantId: kind === 'slack' ? 'T42' : '123', releasedAt: null }],
+        audit: [{ subjects: { connectionId: id, app: 'instance' } }],
+      });
+    });
+
+    it('keeps customer-owned tokens local with the relay enabled', async () => {
+      const { consent, callback } = await start(
+        kind,
+        {},
+        { clientId: 'own', clientSecret: 'own-secret' },
+      );
+      expect(consent.searchParams.get('client_id')).toBe('own');
+      provider.mockResolvedValueOnce(Response.json(payload));
+      expect((await callback()).status).toBe(302);
+      expect(provider).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([409, 403, 502, 'throw'] as const)(
+      'leaves the connection untouched on %s',
+      async (failure) => {
+        const { id, callback } = await start(kind, {}, { access_token: 'previous' });
+        await h.t.db.tenant(h.workspaceId, (tx) =>
+          tx
+            .update(schema.connections)
+            .set({ status: 'needs_reauth' })
+            .where(eq(schema.connections.id, id)),
+        );
+        const before = await stored(id);
+        // Keep the tenant free locally so a local claim conflict cannot mask a missed 409.
+        const tenant = kind === 'slack' ? { team: { id: 'T99' } } : { hub_id: 999 };
+        provider.mockResolvedValueOnce(Response.json({ ...payload, ...tenant }));
+        const detail = `private-control-answer ${payload.access_token}`;
+        if (failure === 'throw') provider.mockRejectedValueOnce(new Error(detail));
+        else
+          provider.mockResolvedValueOnce(
+            Response.json({ error: 'claimed', detail }, { status: failure }),
+          );
+        const response = await callback();
+        expect(provider).toHaveBeenCalledTimes(2);
+        expect(String(provider.mock.calls[1]?.[0])).toBe(
+          `${oauthRelay.origin}/internal/app-broker`,
+        );
+        expect(response.status).toBe(failure === 409 ? 409 : 502);
+        const body = await response.text();
+        expect(body).not.toContain('private-control-answer');
+        expect(body).not.toContain(payload.access_token);
+        const conflict = instanceAppConflict(kind);
+        expect(JSON.parse(body)).toEqual({
+          error:
+            failure === 409
+              ? { code: 'CONFLICT', message: conflict.message, hint: conflict.hint }
+              : {
+                  code: 'CONNECTOR',
+                  message: `Datum could not confirm the ${vendor} installation. Start Connect again.`,
+                },
+        });
+        expect(await stored(id)).toEqual(before);
+      },
+    );
+  });
+
+  it.each([undefined, 'bad', 0, 222])(
+    'rejects hub_id %s before contacting control',
+    async (hub_id) => {
+      const { callback } = await start('piece:hubspot', { hubspotPortalId: '111' });
+      provider.mockResolvedValueOnce(Response.json({ access_token: 'fresh', hub_id }));
+      const response = await callback();
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'CONFIG',
+          message:
+            hub_id === 222
+              ? 'Create a new connection to authorize a different HubSpot portal.'
+              : 'HubSpot did not identify the authorized portal. Reconnect to bind the account.',
+        },
+      });
+      expect(provider).toHaveBeenCalledTimes(1);
+    },
+  );
 });

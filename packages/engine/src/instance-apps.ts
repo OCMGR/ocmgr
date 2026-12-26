@@ -26,6 +26,20 @@ const RELEASE_HINT: Record<InstanceAppKind, string> = {
     'Ask whoever connected it to reconnect that connection elsewhere, or uninstall the app from the HubSpot account: HubSpot sends no uninstall notice, so the account is released when that connection next refreshes its token and is refused. Each HubSpot account feeds one connection at a time.',
 };
 
+export function instanceAppConflict(kind: InstanceAppKind) {
+  return new RequestRefusedError(
+    'CONFLICT',
+    kind === 'discord'
+      ? 'This Discord server is already connected to another Datum connection.'
+      : kind === 'slack'
+        ? 'This Slack workspace is already connected to another Datum connection.'
+        : kind === 'piece:hubspot'
+          ? 'This HubSpot account is already connected to another Datum connection.'
+          : 'This installation is already connected to another Datum connection.',
+    RELEASE_HINT[kind],
+  );
+}
+
 /**
  * Bind a provider tenant to this connection, releasing any other tenant it held.
  *
@@ -80,17 +94,7 @@ export async function claimInstanceAppTenant(
     });
   } catch (error) {
     if (uniqueViolation(error)?.constraint === 'instance_app_installations_live_key')
-      throw new RequestRefusedError(
-        'CONFLICT',
-        input.kind === 'discord'
-          ? 'This Discord server is already connected to another Datum connection.'
-          : input.kind === 'slack'
-            ? 'This Slack workspace is already connected to another Datum connection.'
-            : input.kind === 'piece:hubspot'
-              ? 'This HubSpot account is already connected to another Datum connection.'
-              : 'This installation is already connected to another Datum connection.',
-        RELEASE_HINT[input.kind],
-      );
+      throw instanceAppConflict(input.kind);
     throw error;
   }
 }
