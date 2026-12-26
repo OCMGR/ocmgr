@@ -737,6 +737,11 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       });
       expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe(s.state.bearer);
       expect(s.state.refreshRequests).toBe(1);
+      const saved = await s.run((tx) => readCredentials(tx, s.connectionId));
+      const [signedIn] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(saved.mcp_server_url).toBe(signedIn?.config.url);
       // The refresh is the same grant, so the connection stays verified.
       const [refreshed] = await s.run((tx) =>
         tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
@@ -922,6 +927,50 @@ describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authoriza
       ),
     ).rejects.toThrow(/changed.*retry/);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('never sends a sign-in to a server address set after it', async () => {
+    const s = await setup('oauth2');
+    const connection = () =>
+      s.run(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(schema.connections)
+          .where(eq(schema.connections.id, s.connectionId));
+        if (!row) throw new Error('missing connection');
+        return row;
+      });
+    const url = String((await connection()).config.url);
+    await s.run((tx) =>
+      setCredentials(tx, s.connectionId, {
+        clientId: 'customer-client',
+        clientSecret: 'fake-client-secret',
+        mcp_public_url: 'https://ocmgr.example',
+        mcp_server_url: url,
+        mcp_tokens: JSON.stringify({ token_type: 'Bearer', access_token: 'first-server-token' }),
+        mcp_expires_at: String(Date.now() + 3_600_000),
+      }),
+    );
+    expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe('first-server-token');
+
+    const { config } = await connection();
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ config: { ...config, url: `${url}/moved` } })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    await expect(
+      enrichmentMcpToken(t.db, s.ws, s.connectionId, undefined, true),
+    ).rejects.toMatchObject({ reason: 'invalid_grant' });
+    // A dry run asks without changing anything.
+    expect((await connection()).status).toBe('active');
+    const request = vi.fn(fetch);
+    await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId, request)).rejects.toMatchObject({
+      reason: 'invalid_grant',
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect((await connection()).status).toBe('needs_reauth');
   });
 
   it('binds OAuth refresh to its first endpoint and leaves replacement status intact', async () => {
