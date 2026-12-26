@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ExportMembersInput } from './members.js';
+import { BulkMemberFilter } from './members.js';
 
 import { cursor, limit, memberId, tagRef } from './shared.js';
 
@@ -118,11 +118,7 @@ export const TagMembersInput = z
       // Reject the size before UUID parsing; discovery still describes the items.
       .meta({ items: memberIdItemSchema })
       .optional(),
-    filter: ExportMembersInput.shape.filter
-      .unwrap()
-      .omit({ member_ids: true })
-      .optional()
-      .describe('Select all search matches, up to 10,000. Defaults to community only.'),
+    filter: BulkMemberFilter,
     all: z.boolean().optional().describe('Select the whole community, at most 10,000 people.'),
     dry_run: z
       .boolean()

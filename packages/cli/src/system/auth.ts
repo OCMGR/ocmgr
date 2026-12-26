@@ -316,7 +316,8 @@ export interface AuthHandle {
  * completes an OAuth round trip, and passing credentials it will not use would
  * only widen what a `ps` listing could show.
  */
-export function openAuth(env: AuthEnv, databaseUrl: string): AuthHandle {
+/** `preview` leaves out the OAuth provider's start-up rows, so a dry run writes nothing. */
+export function openAuth(env: AuthEnv, databaseUrl: string, preview = false): AuthHandle {
   const pool = createAuthPool(databaseUrl);
   const links: MagicLink[] = [];
   const auth = createAuth({
@@ -324,6 +325,7 @@ export function openAuth(env: AuthEnv, databaseUrl: string): AuthHandle {
     pool,
     secret: env.secret,
     publicUrl: env.publicUrl,
+    skipOAuthInit: preview,
     ...(env.smtpUrl !== undefined ? { smtpUrl: env.smtpUrl } : {}),
     ...(env.mailFrom !== undefined ? { mailFrom: env.mailFrom } : {}),
     createWorkspace: () => {

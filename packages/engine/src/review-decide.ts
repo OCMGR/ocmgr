@@ -167,7 +167,7 @@ async function standingNotSameGroups(
 
 /** How to overrule a standing "not the same": the one call that revokes one. */
 function notSameHint(aMember: string, bMember: string): string {
-  return `The "not the same" is on file. To say they are one person after all, use merge_members with override_assertion (\`ocmgr members merge ${aMember} ${bMember} --override-assertion\`): the assertion is revoked, not deleted, and any supplied reason is recorded.`;
+  return `The "not the same" is on file. To say they are one person after all, use merge_members with override_assertion (CLI: \`ocmgr members merge ${aMember} ${bMember} --override-assertion\`): the assertion is revoked, not deleted, and any supplied reason is recorded.`;
 }
 
 /**
@@ -459,7 +459,7 @@ async function decideReviewItem(
       item.id,
       `review item ${item.id} is already ${item.status}`,
       item.status === 'accepted'
-        ? `The merge is on file. Undo its link with unmerge_link (\`ocmgr members explain ${aMember}\` lists it; \`ocmgr merge undo <linkId> --reason …\`): by default that records "not the same" itself, and with allow_relink the matcher re-scores the pair instead.`
+        ? `The merge is on file. Find its link with \`ocmgr members explain ${aMember}\` and undo it with unmerge_link (CLI: \`ocmgr merge undo <linkId> --reason …\`): by default that records "not the same" itself, and with allow_relink the matcher re-scores the pair instead.`
         : notSameHint(aMember, bMember),
     );
   }

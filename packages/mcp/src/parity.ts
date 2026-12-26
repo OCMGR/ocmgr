@@ -447,7 +447,7 @@ export const REST_WITHOUT_TOOL: RouteAllowlistEntry[] = [
   {
     route: 'POST /webhooks/{kind}/{connection}/{secret}',
     reason:
-      'Circle attendance workflow delivery transport, authenticated by its vault-held URL secret before tenant writes; connection configuration, webhook preparation, intake inspection and replay have REST/CLI/MCP parity without placing receiver secrets in tool arguments.',
+      'Circle attendance and Discourse delivery transport, authenticated by a vault-held connection URL secret before tenant writes; connection configuration, webhook preparation, intake inspection and replay have REST/CLI/MCP parity without placing receiver secrets in tool arguments.',
   },
   {
     route: 'GET /l/{slug}',

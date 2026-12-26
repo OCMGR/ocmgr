@@ -105,6 +105,7 @@ export {
 } from './shared.js';
 export {
   liveCheckSink,
+  previewSinkTest,
   type SendSinkTestResult,
   sendSinkTest,
   type VerifySinkResult,

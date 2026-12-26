@@ -655,6 +655,35 @@ export const ExportMembersInput = z.strictObject({
     ),
 });
 
+// A search or export may omit every restriction. A bulk write must select
+// members deliberately: the reader ignores blank text and empty tag lists.
+export const BulkMemberFilter = ExportMembersInput.shape.filter
+  .unwrap()
+  .omit({ member_ids: true })
+  .superRefine((filter, ctx) => {
+    const selectors = Object.entries(filter);
+    // `show_snoozed` narrows nothing by itself, and `team: false` is the
+    // default: either one alone is still the whole community.
+    const narrows = ([key, value]: [string, unknown]) =>
+      value !== undefined && key !== 'show_snoozed' && !(key === 'team' && value === false);
+    if (!selectors.some(narrows)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Give a member filter or use all: true to select the whole community.',
+      });
+    }
+    for (const [key, value] of selectors) {
+      if (typeof value === 'string' && !value.trim())
+        ctx.addIssue({ code: 'custom', path: [key], message: 'Provide a non-blank selection.' });
+    }
+    if (filter.tags && !filter.tags.some((tag) => tag.trim()))
+      ctx.addIssue({ code: 'custom', path: ['tags'], message: 'Provide at least one tag.' });
+  })
+  .optional()
+  .describe(
+    'Select up to 10,000 search matches. Supply a non-empty filter with non-blank selectors. Use all: true instead of an empty filter to select the whole community.',
+  );
+
 export const ExportActivityInput = ActivityReadInput.omit({
   limit: true,
   cursor: true,
@@ -682,11 +711,11 @@ export const ExportMembersOutput = z.object({
     .string()
     .optional()
     .describe(
-      'Where the export was written instead, when it was too large to return inline. A file on the machine running this server.',
+      'For local MCP only, the private server file used when content was too large to return inline.',
     ),
   truncated: z
     .boolean()
-    .describe('True when the export was written to a file rather than returned inline.'),
+    .describe('True when a local export was written to a file rather than returned inline.'),
 });
 
 export const ExportActivityOutput = ExportMembersOutput.omit({ members: true }).extend({

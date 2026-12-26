@@ -35,7 +35,7 @@ export const create_gateway_server = defineTool({
   privacy: TOOL_PRIVACY.create_gateway_server,
   title: 'create gateway server',
   description:
-    'Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). Default policy resolves nothing. Credentials remain vaulted.',
+    'Register an MCP gateway (URL and auth) or a piece gateway (connection_id and reviewed mapping). The default policy approves no fields or tools. Credentials remain vaulted.',
   input: GatewayCreateInput,
   output: GatewayView,
   annotations: WRITE('create gateway server', false),
@@ -163,7 +163,7 @@ export const set_gateway_policy = defineTool({
   privacy: TOOL_PRIVACY.set_gateway_policy,
   title: 'set gateway policy',
   description:
-    'Replace the complete gateway policy. Fields use the closed reference vocabulary; embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.',
+    'Replace the complete gateway policy. Fields use the closed reference vocabulary; tools default to an empty allowlist, embed defaults to false and phone permits only same-server ephemeral references. Audits field lists only.',
   input: GatewayPolicyInput,
   output: GatewayView,
   annotations: WRITE('policy gateway server', true),

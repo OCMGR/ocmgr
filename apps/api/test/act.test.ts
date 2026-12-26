@@ -82,7 +82,11 @@ describe.skipIf(databaseUrl() === null)('act hosted gateway scripts', () => {
             slug: slug,
             display_name: slug,
             url: url,
-            policy: { fields: ['email'], act_only: true },
+            policy: {
+              fields: ['email'],
+              tools: ['create_redeem_link', 'list_recipients'],
+              act_only: true,
+            },
           },
           userActor,
         );
@@ -234,7 +238,12 @@ describe.skipIf(databaseUrl() === null)('act hosted gateway scripts', () => {
       setGatewayPolicy(
         tx,
         first,
-        { fields: ['email'], act_only: true, require_plan_over: 1 },
+        {
+          fields: ['email'],
+          tools: ['create_redeem_link', 'list_recipients'],
+          act_only: true,
+          require_plan_over: 1,
+        },
         userActor,
       ),
     );
@@ -257,7 +266,16 @@ describe.skipIf(databaseUrl() === null)('act hosted gateway scripts', () => {
       expect(one.state.calls).toHaveLength(calls + 3);
     } finally {
       await h.t.db.tenant(h.workspaceId, (tx) =>
-        setGatewayPolicy(tx, first, { fields: ['email'], act_only: true }, userActor),
+        setGatewayPolicy(
+          tx,
+          first,
+          {
+            fields: ['email'],
+            tools: ['create_redeem_link', 'list_recipients'],
+            act_only: true,
+          },
+          userActor,
+        ),
       );
     }
   });
@@ -415,7 +433,16 @@ describe.skipIf(databaseUrl() === null)('act hosted gateway scripts', () => {
       let changed = false;
       const update = h.t.db
         .tenant(h.workspaceId, (tx) =>
-          setGatewayPolicy(tx, first, { fields: ['email'], act_only: true }, userActor),
+          setGatewayPolicy(
+            tx,
+            first,
+            {
+              fields: ['email'],
+              tools: ['create_redeem_link', 'list_recipients'],
+              act_only: true,
+            },
+            userActor,
+          ),
         )
         .then(() => {
           changed = true;

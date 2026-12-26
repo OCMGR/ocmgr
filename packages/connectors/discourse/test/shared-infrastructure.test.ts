@@ -10,6 +10,7 @@ import {
 import { BASE_URL, fakeDiscourse } from './fake-discourse.js';
 
 const NOW = '2026-09-13T12:00:00.000Z';
+const RECEIVER_SECRET = 'discourse-shared-infrastructure-receiver-secret';
 function context(): ConnectorContext<DiscourseConfig> {
   return {
     connectionId: 'conn-discourse',
@@ -21,7 +22,12 @@ function context(): ConnectorContext<DiscourseConfig> {
       profiles: false,
       linkedAccounts: false,
     }),
-    credentials: { apiKey: 'k-test', apiUsername: 'system', webhookSecret: 'original-secret' },
+    credentials: {
+      apiKey: 'k-test',
+      apiUsername: 'system',
+      webhookSecret: 'original-secret',
+      webhookUrlSecret: RECEIVER_SECRET,
+    },
   };
 }
 function request(): WebhookRequest {
@@ -39,7 +45,7 @@ function request(): WebhookRequest {
   });
   return {
     method: 'POST',
-    url: 'https://ocmgr.example/webhooks/discourse/conn-discourse',
+    url: `https://ocmgr.example/webhooks/discourse/conn-discourse/${RECEIVER_SECRET}`,
     rawBody,
     headers: {
       'X-Discourse-Event': 'post_created',
@@ -95,7 +101,10 @@ describe('shared connector infrastructure', () => {
     expect(replay?.activities).toHaveLength(1);
     expect(replay?.providerEventId).toBe('4711');
     await expect(
-      connector.handleWebhook?.({ ...context(), credentials: {} }, request()),
+      connector.handleWebhook?.(
+        { ...context(), credentials: { webhookUrlSecret: RECEIVER_SECRET } },
+        request(),
+      ),
     ).rejects.toThrow('no Discourse webhook secret');
   });
   it('retains instance validation on trusted replay even after changing the connection', async () => {

@@ -9,7 +9,7 @@ import { terminalActor } from '../actor.js';
  */
 
 import { connectorForConnection, posterFor } from '@ocmgr/connectors';
-import { filterInstant, type ObservationField, type SourceKind } from '@ocmgr/core';
+import type { ObservationField, SourceKind } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   ActivitySummaryInput,
@@ -45,22 +45,15 @@ import { isMcpSubscription } from '@ocmgr/events';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
+import { isoDate } from '../date-flag.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
+import { positiveInt } from '../number-flag.js';
 import { withResources } from '../resources.js';
 import { registerImageDownload } from './entity-images.js';
 import { writeExportOutput } from './export-output.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 import { write } from './tenant.js';
-
-export function positiveInt(raw: string | undefined, flag: string): number | undefined {
-  if (raw === undefined) return undefined;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n <= 0) {
-    throw new CliError('USAGE', `${flag} must be a positive integer`);
-  }
-  return n;
-}
 
 export function sourceKind(raw: string | undefined): SourceKind | undefined {
   if (raw === undefined) return undefined;
@@ -120,15 +113,6 @@ export function memberFilterTree(raw: string | undefined): Record<string, unknow
     );
   }
   return parsed as Record<string, unknown>;
-}
-
-export function isoDate(raw: string | undefined, flag: string): string | undefined {
-  if (raw === undefined) return undefined;
-  const instant = filterInstant(raw);
-  if (!instant) {
-    throw new CliError('USAGE', `${flag} must be a date or timestamp, got ${raw}`);
-  }
-  return instant.text;
 }
 
 export function registerMembers(program: Command): void {
@@ -428,6 +412,16 @@ export function registerMembers(program: Command): void {
           opts: GlobalOptions & { confirm?: boolean; scopeVersion?: string; reason?: string },
           memberId: string,
         ) => {
+          const missing = [
+            ...(opts.scopeVersion === undefined ? ['--scope-version'] : []),
+            ...(opts.reason === undefined ? ['--reason'] : []),
+          ];
+          if (opts.confirm === true && opts.dryRun !== true && missing.length > 0)
+            throw new CliError(
+              'USAGE',
+              `--confirm also needs ${missing.join(' and ')}.`,
+              'Run `ocmgr members redact <memberId> --json` to preview the erasure, then pass its scopeVersion with --scope-version, and a --reason without personal details.',
+            );
           const ws = requireWorkspace(opts.workspace);
           const h = openHandles();
           try {
@@ -1028,6 +1022,12 @@ export function registerMembers(program: Command): void {
           out,
           opts: GlobalOptions & { days?: string; until?: string; granularity?: string },
         ) => {
+          if (activity.opts().member === undefined)
+            throw new CliError(
+              'USAGE',
+              '--member is required: a summary is about one member.',
+              'Find the id with `ocmgr members search`, then run `ocmgr activity summary --member <id>`.',
+            );
           const input = ActivitySummaryInput.parse({
             granularity: opts.granularity,
             member_id: activity.opts().member,

@@ -1,6 +1,5 @@
 import { publicUrlOriginProblem } from '@ocmgr/auth';
 import { oauthRelayFromEnv } from '@ocmgr/connector-oauth';
-import { servedCredentialEnv } from '@ocmgr/connectors';
 import {
   cellAppProblem,
   configureEgress,
@@ -8,12 +7,11 @@ import {
   startExportSweeper,
 } from '@ocmgr/engine';
 import { redactDeliveryFields } from '@ocmgr/events';
-import { dbStatementsAccess } from '@ocmgr/mcp';
 import { startTelemetry } from '@ocmgr/telemetry';
 import { VERSION } from '../build-version.js';
 import { ExportTtlHours, resolveEgressConfig } from '../doctor/env.js';
 import { warnEgressHosts } from '../runtime-env.js';
-import { servedWorkspaceCreator } from '../system/workspace.js';
+import { openCheckedServedCredentialEnv, servedWorkspaceCreator } from '../system/workspace.js';
 /**
  * `ocmgr serve` and `ocmgr worker`: the long-running processes.
  * API-key commands live separately so inspecting keys does not load the server.
@@ -273,6 +271,9 @@ export function registerServe(program: Command): void {
           cleanup.push(() => telemetry.shutdown());
           h = openHandles(process.env, 'api');
           cleanup.push(() => h.close());
+          const credentials = await openCheckedServedCredentialEnv(h.pool, h.db, process.env);
+          cleanup.push(() => credentials.close());
+          const { credentialEnv } = credentials;
           if (!opts.dryRun) {
             try {
               await syncPieceInventory(h.pool);
@@ -310,7 +311,7 @@ export function registerServe(program: Command): void {
             noindex: noindexFromEnv(),
             ...(serving ? { webRoot } : {}),
             ...(oauthRelay ? { oauthRelay } : {}),
-            createWorkspace: servedWorkspaceCreator(h.pool),
+            createWorkspace: servedWorkspaceCreator(h.pool, process.env),
             // Signed-in people's photos: their sign-in's, then Gravatar's.
             photos: {},
             ...(process.env.OCMGR_POLAR_FORWARD_SECRET
@@ -324,7 +325,7 @@ export function registerServe(program: Command): void {
             createApp({
               ...cellOptions,
               ...(publicUrl !== undefined ? { publicUrl } : {}),
-              credentialEnv: servedCredentialEnv(process.env),
+              credentialEnv,
               db: h.db,
               importRoot,
               rateLimit,
@@ -357,6 +358,7 @@ export function registerServe(program: Command): void {
                   db: h.db,
                   connectionString: databaseUrl(),
                   work: true,
+                  credentialEnv,
                   ...(billing !== null ? { billing } : {}),
                   ...(publicUrl !== undefined ? { publicUrl } : {}),
                   log: (m, fields) =>
@@ -392,7 +394,7 @@ export function registerServe(program: Command): void {
             ...cellOptions,
             isDraining: () => readiness.draining,
             exportDir,
-            credentialEnv: servedCredentialEnv(process.env),
+            credentialEnv,
             db: h.db,
             importRoot,
             enqueueGithubRecovery: (failedAt) => relabelRouter.githubIntakeFailed(failedAt),
@@ -439,9 +441,6 @@ export function registerServe(program: Command): void {
              * the worker is embedded here or in another container — and asking
              * the question installs nothing.
              */
-            ...(process.env.OCMGR_HOSTED === '1'
-              ? {}
-              : { dbStatements: dbStatementsAccess(h.pool) }),
             queueOps: (workspaceId) => queueSnapshot(h.pool, { workspaceId }),
             /*
              * Outpost, or the honest absence of it (ADR 0017). Read from the
@@ -576,6 +575,9 @@ export function registerWorker(program: Command): void {
           defer(() => telemetry.shutdown());
           const h = openHandles(process.env, 'worker');
           defer(() => h.close());
+          const credentials = await openCheckedServedCredentialEnv(h.pool, h.db, process.env);
+          defer(() => credentials.close());
+          const { credentialEnv } = credentials;
           const billing =
             opts.queues === 'pieces'
               ? null
@@ -584,6 +586,7 @@ export function registerWorker(program: Command): void {
             db: h.db,
             connectionString: databaseUrl(),
             work: true,
+            credentialEnv,
             queues: (opts.queues ?? 'all') as 'all' | 'core' | 'pieces',
             ...(billing !== null ? { billing } : {}),
             ...(opts.publicUrl !== undefined ? { publicUrl: opts.publicUrl } : {}),

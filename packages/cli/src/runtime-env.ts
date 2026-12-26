@@ -7,12 +7,13 @@ export const DbPoolSize = z.coerce.number().int().min(2);
 
 export const PrivateEgressPolicy = z.enum(['allow', 'deny']).optional();
 
-/** Resolve the operator policy once when a CLI/served/worker runtime starts. */
+/**
+ * Resolve the operator policy once when a CLI/served/worker runtime starts.
+ * Unset or blank fails closed everywhere; private integrations require the
+ * operator to opt into `allow` explicitly.
+ */
 export function resolveEgressPolicy(env: NodeJS.ProcessEnv = process.env): 'allow' | 'deny' {
-  return (
-    PrivateEgressPolicy.parse(env.OCMGR_EGRESS_PRIVATE || undefined) ??
-    (env.OCMGR_HOSTED === '1' ? 'deny' : 'allow')
-  );
+  return PrivateEgressPolicy.parse(env.OCMGR_EGRESS_PRIVATE || undefined) ?? 'deny';
 }
 
 /**

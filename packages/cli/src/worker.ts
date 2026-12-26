@@ -26,11 +26,11 @@ import { createTelemetrySampler, telemetrySamplerOps } from './telemetry-sampler
  */
 
 import {
+  type CredentialEnv,
   connectionHealthDescriptor,
   connectorForConnection,
   credentialsFor,
   posterFor,
-  servedCredentialEnv,
 } from '@ocmgr/connectors';
 import { linkSettingsFrom } from '@ocmgr/core';
 import { schema, type TenantDb } from '@ocmgr/db';
@@ -163,9 +163,11 @@ export interface BuildWorkerOptions {
   publicUrl?: string;
   log?: (message: string, fields?: Record<string, unknown>) => void;
   env?: NodeJS.ProcessEnv;
+  /** Checked process fallback for a served runtime; absent means vault-only. */
+  credentialEnv?: CredentialEnv;
   /**
-   * Where a poster comes from. Defaults to the connection's own credentials out
-   * of the environment, which is what both real processes use.
+   * Where a poster comes from. Defaults to credentials resolved from the vault
+   * and the checked served environment supplied above.
    *
    * The seam exists because "does an ingest end in a Slack message?" is a
    * question about ingest, the queue and the engine, and answering it must not
@@ -197,7 +199,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   const publicUrl = options.publicUrl || env.OCMGR_PUBLIC_URL || undefined;
   const egress = resolveEgressConfig(env);
   configureEgress(egress.policy, egress);
-  const credentialEnv = servedCredentialEnv(env);
+  const credentialEnv = options.credentialEnv ?? {};
   const heartbeat = new Heartbeat();
   const canary = canaryJob(heartbeat);
   const piecesCanary = canaryJob(new Heartbeat(), 'pieces');

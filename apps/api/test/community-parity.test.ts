@@ -300,6 +300,98 @@ describe.skipIf(databaseUrl() === null)('community parity over /v1 and MCP', () 
   });
 
   describe('bulk and triage (decisions 4 and 5)', () => {
+    it('refuses empty bulk filters while keeping explicit all and narrow selections', async () => {
+      for (const path of ['/v1/tags/preview/members', `/v1/segments/${segmentId}/members`]) {
+        for (const filter of [
+          { query: '  ' },
+          { company: '' },
+          { organisation: ' ' },
+          { segment: ' ' },
+          { segment_status: '  ' },
+          { segment: segmentId, segment_status: '  ' },
+          { tags: [] },
+          { tags: [' '] },
+          {},
+          { show_snoozed: true },
+          { team: false },
+          { team: false, show_snoozed: true },
+        ]) {
+          const res = await h.request(path, post({ filter, dry_run: true }));
+          expect(await res.json(), JSON.stringify({ path, filter })).toMatchObject({
+            error: { code: 'USAGE' },
+          });
+          expect(res.status).toBe(400);
+        }
+        const all = await h.json<{ selected: number }>(path, post({ all: true, dry_run: true }));
+        expect(all.selected).toBeGreaterThan(1);
+        expect(
+          await h.json(path, post({ filter: { query: 'Grace Hopper' }, dry_run: true })),
+        ).toMatchObject({ selected: 1, dryRun: true });
+        expect(
+          await h.json(
+            path,
+            post({ filter: { query: 'Grace Hopper', team: false }, dry_run: true }),
+          ),
+        ).toMatchObject({ selected: 1, dryRun: true });
+      }
+    });
+
+    it('reads a JSON null body as no body', async () => {
+      expect((await h.request(`/v1/segments/${segmentId}/refresh`, post(null))).status).toBe(200);
+    });
+
+    it('refuses a discarded preview on a path-only POST', async () => {
+      for (const flag of ['dry_run', 'dryRun']) {
+        const res = await h.request(`/v1/segments/${segmentId}/refresh`, post({ [flag]: true }));
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({
+          error: { code: 'USAGE', message: expect.stringContaining(flag) },
+        });
+      }
+    });
+
+    it('refuses a preview wrapped in an array before a path-only POST can run', async () => {
+      const res = await h.request(`/v1/segments/${segmentId}/refresh`, post([{ dry_run: true }]));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'USAGE' } });
+    });
+
+    it.each(['dry_run=', 'dry_run=false&dry_run=true'])(
+      'refuses ambiguous DELETE preview flags %s',
+      async (query) => {
+        const res = await h.request(`/v1/tags/${crypto.randomUUID()}?${query}`, {
+          method: 'DELETE',
+        });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({
+          error: { code: 'USAGE', message: expect.stringContaining('dry_run') },
+        });
+      },
+    );
+
+    it('refuses a discarded preview in a DELETE body and preserves the tag', async () => {
+      const tag = await h.json<{ id: string }>('/v1/tags', post({ name: 'preview-delete' }));
+      const path = `/v1/tags/${tag.id}`;
+      for (const body of [
+        { dry_run: true },
+        [{ dry_run: true }],
+        JSON.stringify({ dry_run: true }),
+      ]) {
+        const res = await h.request(path, { ...post(body), method: 'DELETE' });
+        expect(await res.json()).toMatchObject({ error: { code: 'USAGE' } });
+        expect(res.status).toBe(400);
+      }
+      expect(await h.json(`${path}?dry_run=true`, { method: 'DELETE' })).toMatchObject({
+        dryRun: true,
+        id: tag.id,
+      });
+      expect(await h.json(`${path}/delete`, post({ dry_run: true }))).toMatchObject({
+        dryRun: true,
+        id: tag.id,
+      });
+      expect(await h.json(path, { method: 'DELETE' })).toMatchObject({ dryRun: false, id: tag.id });
+    });
+
     it('tag_members tags a set on REST and MCP, one audit row per member', async () => {
       const all = await h.json<MembersBody>('/v1/members?limit=3');
       const ids = all.members.map((m) => m.memberId);

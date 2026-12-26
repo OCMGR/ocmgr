@@ -15,7 +15,7 @@ import {
   isConnectorConfigError,
 } from '@ocmgr/engine';
 import { JudgmentConfigError } from '@ocmgr/judgment';
-import { McpConfigError, ToolAccessError } from '@ocmgr/mcp';
+import { McpConfigError, renderErrorMessage, ToolAccessError } from '@ocmgr/mcp';
 import { ZodError } from 'zod';
 import { CliError } from './cli-error.js';
 import { cliText } from './cli-text.js';
@@ -184,9 +184,9 @@ function missingProgram(err: unknown): string | undefined {
  */
 function uuidCastMessage(err: unknown): string | undefined {
   for (
-    let e: unknown = err;
-    typeof e === 'object' && e !== null;
-    e = (e as { cause?: unknown }).cause
+    let e: unknown = err, depth = 0;
+    typeof e === 'object' && e !== null && depth < 8;
+    e = (e as { cause?: unknown }).cause, depth++
   ) {
     const { code, message, where } = e as { code?: unknown; message?: unknown; where?: unknown };
     /*
@@ -234,7 +234,9 @@ export function toCliError(err: unknown): CliError {
         i.path[0] === 'scope_version'
           ? '--scope-version must be the 64-character scopeVersion returned by the erasure preview'
           : i.path[0] === 'member_id'
-            ? 'member id must be the full UUID from `ocmgr members search`'
+            ? i.message.includes('received undefined')
+              ? 'member_id is missing'
+              : 'member id must be the full UUID from `ocmgr members search`'
             : `${i.path.join('.')}: ${i.message}`,
       )
       .join('; ');
@@ -293,7 +295,7 @@ export function toCliError(err: unknown): CliError {
         : hint;
   return new CliError(
     c.code,
-    cliText(c.message),
+    renderErrorMessage(c, cliText),
     terminalHint === undefined ? undefined : cliText(terminalHint),
     c.details,
   );

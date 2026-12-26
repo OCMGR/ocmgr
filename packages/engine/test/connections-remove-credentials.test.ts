@@ -14,6 +14,7 @@ import { listConnections } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('removing individual credentials', () => {
   let h: TestDatabase;
+  const webhookUrlSecret = 'private-'.repeat(8);
   const savedCursor = discourseConnector.cursorSchema.parse({ stream: 'users', page: 7 });
   beforeAll(async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `remove:${randomBytes(32).toString('base64')}`);
@@ -64,15 +65,20 @@ describe.skipIf(databaseUrl() === null)('removing individual credentials', () =>
       return row;
     });
   it('removes one key, preserves siblings and cursor, and invalidates verification', async () => {
-    const { ws, id } = await fresh({ token: 'keep-private', webhookSecret: 'remove-private' });
+    const { ws, id } = await fresh({
+      apiKey: 'keep-private',
+      webhookSecret: 'remove-private',
+      webhookUrlSecret,
+    });
     const before = await state(ws, id);
     expect(before?.backfillCursor).toEqual(savedCursor);
     const result = await patch(ws, id, { webhookSecret: null, apiUsername: 'new-private' });
-    expect(result.credentials).toEqual(['apiUsername', 'token']);
+    expect(result.credentials).toEqual(['apiKey', 'apiUsername', 'webhookUrlSecret']);
     expect(JSON.stringify(result)).not.toContain('private');
     expect(await h.db.tenant(ws, (tx) => readCredentials(tx, id))).toEqual({
-      token: 'keep-private',
+      apiKey: 'keep-private',
       apiUsername: 'new-private',
+      webhookUrlSecret,
     });
     expect(await state(ws, id)).toMatchObject({
       id,
@@ -85,11 +91,12 @@ describe.skipIf(databaseUrl() === null)('removing individual credentials', () =>
     });
   });
   it('treats removal of an absent key as a no-op without vault initialization', async () => {
-    const { ws, id } = await fresh();
-    const before = await state(ws, id);
     const keys = process.env.OCMGR_MASTER_KEYS;
     delete process.env.OCMGR_MASTER_KEYS;
     try {
+      // Created without a vault, so no receiver URL secret is generated either.
+      const { ws, id } = await fresh();
+      const before = await state(ws, id);
       expect((await patch(ws, id, { absent: null })).credentials).toEqual([]);
       expect(await state(ws, id)).toMatchObject({
         credentialsEnc: null,
@@ -102,7 +109,7 @@ describe.skipIf(databaseUrl() === null)('removing individual credentials', () =>
     }
   });
   it('does not re-encrypt or invalidate verification for an absent key on a populated record', async () => {
-    const { ws, id } = await fresh({ token: 'keep-private' });
+    const { ws, id } = await fresh({ apiKey: 'keep-private' });
     const before = await state(ws, id);
     await patch(ws, id, { absent: null });
     expect(await state(ws, id)).toMatchObject({
@@ -111,8 +118,10 @@ describe.skipIf(databaseUrl() === null)('removing individual credentials', () =>
     });
   });
   it('clears the last credential without deleting the connection or its workspace key history', async () => {
-    const { ws, id } = await fresh({ token: 'last-private' });
-    expect((await patch(ws, id, { token: null })).credentials).toEqual([]);
+    const { ws, id } = await fresh({ apiKey: 'last-private' });
+    // The receiver URL secret that creation generated is a credential of its own.
+    expect((await patch(ws, id, { apiKey: null })).credentials).toEqual(['webhookUrlSecret']);
+    expect((await patch(ws, id, { webhookUrlSecret: null })).credentials).toEqual([]);
     expect(await h.db.tenant(ws, (tx) => readCredentials(tx, id))).toEqual({});
     expect(await state(ws, id)).toMatchObject({
       id,
@@ -127,21 +136,21 @@ describe.skipIf(databaseUrl() === null)('removing individual credentials', () =>
     expect(await h.db.tenant(ws, (tx) => tx.select().from(schema.vaultCanary))).toHaveLength(1);
   });
   it('rolls removal back and refuses foreign tenant access', async () => {
-    const { ws, id } = await fresh({ token: 'keep-private' });
+    const { ws, id } = await fresh({ apiKey: 'keep-private' });
     const before = await state(ws, id);
     await expect(
       h.db.tenant(ws, async (tx) => {
         await updateConnection(tx, {
           connectionId: id,
           config: {},
-          credentials: { token: null },
+          credentials: { apiKey: null },
           connectorFor: () => discourseConnector,
         });
         throw new Error('rollback');
       }),
     ).rejects.toThrow('rollback');
     expect(await state(ws, id)).toEqual(before);
-    await expect(patch(await seedWorkspace(h.system), id, { token: null })).rejects.toThrow(
+    await expect(patch(await seedWorkspace(h.system), id, { apiKey: null })).rejects.toThrow(
       'not found',
     );
     expect(await state(ws, id)).toEqual(before);

@@ -1221,12 +1221,12 @@ $INSPECT --method tools/call --tool-name revoke_scim_token --tool-arg credential
 $INSPECT --method tools/call --tool-name remove_scim_connection
 ```
 
-Statements tools are direct-call/full-list admin diagnostics, excluded from compact/act discovery and explore.
-Stdio refuses both because it holds no admin scope. With a hosted admin credential,
-`get_db_statements` reports CONFIG until the extension, preload and inherited statistics
-privilege are configured. Masked/pseudonymous agent modes refuse it before reading SQL.
-Only run `reset_db_statements` against a disposable diagnostic database: it clears
-query statistics (not community data) and records request/completion audit rows.
+Statements tools remain in the full list for parity and are excluded from compact/act discovery
+and explore. Served REST and MCP refuse every workspace role, including admins, before the
+shared pool is reached; stdio also refuses them because it holds no admin scope. Use the
+instance-operator terminal commands instead. Only run `ocmgr db statements reset` against a
+disposable diagnostic database: it clears query statistics (not community data) and records
+request/completion audit rows.
 
 ## Enterprise-managed authorization administration (ADR 0056)
 

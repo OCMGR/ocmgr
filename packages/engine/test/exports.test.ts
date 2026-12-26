@@ -23,6 +23,7 @@ import {
 import {
   collectExport,
   defaultExportDir,
+  ExportInlineLimitError,
   exportMemberPages,
   renderExport,
   sweepExportFiles,
@@ -59,6 +60,32 @@ it('renders the same CSV and JSON incrementally, including empty exports', async
       expect(result.rows).toBe(rows.length);
       expect(result.bytes).toBe(Buffer.byteLength(result.content ?? ''));
     }
+});
+
+it('stops a non-spilling envelope at the inline limit without creating a directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocmgr-export-inline-'));
+  let consumedPastLimit = false;
+  try {
+    async function* chunks() {
+      yield { text: 'ab', rows: 1 };
+      yield { text: 'c', rows: 1 };
+      consumedPastLimit = true;
+      yield { text: 'should not be read', rows: 1 };
+    }
+    await expect(
+      collectExport(chunks(), {
+        dir: join(root, 'spool'),
+        subject: 'organisations',
+        format: 'csv',
+        inlineBytes: 2,
+        spill: false,
+      }),
+    ).rejects.toBeInstanceOf(ExportInlineLimitError);
+    expect(consumedPastLimit).toBe(false);
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it('spills before consuming more input, creates private random files, and cleans partial failures', async () => {

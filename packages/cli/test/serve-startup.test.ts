@@ -19,9 +19,11 @@ const mocks = vi.hoisted(() => ({
   workerStart: vi.fn(),
   appCreate: vi.fn(),
   inventorySync: vi.fn(),
+  credentialEnvCheck: vi.fn(),
+  credentialEnvClose: vi.fn(),
   failure: new Error('startup failed'),
+  credentialEnv: { DISCOURSE_API_KEY: 'checked-key' },
 }));
-vi.mock('@ocmgr/connectors', () => ({ servedCredentialEnv: () => ({}) }));
 vi.mock('@ocmgr/engine', () => ({
   cellAppProblem: () => undefined,
   configureEgress: vi.fn(),
@@ -29,7 +31,6 @@ vi.mock('@ocmgr/engine', () => ({
   startExportSweeper: mocks.sweeperStart,
 }));
 vi.mock('@ocmgr/events', () => ({ redactDeliveryFields: (fields: unknown) => fields }));
-vi.mock('@ocmgr/mcp', () => ({ dbStatementsAccess: () => ({}) }));
 vi.mock('@ocmgr/jobs', () => ({ queueSnapshot: vi.fn() }));
 vi.mock('@ocmgr/api', () => ({
   noindexFromEnv: () => true,
@@ -63,6 +64,10 @@ vi.mock('../src/errors.js', () => ({
   },
 }));
 vi.mock('../src/system/auth.js', () => ({ openServerAuth: mocks.authOpen }));
+vi.mock('../src/system/workspace.js', () => ({
+  openCheckedServedCredentialEnv: mocks.credentialEnvCheck,
+  servedWorkspaceCreator: () => vi.fn(),
+}));
 vi.mock('../src/worker.js', () => ({
   buildWorker: mocks.workerBuild,
   createRelabelRouter: mocks.relabelOpen,
@@ -88,6 +93,10 @@ beforeEach(() => {
   mocks.handlesOpen.mockReturnValue({ db: {}, pool: {}, close: mocks.handlesClose });
   mocks.authOpen.mockReturnValue({ auth: { methods: {}, mailer: {} }, close: mocks.authClose });
   mocks.billingOpen.mockResolvedValue(null);
+  mocks.credentialEnvCheck.mockResolvedValue({
+    credentialEnv: mocks.credentialEnv,
+    close: mocks.credentialEnvClose,
+  });
   mocks.workerBuild.mockReturnValue({
     worker: { start: mocks.workerStart, stop: mocks.workerStop },
   });
@@ -273,6 +282,27 @@ it('passes hosted billing into the embedded worker catalogue', async () => {
   await expect(run()).rejects.toBe(mocks.failure);
   expect(mocks.workerBuild).toHaveBeenCalledWith(expect.objectContaining({ billing }));
 });
+it('passes one checked credential environment to every served runtime', async () => {
+  mocks.workerStart.mockRejectedValue(mocks.failure);
+  await expect(run()).rejects.toBe(mocks.failure);
+  expect(mocks.credentialEnvCheck).toHaveBeenCalledWith({}, {}, process.env);
+  expect(mocks.workerBuild).toHaveBeenCalledWith(
+    expect.objectContaining({ credentialEnv: mocks.credentialEnv }),
+  );
+  expect(mocks.serverStart).toHaveBeenCalledWith(
+    expect.objectContaining({ credentialEnv: mocks.credentialEnv }),
+  );
+  expect(mocks.credentialEnvClose).toHaveBeenCalledOnce();
+});
+it('stops served startup when the credential environment check fails', async () => {
+  mocks.credentialEnvCheck.mockRejectedValue(mocks.failure);
+  await expect(run()).rejects.toBe(mocks.failure);
+  expect(mocks.authOpen).not.toHaveBeenCalled();
+  expect(mocks.workerBuild).not.toHaveBeenCalled();
+  expect(mocks.serverStart).not.toHaveBeenCalled();
+  expect(mocks.credentialEnvClose).not.toHaveBeenCalled();
+  expect(mocks.handlesClose).toHaveBeenCalledOnce();
+});
 
 async function runWorker(dry = false) {
   const program = new Command().option('--dry-run');
@@ -292,6 +322,14 @@ it.each(['billingOpen', 'workerBuild', 'inventorySync', 'workerStart'] as const)
     );
   },
 );
+it('stops standalone worker startup when the credential environment check fails', async () => {
+  mocks.credentialEnvCheck.mockRejectedValue(mocks.failure);
+  await expect(runWorker()).rejects.toBe(mocks.failure);
+  expect(mocks.billingOpen).not.toHaveBeenCalled();
+  expect(mocks.workerBuild).not.toHaveBeenCalled();
+  expect(mocks.credentialEnvClose).not.toHaveBeenCalled();
+  expect(mocks.handlesClose).toHaveBeenCalledOnce();
+});
 it('preserves a worker startup failure when stopping also fails', async () => {
   mocks.workerStart.mockRejectedValue(mocks.failure);
   mocks.workerStop.mockRejectedValue(new Error('stop failed'));
@@ -349,11 +387,11 @@ it('signals running handlers on SIGTERM, before draining HTTP and well before st
   expect(process.listenerCount('SIGTERM')).toBe(before);
 });
 
-it.each(['1', '0'])('scopes served statement statistics for hosted=%s', async (hosted) => {
+it.each(['1', '0'])('withholds statement statistics from serve for hosted=%s', async (hosted) => {
   vi.stubEnv('OCMGR_HOSTED', hosted);
   mocks.workerStart.mockRejectedValue(mocks.failure);
   await expect(run()).rejects.toBe(mocks.failure);
   const options = mocks.serverStart.mock.calls[0]?.[0];
   expect(options).toBeDefined();
-  expect(options.dbStatements !== undefined).toBe(hosted !== '1');
+  expect(options.dbStatements).toBeUndefined();
 });
