@@ -370,8 +370,20 @@ describe.skipIf(databaseUrl() === null)('the four screens', () => {
     expect(organisationNameFromDomain('mail.acme.com')).toBe('Acme');
     // The live demo's companies are subdomains of ours. Nobody else's are.
     expect(organisationNameFromDomain('acme-labs-demo.ocmgr.com')).toBe('Acme Labs');
+    expect(organisationNameFromDomain('ACME-LABS-DEMO.OCMGR.COM.')).toBe('Acme Labs');
+    expect(organisationNameFromDomain('acme-demo。ocmgr.com')).toBe('Acme');
     expect(organisationNameFromDomain('acme-demo.example.com')).toBe('Example');
-    expect(organisationNameFromDomain('acme.ocmgr.com')).toBe('Ocmgr');
+    expect(organisationNameFromDomain('x-demo.ocmgr.com.evil.com')).toBe('Evil');
+    for (const domain of [
+      'acme.ocmgr.com',
+      'mail.acme-demo.ocmgr.com',
+      'acme-demo..ocmgr.com',
+      '--demo.ocmgr.com',
+      '_-demo.ocmgr.com',
+      '-demo.ocmgr.com',
+      'demo.ocmgr.com',
+    ])
+      expect(organisationNameFromDomain(domain), domain).toBe('Ocmgr');
   });
 
   it('an organisation carries tags from the same vocabulary as people', async () => {

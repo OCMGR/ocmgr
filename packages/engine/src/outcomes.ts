@@ -141,9 +141,22 @@ export const outcomePlan = z.object({
   definition: outcomeDefinition,
   since: z.string(),
 });
-/** Plans that name a workflow stay with administrators, as workflows do. */
-const namesWorkflow = (d: Record<string, unknown>) =>
-  !!d.follow || d.start === 'workflow' || !!d.groups;
+/** Applies to both a plan and the definition saved with an older revision. */
+function visibleDefinition(admin: boolean, demo: boolean) {
+  if (admin) return sql<boolean>`true`;
+  if (!demo)
+    return sql<boolean>`not (definition ? 'follow' or definition ? 'groups') and definition->>'start'<>'workflow'`;
+  // Any private revision hides the workflow. A routine can have no definition,
+  // but a missing subscription definition cannot establish who set it up.
+  return sql<boolean>`not exists (
+    select 1 from (
+      select definition->>'follow' id union all select definition->>'workflow'
+      union all select g->>'workflow' from jsonb_array_elements(definition->'groups') g
+    ) w left join workflow_definitions f on f.subscription_id=w.id
+    where (f.subscription_id is null and starts_with(w.id,'sub_'))
+       or (f.principal not like 'api:%' and f.principal not like 'provider:%')
+  )`;
+}
 function view(p: typeof plans.$inferSelect) {
   return outcomePlan.parse({ ...p, since: p.since.toISOString() });
 }
@@ -180,7 +193,6 @@ export const outcomeOptions = z.object({
 async function startNames(tx: TenantTx, tests: unknown[]) {
   return new Map(tests.length ? (await outcomeStarts(tx, false)).map((s) => [s.id, s.name]) : []);
 }
-/** `demo` reads what an admin reads, except the names of workflows other visitors set up. */
 export async function listOutcomePlans(
   tx: TenantTx,
   admin: boolean,
@@ -188,15 +200,22 @@ export async function listOutcomePlans(
   summary = true,
   demo = false,
 ) {
-  const all = await tx.select().from(plans).orderBy(desc(plans.createdAt)).limit(500);
+  const all = await tx
+    .select({ plan: plans, visible: visibleDefinition(admin, demo) })
+    .from(plans)
+    .orderBy(desc(plans.createdAt))
+    .limit(500);
   const options = async (stmt: SQL) => (await tx.execute<{ id: string; name: string }>(stmt)).rows;
-  const visible = all.filter((p) => admin || demo || !namesWorkflow(p.definition)).map(view);
+  const visible = all.filter((p) => p.visible).map((p) => view(p.plan));
   const starts = admin || demo ? await outcomeStarts(tx) : [];
+  const named = new Set(visible.flatMap((p) => p.definition.groups?.map((g) => g.workflow) ?? []));
   const running = summary ? visible.filter((p) => isTest(p.definition)) : [];
   const tests = await outcomeTests(tx, running, await startNames(tx, running));
   return {
     plans: visible,
-    starts: starts.map(({ id, name, provider }) => ({ id, name, provider })),
+    starts: starts
+      .filter((s) => admin || named.has(s.id))
+      .map(({ id, name, provider }) => ({ id, name, provider })),
     tests: running.flatMap((p) => {
       const t = tests.get(p.id);
       return t ? [{ plan: p.id, ...t }] : [];
@@ -802,19 +821,21 @@ export async function outcomeSummary(
   tx: TenantTx,
   q: Pick<z.infer<typeof outcomeReportInput>, 'id' | 'days' | 'revision'>,
   admin: boolean,
+  demo = false,
 ) {
+  const visible = visibleDefinition(admin, demo);
   const [p] = await tx
     .select({ id: plans.id, revision: plans.revision, definition: plans.definition })
     .from(plans)
-    .where(eq(plans.id, q.id));
+    .where(and(eq(plans.id, q.id), visible));
   if (!p) return unavailable();
   const revision = q.revision ?? p.revision;
   const scope = sql`plan_id=${p.id} and revision=${revision} and member_id is not null`;
   const d =
     revision === p.revision
       ? p.definition
-      : (await tx.select().from(cases).where(scope).limit(1))[0]?.definition;
-  if (!d || (!admin && (namesWorkflow(p.definition) || namesWorkflow(d)))) return unavailable();
+      : (await tx.select().from(cases).where(and(scope, visible)).limit(1))[0]?.definition;
+  if (!d) return unavailable();
   const days = q.days ?? 60;
   // At most 120 buckets per cohort. Anchor on now so today's cutoff never
   // moves future baseline results into the comparison, even within one day.
@@ -876,11 +897,13 @@ export async function outcomeReport(
   q: z.infer<typeof outcomeReportInput>,
   admin: boolean,
   showNames = false,
+  demo = false,
 ) {
   const { d, revision, scope, recent, p, counts, previous, trend } = await outcomeSummary(
     tx,
     q,
     admin,
+    demo,
   );
   const definition = outcomeDefinition.parse(
     Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'segmentVersion')),
@@ -947,7 +970,7 @@ export async function outcomeReport(
       p.revision,
       ...(
         await tx.execute<{ revision: number }>(
-          sql`select distinct revision from outcome_cases where plan_id=${p.id} and member_id is not null and revision<${p.revision} and (${admin} or (not (definition ? 'follow' or definition ? 'groups') and definition->>'start'<>'workflow')) order by revision desc limit 100`,
+          sql`select distinct revision from outcome_cases where plan_id=${p.id} and member_id is not null and revision<${p.revision} and ${visibleDefinition(admin, demo)} order by revision desc limit 100`,
         )
       ).rows.map((r) => r.revision),
     ],

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { resolveSession } from '@ocmgr/auth';
 import { schema } from '@ocmgr/db';
+import { operationsAccess, workflowAccess } from '@ocmgr/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type AuthHarness,
@@ -200,9 +201,14 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
     };
     const reader = await visit('runs-a@example.com');
     const other = await visit('runs-b@example.com');
-    const seeded = await h.t.db.tenant(workspaceId, async (tx) => {
-      const add = async (principal: string, name: string) => {
-        const base = { principal, clientId: principal };
+    const add = (
+      workspace: string,
+      name: string,
+      principal = `api:${randomUUID()}`,
+      clientId = principal,
+    ) =>
+      h.t.db.tenant(workspace, async (tx) => {
+        const base = { principal, clientId };
         const target = `sub_${randomUUID()}`;
         const [definition] = await tx
           .insert(schema.workflowDefinitions)
@@ -243,14 +249,64 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
             state: 'completed',
           })
           .returning();
-        return required(run).id;
+        return { id: required(run).id, target, ...base };
+      });
+    const demo = await add(workspaceId, 'Welcome new members');
+    const clientId = 'demo-runs-client';
+    const grantId = randomUUID();
+    const resource = `${PUBLIC_URL}/mcp/${workspaceId}`;
+    await h.t.system.insert(schema.oauthClient).values({ id: randomUUID(), clientId });
+    await h.t.system.insert(schema.oauthConsent).values({
+      id: grantId,
+      clientId,
+      userId: other.userId,
+      resources: [resource],
+      scopes: ['read'],
+    });
+    const theirs = await add(
+      workspaceId,
+      'Private agent',
+      `user:${other.userId}`,
+      `oauth:${clientId}`,
+    );
+    const seeded = await h.t.db.tenant(workspaceId, async (tx) => {
+      await tx.insert(schema.mcpSubscriptions).values({
+        id: theirs.target,
+        principal: theirs.principal,
+        clientId: theirs.clientId,
+        grantId,
+        resource,
+        eventName: 'member.created',
+        arguments: {},
+        callbackHash: 'test',
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      for (const id of ['cr_demo', 'cr_unused'])
+        await tx.insert(schema.routineDestinations).values({
+          id,
+          url: `https://example.com/${id}`,
+          topics: ['member.created'],
+          tokenEnc: Buffer.from('unused'),
+        });
+      const privateDefinition = {
+        start: 'workflow',
+        workflow: theirs.target,
+        goal: 'contribution',
+        hours: 72,
       };
-      const demo = await add(`api:${randomUUID()}`, 'Welcome new members');
-      const theirs = await add(`user:${other.userId}`, 'Private agent');
+      const hidden = randomUUID();
+      await tx.insert(schema.outcomePlans).values({
+        id: hidden,
+        name: 'Private outcome',
+        state: 'active',
+        key: randomUUID(),
+        definition: privateDefinition,
+      });
       const [plan] = await tx
         .insert(schema.outcomePlans)
         .values({
           name: 'Welcome message test',
+          revision: 2,
           state: 'active',
           key: randomUUID(),
           definition: {
@@ -263,11 +319,29 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
           },
         })
         .returning();
-      return { demo, theirs, plan: required(plan).id };
+      const planId = required(plan).id;
+      await tx.insert(schema.outcomeCases).values({
+        planId,
+        revision: 1,
+        definition: privateDefinition,
+        memberId: randomUUID(),
+        anchorId: randomUUID(),
+        startedAt: new Date(),
+        deadline: new Date(),
+      });
+      const demoAccess = operationsAccess({ type: 'user', id: reader.userId }, false, true, true);
+      await expect(workflowAccess(tx, demoAccess, demo.id, true)).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+      return { demo: demo.id, theirs: theirs.id, plan: planId, hidden };
     });
     const get = (from: typeof app, path: string) =>
       from.request(path, { headers: { cookie: reader.cookie } });
-    type Outcomes = { plans: { id: string }[]; workflows: { name: string }[] };
+    type Outcomes = {
+      plans: { id: string }[];
+      workflows: { name: string }[];
+      starts: { id: string }[];
+    };
     const json = async <T>(from: typeof app, path: string) =>
       (await (await get(from, path)).json()) as T;
 
@@ -284,11 +358,19 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
     const run = await (await get(app, `/v1/workflow-runs/${seeded.demo}`)).json();
     expect(run).toMatchObject({ name: 'Welcome new members', state: 'completed', link: null });
     expect(run).not.toHaveProperty('receipt_id');
-    expect((await get(app, `/v1/workflow-runs/${seeded.theirs}`)).status).toBe(404);
+    const privateRun = `/v1/workflow-runs/${seeded.theirs}`;
+    expect((await app.request(privateRun, { headers: { cookie: other.cookie } })).status).toBe(200);
+    expect((await get(app, privateRun)).status).toBe(404);
+    expect(await json(app, '/v1/automations?workflow=Private%20agent')).toMatchObject({ runs: [] });
     const outcomes = await json<Outcomes>(app, '/v1/outcomes');
     expect(outcomes.plans.map((p) => p.id)).toEqual([seeded.plan]);
     expect(outcomes.workflows.map((w) => w.name)).toEqual(['Welcome new members']);
-    expect((await get(app, `/v1/outcomes/${seeded.plan}`)).status).toBe(200);
+    expect(outcomes.starts.map((s) => s.id)).toEqual(['cr_demo']);
+    expect((await get(app, `/v1/outcomes/${seeded.hidden}`)).status).toBe(404);
+    expect((await get(app, `/v1/outcomes/${seeded.plan}?revision=1`)).status).toBe(404);
+    const current = await get(app, `/v1/outcomes/${seeded.plan}`);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({ revisions: [2] });
     const change = await app.request('/v1/outcomes', {
       method: 'POST',
       headers: { cookie: reader.cookie, origin: PUBLIC_URL, 'content-type': 'application/json' },
@@ -310,6 +392,19 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
       workflows: [],
     });
     expect((await get(ordinary, `/v1/outcomes/${seeded.plan}`)).status).toBe(404);
+
+    const elsewhere = await h.workspace('Other workspace');
+    await h.joinWorkspace('runs-a@example.com', elsewhere, 'viewer');
+    const local = await add(elsewhere, 'Local workflow');
+    const cookies = reader.cookie.split('; ');
+    const active = await h.call('/auth/organization/set-active', {
+      cookies,
+      body: { organizationId: elsewhere },
+    });
+    expect(active.status).toBe(200);
+    reader.cookie = jar(cookies, active.cookies).join('; ');
+    expect(await json(app, '/v1/automations')).toMatchObject({ runs: [] });
+    expect((await get(app, `/v1/workflow-runs/${local.id}`)).status).toBe(404);
   });
   it('returns 404 when demo is unset, with and without sign-in configured', async () => {
     const other = await authHarness();

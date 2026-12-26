@@ -648,8 +648,9 @@ export const get_outcome_report = defineTool({
       tracking.outcomeReport(
         tx,
         q,
-        ctx.adminEnabled || !!ctx.demo,
+        ctx.adminEnabled,
         ctx.surface === 'web' && !ctx.agentChannel,
+        ctx.demo,
       ),
     );
   },

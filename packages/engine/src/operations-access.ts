@@ -27,7 +27,7 @@ export function operationsAccess(
     owner: admin && human,
     human,
     operator,
-    ...(demo && human ? { demo } : {}),
+    ...(demo && human && !admin ? { demo } : {}),
   };
 }
 export const operationKey = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
