@@ -15,7 +15,7 @@
  * more pull requests in the last 30 days" into the incomplete "activity count
  * is at least 1".
  */
-import { customBooleanValue } from '@ocmgr/core';
+import { customBooleanValue, MAX_WITHIN_DAYS } from '@ocmgr/core';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAllTags, useConnections, useOrganisations } from '../api/queries.js';
@@ -785,12 +785,15 @@ function Condition({
  */
 function NumberInput({
   value,
-  min,
+  days = false,
+  onClear,
   onNumber,
   ...rest
 }: {
-  value: number;
-  min?: number;
+  value: number | undefined;
+  days?: boolean;
+  placeholder?: string;
+  onClear?: () => void;
   onNumber: (value: number) => void;
   'aria-label': string;
   className?: string;
@@ -800,13 +803,20 @@ function NumberInput({
     <TextInput
       {...rest}
       type="number"
-      min={min}
-      value={typed ?? value}
+      min={days ? 1 : undefined}
+      max={days ? MAX_WITHIN_DAYS : undefined}
+      step={days ? 1 : 'any'}
+      value={typed ?? value ?? ''}
       onChange={(e) => {
         const next = e.target.value;
         setTyped(next);
+        if (next === '' && !e.target.validity.badInput) onClear?.();
         const number = Number(next);
-        if (next.trim() !== '' && Number.isFinite(number) && number >= (min ?? -Infinity))
+        if (
+          next.trim() !== '' &&
+          Number.isFinite(number) &&
+          (!days || (Number.isInteger(number) && number >= 1 && number <= MAX_WITHIN_DAYS))
+        )
           onNumber(number);
       }}
       onBlur={() => setTyped(undefined)}
@@ -831,7 +841,7 @@ function Value({
     return (
       <span className="inline-flex items-center gap-1.5">
         <NumberInput
-          min={1}
+          days
           aria-label={label}
           value={days}
           onNumber={(next) => onChange({ days: next })}
@@ -1218,18 +1228,13 @@ function Where({
       />
       <span className="inline-flex items-center gap-1.5">
         <span className="text-fine text-muted">in the last</span>
-        <TextInput
-          type="number"
-          min={1}
+        <NumberInput
+          days
           aria-label="Activity window in days"
           placeholder="∞"
-          value={w.within_last_days ?? ''}
-          onChange={(e) =>
-            set({
-              within_last_days:
-                e.target.value === '' ? undefined : Math.max(1, Number(e.target.value) || 1),
-            })
-          }
+          value={w.within_last_days}
+          onClear={() => set({ within_last_days: undefined })}
+          onNumber={(within_last_days) => set({ within_last_days })}
           className="w-20"
         />
         <span className="text-fine text-muted">days</span>

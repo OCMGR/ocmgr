@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useAttention } from '../api/attention.js';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useDestinations } from '../api/queries.js';
@@ -8,7 +8,7 @@ import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
 import { counted } from '../lib/counted.js';
-import { attentionService } from '../lib/destination-name.js';
+import { attentionService, serviceValue } from '../lib/destination-name.js';
 import { stamp, wording } from '../lib/workflow-labels.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
@@ -65,7 +65,7 @@ export function Attention() {
   const summary = useAttention().data,
     session = useSession().data;
   const destinations = useDestinations().data?.destinations;
-  const service = (i: Item) => attentionService(i.service, destinations);
+  const service = (i: Item) => attentionService(i, destinations);
   const owner = activeWorkspace(session)?.role === 'owner';
   const search = useSearch({ from: '/attention' }),
     navigate = useNavigate();
@@ -110,6 +110,31 @@ export function Attention() {
   });
   const page = useShownPage(paging, q);
   const { pages } = page;
+  // Resolve only typed names. A service in a saved URL is already a stored value.
+  const [typed, setTyped] = useState<string>();
+  // A navigation caused by the debounce can land after the next keystroke.
+  // Keep editing the displayed name across that navigation only.
+  const pendingService = useRef<string | undefined>(undefined);
+  const filterKey = JSON.stringify(filter);
+  useEffect(() => {
+    if (pendingService.current !== filterKey) setTyped(undefined);
+    pendingService.current = undefined;
+  }, [filterKey]);
+  function applyService(text: string) {
+    const { service: _, ...rest } = filter;
+    const value = serviceValue(text, page.data?.items ?? [], destinations);
+    if (value === (filter.service ?? '')) return;
+    const next = value ? { ...rest, service: value } : rest;
+    pendingService.current = JSON.stringify(next);
+    change(next);
+  }
+  const applyAfterPause = useEffectEvent(applyService);
+  useEffect(() => {
+    if (typed === undefined) return;
+    const timer = setTimeout(() => applyAfterPause(typed), 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
   const total = summary ? summary.issues + summary.requests : undefined;
   const closed = filter.state === 'closed';
   const next = page.data?.nextCursor;
@@ -228,10 +253,11 @@ export function Attention() {
           className="w-[126px]"
           placeholder="Service"
           aria-label="Service"
-          value={filter.service ?? ''}
-          onChange={(e) => {
-            const { service: _, ...rest } = filter;
-            change(e.target.value ? { ...rest, service: e.target.value } : rest);
+          value={typed ?? filter.service ?? ''}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={() => {
+            if (typed !== undefined) applyService(typed);
+            setTyped(undefined);
           }}
         />
       </Toolbar>

@@ -437,7 +437,7 @@ function MemberScreen() {
             <div className="daily-member-body flex min-h-0 flex-col gap-6 px-4 py-5 md:grid md:grid-cols-[minmax(0,1fr)_400px] md:gap-0 md:p-0 md:max-lg:grid-cols-1">
               <div className="order-2 min-w-0 md:order-none md:p-6">
                 {tab === 'activity' ? (
-                  <ActivityTab key={id} memberId={data.memberId} />
+                  <ActivityTab key={id} memberId={data.memberId} erased={!!data.erasedAt} />
                 ) : (
                   <Contributions member={data} source={source} />
                 )}

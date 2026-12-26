@@ -8,11 +8,13 @@ import { Control } from '../../ui/primitives.js';
 
 /** "Conference talk" as the stored type `conference_talk`; empty when it has no letters to use. */
 const typeKey = (typed: string) =>
-  typed
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^[^a-z]+|_+$/g, '');
+  /^[a-z][a-z0-9_]{0,79}$/.test(typed)
+    ? typed
+    : typed
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^[^a-z]+|_+$/g, '');
 
 export function AddActivity({ memberId }: { memberId: string }) {
   const [open, setOpen] = useState(false);
@@ -61,6 +63,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
           client.invalidateQueries({ queryKey: ['activity-feed'] }),
           // The daily calendar and key facts count the same events.
           client.invalidateQueries({ queryKey: ['activity', memberId] }),
+          client.invalidateQueries({ queryKey: ['member', memberId] }),
           client.invalidateQueries({ queryKey: ['connections'] }),
         ]);
       // The push is processed after it is accepted, so the first read can miss it.

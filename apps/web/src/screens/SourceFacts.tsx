@@ -224,7 +224,7 @@ export function checkRows(
 function factText(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (value === null || value === undefined) return 'none';
-  if (Array.isArray(value)) return value.map(factText).join(', ');
+  if (Array.isArray(value)) return value.length ? value.map(factText).join(', ') : 'none';
   if (typeof value === 'object')
     return Object.entries(value)
       .map(([key, inner]) => `${readableKey(key)}: ${factText(inner)}`)

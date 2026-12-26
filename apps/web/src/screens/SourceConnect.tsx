@@ -123,6 +123,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
           isShownSource(c) &&
           // Records added by hand, and a source nobody finished setting up, connect nothing.
           c.source !== 'self' &&
+          !((c.connector ?? c.kind) === 'generic' && c.name === 'Manual') &&
           !['setup_incomplete', 'reconnect_required', 'disconnected'].includes(
             c.health?.reason ?? '',
           ),
@@ -522,6 +523,7 @@ function SetupForm({
   const sent = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; save: boolean }>();
+  const attempt = useRef(0);
   const [authorization, setAuthorization] = useState<{
     human_url: string;
     what_to_say: string;
@@ -549,13 +551,20 @@ function SetupForm({
     setup.kind === 'discord' &&
     (setup.instanceApp ?? !setup.inputs.some((input) => input.name === 'token')) &&
     (!setup.ownApp || (savedApp.current ? savedApp.current === 'instance' : !ownAppOpen));
-  const oauth = setup.auth?.kind === 'oauth2' || setup.kind === 'github' || discordInstance;
+  const mcpOAuth =
+    setup.kind === 'enrichment' &&
+    values.provider === 'mcp' &&
+    (values.auth === 'oauth2' || values.auth === 'cimd');
+  const oauth =
+    mcpOAuth || setup.auth?.kind === 'oauth2' || setup.kind === 'github' || discordInstance;
   /*
    * Authorization leaves a token from an OAuth install or, for GitHub's
    * app-manifest flow, an `app_id`. Check both so a completed GitHub install
    * does not leave the form waiting and polling for a token it will not get.
    */
-  const AUTHORIZED = ['accessToken', 'access_token', 'token', 'app_id', 'instance_grant'];
+  const AUTHORIZED = mcpOAuth
+    ? ['mcp_tokens']
+    : ['accessToken', 'access_token', 'token', 'app_id', 'instance_grant'];
   const connection = useQuery({
     queryKey: ['connection-authorization', id, authorization?.attempt],
     enabled: !!id && !!authorization,
@@ -576,10 +585,13 @@ function SetupForm({
     refetchInterval: (query) => (query.state.data ? false : 2000),
   });
   const authorized = connection.data;
-  const guidedOAuth = oauth && !setup.ownApp && !!guide?.concise;
+  const guidedOAuth = mcpOAuth || (oauth && !setup.ownApp && !!guide?.concise);
   const [manualTokenSaved, setManualTokenSaved] = useState(false);
   const canVerify =
-    !oauth || manualTokenSaved || !!authorized || (setup.kind === 'meetup' && !!values.accessToken);
+    !oauth ||
+    (!mcpOAuth && manualTokenSaved) ||
+    !!authorized ||
+    (setup.kind === 'meetup' && !!values.accessToken);
   const zoom = setup.kind === 'piece:zoom';
   const typeform = setup.kind === 'piece:typeform';
   const allForms = typeform && values.form_mode === 'all';
@@ -728,7 +740,7 @@ function SetupForm({
                       ? Math.floor(Date.parse(`${value}Z`) / 1000)
                       : setup.kind === 'generic' &&
                           input.name === 'mapping' &&
-                          !String(value).trim().startsWith('{')
+                          !/^[{"]/.test(String(value).trim())
                         ? // The name of a mapping in the catalogue.
                           String(value).trim()
                         : input.kind === 'json'
@@ -805,6 +817,8 @@ function SetupForm({
         // reconnect may consume the status recorded when authorization was lost.
         delete next.connector;
         delete next._reauthPriorStatus;
+        // The server may have defaulted MCP settings the form never sent.
+        for (const key of MCP_INPUTS) if (notForProvider(key)) delete next[key];
         for (const name of cleared) {
           const [root = '', leaf] = name.split('.');
           const parent = next[root];
@@ -857,11 +871,11 @@ function SetupForm({
             throw new Error('Could not start authorization. Check the app settings and try again.');
           });
         const href = providerHref(next.human_url, 'connect');
-        setAuthorization((previous) => ({
+        setAuthorization({
           ...next,
           human_url: href,
-          attempt: (previous?.attempt ?? 0) + 1,
-        }));
+          attempt: ++attempt.current,
+        });
         window.open(href, '_blank', 'noopener,noreferrer');
       } else {
         try {
@@ -926,7 +940,11 @@ function SetupForm({
           value={String(values[input.name] ?? '')}
           required={input.required && !id}
           disabled={inputDisabled(input)}
-          onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+          onChange={(e) => {
+            if (setup.kind === 'enrichment' && (input.name === 'auth' || input.name === 'provider'))
+              setAuthorization(undefined);
+            setValues({ ...values, [input.name]: e.target.value });
+          }}
         >
           <option value="">Choose…</option>
           {input.options.map((option) => (
@@ -984,7 +1002,11 @@ function SetupForm({
             !(typeform && input.name === 'form_id' && !authorized)
           }
           disabled={inputDisabled(input)}
-          onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+          onChange={(e) => {
+            if (mcpOAuth && ['url', 'clientId', 'clientSecret'].includes(input.name))
+              setAuthorization(undefined);
+            setValues({ ...values, [input.name]: e.target.value });
+          }}
         />
       )}
     </Field>

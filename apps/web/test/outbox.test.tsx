@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { routineLabel, routinePage } from '../src/lib/claude-routine.js';
 import { agentSessionHref } from '../src/lib/href.js';
 import { agentSendToast } from '../src/screens/member/send-card.js';
+import { eventSummary } from '../src/screens/OutboxHistory.js';
 import { mountAt } from './render.js';
 import { reset, server, setAuth } from './server.js';
 
@@ -1363,4 +1364,159 @@ it('opens and dismisses notification preferences without losing the attention fi
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   expect(router.state.location.search).toMatchObject({ kind: 'issue' });
   expect(router.state.location.search.preferences).toBeUndefined();
+});
+
+it('describes changes to seen dates without claiming activity', () => {
+  expect(eventSummary('member.updated', { changed: ['first_seen', 'last_seen'] })).toBe(
+    'Changed first seen, last seen',
+  );
+});
+
+it('filters attention by shown service names while keeping stored values and unknowns', async () => {
+  setAuth({ role: 'owner', workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  const services: (string | null)[] = [];
+  const items = [
+    ['source_connection', 'github'],
+    ['remote', id],
+  ].map(([source, service], i) => ({
+    id: String(i),
+    source,
+    service,
+    shared: true,
+    kind: 'issue',
+    reason: 'failed',
+    state: 'open',
+    impact: 1,
+    assignee: null,
+    updatedAt: at,
+  }));
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        destinations: [{ id, target: 'https://hooks.example/events', config: {} }],
+      }),
+    ),
+    http.get('/v1/attention', ({ request }) => {
+      const selected = new URL(request.url).searchParams.get('service');
+      services.push(selected);
+      return HttpResponse.json({ items: items.filter((i) => !selected || i.service === selected) });
+    }),
+  );
+  const { user } = mountAt('/attention?service=github');
+  const input = await screen.findByLabelText('Service');
+  await screen.findByText(/GitHub/);
+  expect(services[0]).toBe('github');
+  for (const [typed, stored] of [
+    ['hooks.example', id],
+    ['GitHub', 'github'],
+    ['custom', 'custom'],
+    [id, id],
+  ] as const) {
+    await user.clear(input);
+    await user.type(input, typed);
+    await waitFor(() => expect(services.at(-1)).toBe(stored));
+    if (stored === id) await screen.findByText(/hooks.example/);
+  }
+  expect(services).toEqual(['github', id, 'github', 'custom', id]);
+});
+
+it('keeps gateway names literal and distinguishes unknown attention destinations', async () => {
+  setAuth({ role: 'owner', workflows: true });
+  const items = [
+    ['gateway', 'generic'],
+    ['remote', 'abcdef01-0000-7000-8000-000000000104'],
+    ['routine', 'cr_welcome'],
+  ].map(([source, service], i) => ({
+    id: String(i),
+    source,
+    service,
+    shared: true,
+    kind: 'issue',
+    reason: 'failed',
+    state: 'open',
+    impact: 1,
+    assignee: null,
+    updatedAt: at,
+  }));
+  server.use(
+    http.get('/v1/attention', () => HttpResponse.json({ items })),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        destinations: [{ id: 'cr_welcome', target: null, config: { workflow: 'Welcome routine' } }],
+      }),
+    ),
+  );
+  mountAt('/attention');
+  await screen.findAllByText(/Delivery failed/);
+  expect(screen.getByText(/generic/)).toBeVisible();
+  expect(screen.getByText(/abcdef01/)).toBeVisible();
+  expect(await screen.findByText(/Welcome routine/)).toBeVisible();
+});
+
+it('preserves the next service keystroke while navigation is pending and applies on blur', async () => {
+  setAuth({ role: 'owner', workflows: true });
+  server.use(http.get('/v1/attention', () => HttpResponse.json({ items: [] })));
+  const { router, user } = mountAt('/attention?service=old');
+  const input = await screen.findByLabelText('Service');
+  const navigate = vi.spyOn(router, 'navigate').mockResolvedValueOnce(undefined);
+  await user.clear(input);
+  await user.type(input, 'GitHub');
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ search: { service: 'github' } }),
+    ),
+  );
+  await user.keyboard('s');
+  expect(input).toHaveValue('GitHubs');
+  await user.keyboard('{Backspace}');
+  await user.tab();
+  expect(navigate).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(input).toHaveValue('github'));
+});
+
+it('keeps a focused service name until blur and discards drafts on external filter changes', async () => {
+  setAuth({ role: 'owner', workflows: true });
+  server.use(http.get('/v1/attention', () => HttpResponse.json({ items: [] })));
+  const { router, user } = mountAt('/attention');
+  const input = await screen.findByLabelText('Service');
+  await user.type(input, 'GitHub');
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ service: 'github' }));
+  expect(input).toHaveValue('GitHub');
+  await user.keyboard('s');
+  await router.navigate({ to: '/attention', search: { area: 'sources' } });
+  await waitFor(() => expect(input).toHaveValue(''));
+  await user.type(input, 'discard');
+  router.history.back();
+  await waitFor(() => expect(input).toHaveValue('github'));
+  await user.keyboard('x');
+  await user.click(await screen.findByRole('button', { name: 'Clear filters' }));
+  await waitFor(() => expect(input).toHaveValue(''));
+});
+
+it('keeps ambiguous destination names and exact service values literal', async () => {
+  setAuth({ role: 'owner', workflows: true });
+  server.use(
+    http.get('/v1/attention', () => HttpResponse.json({ items: [] })),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        destinations: [
+          { id: 'one', target: 'https://shared.example/first', config: {} },
+          { id: 'two', target: 'https://shared.example/second', config: {} },
+          { id: 'three', target: null, config: { workflow: 'GitHub' } },
+          { id: 'four', target: null, config: { workflow: 'one' } },
+        ],
+      }),
+    ),
+  );
+  const { user, router, queryClient } = mountAt('/attention');
+  const input = await screen.findByLabelText('Service');
+  await waitFor(() => expect(queryClient.getQueryData(['destinations'])).toBeDefined());
+  for (const service of ['shared.example', 'GitHub', 'one']) {
+    await user.clear(input);
+    await user.type(input, service);
+    await user.tab();
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ service }));
+    expect(input).toHaveValue(service);
+  }
 });

@@ -102,7 +102,14 @@ export async function setupStatus(
   // OFFSET 0 keeps the payload/zero-page-close filter outside that probe, and the
   // outer join/order makes PostgreSQL cost it for full retrieval, not LIMIT 1.
   // Try older timestamps when every run at a timestamp is a zero-page close.
-  const latest = async (id: string, webhook: boolean) => {
+  const latest = async (id: string, channel: 'import' | 'pushImport' | 'webhook') => {
+    // Poll-only histories rely on the partial webhook index.
+    const kinds =
+      channel === 'import'
+        ? sql`in ('backfill', 'import')`
+        : channel === 'pushImport'
+          ? sql`in ('backfill', 'import', 'push')`
+          : sql`= 'webhook'`;
     const {
       rows: [run],
     } = await tx.execute<{
@@ -119,7 +126,7 @@ export async function setupStatus(
           from ingest_runs candidate
           where candidate.workspace_id = setup_connection.workspace_id
             and candidate.connection_id = setup_connection.id
-            and ${webhook ? sql`candidate.kind in ('webhook', 'push')` : sql`candidate.kind in ('backfill', 'import')`}
+            and candidate.kind ${kinds}
           order by candidate.started_at desc offset 0
         ) channel
         cross join lateral (
@@ -128,7 +135,7 @@ export async function setupStatus(
           where r.workspace_id = setup_connection.workspace_id
             and r.connection_id = setup_connection.id
             and r.started_at = channel.started_at
-            and ${webhook ? sql`r.kind in ('webhook', 'push')` : sql`r.kind in ('backfill', 'import')`}
+            and r.kind ${kinds}
             and ${NOT_ZERO_PAGE_CLOSE}
           limit 1
         ) r
@@ -186,6 +193,13 @@ export async function setupStatus(
       : null;
     const unstored =
       row.config.connector === 'slack-export' ? await unstoredExportBatches(tx, row.id) : 0;
+    const kind = row.config.connector ?? row.kind;
+    // Common Room compatibility pushes also use generic connections.
+    const canPush =
+      row.kind === 'generic' &&
+      !internal &&
+      row.config.manual !== true &&
+      (kind === 'generic' || kind === 'commonroom-compat');
     result.connections.push({
       id: row.id,
       kind: connector?.name ?? row.kind,
@@ -222,15 +236,14 @@ export async function setupStatus(
       missing,
       lastImport: !run
         ? null
-        : ['backfill', 'import'].includes(run.kind)
+        : run.kind === 'backfill' || run.kind === 'import' || (canPush && run.kind === 'push')
           ? summarize(run)
-          : await latest(row.id, false),
+          : await latest(row.id, canPush ? 'pushImport' : 'import'),
       lastDelivery: !run
         ? null
-        : // A push is this source's own delivery: a generic source may never see a webhook.
-          run.kind === 'webhook' || run.kind === 'push'
+        : run.kind === 'webhook'
           ? summarize(run)
-          : await latest(row.id, true),
+          : await latest(row.id, 'webhook'),
       warnings: [
         ...urlSecretWarnings(connector, storedConnectorSettings(row.config), stored),
         ...(pollProblem ? [pollProblem] : []),

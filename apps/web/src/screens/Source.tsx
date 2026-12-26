@@ -340,7 +340,7 @@ function ConnectionScreen({
         }),
       ),
   });
-  const push = kind === 'generic';
+  const push = kind === 'generic' || kind === 'commonroom-compat';
   const slackUpload = kind === 'slack-export' && c?.browserUpload === true;
   const tabs: SourceTab[] = [
     'overview',

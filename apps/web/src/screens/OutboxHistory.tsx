@@ -105,8 +105,8 @@ export const EVENT_STATUS: Record<string, string> = {
 /** Changed fields whose stored name is not the word for them. */
 const CHANGED_WORDS: Record<string, string> = {
   activity_90d: '90-day activity',
-  first_seen: 'first activity',
-  last_seen: 'last activity',
+  first_seen: 'first seen',
+  last_seen: 'last seen',
   exclusion: 'visibility',
 };
 

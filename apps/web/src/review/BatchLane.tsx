@@ -19,7 +19,7 @@ export interface BatchLaneProps {
   total: number | undefined;
   checked: Set<string>;
   selectedCount: number;
-  prepare: () => Promise<ReviewItem[]>;
+  prepare: (stillMounted: () => boolean) => Promise<ReviewItem[]>;
   toggle: (id: string) => void;
   toggleAll: () => void;
   selectedId: string | undefined;
@@ -32,22 +32,23 @@ export interface BatchLaneProps {
   remaining: number;
   canWrite: boolean;
   admin: boolean;
-  onBusy: (busy: boolean) => void;
+  mergingCount: number;
+  onMerging: (count: number) => void;
   /** Recorded on every link in the batch: the reviewer's R reason, or the lane's default. */
   reason: string;
   /** True when `reason` is one the reviewer wrote, so the confirm step shows it. */
   customReason: boolean;
   /** The batch carried the reviewer's reason; the next decision starts from the default. */
   onReasonUsed: () => void;
-  /** Every page of the batch has been sent; the refused pairs are still in the queue. */
-  onMerged: (refused: string[]) => void;
+  /** One request was answered: the pairs it sent, without the ones it refused. */
+  onMerged: (ids: string[]) => void;
 }
 export function BatchLane(props: BatchLaneProps) {
   const { items, checked } = props;
   const checkbox = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [mergingCount, setMergingCount] = useState(0);
+  const { mergingCount } = props;
+  const busy = mergingCount > 0;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -81,27 +82,26 @@ export function BatchLane(props: BatchLaneProps) {
   };
   const merge = async () => {
     setConfirm(false);
-    setBusy(true);
-    setMergingCount(props.selectedCount);
-    props.onBusy(true);
+    props.onMerging(props.selectedCount);
     const results: BatchDecision[] = [];
     try {
-      const selected = await props.prepare();
+      const selected = await props.prepare(() => alive.current);
+      if (!alive.current) return;
       const reason = props.reason;
-      if (props.customReason) props.onReasonUsed();
+      if (props.customReason && selected.length) props.onReasonUsed();
       for (let offset = 0; offset < selected.length; offset += 500) {
         if (!alive.current) return;
-        const result = await batch.mutateAsync({
-          items: selected.slice(offset, offset + 500),
-          reason,
-        });
+        const items = selected.slice(offset, offset + 500);
+        const result = await batch.mutateAsync({ items, reason });
+        // Resizing can replace the lane while its parent still owns the selection.
+        const refusedIds = new Set(result.refused.map((row) => row.id));
+        props.onMerged(items.map((item) => item.id).filter((id) => !refusedIds.has(id)));
         if (!alive.current) return;
         results.push(result);
         setReceipts([...results]);
       }
       const count = results.reduce((sum, result) => sum + result.decided.length, 0);
       const refused = results.reduce((sum, result) => sum + result.refused.length, 0);
-      props.onMerged(results.flatMap((result) => result.refused.map((row) => row.id)));
       const group = results.length === 1 ? results[0]?.groupId : undefined;
       toast({
         message: `Merged ${counted(count, 'pair')}${refused ? ` · ${refused} could not be merged` : ''}`,
@@ -120,10 +120,7 @@ export function BatchLane(props: BatchLaneProps) {
         tone: 'error',
       });
     } finally {
-      if (alive.current) {
-        setBusy(false);
-      }
-      props.onBusy(false);
+      props.onMerging(0);
     }
   };
   if (props.loading && props.total === undefined) return <QueueSkeleton />;

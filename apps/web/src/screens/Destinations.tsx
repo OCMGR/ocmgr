@@ -475,6 +475,29 @@ function useDestinationActions(
       setConfirm(null);
       if (action === 'delete') setArchived(true);
     } catch (err) {
+      // Events can arrive between the count and Enable. Ask with a fresh count.
+      if (
+        currentScreen() &&
+        action === 'enable' &&
+        held === undefined &&
+        d.held?.count === 0 &&
+        err instanceof ApiError &&
+        err.code === 'USAGE'
+      ) {
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ['destinations'] }),
+          cache.invalidateQueries({ queryKey: ['destination', d.id] }),
+        ]);
+        const latest = onChanged
+          ? cache.getQueryData<DestinationDetail>(['destination', d.id])
+          : cache
+              .getQueryData<Json200<'list_destinations'>>(['destinations'])
+              ?.destinations.find((row) => row.id === d.id);
+        if (currentScreen() && latest?.held?.count) {
+          setConfirm('enable');
+          return;
+        }
+      }
       if (currentScreen()) toast({ message: message(err), tone: 'error' });
     } finally {
       if (currentScreen()) setBusy(false);
@@ -490,7 +513,7 @@ function useDestinationActions(
             onSelect: () =>
               d.disabledAt && !d.id.startsWith('cr_')
                 ? d.held?.count === 0
-                  ? void act('enable', 'deliver')
+                  ? void act('enable')
                   : setConfirm('enable')
                 : void act(d.disabledAt ? 'enable' : 'disable'),
           },
@@ -516,7 +539,13 @@ function useDestinationActions(
         ];
   const dialogs =
     confirm === 'enable' ? (
-      <Overlay title="Deliver held events?" onClose={() => setConfirm(null)} width="max-w-[480px]">
+      <Overlay
+        title="Deliver held events?"
+        onClose={() => {
+          if (!busy) setConfirm(null);
+        }}
+        width="max-w-[480px]"
+      >
         <p className="text-base leading-5 text-muted">
           Up to {counted(d?.held?.count ?? 0, 'event was', 'events were')} held while this
           destination was off

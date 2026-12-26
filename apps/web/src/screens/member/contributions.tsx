@@ -1,6 +1,6 @@
 import { useQueries } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Member } from '../../api/client.js';
 import { api, unwrap } from '../../api/client.js';
 import { type SourceKind, useActivityFeed, useDeliveriesFor } from '../../api/queries.js';
@@ -78,6 +78,9 @@ export function Contributions({
   const enabled = useSession().data?.workflows;
   const [tab, setTab] = useState<HistoryTab>(source ? 'contributions' : 'all');
   const navigate = useNavigate();
+  useEffect(() => {
+    if (source) setTab('contributions');
+  }, [source]);
   const query = useActivityFeed({ memberId: member.memberId, source });
   const [visible, setVisible] = useState(HISTORY_PAGE);
   const events = query.data?.pages.flatMap((p) => p.events) ?? [];

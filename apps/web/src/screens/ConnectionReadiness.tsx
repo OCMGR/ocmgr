@@ -60,6 +60,10 @@ export function ConnectionReadiness({
       ? 'Connection checks'
       : 'Setup progress';
   const fileUpload = connection.kind === 'slack-export';
+  const { lastImport, lastDelivery } = connection;
+  const failedIntake =
+    (lastImport?.kind === 'push' && lastImport.status === 'failed') ||
+    (webhook && lastDelivery?.status === 'failed');
   const runLabel = (run: typeof connection.lastImport) =>
     !run
       ? 'Not tested yet'
@@ -96,13 +100,13 @@ export function ConnectionReadiness({
         {!sink && (
           <div className="flex justify-between gap-3">
             <dt>Import</dt>
-            <dd>{runLabel(connection.lastImport)}</dd>
+            <dd>{runLabel(lastImport)}</dd>
           </div>
         )}
         {!sink && webhook && (
           <div className="flex justify-between gap-3">
             <dt>Webhook processing</dt>
-            <dd>{runLabel(connection.lastDelivery)}</dd>
+            <dd>{runLabel(lastDelivery)}</dd>
           </div>
         )}
       </dl>
@@ -142,26 +146,29 @@ export function ConnectionReadiness({
                 {connection.kind === 'csv' ? 'Check the files' : 'Check API access'}
               </Control>
             ))}
-          {!sink && connection.lastImport?.status === 'failed' && actions.runs && (
-            <Control type="button" onClick={actions.runs}>
-              Review failed import
-            </Control>
-          )}
+          {!sink &&
+            lastImport?.kind !== 'push' &&
+            lastImport?.status === 'failed' &&
+            actions.runs && (
+              <Control type="button" onClick={actions.runs}>
+                Review failed import
+              </Control>
+            )}
           {!sink &&
             connection.auth.configured &&
             connection.lastVerify?.ok === true &&
-            (!connection.lastImport || connection.lastImport.status === 'failed') &&
+            (!lastImport || lastImport.status === 'failed') &&
             actions.import && (
               <Control type="button" disabled={actions.busy} onClick={actions.import}>
-                {connection.lastImport ? 'Retry import' : 'Start import'}
+                {lastImport ? 'Retry import' : 'Start import'}
               </Control>
             )}
-          {!sink && webhook && !connection.lastDelivery && actions.webhook && (
+          {!sink && webhook && !lastDelivery && actions.webhook && (
             <Control type="button" disabled={actions.busy} onClick={actions.webhook}>
               Configure live delivery
             </Control>
           )}
-          {!sink && webhook && connection.lastDelivery?.status === 'failed' && actions.delivery && (
+          {!sink && failedIntake && actions.delivery && (
             <Control type="button" onClick={actions.delivery}>
               Review failed delivery
             </Control>
@@ -171,7 +178,7 @@ export function ConnectionReadiness({
       {showVerifyError && connection.lastVerify?.ok === false && (
         <p className="mt-2 text-fine text-muted">{connection.lastVerify.result?.message}</p>
       )}
-      {connection.lastDelivery?.status === 'failed' && (
+      {failedIntake && (
         <p className="mt-2 text-fine text-muted">
           Inspect the intake log, correct the failure, then replay the delivery.
         </p>

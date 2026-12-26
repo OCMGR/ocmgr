@@ -119,7 +119,8 @@ function ReviewQueue({
   const [selectionExceptions, setSelectionExceptions] = useState<Set<string>>(new Set());
   const [defaultChecked, setDefaultChecked] = useState(false);
   const isChecked = (id: string) => defaultChecked !== selectionExceptions.has(id);
-  const [batchBusy, setBatchBusy] = useState(false);
+  const [mergingCount, setMergingCount] = useState(0);
+  const batchBusy = mergingCount > 0;
   const toggle = useCallback(
     (id: string) =>
       setSelectionExceptions((previous) => {
@@ -428,18 +429,24 @@ function ReviewQueue({
                 laneLoaded.filter((item) => selectionExceptions.has(item.id)).length,
             )
       }
-      prepare={async () => {
-        if (find || !defaultChecked) return visibleLane.filter((item) => checked.has(item.id));
+      prepare={async (stillMounted) => {
+        if (!defaultChecked) return visibleLane.filter((item) => checked.has(item.id));
         let pages = lane.data?.pages;
         const limit = laneTotal ?? 0;
         while (pages?.at(-1)?.nextCursor && queueItems(pages).length < limit) {
           const next = await lane.fetchNextPage();
+          if (!stillMounted()) return [];
           if (next.isError) throw next.error;
           pages = next.data?.pages;
         }
-        return queueItems(pages)
+        // Freeze the whole selection, including hidden pages. Only the checked
+        // search results visible at confirmation belong in this request.
+        const prepared = queueItems(pages)
           .slice(0, limit)
           .filter((item) => isChecked(item.id));
+        setDefaultChecked(false);
+        setSelectionExceptions(new Set(prepared.map((item) => item.id)));
+        return find ? prepared.filter((item) => checked.has(item.id)) : prepared;
       }}
       toggle={toggle}
       toggleAll={() => {
@@ -467,15 +474,17 @@ function ReviewQueue({
       remaining={Math.max(0, (laneTotal ?? 0) - laneLoaded.length)}
       canWrite={canWrite}
       admin={admin}
-      onBusy={setBatchBusy}
+      mergingCount={mergingCount}
+      onMerging={setMergingCount}
       reason={pendingReason ?? BATCH_REASON}
       customReason={pendingReason !== undefined}
       onReasonUsed={() => setPendingReason(undefined)}
-      onMerged={(refused) => {
-        // "Select all" was a choice about these pairs. The matcher can add more
-        // at any time, and those start unticked like any other.
-        setDefaultChecked(false);
-        setSelectionExceptions(new Set(refused));
+      onMerged={(ids) => {
+        setSelectionExceptions((previous) => {
+          const next = new Set(previous);
+          for (const id of ids) next.delete(id);
+          return next;
+        });
       }}
     />
   );

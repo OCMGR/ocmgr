@@ -129,20 +129,71 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     ).toEqual({});
   });
 
-  it('counts a push as a delivery', async () => {
-    const id = await run((tx) => seedConnection(tx, 'generic'));
-    const at = new Date(Date.now() - 60_000);
+  it.each(['generic', 'commonroom-compat'])(
+    'counts a push as an import behind a newer poll for %s',
+    async (kind) => {
+      const id = await run(async (tx) => {
+        const id = await seedConnection(tx, 'generic');
+        if (kind === 'commonroom-compat')
+          await tx
+            .update(schema.connections)
+            .set({ config: { connector: kind } })
+            .where(eq(schema.connections.id, id));
+        return id;
+      });
+      const at = new Date(Date.now() - 60_000);
+      await run((tx) =>
+        tx.insert(schema.ingestRuns).values([
+          { connectionId: id, kind: 'push', status: 'succeeded', startedAt: at, finishedAt: at },
+          { connectionId: id, kind: 'poll', status: 'succeeded' },
+        ]),
+      );
+      const result = (await run((tx) => setupStatus(tx, runtime))).connections.find(
+        (row) => row.id === id,
+      );
+      expect(result?.lastImport).toMatchObject({ kind: 'push', status: 'succeeded' });
+      expect(result?.lastDelivery).toBeNull();
+    },
+  );
+
+  it.each(['failed', 'succeeded'] as const)(
+    'keeps a %s webhook visible after a push',
+    async (status) => {
+      const id = await run((tx) => seedConnection(tx, 'generic'));
+      const at = Date.now();
+      await run((tx) =>
+        tx.insert(schema.ingestRuns).values([
+          { connectionId: id, kind: 'import', status: 'succeeded', startedAt: new Date(at - 2000) },
+          { connectionId: id, kind: 'webhook', status, startedAt: new Date(at - 1000) },
+          { connectionId: id, kind: 'push', status: 'failed', startedAt: new Date(at) },
+        ]),
+      );
+      const result = (await run((tx) => setupStatus(tx, runtime))).connections.find(
+        (row) => row.id === id,
+      );
+      expect(result?.lastImport).toMatchObject({ kind: 'push', status: 'failed' });
+      expect(result?.lastDelivery).toMatchObject({ kind: 'webhook', status });
+    },
+  );
+
+  it('ignores pushes on connections without push support', async () => {
+    const id = await run((tx) => seedConnection(tx, 'github'));
     await run((tx) =>
       tx.insert(schema.ingestRuns).values([
-        { connectionId: id, kind: 'push', status: 'succeeded', startedAt: at, finishedAt: at },
-        { connectionId: id, kind: 'poll', status: 'succeeded' },
+        {
+          connectionId: id,
+          kind: 'backfill',
+          status: 'succeeded',
+          startedAt: new Date(Date.now() - 1000),
+        },
+        { connectionId: id, kind: 'push', status: 'failed' },
       ]),
     );
     const result = (await run((tx) => setupStatus(tx, runtime))).connections.find(
       (row) => row.id === id,
     );
-    expect(result?.lastDelivery).toMatchObject({ kind: 'push', status: 'succeeded' });
-    expect(result?.lastImport).toBeNull();
+    expect(result?.lastImport).toMatchObject({ kind: 'backfill', status: 'succeeded' });
+    expect(result?.lastDelivery).toBeNull();
   });
   it('keeps failed imports distinct from later successful webhook processing and scopes the evidence', async () => {
     const id = await run((tx) => seedConnection(tx));

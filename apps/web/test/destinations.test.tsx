@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { keyboardFocus } from './member-focus.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { recorded, reset, server, setAuth } from './server.js';
 
 const destination = {
@@ -1574,3 +1574,65 @@ it('says in words why the Destinations navigation needs a check', async () => {
     'A destination has failed deliveries.',
   );
 });
+
+it.each(['row', 'detail'])(
+  'asks before delivering events held since the last count on the %s',
+  async (view) => {
+    const pending = deferredResponse();
+    let body: unknown;
+    const atTime = new Date().toISOString();
+    const off = () => ({
+      ...destination,
+      disabledAt: atTime,
+      held: { count: body ? 3 : 0, oldestAt: body ? atTime : null, keepHours: 72 },
+    });
+    server.use(
+      http.get('/v1/destinations', () =>
+        HttpResponse.json({ configured: true, hosted: false, destinations: [off()] }),
+      ),
+      http.get('/v1/destinations/webhook-1', () => HttpResponse.json(off())),
+      http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+      http.post('/v1/destinations/webhook-1/enable', async ({ request }) => {
+        body = await request.json();
+        if ((body as { held?: string }).held) {
+          await pending.promise;
+          return HttpResponse.json({ success: true });
+        }
+        return HttpResponse.json(
+          {
+            error: {
+              code: 'USAGE',
+              message:
+                'Up to 3 events were held while this destination was off (oldest 1 minutes ago).',
+            },
+          },
+          { status: 400 },
+        );
+      }),
+    );
+    const { user } = mountAt(
+      view === 'row' ? '/destinations' : '/settings?section=destinations&destination=webhook-1',
+    );
+    const enable = () =>
+      view === 'row'
+        ? screen.findByRole('switch', { name: 'Enabled example.com' })
+        : screen.findByRole('button', { name: 'Enable' });
+    await user.click(await enable());
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body).toEqual({});
+    const dialog = await screen.findByRole('dialog', { name: 'Deliver held events?' });
+    expect(dialog).toHaveTextContent('Up to 3 events were held');
+    try {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip held events' }));
+      await waitFor(() => expect(body).toEqual({ held: 'skip' }));
+      expect(await enable()).toBeDisabled();
+      expect(within(dialog).getByRole('button', { name: 'Deliver held events' })).toBeDisabled();
+      await user.keyboard('{Escape}');
+      expect(dialog).toBeVisible();
+    } finally {
+      pending.resolve();
+    }
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await waitFor(async () => expect(await enable()).toBeEnabled());
+  },
+);

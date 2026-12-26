@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { reset, server } from './server.js';
+import { MEMBER, recorded, reset, server } from './server.js';
 
 beforeEach(() => reset());
 // The route binds the whole body as `payload`; wrapping it in `{payload}`
@@ -69,6 +69,11 @@ it('refreshes the daily calendar and key facts after adding activity', async () 
   await user.click(screen.getByRole('button', { name: 'Add activity' }));
   await screen.findByRole('status');
   await waitFor(() => expect(summaries).toBe(2));
+  const reads = () =>
+    recorded.filter((r) => r.path === '/v1/members/mem-1' && r.method === 'GET').length;
+  const initial = reads();
+  await waitFor(() => expect(summaries).toBe(3));
+  await waitFor(() => expect(reads()).toBeGreaterThan(initial));
 });
 
 it('stores a type written in words as one the API accepts', async () => {
@@ -90,4 +95,32 @@ it('stores a type written in words as one the API accepts', async () => {
   await user.click(screen.getByRole('button', { name: 'Add activity' }));
   await screen.findByRole('status');
   expect(types).toEqual(['conference_talk']);
+});
+
+it.each(['talk__given', 'talk_'])('preserves the valid activity type %s', async (type) => {
+  let sent: unknown;
+  server.use(
+    http.post('/v1/sources/manual/push', async ({ request }) => {
+      sent = await request.json();
+      return HttpResponse.json({ inbound_event_id: 'receipt', duplicate: false });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1?tab=activity');
+  await user.click(await screen.findByRole('button', { name: '+ Add activity' }));
+  await user.type(screen.getByLabelText('Activity title'), 'Keynote');
+  await user.type(screen.getByLabelText('Activity type'), type);
+  await user.click(screen.getByRole('button', { name: 'Add activity' }));
+  await screen.findByRole('status');
+  expect(sent).toMatchObject({ type });
+});
+
+it('offers no activity entry on an erased member’s Activity tab', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({ ...MEMBER, erasedAt: '2026-11-07T12:00:00.000Z' }),
+    ),
+  );
+  mountAt('/members/mem-1?tab=activity');
+  await screen.findByText('Back to history');
+  expect(screen.queryByRole('button', { name: '+ Add activity' })).toBeNull();
 });

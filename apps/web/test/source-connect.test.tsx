@@ -477,3 +477,52 @@ it('renders the optional Tightknit switch and vault key without echoing the save
     ),
   ).not.toContain('fake-companion-key');
 });
+
+it.each(['generic-users-activities', '"generic-users-activities"', '{"version":1}'])(
+  'reads generic mapping %s',
+  async (value) => {
+    server.use(
+      http.get('/v1/connectors/:kind', () =>
+        HttpResponse.json({
+          ...setupFixture('generic'),
+          inputs: [{ name: 'mapping', label: 'Mapping', kind: 'json', required: true }],
+        }),
+      ),
+    );
+    const { user } = mountAt('/sources/connect/generic');
+    await user.click(await screen.findByLabelText(/Mapping/));
+    await user.paste(value);
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() =>
+      expect(
+        recorded.find((r) => r.method === 'POST' && r.path === '/v1/connections')?.body,
+      ).toMatchObject({
+        config: { mapping: value.startsWith('{') ? { version: 1 } : 'generic-users-activities' },
+      }),
+    );
+  },
+);
+
+it('does not count Manual as a connected Push API source', async () => {
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: ['generic', 'slack'].map((kind) => ({
+          id: kind,
+          kind,
+          connector: kind,
+          source: kind,
+          name: kind === 'generic' ? 'Manual' : 'Slack',
+          internal: false,
+          direction: 'source',
+          status: 'active',
+        })),
+      }),
+    ),
+  );
+  mountAt('/sources/connect');
+  await screen.findAllByText('Connected');
+  expect(screen.getByRole('heading', { name: 'Generic' }).parentElement).not.toHaveTextContent(
+    'Connected',
+  );
+});

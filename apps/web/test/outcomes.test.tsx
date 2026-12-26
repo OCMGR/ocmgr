@@ -1,7 +1,17 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { type Definition, type Options, question } from '../src/screens/outcome-model.js';
+import {
+  blank,
+  type Definition,
+  goal,
+  named,
+  type Options,
+  question,
+  startPoint,
+  startText,
+  success,
+} from '../src/screens/outcome-model.js';
 import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
@@ -1011,4 +1021,52 @@ it('asks a question that fits what the groups get', () => {
       o,
     ),
   ).toBe('Which action helps members enter Regulars within 30 days of their first contribution?');
+});
+
+it.each([
+  ['event_rsvp', 'rsvp', 'RSVPed to an event'],
+  ['comment', 'comment_created', 'Left a comment'],
+  ['talk_given', 'talk__given', 'Talk given'],
+  ['talk', 'talk_', 'Talk'],
+] as const)(
+  'distinguishes %s in the picker and every outcome sentence',
+  (startActivity, goalActivity, verb) => {
+    const o = named({
+      ...options,
+      activities: [startActivity, goalActivity, 'other'].map((id) => ({ id, name: id })),
+    } as Options);
+    const d: Definition = {
+      ...blank,
+      start: 'activity',
+      goal: 'activity',
+      startActivity,
+      goalActivity,
+    };
+    const start = `${verb} · ${startActivity}`;
+    const end = `${verb} · ${goalActivity}`;
+    expect(o.activities.map((a) => a.name)).toEqual([start, end, 'Other']);
+    expect(startText(d, o)).toBe(start);
+    expect(startPoint(d, o)).toContain(start);
+    expect(success(d, o)).toBe(end);
+    expect(goal(d, o)).toContain(end);
+    expect(question(d, o)).toContain(start);
+    expect(question(d, o)).toContain(end);
+  },
+);
+
+it('keeps distinct activity names when a saved outcome uses a type outside the latest events', () => {
+  const definition = {
+    ...blank,
+    start: 'activity',
+    goal: 'activity',
+    startActivity: 'rsvp',
+    goalActivity: 'event_rsvp',
+  } as Definition;
+  const o = named({
+    ...options,
+    plans: [{ ...options.plans[0], definition }],
+    activities: [{ id: 'rsvp', name: 'rsvp' }],
+  } as Options);
+  expect(o.activities).toEqual([{ id: 'rsvp', name: 'RSVPed to an event · rsvp' }]);
+  expect(goal(definition, o)).toContain('RSVPed to an event · event_rsvp');
 });

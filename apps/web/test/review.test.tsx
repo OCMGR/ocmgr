@@ -109,7 +109,7 @@ describe('the queue', () => {
     router.history.back();
     await waitFor(() => expect(status).toHaveValue('open'));
     expect(router.state.location.search).toMatchObject({ item: 'rev-3' });
-    await waitFor(() => expect(selected()).not.toBeNull());
+    await waitFor(() => expect(selected()).toHaveTextContent('Mei Tanaka ↔ Mei Tanaka'));
     expect(screen.queryByText(/The item you followed is not in this queue/)).toBeNull();
   });
 
