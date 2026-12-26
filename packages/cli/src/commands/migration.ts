@@ -1,5 +1,4 @@
-import { open, writeFile } from 'node:fs/promises';
-import type { TenantTx } from '@ocmgr/db';
+import { writeFile } from 'node:fs/promises';
 import {
   changeMigrationState,
   inspectMigration,
@@ -21,46 +20,10 @@ import {
 import type { Command } from 'commander';
 import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
-import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
+import { readJsonFile } from './json-file.js';
+import { type GlobalOptions, withOutput } from './shared.js';
+import { read, write } from './tenant.js';
 
-async function jsonFile(path: string, max = 8 * 1024 * 1024): Promise<unknown> {
-  const file = await open(path, 'r');
-  try {
-    if (!(await file.stat()).isFile() || (await file.stat()).size > max)
-      throw new CliError('USAGE', 'Input must be a bounded JSON file.');
-    const bytes = Buffer.alloc(max + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await file.read(bytes, length, bytes.length - length, null);
-      if (!bytesRead) break;
-      length += bytesRead;
-    }
-    if (length > max) throw new CliError('USAGE', 'Input file exceeds the upload limit.');
-    return parseJsonFlag(bytes.subarray(0, length).toString('utf8'), '--page-file');
-  } finally {
-    await file.close();
-  }
-}
-async function execute<T>(
-  opts: GlobalOptions,
-  write: boolean,
-  fn: (tx: TenantTx) => Promise<T>,
-): Promise<T> {
-  const h = openHandles();
-  const ws = requireWorkspace(opts.workspace);
-  try {
-    return await h.db.tenant(ws, async (tx) => {
-      const result = await fn(tx);
-      if (write && opts.dryRun) throw new DryRunRollback(result);
-      return result;
-    });
-  } catch (e) {
-    if (isDryRunRollback<T>(e)) return e.result;
-    throw e;
-  } finally {
-    await h.close();
-  }
-}
 export function registerMigration(program: Command) {
   const command = program
     .command('migration')
@@ -77,8 +40,8 @@ export function registerMigration(program: Command) {
           opts: GlobalOptions & { transport: string; bundle?: string },
           connectionId: string,
         ) => {
-          const h = openHandles();
           const ws = requireWorkspace(opts.workspace);
+          const h = openHandles();
           try {
             const runtime = migrationRuntime(
               h.db,
@@ -122,13 +85,12 @@ export function registerMigration(program: Command) {
         });
         const h = openHandles();
         try {
-          out.result(
-            await migrationRuntime(
-              h.db,
-              requireWorkspace(opts.workspace),
-              process.env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000',
-            ).start(input, { dryRun: opts.dryRun === true }),
-          );
+          const result = await migrationRuntime(
+            h.db,
+            requireWorkspace(opts.workspace),
+            process.env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000',
+          ).start(input, { dryRun: opts.dryRun === true });
+          out.result(opts.dryRun ? { ...result, dryRun: true } : result);
         } finally {
           await h.close();
         }
@@ -144,7 +106,11 @@ export function registerMigration(program: Command) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw))
           throw new CliError('USAGE', '--input must be an object.');
         const input = MigrationCutoverInput.parse({ ...raw, id });
-        out.result(await execute(opts, true, (tx) => migrationCutover(tx, input)));
+        out.result(
+          await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
+            migrationCutover(tx, input),
+          ),
+        );
       }),
     );
   command
@@ -153,7 +119,7 @@ export function registerMigration(program: Command) {
     .action(
       withOutput(async (out, opts: GlobalOptions, id: string) => {
         MigrationIdInput.parse({ id });
-        out.result(await execute(opts, false, (tx) => migrationStatus(tx, id)));
+        out.result(await read(requireWorkspace(opts.workspace), (tx) => migrationStatus(tx, id)));
       }),
     );
   for (const action of ['resume', 'cancel'] as const)
@@ -167,7 +133,11 @@ export function registerMigration(program: Command) {
       .action(
         withOutput(async (out, opts: GlobalOptions, id: string) => {
           MigrationIdInput.parse({ id });
-          out.result(await execute(opts, true, (tx) => changeMigrationState(tx, id, action)));
+          out.result(
+            await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
+              changeMigrationState(tx, id, action),
+            ),
+          );
         }),
       );
   command
@@ -177,7 +147,9 @@ export function registerMigration(program: Command) {
     .action(
       withOutput(async (out, opts: GlobalOptions & { out?: string }, id: string) => {
         MigrationIdInput.parse({ id });
-        const report = await execute(opts, false, (tx) => migrationReport(tx, id));
+        const report = await read(requireWorkspace(opts.workspace), (tx) =>
+          migrationReport(tx, id),
+        );
         if (opts.out) {
           // A dry run writes nothing, a file included (as `export` does).
           if (opts.dryRun !== true)
@@ -215,7 +187,9 @@ export function registerMigration(program: Command) {
             limit: opts.limit ? Number(opts.limit) : undefined,
             includeData: opts.includeData,
           });
-          out.result(await execute(opts, false, (tx) => listMigrationRecords(tx, input)));
+          out.result(
+            await read(requireWorkspace(opts.workspace), (tx) => listMigrationRecords(tx, input)),
+          );
         },
       ),
     );
@@ -246,16 +220,27 @@ export function registerMigration(program: Command) {
               id,
               dataset: opts.dataset,
               cursor: parseJsonFlag(opts.cursor, '--cursor'),
-              page: await jsonFile(opts.pageFile),
+              page: await readJsonFile(
+                opts.pageFile,
+                '--page-file',
+                8 * 1024 * 1024,
+                'Input file exceeds the upload limit.',
+              ),
             });
-            out.result(await execute(opts, true, (tx) => stageMigrationPage(tx, input)));
+            out.result(
+              await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
+                stageMigrationPage(tx, input),
+              ),
+            );
             return;
           }
           // The page-file branch checks it through `MigrationUploadInput`; here a
           // misspelled dataset would match no stream and report 0 pages staged.
           if (opts.dataset !== undefined) MigrationDataset.parse(opts.dataset);
           const source = await openMigrationBundle(opts.bundle as string);
-          const status = await execute(opts, false, (tx) => migrationStatus(tx, id));
+          const status = await read(requireWorkspace(opts.workspace), (tx) =>
+            migrationStatus(tx, id),
+          );
           if (source.manifest.sourceWorkspace !== status.sourceWorkspace)
             throw new CliError('CONFLICT', 'Bundle belongs to a different Common Room workspace.');
           let pages = 0,
@@ -275,7 +260,7 @@ export function registerMigration(program: Command) {
                 throw new CliError('CONNECTOR', 'Bundle cursor repeated.');
               seen.add(JSON.stringify(cursor));
               const page = await source.page(dataset, cursor);
-              await execute(opts, true, (tx) =>
+              await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
                 stageMigrationPage(tx, { id, dataset, cursor, page }),
               );
               pages++;

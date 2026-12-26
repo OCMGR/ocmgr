@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import { connectorForConnection } from '@ocmgr/connectors';
-import type { TenantTx } from '@ocmgr/db';
 import {
   ConfigurePresenceInput,
   configurePresence,
@@ -18,23 +17,9 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { writeExportOutput } from './export-output.js';
-import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
+import { type GlobalOptions, withOutput } from './shared.js';
+import { read, write } from './tenant.js';
 
-async function execute<T>(opts: GlobalOptions, write: boolean, fn: (tx: TenantTx) => Promise<T>) {
-  const h = openHandles();
-  try {
-    return await h.db.tenant(requireWorkspace(opts.workspace), async (tx) => {
-      const result = await fn(tx);
-      if (write && opts.dryRun) throw new DryRunRollback(result);
-      return result;
-    });
-  } catch (error) {
-    if (isDryRunRollback<T>(error)) return error.result;
-    throw error;
-  } finally {
-    await h.close();
-  }
-}
 export function registerPresence(program: Command) {
   const p = program
     .command('presence')
@@ -71,7 +56,9 @@ export function registerPresence(program: Command) {
             includeTeam: opts.includeTeam,
           });
           if (command === 'summary') {
-            out.result(await execute(opts, false, (tx) => getPresenceSummary(tx, input)));
+            out.result(
+              await read(requireWorkspace(opts.workspace), (tx) => getPresenceSummary(tx, input)),
+            );
             return;
           }
           const h = openHandles();
@@ -105,7 +92,7 @@ export function registerPresence(program: Command) {
           connectionId: string,
         ) => {
           out.result(
-            await execute(opts, true, (tx) =>
+            await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
               configurePresence(
                 tx,
                 ConfigurePresenceInput.parse({
@@ -129,7 +116,11 @@ export function registerPresence(program: Command) {
           connectionId,
           records: parseJsonFlag(await readFile(opts.file, 'utf8'), '--file'),
         });
-        out.result(await execute(opts, true, (tx) => pushPresence(tx, input)));
+        out.result(
+          await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
+            pushPresence(tx, input),
+          ),
+        );
       }),
     );
   p.command('list')
@@ -176,7 +167,7 @@ export function registerPresence(program: Command) {
             by: opts.by,
             sort: opts.sort,
           });
-          out.result(await execute(opts, false, (tx) => listPresence(tx, input)));
+          out.result(await read(requireWorkspace(opts.workspace), (tx) => listPresence(tx, input)));
         },
       ),
     );

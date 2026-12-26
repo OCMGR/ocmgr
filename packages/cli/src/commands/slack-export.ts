@@ -1,8 +1,9 @@
-import { readFile, stat } from 'node:fs/promises';
 import { importSlackExportBatch, SlackExportBatch } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
+import { CliError } from '../cli-error.js';
 import { openHandles, requireWorkspace } from '../context.js';
+import { readJsonFile } from './json-file.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 export function registerSlackExport(program: Command) {
@@ -17,12 +18,15 @@ export function registerSlackExport(program: Command) {
     )
     .action(
       withOutput(async (out, opts: GlobalOptions & { batch: string }, connectionId: string) => {
-        if ((await stat(opts.batch)).size > 768 * 1024)
-          throw new Error('Split the export into batches smaller than 768 KiB.');
-        const input = SlackExportBatch.parse({
-          ...JSON.parse(await readFile(opts.batch, 'utf8')),
-          id: connectionId,
-        });
+        const batch = await readJsonFile(
+          opts.batch,
+          '--batch',
+          768 * 1024,
+          'Split the export into batches of at most 768 KiB.',
+        );
+        if (!batch || typeof batch !== 'object' || Array.isArray(batch))
+          throw new CliError('USAGE', '--batch must contain a JSON object.');
+        const input = SlackExportBatch.parse({ ...batch, id: connectionId });
         const h = openHandles();
         try {
           out.result(

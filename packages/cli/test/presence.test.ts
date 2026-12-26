@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { schema } from '@ocmgr/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -36,6 +37,22 @@ describe.skipIf(databaseUrl() === null)('presence CLI', () => {
   afterAll(async () => {
     await t?.close();
     if (dir) await rm(dir, { recursive: true, force: true });
+  });
+  it('marks a configuration preview and keeps the source enabled', async () => {
+    const sources = () => t.db.tenant(ws, (tx) => tx.select().from(schema.presenceSources));
+    const [source] = await sources();
+    if (!source) throw new Error('missing presence source');
+    const result = spawnSync(
+      process.execPath,
+      [BIN, 'presence', 'configure', source.connectionId, '--disable', '--dry-run', '--json'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ enabled: false, dryRun: true });
+    expect(await sources()).toEqual([source]);
   });
   const cli = (...args: string[]) =>
     spawnSync(

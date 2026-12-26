@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { schema } from '@ocmgr/db';
-import { changeMigrationState, startMigration } from '@ocmgr/engine';
+import { changeMigrationState } from '@ocmgr/engine';
 import { expect, it } from 'vitest';
 import { CLI_BIN } from '../../db/test/cli-build.js';
 import { databaseUrl, freshDatabase, seedWorkspace } from '../../db/test/harness.js';
@@ -19,18 +19,13 @@ it.skipIf(databaseUrl() === null)(
     const dir = await mkdtemp(join(tmpdir(), 'ocmgr-stage-preview-'));
     try {
       const ws = await seedWorkspace(t.system);
-      const run = await t.db.tenant(ws, async (tx) => {
-        const connectionId = randomUUID();
+      const connectionId = randomUUID();
+      await t.db.tenant(ws, async (tx) => {
         await tx.insert(schema.connections).values({
           id: connectionId,
           name: 'Common Room export',
           kind: 'csv',
           config: { connector: 'commonroom', sourceWorkspace: 'room' },
-        });
-        return startMigration(tx, {
-          connectionId,
-          sourceWorkspace: 'room',
-          datasets: [{ dataset: 'contacts', transport: 'bundle' }],
         });
       });
       const contacts = Array.from({ length: 501 }, (_, i) => ({ fullName: `Contact ${i}` }));
@@ -59,16 +54,30 @@ it.skipIf(databaseUrl() === null)(
         );
       }
       await writeBundle();
-      const stage = async (...flags: string[]) =>
+      const migration = async (...args: string[]) =>
         JSON.parse(
           (
-            await exec(
-              process.execPath,
-              [CLI_BIN, 'migration', 'stage', run.id, '--bundle', dir, '--json', ...flags],
-              { env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws } },
-            )
+            await exec(process.execPath, [CLI_BIN, 'migration', ...args, '--json'], {
+              env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+            })
           ).stdout,
         );
+      const input = JSON.stringify({
+        connectionId,
+        sourceWorkspace: 'room',
+        datasets: [{ dataset: 'contacts', transport: 'bundle' }],
+      });
+      const start = (...flags: string[]) =>
+        migration('start', '--input', input, '--bundle', dir, ...flags);
+      expect(await start('--dry-run')).toMatchObject({ connectionId, dryRun: true });
+      expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.migrationRuns))).toHaveLength(0);
+      const run = await start();
+      expect(run).not.toHaveProperty('dryRun');
+      const stage = (...flags: string[]) => migration('stage', run.id, '--bundle', dir, ...flags);
+      expect(await migration('cancel', run.id, '--dry-run')).toMatchObject({
+        status: 'cancelled',
+        dryRun: true,
+      });
       const receipts = () =>
         t.db.tenant(ws, (tx) =>
           tx
