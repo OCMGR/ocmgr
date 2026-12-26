@@ -113,19 +113,22 @@ export async function listAutomations(
     );
   }
   if (!q.origin || q.origin === 'datum') {
+    // The demo reads runs set up with an API key, without their session or receipt
+    // links. Another visitor's own agent stays private.
+    const shared = a.demo && !a.owner ? sql`f.principal like 'api:%'` : sql`false`;
     const allowed =
       a.owner || a.operator
         ? sql`true`
-        : sql`f.principal=${a.principal} and (${a.human} or f.client_id=${a.client}) and not(f.plan ? 'webhook_key') and exists(
+        : sql`${shared} or f.principal=${a.principal} and (${a.human} or f.client_id=${a.client}) and not(f.plan ? 'webhook_key') and exists(
  select 1 from mcp_subscriptions s where s.id=d.destination_id and s.principal=f.principal and coalesce(s.client_id,'')=f.client_id and s.expires_at>now() and mcp_subscription_authorized(s.id))`;
     const common = sql`'datum'::text origin,encode(sha256(convert_to(f.workspace_id::text||':datum:'||f.subscription_id,'UTF8')),'hex') workflow_id,f.plan->>'name' as name,coalesce(f.plan->>'agent',case when d.tenant='routine' then 'Claude' else 'Agent' end) executor,
  d.id dispatch,d.event_key,d.destination_id,d.tenant,c.member_id direct,b.topic,coalesce(b.state,c.status) delivery,
  to_char(coalesce(b.last_at,c.consumed_at,case when c.status='success' then c.finished_at end) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') received_at,
- f.revision,coalesce(b.id::text,c.id) receipt,${a.human || a.operator ? sql`case when c.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then c.session_url when c.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then c.session_url end` : sql`null::text`} session_url`;
+ f.revision,case when not (${shared}) then coalesce(b.id::text,c.id) end receipt,${a.human || a.operator ? sql`case when ${shared} then null when c.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then c.session_url when c.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then c.session_url end` : sql`null::text`} session_url`;
     const tables = sql`join workflow_definitions f on f.id=d.definition_id
  left join outbox_deliveries b on b.workspace_id=d.workspace_id and b.tenant=d.tenant and b.destination_id=d.destination_id and b.event_key=d.event_key
  left join routine_deliveries c on d.tenant='routine' and c.id=d.transport_id and c.destination_id=d.destination_id
- where d.created_at>now()-interval '14 days' and ${allowed}`;
+ where d.created_at>now()-interval '14 days' and (${allowed})`;
     if (q.state !== 'no_update')
       add(
         'run',
@@ -171,7 +174,7 @@ export async function listAutomations(
   // Both the trigger and the optional profile use the same send. Join
   // once on the bounded page, keeping the subscription check. The send
   // primary key includes the workspace, so a row can have at most one match.
-  const showNames = a.human && a.owner;
+  const showNames = a.human && (a.owner || !!a.demo);
   const rows = (
     await tx.execute<
       z.infer<typeof row> & { storedMember: string | null }

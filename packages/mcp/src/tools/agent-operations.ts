@@ -323,6 +323,7 @@ export const get_workflow_run = defineTool({
       ctx.actor,
       ctx.adminEnabled,
       ctx.surface === 'web' && !ctx.agentChannel,
+      ctx.demo,
     );
 
     return ctx.run((tx) => showRun(tx, a, q.id));
@@ -366,6 +367,7 @@ export const list_automations = defineTool({
       ctx.actor,
       ctx.adminEnabled,
       ctx.surface === 'web' && !ctx.agentChannel,
+      ctx.demo,
     );
 
     return ctx.run((tx) => listAutomations(tx, a, q));
@@ -588,7 +590,7 @@ export const list_outcomes = defineTool({
   cli: 'ocmgr outcomes list',
   route: 'GET /v1/outcomes',
   handler: async (ctx, q) => {
-    return ctx.run((tx) => tracking.listOutcomePlans(tx, ctx.adminEnabled, q.days));
+    return ctx.run((tx) => tracking.listOutcomePlans(tx, ctx.adminEnabled, q.days, true, ctx.demo));
   },
 });
 export const preview_outcome = defineTool({
@@ -643,7 +645,13 @@ export const get_outcome_report = defineTool({
   route: 'GET /v1/outcomes/{id}',
   handler: async (ctx, q) => {
     return ctx.run((tx) =>
-      tracking.outcomeReport(tx, q, ctx.adminEnabled, ctx.surface === 'web' && !ctx.agentChannel),
+      tracking.outcomeReport(
+        tx,
+        q,
+        ctx.adminEnabled,
+        ctx.surface === 'web' && !ctx.agentChannel,
+        ctx.demo,
+      ),
     );
   },
 });

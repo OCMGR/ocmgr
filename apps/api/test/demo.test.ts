@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { resolveSession } from '@ocmgr/auth';
 import { schema } from '@ocmgr/db';
+import { operationsAccess, workflowAccess } from '@ocmgr/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type AuthHarness,
@@ -183,6 +184,227 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
         expect(body).not.toContain('pending-private@example.com');
       }
     }
+  });
+  it("shows demo visitors the runs and tests of the demo, and no other visitor's agent", async () => {
+    const app = createApp({ db: h.t.db, auth: h.auth, publicUrl: PUBLIC_URL });
+    const workspaceId = required(h.auth.demoWorkspaceId);
+    const visit = async (email: string) => {
+      await app.request('/demo', {
+        method: 'POST',
+        headers: { origin: PUBLIC_URL, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ email }).toString(),
+      });
+      const followed = await app.request(required(h.links.at(-1)).url);
+      const cookie = jar([], followed.headers.getSetCookie()).join('; ');
+      const session = required(await resolveSession(h.auth, new Headers({ cookie })));
+      return { cookie, userId: session.userId };
+    };
+    const reader = await visit('runs-a@example.com');
+    const other = await visit('runs-b@example.com');
+    const add = (
+      workspace: string,
+      name: string,
+      principal = `api:${randomUUID()}`,
+      clientId = principal,
+    ) =>
+      h.t.db.tenant(workspace, async (tx) => {
+        const base = { principal, clientId };
+        const target = `sub_${randomUUID()}`;
+        const [definition] = await tx
+          .insert(schema.workflowDefinitions)
+          .values({
+            ...base,
+            subscriptionId: target,
+            revision: 1,
+            enabled: true,
+            plan: {
+              name,
+              agent: 'Discourse',
+              steps: [{ key: 'step_1', label: 'Send the welcome' }],
+              link: 'https://forum.example.com/runs/{id}',
+            },
+          })
+          .returning();
+        const delivery = {
+          tenant: 'agent',
+          destinationId: target,
+          eventKey: randomUUID(),
+          transportId: randomUUID(),
+        };
+        const [dispatch] = await tx
+          .insert(schema.workflowDispatches)
+          .values({ ...delivery, definitionId: required(definition).id, state: 'completed' })
+          .returning();
+        const now = new Date();
+        await tx
+          .insert(schema.outboxDeliveries)
+          .values({ ...delivery, firstAt: now, lastAt: now, state: 'received' });
+        const [run] = await tx
+          .insert(schema.workflowRuns)
+          .values({
+            ...base,
+            dispatchId: required(dispatch).id,
+            executionKey: 'one',
+            externalId: '7',
+            state: 'completed',
+          })
+          .returning();
+        return { id: required(run).id, target, ...base };
+      });
+    const demo = await add(workspaceId, 'Welcome new members');
+    const clientId = 'demo-runs-client';
+    const grantId = randomUUID();
+    const resource = `${PUBLIC_URL}/mcp/${workspaceId}`;
+    await h.t.system.insert(schema.oauthClient).values({ id: randomUUID(), clientId });
+    await h.t.system.insert(schema.oauthConsent).values({
+      id: grantId,
+      clientId,
+      userId: other.userId,
+      resources: [resource],
+      scopes: ['read'],
+    });
+    const theirs = await add(
+      workspaceId,
+      'Private agent',
+      `user:${other.userId}`,
+      `oauth:${clientId}`,
+    );
+    const seeded = await h.t.db.tenant(workspaceId, async (tx) => {
+      await tx.insert(schema.mcpSubscriptions).values({
+        id: theirs.target,
+        principal: theirs.principal,
+        clientId: theirs.clientId,
+        grantId,
+        resource,
+        eventName: 'member.created',
+        arguments: {},
+        callbackHash: 'test',
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      for (const id of ['cr_demo', 'cr_unused'])
+        await tx.insert(schema.routineDestinations).values({
+          id,
+          url: `https://example.com/${id}`,
+          topics: ['member.created'],
+          tokenEnc: Buffer.from('unused'),
+        });
+      const privateDefinition = {
+        start: 'workflow',
+        workflow: theirs.target,
+        goal: 'contribution',
+        hours: 72,
+      };
+      const hidden = randomUUID();
+      await tx.insert(schema.outcomePlans).values({
+        id: hidden,
+        name: 'Private outcome',
+        state: 'active',
+        key: randomUUID(),
+        definition: privateDefinition,
+      });
+      const [plan] = await tx
+        .insert(schema.outcomePlans)
+        .values({
+          name: 'Welcome message test',
+          revision: 2,
+          state: 'active',
+          key: randomUUID(),
+          definition: {
+            start: 'first',
+            goal: 'contribution',
+            hours: 72,
+            groups: [{}, { workflow: 'cr_demo' }],
+            change: 20,
+            people: 20,
+          },
+        })
+        .returning();
+      const planId = required(plan).id;
+      await tx.insert(schema.outcomeCases).values({
+        planId,
+        revision: 1,
+        definition: privateDefinition,
+        memberId: randomUUID(),
+        anchorId: randomUUID(),
+        startedAt: new Date(),
+        deadline: new Date(),
+      });
+      const demoAccess = operationsAccess({ type: 'user', id: reader.userId }, false, true, true);
+      await expect(workflowAccess(tx, demoAccess, demo.id, true)).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+      return { demo: demo.id, theirs: theirs.id, plan: planId, hidden };
+    });
+    const get = (from: typeof app, path: string) =>
+      from.request(path, { headers: { cookie: reader.cookie } });
+    type Outcomes = {
+      plans: { id: string }[];
+      workflows: { name: string }[];
+      starts: { id: string }[];
+    };
+    const json = async <T>(from: typeof app, path: string) =>
+      (await (await get(from, path)).json()) as T;
+
+    const list = await json<{ runs: unknown[] }>(app, '/v1/automations');
+    expect(list.runs).toEqual([
+      expect.objectContaining({
+        id: seeded.demo,
+        name: 'Welcome new members',
+        delivery: 'received',
+        receipt: null,
+        session_url: null,
+      }),
+    ]);
+    const run = await (await get(app, `/v1/workflow-runs/${seeded.demo}`)).json();
+    expect(run).toMatchObject({ name: 'Welcome new members', state: 'completed', link: null });
+    expect(run).not.toHaveProperty('receipt_id');
+    const privateRun = `/v1/workflow-runs/${seeded.theirs}`;
+    expect((await app.request(privateRun, { headers: { cookie: other.cookie } })).status).toBe(200);
+    expect((await get(app, privateRun)).status).toBe(404);
+    expect(await json(app, '/v1/automations?workflow=Private%20agent')).toMatchObject({ runs: [] });
+    const outcomes = await json<Outcomes>(app, '/v1/outcomes');
+    expect(outcomes.plans.map((p) => p.id)).toEqual([seeded.plan]);
+    expect(outcomes.workflows.map((w) => w.name)).toEqual(['Welcome new members']);
+    expect(outcomes.starts.map((s) => s.id)).toEqual(['cr_demo']);
+    expect((await get(app, `/v1/outcomes/${seeded.hidden}`)).status).toBe(404);
+    expect((await get(app, `/v1/outcomes/${seeded.plan}?revision=1`)).status).toBe(404);
+    const current = await get(app, `/v1/outcomes/${seeded.plan}`);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({ revisions: [2] });
+    const change = await app.request('/v1/outcomes', {
+      method: 'POST',
+      headers: { cookie: reader.cookie, origin: PUBLIC_URL, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(change.status).toBe(403);
+
+    // The same viewer, in a workspace that is not the demo.
+    const ordinary = createApp({
+      db: h.t.db,
+      auth: { ...h.auth, demoWorkspaceId: undefined },
+      publicUrl: PUBLIC_URL,
+    });
+    expect(await json(ordinary, '/v1/automations')).toMatchObject({ runs: [] });
+    expect((await get(ordinary, `/v1/workflow-runs/${seeded.demo}`)).status).toBe(404);
+    expect(await json(ordinary, '/v1/outcomes')).toMatchObject({
+      plans: [],
+      starts: [],
+      workflows: [],
+    });
+    expect((await get(ordinary, `/v1/outcomes/${seeded.plan}`)).status).toBe(404);
+
+    const elsewhere = await h.workspace('Other workspace');
+    await h.joinWorkspace('runs-a@example.com', elsewhere, 'viewer');
+    const local = await add(elsewhere, 'Local workflow');
+    const cookies = reader.cookie.split('; ');
+    const active = await h.call('/auth/organization/set-active', {
+      cookies,
+      body: { organizationId: elsewhere },
+    });
+    expect(active.status).toBe(200);
+    reader.cookie = jar(cookies, active.cookies).join('; ');
+    expect(await json(app, '/v1/automations')).toMatchObject({ runs: [] });
+    expect((await get(app, `/v1/workflow-runs/${local.id}`)).status).toBe(404);
   });
   it('returns 404 when demo is unset, with and without sign-in configured', async () => {
     const other = await authHarness();
