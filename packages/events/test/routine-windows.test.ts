@@ -5,6 +5,7 @@ import {
   databaseUrl,
   freshDatabase,
   pauseHosting,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { recordEvent } from '../src/log.js';
@@ -417,7 +418,7 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
     const later = new Date(+now + 25 * hour);
     expect(await run((tx) => sweepRoutines(tx, later, true))).toEqual([]);
     expect((await rows()).every((r) => r.status === 'pending' && r.attempts === 0)).toBe(true);
-    await run((tx) => tx.update(schema.workspaceSettings).set({ usageCapEvents: null }));
+    await setHosting(db, null);
     expect(await run((tx) => sweepRoutines(tx, later, true))).toHaveLength(30);
     const send = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     await Promise.all(
