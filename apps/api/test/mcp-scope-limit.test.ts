@@ -37,7 +37,7 @@ vi.mock('@ocmgr/db', async (importOriginal) => ({
   }),
   touchApiKey: async () => {},
 }));
-vi.mock('../src/billing-gate.js', () => ({}));
+vi.mock('../src/hosting-gate.js', () => ({}));
 vi.mock('../src/errors.js', () => ({ ApiError: class extends Error {} }));
 
 it('charges denied API-key MCP tool attempts', async () => {

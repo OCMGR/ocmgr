@@ -28,9 +28,9 @@ import { VERSION } from './version.js';
  * - `/api/v2/*` — Common Room's API v2, partially: the reads a community
  *   identity graph can answer, and `501 {reason, docs}` for the enrichment
  *   products it will not pretend to sell.
- * - `/webhooks/polar` and `/v1/billing/*` — billing (ADR 0018), and only when
- *   `OCMGR_BILLING=polar`. On a self-host install they are not mounted, so
- *   there is nothing to probe and no gate on any write.
+ * - `/webhooks/control/*` — signed messages from the hosted control plane, only
+ *   on a hosted instance. A self-host install mounts none of them and has no
+ *   gate on any write.
  *
  * The compat routes render failures in Common Room's shapes and ours render
  * them in ours; both come from the same thrown error, so the two surfaces
@@ -50,18 +50,18 @@ import {
 import { sql } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { mountAuth } from './auth-mount.js';
-import { billingRouter, polarWebhookRouter } from './billing.js';
-import { billingGate, planGate } from './billing-gate.js';
 import { browserPagePolicy, noindexHtml } from './browser-page.js';
 import { privateCompatWrite } from './compat/privacy.js';
 import { communityV1Router } from './compat/router.js';
 import { connectRouter } from './connect.js';
 import { mountConsent } from './consent.js';
 import { controlAppTenantsRouter } from './control-app-tenants.js';
+import { controlHostingRouter } from './control-hosting.js';
 import { controlSignInRouter } from './control-sign-in.js';
 import { controlSsoDomainsRouter } from './control-sso-domains.js';
 import { ApiError, retryAfterSeconds, toApiError } from './errors.js';
 import { gatewayRouter } from './gateway.js';
+import { hostingGate, refuseLapsedWrites } from './hosting-gate.js';
 import { inboundWebhookRouter, safeRequestPath } from './inbound-webhooks.js';
 import {
   LinkRedirector,
@@ -674,12 +674,11 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
       ...(options.requestLog !== undefined ? { log: options.requestLog } : {}),
     });
   }
-  /*
-   * One gate for the whole process, built before the first surface that asks
-   * it. Four mounts, one cached answer per workspace: see `billing-gate.ts`.
-   */
-  const billing = options.billing;
-  const gate = billing === undefined ? undefined : planGate(gateOptions(billing, options));
+  // One gate for the whole process: four surfaces, one cached answer.
+  const gate =
+    options.hosted === true
+      ? hostingGate({ db: options.db, cacheMs: options.hostingCacheMs })
+      : undefined;
 
   app.route(
     '/',
@@ -690,8 +689,8 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
       ...(options.auth !== undefined ? { guard: createMcpGuard(options.auth) } : {}),
       // The fourth write surface. It is gated inside the router rather than in
       // front of it, because whether a POST here writes at all is the tool name
-      // in its body (ADR 0018, and `mcp.ts`).
-      ...(gate !== undefined ? { planGate: gate } : {}),
+      // in its body (`mcp.ts`).
+      ...(gate !== undefined ? { hostingGate: gate } : {}),
     }),
   );
 
@@ -702,24 +701,10 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
       limiter,
       publicUrl: publicUrl(options),
       ...(options.auth !== undefined ? { guard: createMcpGuard(options.auth) } : {}),
-      ...(gate !== undefined ? { planGate: gate } : {}),
+      ...(gate !== undefined ? { hostingGate: gate } : {}),
     }),
   );
 
-  /*
-   * Polar (ADR 0018), and only when this instance sells itself. Three mounts,
-   * in the order a subscription is lived through:
-   *
-   *  - the webhook, unauthenticated and signature-checked, above `/v1` because
-   *    it is not a `/v1` route and must not be behind the gate it feeds;
-   *  - the gate, after `authenticate` (it needs the workspace) and before every
-   *    router that writes;
-   *  - the two redirects, inside `/v1` and deliberately in front of the gate,
-   *    because they are how a locked workspace stops being locked.
-   *
-   * On `OCMGR_BILLING=off` none of this is mounted. A self-host install
-   * has no billing surface to find, no gate to hit and no route to probe.
-   */
   if (options.enqueueGithubRecovery) {
     const notify = githubRecoveryNotifier(options.enqueueGithubRecovery, {
       warn: () =>
@@ -735,9 +720,15 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
   app.post('/v1/sources/:id/push', intakeIngress);
   app.post('/community/v1/source/:id/user', intakeIngress);
   app.post('/community/v1/source/:id/activity', intakeIngress);
-  if (billing !== undefined) {
-    app.route('/', polarWebhookRouter({ ...options, billing }));
-  }
+  if (gate !== undefined && options.controlSecret && options.hostingWriter)
+    app.route(
+      '/',
+      controlHostingRouter({
+        writer: options.hostingWriter,
+        controlSecret: options.controlSecret,
+        onChange: () => gate.reset(),
+      }),
+    );
   if (options.auth !== undefined && options.controlSecret) {
     app.route(
       '/',
@@ -793,10 +784,7 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
   app.route('/', manifestConnectRouter(options));
   app.route('/', connectRouter(options));
   app.use('/v1/*', auth);
-  if (billing !== undefined && gate !== undefined) {
-    app.route('/v1', billingRouter({ ...options, billing }));
-    app.use('/v1/*', billingGate(gate));
-  }
+  if (gate !== undefined) app.use('/v1/*', refuseLapsedWrites(gate));
   app.route('/v1', v1Router({ ...options, limiter }));
 
   /*
@@ -835,13 +823,13 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
   // The compatibility surface is where a customer's existing Zapier or backend
   // pushes land, so it is a write path and it is gated like one — with erasure
   // exempt, because a deletion request does not become optional when an invoice
-  // goes unpaid (`billing-gate.ts`).
-  if (gate !== undefined) app.use('/community/v1/*', billingGate(gate));
+  // goes unpaid (`hosting-gate.ts`).
+  if (gate !== undefined) app.use('/community/v1/*', refuseLapsedWrites(gate));
   app.route('/community/v1', communityV1Router(options));
 
   app.use('/api/v2/*', auth);
   app.use('/api/v2/*', compatAgentPrivacy);
-  if (gate !== undefined) app.use('/api/v2/*', billingGate(gate));
+  if (gate !== undefined) app.use('/api/v2/*', refuseLapsedWrites(gate));
   app.route('/api/v2', apiV2Router(options));
 
   // Last, so every route above wins the match and a missing `/v1` route still
@@ -865,17 +853,6 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
  */
 function publicUrl(options: AppOptions): string {
   return options.publicUrl ?? options.auth?.publicUrl ?? 'http://localhost';
-}
-
-/** One gate configuration, shared by the four surfaces that ask it. */
-function gateOptions(
-  billing: NonNullable<AppOptions['billing']>,
-  options: AppOptions,
-): { db: AppOptions['db']; cacheMs?: number } {
-  return {
-    db: options.db,
-    ...(billing.planCacheMs !== undefined ? { cacheMs: billing.planCacheMs } : {}),
-  };
 }
 
 /**
@@ -949,7 +926,7 @@ function compatReason(err: ApiError): string {
     case 'NOT_IMPLEMENTED':
       return 'not-implemented';
     /*
-     * The billing gate has no member in their closed vocabulary, and inventing
+     * The hosting gate has no member in their closed vocabulary, and inventing
      * one would be a `reason` a client written against Common Room cannot
      * branch on either way. It falls through to `error`; the 402 status and the
      * message carry the fact, and `docs` points at the page that explains it.

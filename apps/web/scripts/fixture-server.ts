@@ -573,7 +573,7 @@ const signedIn = process.env.SIGNED_OUT !== '1';
 // FIXTURE_SSO=none|auth0|oidc (default okta) selects the Security card;
 // FIXTURE_SECURITY=empty shows Security with no domains, SCIM, providers or clients.
 // Extra-workspace shots: FIXTURE_ACTIVE_WORKSPACE=ws-1|ws-2 chooses a page directly;
-// FIXTURE_BILLING=polar, FIXTURE_WORKSPACE_LIMIT=3 (unset = unlimited),
+// FIXTURE_HOSTING=active|past_due|canceled, FIXTURE_WORKSPACE_LIMIT=3 (unset = unlimited),
 // FIXTURE_WORKSPACES=1|2|3, FIXTURE_ROLE=owner|member|viewer and
 // FIXTURE_PARENT_MEMBER=0 select W1–W5 and the inaccessible-parent explanation.
 const instanceWorkspaces = EXTRA_WORKSPACES.slice(0, Number(process.env.FIXTURE_WORKSPACES ?? 2));
@@ -582,14 +582,10 @@ const workspaceFixtures = instanceWorkspaces
   .map((workspace) => ({ ...workspace, role: process.env.FIXTURE_ROLE ?? workspace.role }));
 let activeWorkspaceId: string | null =
   process.env.FIXTURE_ACTIVE_WORKSPACE ?? (process.env.FIXTURE_WORKSPACES ? null : 'ws-1');
-const fixtureBilling = process.env.FIXTURE_BILLING === 'polar';
+const fixtureHosting = process.env.FIXTURE_HOSTING;
 const workspaceLimit = () =>
   process.env.FIXTURE_WORKSPACE_LIMIT
     ? { used: instanceWorkspaces.length, max: Number(process.env.FIXTURE_WORKSPACE_LIMIT) }
-    : null;
-const billingWorkspace = () =>
-  activeWorkspaceId && activeWorkspaceId !== 'ws-1'
-    ? { id: 'ws-1', name: 'Lattice Community' }
     : null;
 const securityEmpty = process.env.FIXTURE_SECURITY === 'empty';
 const fixtureSso = securityEmpty ? 'none' : (process.env.FIXTURE_SSO ?? 'okta');
@@ -964,6 +960,62 @@ const SIGN_IN_USERS = [
     lastSignInMethod: 'email_link',
   },
 ];
+
+/** The Usage page's two months, with a quiet weekend so the chart has a shape. */
+function usageFixture() {
+  const scale = activeWorkspaceId === 'ws-1' ? 1 : 0.25;
+  const today = new Date(fixtureNow);
+  const iso = (date: Date) => date.toISOString().slice(0, 10);
+  const first = Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1);
+  const days: { day: string; metric: string; count: number }[] = [];
+  for (let at = first; at <= fixtureNow; at += 86_400_000) {
+    const date = new Date(at);
+    const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6 ? 0.4 : 1;
+    const wave = 1 + 0.25 * Math.sin(date.getUTCDate());
+    const count = Math.round(2_600 * scale * weekend * wave);
+    days.push({ day: iso(date), metric: 'events_in', count });
+    days.push({ day: iso(date), metric: 'events_out', count: Math.round(count / 6) });
+  }
+  const month = (key: string) => {
+    const total = (metric: string) =>
+      days
+        .filter((row) => row.metric === metric && row.day.startsWith(key))
+        .reduce((sum, row) => sum + row.count, 0);
+    const provider = (name: string, calls: number) => ({
+      provider: name,
+      month: key,
+      calls,
+      refunded: 0,
+      cap: 1_000,
+      remaining: 1_000 - calls,
+      hasKey: true,
+      lastCallAt: null,
+    });
+    return {
+      month: key,
+      totals: {
+        events_in: total('events_in'),
+        events_out: total('events_out'),
+        events_in_backfill: 0,
+        events_out_backfill: 0,
+      },
+      judgment: provider('jev', 212),
+      tone: provider('jev', 96),
+    };
+  };
+  const months = [month(iso(today).slice(0, 7)), month(iso(new Date(first)).slice(0, 7))];
+  return {
+    family:
+      fixtureHosting !== undefined && instanceWorkspaces.length > 1
+        ? familyUsage(activeWorkspaceId, instanceWorkspaces)
+        : null,
+    days,
+    months,
+    refreshed_at: new Date(fixtureNow - 3_600_000).toISOString(),
+    judgment: months[0]?.judgment,
+    tone: months[0]?.tone,
+  };
+}
 
 const ROUTES: Record<string, (url: URL) => unknown> = {
   '/auth/context': () =>
@@ -1407,14 +1459,25 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
     ],
   }),
   '/v1/stats': () => ({
-    billing: {
-      mode: fixtureBilling ? 'polar' : 'off',
-      status: fixtureBilling ? 'active' : 'none',
-      tier: fixtureBilling ? 'pro' : 'none',
-      state: 'open',
-      writes: true,
-      endsAt: null,
-      billingWorkspace: fixtureBilling ? billingWorkspace() : null,
+    hosting: {
+      hosted: fixtureHosting !== undefined,
+      status: fixtureHosting ?? null,
+      state:
+        fixtureHosting === 'past_due'
+          ? 'grace'
+          : fixtureHosting === 'canceled'
+            ? 'read_only'
+            : 'open',
+      writes: fixtureHosting !== 'canceled',
+      readOnlyAt:
+        fixtureHosting === 'past_due' ? iso(-14) : fixtureHosting === 'canceled' ? iso(1) : null,
+      message:
+        fixtureHosting === 'past_due'
+          ? 'The last payment did not go through. Update the payment method.'
+          : fixtureHosting === 'canceled'
+            ? 'The subscription ended and the grace period has run out.'
+            : null,
+      manageUrl: fixtureHosting === undefined ? null : 'https://polar.sh/ocmgr/portal',
     },
     connections: 4,
     organisations: 2_114,
@@ -1528,34 +1591,8 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
       sort: url.searchParams.get('sort') ?? 'last_seen',
     };
   },
-  '/v1/usage': () => ({
-    billing: fixtureBilling ? 'polar' : 'off',
-    family:
-      fixtureBilling && instanceWorkspaces.length > 1
-        ? familyUsage(activeWorkspaceId, instanceWorkspaces)
-        : null,
-    included_events: fixtureBilling ? 250_000 : null,
-    tier: fixtureBilling ? 'pro' : 'none',
-    cap_events: null,
-    alert_fraction: 0.8,
-    state: 'open',
-    days: [],
-    months: [
-      {
-        month: '2026-12',
-        totals: {
-          events_in: activeWorkspaceId === 'ws-1' ? 120_000 : 30_000,
-          events_out: activeWorkspaceId === 'ws-1' ? 20_000 : 10_000,
-          events_in_backfill: 0,
-          events_out_backfill: 0,
-        },
-        estimated_billable_events: 0,
-      },
-    ],
-    refreshed_at: null,
-  }),
+  '/v1/usage': () => usageFixture(),
   '/v1/settings': () => ({
-    billingWorkspace: billingWorkspace(),
     workspaceLimit: workspaceLimit(),
     requireTwoFactor: FACTOR_REQUIRED,
     ssoDefaultRole: 'member',

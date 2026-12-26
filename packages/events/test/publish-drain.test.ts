@@ -5,7 +5,12 @@ import { schema } from '@ocmgr/db';
 import { createWorker, type JobContext, type JobDefinition } from '@ocmgr/jobs';
 import { eq, isNotNull, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  pauseHosting,
+  type TestDatabase,
+} from '../../db/test/harness.js';
 import { type EventsPublishPayload, eventsJobs } from '../src/jobs.js';
 import {
   claimPublishBatch,
@@ -470,17 +475,14 @@ describe.skipIf(databaseUrl() === null)('workspace drains', () => {
     );
   });
 
-  it('recovers a failed cap continuation enqueue before any attempt', async () => {
+  it('recovers a failed pause continuation enqueue before any attempt', async () => {
     const ws = await seedDeliveryWorkspace(t);
     await t.db.tenant(ws, (tx) => recordEvents(tx, fixture(1)));
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events=0, usage_cap_events=0 where workspace_id=$1',
-      [ws],
-    );
+    await pauseHosting(t);
     const c = context(),
       publish = vi.fn(async () => {});
     const jobs = eventsJobs({
-      billingMode: 'polar',
+      hosted: true,
       client: () => ({ publish }) as unknown as EventsClient,
     });
     await expect(

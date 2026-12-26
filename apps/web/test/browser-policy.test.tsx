@@ -5,7 +5,7 @@ import { AuthError, call, sendMagicLink, socialSignIn, ssoSignInUrl } from '../s
 import { workspaceFetch } from '../src/api/browser-session.js';
 import { ApiError, SERVER_ERROR, unwrap } from '../src/api/client.js';
 import { errorCopy } from '../src/lib/error-copy.js';
-import { billingHref, connectionHref, localCallback, providerHref } from '../src/lib/redirect.js';
+import { connectionHref, localCallback, manageHref, providerHref } from '../src/lib/redirect.js';
 import { Boundary } from '../src/ui/Boundary.js';
 import { mountAt } from './render.js';
 import { server } from './server.js';
@@ -15,9 +15,9 @@ afterEach(() => {
 });
 
 it('limits authorization to the expected destination for each flow', () => {
-  expect(billingHref('https://sandbox.polar.sh/checkout/one')).toBe(
-    'https://sandbox.polar.sh/checkout/one',
-  );
+  expect(manageHref('https://polar.sh/ocmgr/portal')).toBe('https://polar.sh/ocmgr/portal');
+  for (const refused of ['http://polar.sh/portal', 'javascript:alert(1)', '/settings', null])
+    expect(manageHref(refused)).toBeUndefined();
   const github = 'https://github.com/login/oauth/authorize?state=one';
   const slack = 'https://slack.com/openid/connect/authorize?state=two';
   expect(providerHref(github, 'github')).toBe(github);

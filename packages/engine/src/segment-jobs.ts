@@ -82,9 +82,8 @@ export type SegmentSweepPayload = z.infer<typeof SegmentSweepPayload>;
  * The period is the feature's own staleness bound: a segment whose filter says
  * "in the last 30 days" is allowed to be up to an hour wrong about somebody who
  * has just gone quiet, and that is a promise worth making explicitly rather
- * than a number somebody guessed. Not on the hour itself, for the reason
- * `billing.reconcile` is not at midnight: crons that fire when every other cron
- * fires compete for the same four connections.
+ * than a number somebody guessed. Not on the hour itself: crons that fire when
+ * every other cron fires compete for the same four connections.
  */
 export const SEGMENT_SWEEP_CRON = `${SEGMENT_SWEEP_MINUTE} * * * *`;
 export const SEGMENT_SWEEP_QUEUE = 'segment.sweep';

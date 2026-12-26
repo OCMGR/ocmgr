@@ -24,7 +24,6 @@ import {
   authSecretCheck,
   backupRoleCheck,
   backupTargetCheck,
-  billingPolarCheck,
   type CheckResult,
   cookieSecurityCheck,
   databasePasswordCheck,
@@ -161,9 +160,6 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env): Promise<C
    * OUTPOST_URL every event is still recorded and readable.
    */
   results.push(await outpostCheck(env));
-  // Billing (ADR 0018): skipped on every self-hosted instance; on the hosted
-  // one, whether the Polar token can do more than open a checkout page.
-  results.push(await billingPolarCheck(env));
   /*
    * And the copy that survives losing the account (ADR 0014). Skipped on an
    * instance that has never configured one, failed on one that has and cannot

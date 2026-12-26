@@ -10,6 +10,7 @@
 import { schema } from '@ocmgr/db';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setHosting } from '../../db/test/harness.js';
 import { listMemberships, memberRole, resolveSession } from '../src/session.js';
 import { type AuthHarness, authHarness, databaseUrl, jar, PUBLIC_URL } from './harness.js';
 
@@ -411,8 +412,8 @@ describe.skipIf(databaseUrl() === null)('workspaces are organisations', () => {
 });
 
 describe.skipIf(databaseUrl() === null)('workspace cap over Better Auth HTTP', () => {
-  it('refuses legacy creation from a locked hosted workspace without using a slot', async () => {
-    const h = await authHarness({ workspaceEnv: { OCMGR_BILLING: 'polar' } });
+  it('refuses legacy creation on a read-only hosted instance without using a slot', async () => {
+    const h = await authHarness({ workspaceEnv: { OCMGR_HOSTED: '1' } });
     try {
       const email = 'locked-owner@example.com';
       await h.call('/auth/sign-in/magic-link', { body: { email, callbackURL: '/' } });
@@ -423,6 +424,7 @@ describe.skipIf(databaseUrl() === null)('workspace cap over Better Auth HTTP', (
         cookies,
         body: { organizationId: parent },
       });
+      await setHosting(h.t, { status: 'canceled', readOnlyAt: new Date(0) });
       const denied = await h.call('/auth/organization/create', {
         cookies: jar(cookies, active.cookies),
         body: { name: 'Child', slug: 'locked-child' },

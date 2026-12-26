@@ -74,29 +74,7 @@ export const workspaces = pgTable(
   (t) => [uniqueIndex('workspaces_slug_idx').on(t.slug), tenantPolicy('id')],
 );
 
-/**
- * The five words a workspace's billing can be in, and the whole vocabulary
- * (ADR 0018).
- *
- * They are Polar's subscription statuses minus the ones a single-product
- * monthly plan cannot reach: `incomplete`, `incomplete_expired`, `unpaid` and
- * `paused` all collapse into one of these on the way in (see
- * `planStatusFor` in `@ocmgr/auth`'s billing module), because a status
- * this product cannot explain to a customer is a status it should not store.
- *
- * - `none` — never checked out. The default, and what every self-host install
- *   stays on forever.
- * - `trialing` — inside the 14-day trial. Polar has the card; nothing is
- *   charged yet.
- * - `active` — paying.
- * - `past_due` — a charge failed and Polar is retrying. Still working: the
- *   grace window is what decides when it stops.
- * - `canceled` — cancelled, or the trial ended without a successful charge.
- *   `plan_ends_at` says when access was paid up to.
- */
-export const PLAN_STATUSES = ['none', 'trialing', 'active', 'past_due', 'canceled'] as const;
-export type PlanStatus = (typeof PLAN_STATUSES)[number];
-
+const PLAN_STATUSES = ['none', 'trialing', 'active', 'past_due', 'canceled'] as const;
 /** `('none', 'trialing', …)` — the check constraint's right-hand side. */
 const PLAN_STATUSES_SQL = sql.raw(`(${PLAN_STATUSES.map((s) => `'${s}'`).join(', ')})`);
 
@@ -148,72 +126,21 @@ export const workspaceSettings = pgTable(
     /** Customer opt-out for instance judgments and transient thread tone. */
     judgmentEnabled: boolean('judgment_enabled').notNull().default(true),
     toneEvaluatedAt: timestamptz('tone_evaluated_at'),
-    /** Flat billing family root; owner-role writes only, including on self-host. */
+    /** The first workspace this one was made from, for combined usage; owner-role writes only. */
     billingWorkspaceId: uuid('billing_workspace_id').references(() => workspaces.id),
-    /**
-     * What this workspace has paid for (ADR 0018). One of {@link PLAN_STATUSES}.
-     *
-     * Four columns, and deliberately no more: a status, when it runs out, and
-     * the two Polar ids needed to ask Polar about it again. Nothing about
-     * prices, intervals, seats or invoices is mirrored here — those are Polar's
-     * and are read from Polar — which is what makes the vendor swappable (build
-     * plan, risk 10) and what keeps a stale copy of somebody's billing from
-     * accumulating in a database whose backups we hold.
-     *
-     * `none` is the default and the honest one: a workspace that has never
-     * checked out. On a self-host install (`OCMGR_BILLING=off`, which is
-     * the default) nothing ever reads any of this, and the column stays `none`
-     * for the life of the instance.
-     *
-     * It was `plan_status text default 'trial'` from the Phase 0 schema, unread
-     * by anything for the whole of Phase 0–2b. The default is `none` now
-     * because "trial" was a claim nothing could substantiate, and a workspace
-     * that has spoken to Polar exactly never should not say it is on a trial.
-     *
-     * **Written only by the owner role.** Migration 0036 revokes
-     * `ocmgr_app`'s UPDATE on this table and re-grants it column by
-     * column, leaving these four out — so no request, no job and no tool
-     * running inside `db.tenant()` can change what a workspace has paid for,
-     * whatever a bug in the code above them does. The webhook handler and the
-     * nightly reconcile write them through the system handle, which is the
-     * whole reason they need one.
+    /*
+     * Unused: billing moved to the hosted control plane, which sends one state per
+     * instance (`ops.hosting_state`). These ten columns and `polar_events` are read
+     * and written by nothing, and a later release drops them.
      */
     planTier: text('plan_tier').notNull().default('none'),
     planIncludedEvents: integer('plan_included_events'),
     usageCapEvents: integer('usage_cap_events'),
     usageAlertFraction: doublePrecision('usage_alert_fraction').notNull().default(0.8),
     planStatus: text('plan_status').notNull().default('none'),
-    /**
-     * When the current status stops being true: the end of a trial, the end of
-     * a paid period that was cancelled, the moment a `past_due` subscription
-     * runs out of retries. `null` while `active` with nothing pending, and on
-     * every workspace that has never checked out.
-     *
-     * The gate's grace window is measured from here, so it is the one billing
-     * value the product does arithmetic on.
-     */
     planEndsAt: timestamptz('plan_ends_at'),
-    /** Polar's customer id. Ours is the workspace id, set as `external_id`. */
     polarCustomerId: text('polar_customer_id'),
-    /** The subscription the reconcile job re-reads. */
     polarSubscriptionId: text('polar_subscription_id'),
-    /**
-     * Polar's own `modified_at` for the subscription the three columns above
-     * were last written from — the fifth billing column, and the only one that
-     * is about *ordering* rather than about the plan.
-     *
-     * Webhook deliveries are not ordered. Polar retries a failed one with
-     * backoff, so a `subscription.updated` from twenty minutes ago can arrive
-     * after the `subscription.active` that superseded it, and a handler that
-     * believed arrival order would write the older answer over the newer one —
-     * locking a workspace that has just paid, or leaving a cancelled one open,
-     * until the nightly reconcile happened to notice. Comparing this against
-     * the incoming object's `modified_at` is what makes the last write the
-     * latest write rather than the last one to arrive.
-     *
-     * Written by the same two writers as the four above, and left out of the
-     * app role's column grants for the same reason.
-     */
     planSyncedAt: timestamptz('plan_synced_at'),
     outpostTenantId: text('outpost_tenant_id'),
     /** Automatic publication covers rows recorded at or after this; immutable once set. */
@@ -237,64 +164,18 @@ export const workspaceSettings = pgTable(
   ],
 );
 
-/**
- * Polar webhook deliveries this instance has already acted on (ADR 0018).
- *
- * The idempotency ledger, and nothing else. Polar retries a delivery it did not
- * get a 2xx for, a redeploy can drop one mid-flight, and two replicas can be
- * handed the same one; the unique index on `event_id` is what makes all three
- * converge on one application of one event. The row is written in the *same
- * transaction* as the plan it applies, so "recorded but not applied" is not a
- * state that exists.
- *
- * It is a tenant table, which is worth saying out loud because a webhook
- * arrives before anything has authenticated. It can be one because every event
- * ocmgr acts on names a workspace — Polar's customer carries the workspace
- * id as its `external_id`, and a checkout carries it in `metadata.referenceId`
- * — and an event that names no workspace changes nothing here, so replaying it
- * is already a no-op and it needs no row. The handler resolves the workspace
- * from the payload first and opens the transaction second.
- *
- * `payload` is deliberately absent. What is useful later is which event it was
- * and when, and what is not is a copy of a customer's billing details sitting
- * in a table nobody prunes; Polar's own dashboard has the full delivery.
- */
+/** Unused, like the plan columns above; a later release drops it. */
 export const polarEvents = pgTable(
   'polar_events',
   {
     id: uuidPrimaryKey(),
     workspaceId: workspaceIdColumn().references(() => workspaces.id),
-    /** Polar's own event id, from the Standard Webhooks `webhook-id` envelope. */
     eventId: text('event_id').notNull(),
-    /** `subscription.updated`, `order.created`, … */
     type: text('type').notNull(),
-    /**
-     * Whether the SDK could read the delivery at all.
-     *
-     * `false` is a delivery of a type this build *acts on* whose payload the
-     * pinned `@polar-sh/sdk` could not parse — Polar renaming or dropping a
-     * required field. It is recorded rather than dropped because the two ways
-     * that goes wrong are both silent: every plan change stops until the
-     * nightly reconcile, and the only trace was a log line identical to the one
-     * a benefit-grant event leaves. Nothing is applied from such a row; it is
-     * the fact that it arrived, which is what {@link lastPolarEvent} reports
-     * to whoever is looking for a plan change that never happened.
-     *
-     * `true` on every ordinary row, which is why the default is `true`: rows
-     * written before this column existed were parsed, or they would not have
-     * been written.
-     */
     parsed: boolean('parsed').notNull().default(true),
     receivedAt: timestamptz('received_at').notNull().defaultNow(),
   },
   (t) => [
-    /*
-     * Globally unique, not unique per workspace. An event id names one delivery
-     * of one thing that happened at Polar; the same id arriving twice for two
-     * workspaces would mean we had resolved the workspace differently on the
-     * two attempts, which is a bug worth failing on rather than a duplicate
-     * worth tolerating.
-     */
     uniqueIndex('polar_events_event_id_idx').on(t.eventId),
     index('polar_events_workspace_received_idx').on(t.workspaceId, t.receivedAt),
     tenantPolicy(),

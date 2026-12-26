@@ -33,16 +33,15 @@ import { sso } from '@better-auth/sso';
 import { CreateWorkspaceInput, RequestRefusedError } from '@ocmgr/core';
 import {
   AUTH_ROLE,
-  BILLING_HINT,
+  HOSTING_HINT,
+  type HostingAccess,
   isWorkspaceId,
   ORGANISATION_ROLES,
   type OrganisationRole,
-  planAccess,
   poolTransaction,
   type SessionFactorEvidence,
   schema,
   tolerateLostConnections,
-  type WorkspacePlan,
 } from '@ocmgr/db';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
@@ -222,7 +221,7 @@ export interface CreateAuthOptions {
     metadata?: string;
   }) => Promise<{ id: string }>;
   /** Hosted org creation observes the same write gate as the REST and MCP routes. */
-  workspaceCreationPlan?: (workspaceId: string) => Promise<WorkspacePlan>;
+  hostingAccess?: (workspaceId: string) => Promise<HostingAccess>;
   log?: LogFn | undefined;
   assertionRefusalLog?: AssertionRefusalLogger | undefined;
   onMagicLink?: ((link: MagicLink) => void) | undefined;
@@ -1503,13 +1502,13 @@ export function createAuth(options: CreateAuthOptions) {
               });
             const { name } = details.data;
             const slug = details.data.slug ?? slugify(name);
-            if (options.workspaceCreationPlan) {
-              const access = planAccess(await options.workspaceCreationPlan(fromWorkspaceId));
+            if (options.hostingAccess) {
+              const access = await options.hostingAccess(fromWorkspaceId);
               if (!access.writes)
                 throw new APIError('PAYMENT_REQUIRED', {
                   code: 'PAYMENT_REQUIRED',
                   message: access.message ?? 'Workspace writes are paused.',
-                  hint: BILLING_HINT,
+                  hint: HOSTING_HINT,
                 });
             }
             try {

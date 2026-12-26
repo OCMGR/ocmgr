@@ -15,7 +15,7 @@ export const ROUTINE_SWEEP_CRON = '* * * * *';
 export const ROUTINE_SCAN_PAGES = 40;
 const ROUTINE_SCAN_BUDGET_MS = 20_000;
 export function routineJobs(
-  billing: 'off' | 'polar' = 'off',
+  hosted = false,
   poll?: (run: TenantRunner, id: string) => Promise<void>,
 ) {
   const deliver = defineSystemJob({
@@ -30,7 +30,7 @@ export function routineJobs(
     run: async (p, ctx) =>
       p.poll
         ? poll?.((fn) => ctx.db.tenant(p.workspaceId, fn), p.deliveryId)
-        : deliverRoutine((fn) => ctx.db.tenant(p.workspaceId, fn), p.deliveryId, { billing }),
+        : deliverRoutine((fn) => ctx.db.tenant(p.workspaceId, fn), p.deliveryId, { hosted }),
   });
   const sweep = defineSystemJob({
     name: 'routine.sweep',
@@ -56,7 +56,7 @@ export function routineJobs(
             if (!more) break;
           }
           const pending = await ctx.db.tenant(row.workspace_id, (tx) =>
-            sweepRoutines(tx, ctx.now(), billing),
+            sweepRoutines(tx, ctx.now(), hosted),
           );
           for (const item of pending)
             await ctx.enqueue(

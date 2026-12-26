@@ -217,13 +217,14 @@ export const EnvSchema = z.object({
    * not run — the script enforces the same bounds itself, and is the only place
    * that can. `test/deploy-contract.test.ts` records the exemption.
    */
+  /** Set by the OCMGR control plane on a customer's instance; leave unset when self-hosting. */
   OCMGR_HOSTED: z.enum(['0', '1']).optional(),
   OCMGR_EGRESS_PRIVATE: PrivateEgressPolicy,
   /*
    * Load-test cells only: exact hostnames connected to operator-chosen IP
    * addresses instead of DNS's answer, with Host, SNI and certificate checks
-   * unchanged. Its format is checked here; that a billing=polar instance refuses
-   * a non-empty map is `egress_private`'s to report, since it spans two keys.
+   * unchanged. Its format is checked here; where a map is allowed at all is
+   * `egress_private`'s to report, since it spans two keys.
    */
   OCMGR_EGRESS_HOSTS: z
     .string()
@@ -502,19 +503,7 @@ export const EnvSchema = z.object({
   OUTPOST_URL: ConnectorBaseUrl.optional(),
   OUTPOST_API_KEY: z.string().min(1).optional(),
   OUTPOST_POSTGRES_PASSWORD: z.string().min(1).optional(),
-  /**
-   * Billing (ADR 0018). `off` is the default and is what every self-hosted
-   * instance is: no checkout, no gate, no webhook route. The required `POLAR_*`
-   * values are only read when it is `polar`, and are validated here rather than
-   * only at boot because the failure otherwise is an instance that starts, and
-   * serves, and cannot tell anybody whether they are paid up.
-   *
-   * `POLAR_SERVER` has no default in this schema on purpose: the code defaults
-   * it to `production`, and a variable somebody *set* to something other than
-   * the two words is a typo worth catching (`sandbox`, not `staging`).
-   */
-  OCMGR_BILLING: z.enum(['off', 'polar']).optional(),
-  POLAR_ACCESS_TOKEN: z.string().min(1).optional(),
+  /** Hosted cells: the secret login.ocmgr.com signs its messages to this instance with. */
   OCMGR_POLAR_FORWARD_SECRET: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -524,12 +513,6 @@ export const EnvSchema = z.object({
     .string()
     .regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/)
     .optional(),
-  POLAR_WEBHOOK_SECRET: z.string().min(1).optional(),
-  POLAR_PRODUCT_STARTER: z.string().min(1).optional(),
-  POLAR_PRODUCT_PRO: z.string().min(1).optional(),
-  POLAR_METER_EVENTS_IN: z.string().min(1).optional(),
-  POLAR_METER_EVENTS_OUT: z.string().min(1).optional(),
-  POLAR_SERVER: z.enum(['sandbox', 'production']).optional(),
 });
 
 export type OcmgrEnv = z.infer<typeof EnvSchema>;

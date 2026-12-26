@@ -1,6 +1,6 @@
 /** Disabled-destination accounting. No payload is copied into this ledger. */
 import type { Actor } from '@ocmgr/core';
-import { readUsageLimit, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { assertEventRetryable } from './availability.js';
@@ -843,7 +843,7 @@ export async function processHeldPage(
   publicUrl?: string,
   options: {
     signal?: AbortSignal | undefined;
-    billingMode?: 'off' | 'polar' | undefined;
+    hosted?: boolean | undefined;
     /** The calling job's own slice: pages run back to back must share one budget. */
     sliceExpired?: (() => boolean) | undefined;
   } = {},
@@ -898,12 +898,12 @@ export async function processHeldPage(
   // Manual recovery may reopen a partly pruned hold. Its summary is also a
   // durable scan fence: never recreate the receipts already compacted away.
   const recorded = Object.keys(hold.prunedCounts).length ? 0 : await recordPage(run, hold, now());
-  const capped =
+  const paused =
     hold.choice === 'deliver' &&
-    options.billingMode === 'polar' &&
-    (await run((tx) => readUsageLimit(tx, 'polar', now())))?.state === 'capped';
-  // Capped rows stay pending, so oldest-first alone would hide every
-  // erasure behind the first full page until the cap lifts.
+    options.hosted === true &&
+    (await run((tx) => movementPaused(tx, true, now())));
+  // Paused rows stay pending, so oldest-first alone would hide every
+  // erasure behind the first full page until the pause lifts.
   // One index range per state (pending_idx), merged here: an IN list or an
   // OR across states would read and sort every pending receipt of the hold.
   const pendingStates: Receipt['state'][] = [
@@ -927,9 +927,9 @@ export async function processHeldPage(
           .orderBy(deliveries.createdAt, deliveries.id)
           .limit(HELD_PAGE),
       ),
-      // Capped rows stay pending, so oldest-first alone would hide every
-      // erasure behind the first full page until the cap lifts.
-      ...(capped
+      // Paused rows stay pending, so oldest-first alone would hide every
+      // erasure behind the first full page until the pause lifts.
+      ...(paused
         ? pendingStates.map((state) =>
             tx
               .select()
@@ -951,7 +951,7 @@ export async function processHeldPage(
     const ranges: Receipt[][] = [];
     for (const query of queries) ranges.push(await query);
     const unique = new Map(ranges.flat().map((r) => [r.id, r]));
-    const redacted = (r: Receipt) => (capped && r.topic === 'member.redacted' ? 0 : 1);
+    const redacted = (r: Receipt) => (paused && r.topic === 'member.redacted' ? 0 : 1);
     return [...unique.values()]
       .sort(
         (a, b) =>
@@ -1007,7 +1007,7 @@ export async function processHeldPage(
   });
   // Only senders need a body. Other paths check expiry from timestamps alone.
   const events =
-    (hold.choice === 'deliver' && !capped) || !unseen.length
+    (hold.choice === 'deliver' && !paused) || !unseen.length
       ? null
       : await run(async (tx) => {
           const { outboundEvents } = schema;
@@ -1033,7 +1033,7 @@ export async function processHeldPage(
     }
     if (!hold.choice) add(outcomes, 'cancelled', receipt.id);
     else if (hold.choice === 'skip') add(outcomes, 'skipped', receipt.id);
-    else if (!capped || receipt.topic === 'member.redacted') send.push(receipt);
+    else if (!paused || receipt.topic === 'member.redacted') send.push(receipt);
   }
   await setStates(run, outcomes);
   let yielded = false;
@@ -1057,11 +1057,11 @@ export async function processHeldPage(
   }
   const fullPage =
     pending.length === HELD_PAGE &&
-    (!capped || pending.every((receipt) => receipt.topic === 'member.redacted'));
+    (!paused || pending.every((receipt) => receipt.topic === 'member.redacted'));
   const more = yielded || recorded === HELD_PAGE || fullPage;
   // Keep scanning for late commits for 72 hours after enable. Resolve only
-  // after every recorded receipt has left the automatic-work states; a usage
-  // cap must not turn pending work into a completed hold.
+  // after every recorded receipt has left the automatic-work states; a
+  // pause must not turn pending work into a completed hold.
   await run(async (tx) => {
     // Serialize resolution with manual recovery and the retention sweeper.
     await tx.select({ id: holds.id }).from(holds).where(eq(holds.id, holdId)).for('update');

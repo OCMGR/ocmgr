@@ -257,7 +257,7 @@ export function registerAdmin(program: Command): void {
     .description('Create a workspace; prints its id')
     .requiredOption('--name <name>', 'Display name')
     .option('--slug <slug>', 'URL slug (default: derived from the name)')
-    .option('--from <workspace>', 'Parent workspace id or slug (shares its billing plan)')
+    .option('--from <workspace>', 'Parent workspace id or slug; usage is reported for the family')
     .option('--owner-email <email>', 'Existing user to add as owner; must own --from when supplied')
     .action(
       withOutput(

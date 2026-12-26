@@ -3,12 +3,12 @@ import { isOAuthBusyError } from '@ocmgr/connector-oauth';
 import type { Connector } from '@ocmgr/core';
 import {
   lockWorkspace as lockGraph,
-  readUsageLimit,
+  movementPaused,
   schema,
   type TenantDb,
   type TenantTx,
 } from '@ocmgr/db';
-import { CAP_DEFER_MAX_SECONDS, defineSystemJob } from '@ocmgr/jobs';
+import { defineSystemJob, PAUSE_DEFER_MAX_SECONDS } from '@ocmgr/jobs';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, inArray, lte } from 'drizzle-orm';
 import { z } from 'zod';
@@ -25,7 +25,7 @@ export const SyncPresenceOutput = z.strictObject({
   counts: PushPresenceOutput,
 });
 export interface PresenceRuntime {
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   connectorFor(row: { kind: string; config: Record<string, unknown> }): Connector | undefined;
   now?: () => Date;
 }
@@ -287,14 +287,10 @@ export function presenceJobs(runtime: PresenceRuntime) {
     run: async (p, ctx) => {
       // A job sent before a pause or a reschedule must honor the source's state.
       const ready = await ctx.db.tenant(p.workspaceId, async (tx) => {
-        // Presence is free at a usage cap, but a lapsed plan pauses all ingest.
-        if (
-          (await readUsageLimit(tx, runtime.billingMode ?? 'off', ctx.now()))?.pausedBy ===
-          'plan_lapsed'
-        ) {
+        if (await movementPaused(tx, runtime.hosted, ctx.now())) {
           await tx
             .update(schema.presenceSources)
-            .set({ nextPollAt: new Date(ctx.now().getTime() + CAP_DEFER_MAX_SECONDS * 1000) })
+            .set({ nextPollAt: new Date(ctx.now().getTime() + PAUSE_DEFER_MAX_SECONDS * 1000) })
             .where(
               and(
                 eq(schema.presenceSources.connectionId, p.connectionId),

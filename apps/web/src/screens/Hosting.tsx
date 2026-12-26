@@ -1,0 +1,104 @@
+/**
+ * The hosted subscription, as the app shows it: a banner when something is owed
+ * or has ended, and one panel above Usage with the way to pay.
+ *
+ * Both are absent on a self-hosted instance. There is no price, card form or
+ * invoice here: the control plane owns the subscription, and `manageUrl` is the
+ * page it named for a person to pay on.
+ */
+import { Link } from '@tanstack/react-router';
+import { useStats } from '../api/queries/workspace.js';
+import { activeWorkspace, useSession } from '../api/session.js';
+import { dayMonthYear } from '../lib/language.js';
+import { manageHref } from '../lib/redirect.js';
+import { cx, Panel } from '../ui/primitives.js';
+
+type HostingState = NonNullable<ReturnType<typeof useStats>['data']>['hosting'];
+
+const STATUS_WORDS = {
+  active: 'Active',
+  past_due: 'Payment failed',
+  canceled: 'Cancelled',
+} as const;
+
+const action =
+  'pressable shrink-0 rounded-control border border-rule px-2.5 py-[5px] text-fine text-ink hover:bg-panel';
+
+/** What stops, and when. */
+function consequence(hosting: HostingState): string {
+  if (!hosting.writes)
+    return 'This workspace is read-only. Reading, search and export still work, and nothing has been deleted.';
+  return hosting.readOnlyAt === null
+    ? 'Everything still works.'
+    : `Everything works until ${dayMonthYear(hosting.readOnlyAt)}. After that, this workspace is read-only.`;
+}
+
+function ManageBilling({ hosting }: { hosting: HostingState }) {
+  const session = useSession();
+  const href = manageHref(hosting.manageUrl);
+  if (!href) return null;
+  if (activeWorkspace(session.data)?.role !== 'owner')
+    return <span className="shrink-0 text-fine text-muted">Ask an owner to manage billing.</span>;
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={action}>
+      Manage billing ↗
+    </a>
+  );
+}
+
+/** Settings → Usage, above the counts. Nothing until the control plane has sent a state. */
+export function HostingPlan() {
+  const hosting = useStats().data?.hosting;
+  if (!hosting?.hosted || hosting.status === null) return null;
+  return (
+    <Panel>
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="hosting-plan">
+        <span className="flex min-w-0 flex-1 basis-60 items-center gap-3">
+          <Dot state={hosting.state} />
+          <span className="flex min-w-0 flex-col gap-px">
+            <span className="text-cell text-ink">Subscription: {STATUS_WORDS[hosting.status]}</span>
+            <span className="text-fine text-muted">
+              {hosting.message === null
+                ? 'Payment details and invoices are on the billing page.'
+                : `${hosting.message} ${consequence(hosting)}`}
+            </span>
+          </span>
+        </span>
+        <ManageBilling hosting={hosting} />
+      </div>
+    </Panel>
+  );
+}
+
+/** Never on a healthy subscription: a paying customer is not reminded of it on every screen. */
+export function HostingBanner() {
+  const hosting = useStats().data?.hosting;
+  if (!hosting?.hosted || hosting.state === 'open') return null;
+  return (
+    <div
+      className="flex items-center gap-3 border-b border-rule bg-wash px-6 py-2"
+      data-testid="hosting-banner"
+      role="status"
+    >
+      <Dot state={hosting.state} />
+      <p className="min-w-0 grow text-fine text-ink">
+        {hosting.message} {consequence(hosting)}
+      </p>
+      <Link to="/settings" search={{ section: 'usage' }} className={action}>
+        See subscription
+      </Link>
+    </div>
+  );
+}
+
+function Dot({ state }: { state: HostingState['state'] }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        'inline-block size-[7px] shrink-0 rounded-[2px]',
+        state === 'open' ? 'bg-healthy' : state === 'grace' ? 'bg-solid' : 'bg-ink',
+      )}
+    />
+  );
+}

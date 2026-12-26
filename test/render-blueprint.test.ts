@@ -286,10 +286,7 @@ describe('the hosted environment', () => {
       'Fly supplies its own process-group name; Render does not run Fly groups',
     ],
     ['OCMGR_JUDGMENT_FAKE', 'test-only calibration stand-in; never enabled by a hosted deployment'],
-    [
-      'OCMGR_EGRESS_HOSTS',
-      'load-test cells only; a hosted deployment never sets it, and OCMGR_BILLING=polar refuses it',
-    ],
+    ['OCMGR_EGRESS_HOSTS', 'load-test cells only; a customer deployment never sets it'],
     /*
      * Outbound events (ADR 0017). Both are read by the app and both are in
      * `doctor`'s schema — and both belong to the `events` resources, which are

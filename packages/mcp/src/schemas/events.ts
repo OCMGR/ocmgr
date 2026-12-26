@@ -176,17 +176,17 @@ export const PublishEventsOutput = z.object({
     .describe(
       'Selected events an automatic publication job still owns and will attempt itself; left to it rather than attempted twice.',
     ),
-  deferredByCap: z
+  deferredByPause: z
     .int()
     .describe(
-      'Selected events not sent because the workspace is over its usage cap. Always zero where billing is off.',
+      'Selected events not sent because the hosted subscription has ended. Always zero when self-hosted.',
     ),
-  capped: z
+  paused: z
     .boolean()
     .describe(
-      'True when the hosted usage cap held this call to member.redacted events, as it holds automatic publication. Repeating the call will not send more until the cap is lifted.',
+      'True when an ended hosted subscription held this call to member.redacted events, as it holds automatic publication. Repeating the call will not send more until somebody pays.',
     ),
-  hint: z.string().optional().describe('Present when capped: what lifts the cap.'),
+  hint: z.string().optional().describe('Present when paused: what lifts the pause.'),
   configured: z
     .boolean()
     .describe(

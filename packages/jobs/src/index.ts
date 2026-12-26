@@ -62,6 +62,7 @@ export {
   retryDeadLetters,
   workerIsLive,
 } from './ops.js';
+export * from './pause.js';
 export {
   createWorker,
   type JobLog,
@@ -70,4 +71,3 @@ export {
   type Worker,
   type WorkerOptions,
 } from './runner.js';
-export * from './usage.js';

@@ -55,7 +55,7 @@ export const create_tracked_link = defineTool({
   name: 'create_tracked_link',
   privacy: TOOL_PRIVACY.create_tracked_link,
   title: 'Create a tracked link',
-  description: `A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise), and a custom slug on a pool host also needs an active plan where billing is on.${OFF}`,
+  description: `A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise).${OFF}`,
   input: CreateTrackedLinkInput,
   output: TrackedLinkView,
   annotations: WRITE('Create a tracked link', false),

@@ -1691,7 +1691,7 @@
       "post": {
         "operationId": "create_tracked_link",
         "summary": "Create a tracked link",
-        "description": "A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise), and a custom slug on a pool host also needs an active plan where billing is on. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.\n\nNeeds the `write` scope. The same capability is `create_tracked_link` over MCP and `ocmgr links create` at a terminal.",
+        "description": "A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise). Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.\n\nNeeds the `write` scope. The same capability is `create_tracked_link` over MCP and `ocmgr links create` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -33959,7 +33959,7 @@
       "post": {
         "operationId": "create_workspace",
         "summary": "Create workspace",
-        "description": "Create an empty workspace on this instance owned by the calling person. Owners only; shares the current workspace’s billing plan and obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO. Writes remain subject to the current plan.\n\nNeeds the `admin` scope. The same capability is `create_workspace` over MCP and `ocmgr workspace create` at a terminal.",
+        "description": "Create an empty workspace on this instance owned by the calling person. Owners only; obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO.\n\nNeeds the `admin` scope. The same capability is `create_workspace` over MCP and `ocmgr workspace create` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -52703,83 +52703,71 @@
                         "byStatus"
                       ]
                     },
-                    "billing": {
+                    "hosting": {
                       "type": "object",
                       "properties": {
-                        "billingWorkspace": {
-                          "type": [
-                            "object",
-                            "null"
-                          ],
-                          "properties": {
-                            "id": {
-                              "type": "string"
-                            },
-                            "name": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "name"
-                          ]
-                        },
-                        "tier": {
-                          "type": "string",
-                          "enum": [
-                            "none",
-                            "starter",
-                            "pro"
-                          ]
-                        },
-                        "mode": {
-                          "type": "string",
-                          "enum": [
-                            "off",
-                            "polar"
-                          ],
-                          "description": "Defaults to off on self-hosted instances: no billing gates or charges; remaining fields are inert."
+                        "hosted": {
+                          "type": "boolean",
+                          "description": "False on a self-hosted instance, where nothing is ever stopped."
                         },
                         "status": {
-                          "type": "string",
-                          "enum": [
-                            "none",
-                            "trialing",
-                            "active",
-                            "past_due",
-                            "canceled"
-                          ],
-                          "description": "What this workspace is paying for. `none` means it has never checked out."
-                        },
-                        "endsAt": {
                           "type": [
                             "string",
                             "null"
                           ],
-                          "description": "When the status stops being true: the end of the trial, or of the paid period."
+                          "enum": [
+                            "active",
+                            "past_due",
+                            "canceled",
+                            null
+                          ],
+                          "description": "The hosted subscription. Null when self-hosted, or before a state has arrived."
                         },
                         "state": {
                           "type": "string",
                           "enum": [
                             "open",
                             "grace",
-                            "locked"
+                            "read_only"
                           ],
-                          "description": "open: unrestricted. grace: failed payment or pending cancellation; unrestricted until the deadline. locked: writes return 402; reads, search and export continue. Always open when billing is off."
+                          "description": "open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue."
                         },
                         "writes": {
                           "type": "boolean",
-                          "description": "Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; data, reads and exports remain available. Payment restores writes."
+                          "description": "Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; nothing is deleted, and paying restores writes."
+                        },
+                        "readOnlyAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "When writes stop, or stopped."
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Why, in one sentence. Null when open."
+                        },
+                        "manageUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Where a person manages payment."
                         }
                       },
                       "required": [
-                        "mode",
+                        "hosted",
                         "status",
-                        "endsAt",
                         "state",
-                        "writes"
+                        "writes",
+                        "readOnlyAt",
+                        "message",
+                        "manageUrl"
                       ],
-                      "description": "Check before diagnosing a failed write: 402 means lapsed billing. A person must resolve it in Settings → Billing; retrying will not help."
+                      "description": "Check before diagnosing a failed write: 402 means the hosted subscription has ended. A person must resolve it at manageUrl; retrying will not help."
                     },
                     "trackedLinks": {
                       "type": "object",
@@ -52829,7 +52817,7 @@
                     "members",
                     "links",
                     "review",
-                    "billing",
+                    "hosting",
                     "trackedLinks"
                   ]
                 }
@@ -53985,19 +53973,6 @@
                         "null"
                       ]
                     },
-                    "usageCapEvents": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
-                      "minimum": 0,
-                      "maximum": 2147483647
-                    },
-                    "usageAlertFraction": {
-                      "type": "number",
-                      "exclusiveMinimum": 0,
-                      "maximum": 1
-                    },
                     "enrichmentCaps": {
                       "type": "object",
                       "properties": {
@@ -54040,24 +54015,6 @@
                     "eventsIncludePersonalData": {
                       "type": "boolean",
                       "description": "Whether outbound event payloads may carry email addresses, profile URLs, avatar URLs and city and country alongside the ids and the display name. False by default: a webhook body ends up in the subscriber’s request log, queue, retry store and vendor’s delivery log, none of which an erasure request can reach. Turning it on is retroactive for nothing — an event already recorded keeps the payload it was recorded with."
-                    },
-                    "billingWorkspace": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ]
                     },
                     "workspaceLimit": {
                       "type": [
@@ -54108,7 +54065,6 @@
                     "replySlaHours",
                     "teamTag",
                     "eventsIncludePersonalData",
-                    "billingWorkspace",
                     "workspaceLimit",
                     "workspaceId",
                     "workspaceName",
@@ -54203,19 +54159,6 @@
                     "additionalProperties": false,
                     "description": "Owner opt-out for both judgment and tone. Audited; default enabled when the instance has a key."
                   },
-                  "usage_cap_events": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  "usage_alert_fraction": {
-                    "type": "number",
-                    "exclusiveMinimum": 0,
-                    "maximum": 1
-                  },
                   "enrichment_caps": {
                     "type": "object",
                     "properties": {
@@ -54269,19 +54212,6 @@
                     "minimum": 1,
                     "maximum": 8760,
                     "description": "Hours before an unanswered question is flagged: from 1 to 8760 (a year)."
-                  },
-                  "usageCapEvents": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  "usageAlertFraction": {
-                    "type": "number",
-                    "exclusiveMinimum": 0,
-                    "maximum": 1
                   },
                   "enrichmentCaps": {
                     "type": "object",
@@ -54369,19 +54299,6 @@
                         "string",
                         "null"
                       ]
-                    },
-                    "usageCapEvents": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
-                      "minimum": 0,
-                      "maximum": 2147483647
-                    },
-                    "usageAlertFraction": {
-                      "type": "number",
-                      "exclusiveMinimum": 0,
-                      "maximum": 1
                     },
                     "enrichmentCaps": {
                       "type": "object",
@@ -58662,27 +58579,10 @@
                             "string",
                             "null"
                           ]
-                        },
-                        "lastSyncAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "allowance": {
-                          "type": "string",
-                          "enum": [
-                            "known",
-                            "unknown",
-                            "not_applicable"
-                          ],
-                          "description": "Whether this workspace’s usage cap can be evaluated. `unknown` means it has a cap and the plan allowance has not been read back from Polar — our reconcile, not the customer’s spend. Nothing is paused for it."
                         }
                       },
                       "required": [
-                        "lastRollupAt",
-                        "lastSyncAt",
-                        "allowance"
+                        "lastRollupAt"
                       ]
                     },
                     "queue": {
@@ -67354,7 +67254,7 @@
       "get": {
         "operationId": "get_usage",
         "summary": "Read data movement usage",
-        "description": "Daily incoming and outgoing event counts for this calendar month and last, with free backfill separate. Hosted includes the allowance, owner cap and estimated overage events. Workspace counts stay local; family adds this month’s combined billable counts and per-workspace split, and cap state uses the billing parent’s allowance and cap. Counts refresh twice daily; reads never consume usage. Over stdio MCP billing is always off (ADR 0018), so billing reads off there whatever OCMGR_BILLING says; ocmgr usage at the same terminal does read it.\n\nNeeds the `read` scope. The same capability is `get_usage` over MCP and `ocmgr usage` at a terminal.",
+        "description": "Daily incoming and outgoing event counts for this calendar month and last, with imported history separate. Reporting only: nothing is charged or limited by it. Counts are for this workspace; on a hosted instance with several workspaces, family adds this month’s total and the split. Counts refresh twice daily.\n\nNeeds the `read` scope. The same capability is `get_usage` over MCP and `ocmgr usage` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -67483,12 +67383,6 @@
                         "null"
                       ],
                       "properties": {
-                        "billingWorkspaceId": {
-                          "type": "string"
-                        },
-                        "billingWorkspaceName": {
-                          "type": "string"
-                        },
                         "workspaces": {
                           "type": "array",
                           "items": {
@@ -67499,9 +67393,6 @@
                               },
                               "name": {
                                 "type": "string"
-                              },
-                              "holdsPlan": {
-                                "type": "boolean"
                               },
                               "current": {
                                 "type": "boolean"
@@ -67516,7 +67407,6 @@
                             "required": [
                               "id",
                               "name",
-                              "holdsPlan",
                               "current",
                               "eventsIn",
                               "eventsOut"
@@ -67531,20 +67421,11 @@
                         }
                       },
                       "required": [
-                        "billingWorkspaceId",
-                        "billingWorkspaceName",
                         "workspaces",
                         "eventsIn",
                         "eventsOut"
                       ],
-                      "description": "Current calendar-month billable events for the billing family; null with billing off or for a standalone workspace. Existing counts remain local."
-                    },
-                    "billing": {
-                      "type": "string",
-                      "enum": [
-                        "off",
-                        "polar"
-                      ]
+                      "description": "This calendar month across every workspace made from the same first one, on a hosted instance with more than one. Null otherwise. All other counts are for this workspace alone."
                     },
                     "days": {
                       "type": "array",
@@ -67565,26 +67446,12 @@
                           },
                           "count": {
                             "type": "number"
-                          },
-                          "billed_at": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "submitted_count": {
-                            "type": [
-                              "number",
-                              "null"
-                            ]
                           }
                         },
                         "required": [
                           "day",
                           "metric",
-                          "count",
-                          "billed_at",
-                          "submitted_count"
+                          "count"
                         ]
                       }
                     },
@@ -67710,21 +67577,13 @@
                               "hasKey",
                               "lastCallAt"
                             ]
-                          },
-                          "estimated_billable_events": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "description": "Calendar-month estimate using the root plan allowance and that month’s family total when billing is shared (including the current month); totals remain workspace-local."
                           }
                         },
                         "required": [
                           "month",
                           "totals",
                           "judgment",
-                          "tone",
-                          "estimated_billable_events"
+                          "tone"
                         ]
                       }
                     },
@@ -67733,53 +67592,12 @@
                         "string",
                         "null"
                       ]
-                    },
-                    "included_events": {
-                      "type": [
-                        "number",
-                        "null"
-                      ]
-                    },
-                    "cap_events": {
-                      "type": [
-                        "number",
-                        "null"
-                      ]
-                    },
-                    "alert_fraction": {
-                      "type": "number"
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "open",
-                        "capped"
-                      ]
-                    },
-                    "allowance": {
-                      "type": "string",
-                      "enum": [
-                        "known",
-                        "unknown"
-                      ]
-                    },
-                    "allowance_note": {
-                      "type": "string"
-                    },
-                    "tier": {
-                      "type": "string",
-                      "enum": [
-                        "none",
-                        "starter",
-                        "pro"
-                      ]
                     }
                   },
                   "required": [
                     "judgment",
                     "tone",
                     "family",
-                    "billing",
                     "days",
                     "months",
                     "refreshed_at"
@@ -68481,11 +68299,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "usage_state": {
-                      "type": "string",
+                    "paused": {
+                      "type": "boolean",
                       "enum": [
-                        "capped"
-                      ]
+                        true
+                      ],
+                      "description": "Received and held: the subscription on this hosted instance has ended."
                     },
                     "duplicate": {
                       "type": "boolean"
@@ -68619,11 +68438,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "usage_state": {
-                      "type": "string",
+                    "paused": {
+                      "type": "boolean",
                       "enum": [
-                        "capped"
-                      ]
+                        true
+                      ],
+                      "description": "Received and held: the subscription on this hosted instance has ended."
                     },
                     "inbound_event_id": {
                       "type": "string",
@@ -68807,11 +68627,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "usage_state": {
-                      "type": "string",
+                    "paused": {
+                      "type": "boolean",
                       "enum": [
-                        "capped"
-                      ]
+                        true
+                      ],
+                      "description": "Received and held: the subscription on this hosted instance has ended."
                     },
                     "inbound_event_id": {
                       "type": "string",
@@ -68988,11 +68809,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "usage_state": {
-                      "type": "string",
+                    "paused": {
+                      "type": "boolean",
                       "enum": [
-                        "capped"
-                      ]
+                        true
+                      ],
+                      "description": "Received and held: the subscription on this hosted instance has ended."
                     },
                     "inbound_event_id": {
                       "type": "string",
@@ -70058,7 +69880,7 @@
       "post": {
         "operationId": "publish_events",
         "summary": "Publish pending events",
-        "description": "Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it honours a hosted usage cap (only member.redacted is sent; capped says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.\n\nNeeds the `admin` scope. The same capability is `publish_events` over MCP and `ocmgr events publish` at a terminal.",
+        "description": "Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.\n\nNeeds the `admin` scope. The same capability is `publish_events` over MCP and `ocmgr events publish` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -70160,17 +69982,17 @@
                       "type": "integer",
                       "description": "Selected events an automatic publication job still owns and will attempt itself; left to it rather than attempted twice."
                     },
-                    "deferredByCap": {
+                    "deferredByPause": {
                       "type": "integer",
-                      "description": "Selected events not sent because the workspace is over its usage cap. Always zero where billing is off."
+                      "description": "Selected events not sent because the hosted subscription has ended. Always zero when self-hosted."
                     },
-                    "capped": {
+                    "paused": {
                       "type": "boolean",
-                      "description": "True when the hosted usage cap held this call to member.redacted events, as it holds automatic publication. Repeating the call will not send more until the cap is lifted."
+                      "description": "True when an ended hosted subscription held this call to member.redacted events, as it holds automatic publication. Repeating the call will not send more until somebody pays."
                     },
                     "hint": {
                       "type": "string",
-                      "description": "Present when capped: what lifts the cap."
+                      "description": "Present when paused: what lifts the pause."
                     },
                     "configured": {
                       "type": "boolean",
@@ -70206,8 +70028,8 @@
                     "failed",
                     "pendingRemaining",
                     "ownedByJob",
-                    "deferredByCap",
-                    "capped",
+                    "deferredByPause",
+                    "paused",
                     "configured",
                     "errors"
                   ]

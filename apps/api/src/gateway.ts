@@ -143,10 +143,13 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
           { headers: { 'content-type': 'application/json' } },
         );
       }
-      if (needed === 'write' && deps.planGate) {
-        const access = await deps.planGate.access(workspace);
+      if (needed === 'write' && deps.hostingGate) {
+        const access = await deps.hostingGate.access(workspace);
         if (!access.writes)
-          return jsonRpc(402, 'Workspace writing is paused; check billing in Settings.');
+          return jsonRpc(
+            402,
+            'Writing is paused because the hosted subscription has ended. Check Settings → Usage.',
+          );
       }
       const server = new Server(
         { name: `Datum gateway: ${row.displayName}`, version: '1.0.0' },

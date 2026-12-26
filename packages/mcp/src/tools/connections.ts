@@ -1,4 +1,4 @@
-import { readUsageLimit } from '@ocmgr/db';
+import { movementPaused } from '@ocmgr/db';
 import {
   assertAgentConnectionWrite,
   CsvUploadBatch,
@@ -210,13 +210,13 @@ export const replay_inbound = defineTool({
       );
       return { ...receipt, dryRun: true };
     }
-    const { receipt, capped } = await ctx.run(async (tx) => {
+    const { receipt, paused } = await ctx.run(async (tx) => {
       const receipt = await replayInbound(tx, input.id);
-      const capped = (await readUsageLimit(tx, ctx.billingMode ?? 'off'))?.state === 'capped';
-      return { receipt, capped };
+      const paused = await movementPaused(tx, ctx.managed);
+      return { receipt, paused };
     });
     // The recovery sweep owns any notification missed after the commit.
-    if (capped) return { ...receipt, usage_state: 'capped' as const };
+    if (paused) return { ...receipt, paused: true as const };
     await ctx.enqueueInbound?.(receipt.inbound_event_id).catch(() => undefined);
     return receipt;
   },
@@ -235,14 +235,14 @@ export const push_source_data = defineTool({
   cli: 'ocmgr sources push',
   route: 'POST /v1/sources/{id}/push',
   handler: async (ctx, input) => {
-    const { receipt, capped } = await intakeRetry()(() =>
+    const { receipt, paused } = await intakeRetry()(() =>
       ctx.run(async (tx) => {
         const receipt = await pushSourceData(tx, input, ctx.actor);
-        const capped = (await readUsageLimit(tx, ctx.billingMode ?? 'off'))?.state === 'capped';
-        return { receipt, capped };
+        const paused = await movementPaused(tx, ctx.managed);
+        return { receipt, paused };
       }),
     );
-    if (capped) return { ...receipt, usage_state: 'capped' as const };
+    if (paused) return { ...receipt, paused: true as const };
     await ctx.enqueueInbound?.(receipt.inbound_event_id).catch(() => undefined);
     return receipt;
   },

@@ -68,7 +68,7 @@ import {
 export interface SinkRuntime extends PieceRuntime {
   idempotency_key?: string;
   event_id?: string;
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   connectorFor(row: { kind: string; config: Record<string, unknown> }): Connector | undefined;
   /** Swap the catalogue for a fixture mapping. */
   catalogue?(id: string): SinkMapping;

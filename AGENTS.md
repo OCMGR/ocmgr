@@ -275,8 +275,7 @@ docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
   | `sync.deliver` | `sync.sweep`, `sync.backfill_page`, `sync.retry` | up to 20 ready delivery jobs per fetch, one head per subject; compatible warehouse upserts share a statement; untouched pending member/organisation state can coalesce with retained skipped rows; previously attempted warehouse rows, CRM/S3 and cleanup actions remain individual, at most four per process with waiting before claim |
   | `sync.backfill_page` | `ocmgr sink backfill`, REST/MCP | one keyset page of a sink's filtered walk, 500 members |
   | `sync.retry` | `sync.sweep`, or a person | recover pending sink deliveries, respecting persisted backoff |
-  | `usage.sync` | 00:50 UTC, hosted only | submit closed-day billable counts to configured Polar meters (ADR 0034) |
-  | `usage.rollup` | 00:40 and 12:40 UTC | recompute three UTC days of movement (ADR 0034), including free backfill |
+  | `usage.rollup` | 00:40 and 12:40 UTC | recompute three UTC days of movement (ADR 0034), backfill counted separately |
   | `organisation_set.sweep` / `organisation_set.refresh` | hourly at minute 11, or inline relevant changes | materialise saved organisation-only filters with team excluded; emit set entries and departures |
   | `links.compact` | hourly at minute 41, core partition | ADR 0046 retention: through `db.sweeper()`, fold each closed UTC day of anonymous tracked-link clicks older than 13 months into one `link_click_days` row per link and delete those clicks, at most twenty batches of 200 links per invocation; personal clicks are never touched. Oldest day first, and a day that fails is logged and skipped for the run, which is then marked failed, so it cannot stop the days after it. Scheduled whatever `OCMGR_LINKS` says, because retention is owed to rows already stored |
   | `attribution.sweep` | cron, every five minutes, only while `OCMGR_LINKS=on` | find the workspaces holding a tracked link, then per workspace resolve conversions ingested in the last week that have no stored answer and refresh up to 500 older-model answers per page regardless of age, 20 pages a job (ADR 0046, hand-off 30); merges and splits re-resolve inside their own recompute, and an ordinary delivery or backfill page does not |
@@ -497,7 +496,7 @@ The `ocmgr` binary lives in `packages/cli` and runs against any Postgres 17.
    ocmgr activity [--member <id>] [--source slack] [--since 2026-08-01]
    ocmgr export --format csv --out members.csv
    ocmgr apikey create --scopes read,write --name "zapier"          # the REST credential; the secret is printed once
-   ocmgr billing status                                             # hosted only; says "off" and gates nothing on a self-host install
+   ocmgr usage                                                      # what moved in and out, this month and last
    ocmgr connection discover <connectionId>                          # the channels a rule can post to, with their ids
    ocmgr routing rule create "New issues → #support" --source github --connection <id> --channel C0123456
    ocmgr routing rule create "Champions → me" --source github --connection <id> --user U0123456   # or --user-email ada@example.com: a DM, not a channel
@@ -546,13 +545,10 @@ changes a tag, a segment or a custom field). Without that
 variable the write tools are still listed — an agent should be able to tell
 "not permitted here" from "does not exist" — and refuse with the switch named.
 Over the hosted transport below, live scopes filter the listed schemas; initialization
-instructions retain withheld names and the scopes that unlock them. Both transports are compact by default; stdio keeps its named-switch refusals. One
-thing the environment deliberately does *not* decide here is billing, which
-is pinned `off` in a stdio server whatever `OCMGR_BILLING` says (ADR 0018) —
-there is no request to refuse in a process somebody started at their own
-terminal against their own `DATABASE_URL` — so `get_usage` reports
-`billing: off` and `set_workspace_settings` refuses `usage_cap_events` while
-`ocmgr usage` at the same terminal reads the environment and does not.
+instructions retain withheld names and the scopes that unlock them. Both transports are compact by default; stdio keeps its named-switch refusals. A
+stdio server never enforces a hosted subscription, whatever `OCMGR_HOSTED` says:
+it is a process somebody started at their own terminal against their own
+`DATABASE_URL`, so `workspace_stats.hosting.hosted` is always false there.
 
 Client configuration is the same JSON everywhere:
 
@@ -995,57 +991,39 @@ an hour ending in a dead letter that says "ratelimited". `ocmgr routing
 deliveries --status skipped` is the first thing to run when somebody reports
 that routing is broken.
 
-## Billing (hosted only, ADRs 0018 and 0034)
+## Hosted subscriptions
 
-`OCMGR_BILLING` is `off` by default and that is what a self-hosted
-OCMGR is: no `/webhooks/polar`, no `/v1/billing/*`, no Billing section in
-Settings, no gate on any write and no Polar client in the process. Everything
-below is the hosted instance.
+This repository takes no money. Signup, checkout, invoices and subscription state
+belong to the hosted control plane in the internal repository, and there is no
+Polar client, plan, tier, allowance or price here. `packages/auth/src/polar-webhook.ts`
+is the one Polar file left: the control plane imports its signature functions, and
+`signForward` signs every control-to-cell message.
 
-**Two products, one status.** `workspace_settings` carries the plan columns —
-`plan_status` (`none`, `trialing`, `active`, `past_due`, `canceled`),
-`plan_ends_at`, `polar_customer_id`, `polar_subscription_id`, `plan_tier` and
-`plan_included_events` — and nothing
-about prices, intervals or invoices, which are Polar's and are read from Polar.
-The Polar customer *is* the workspace: every call names the workspace id as
-`external_id`, so the second owner to reach the checkout lands on the same
-customer as the first.
+**One row, sent by the control plane.** On an instance with `OCMGR_HOSTED=1` and
+`OCMGR_POLAR_FORWARD_SECRET`, `POST /webhooks/control/hosting` takes a signed
+`{status, readOnlyAt, pausedAt, manageUrl, sentAt}` and stores it in
+`ops.hosting_state`. An older `sentAt` never replaces a newer one, so a replay is
+harmless. The control plane computes both dates; the app only compares them with
+the clock. No row means fully open, so a cell whose control plane is unreachable
+keeps working, and a self-hosted instance mounts neither the route nor the gate.
 
-**`@polar-sh/better-auth` is deliberately not used**, though ADR 0018 named it.
-Its checkout makes the signed-in *user* the Polar customer and puts
-`referenceId` in the checkout metadata, which is not organisation-scoped
-billing however it is read; its routes also run inside Better Auth, whose pool
-cannot reach `workspace_settings` at all. `packages/auth/src/billing.ts` carries
-the full argument and the SDK calls that replaced it; `packages/auth/src/polar-webhook.ts` is the shared,
-database-free signature boundary used by cells and the hosted control plane.
+**The gate stops writes and never stops reads.** From `readOnlyAt`, every write on
+`/v1`, `/community/v1`, `/api/v2` and hosted MCP answers `402 PAYMENT_REQUIRED`.
+Every read, search, export and the whole web UI keep working, and nothing is
+deleted for non-payment, ever. The exemptions are in `apps/api/src/hosting-gate.ts`:
+the API-key routes (a credential is how somebody leaves with their data),
+cancelling an event subscription (it stops a copy leaving), SCIM (removing access
+must not wait for an invoice) and both erasure routes (erasure is owed to a third
+party). From `pausedAt`, ingest, publication, sinks and routines wait as well;
+`member.redacted` still goes out. `movementPaused` is that second test.
 
-**The gate stops writes and never stops reads.** Past a fourteen-day grace
-window from `plan_ends_at`, a lapsed workspace answers `402 PAYMENT_REQUIRED`
-to every write on `/v1`, `/community/v1` and `/api/v2` — and keeps serving every
-read, every search, every export and the whole web UI, indefinitely. Nothing is
-deleted for non-payment, ever. Four things are exempt whatever the plan says:
-the API-key routes (a credential is how somebody leaves with their data), the
-two billing routes (a lock whose key is behind the lock is not a lock),
-cancelling an event subscription (it stops a copy leaving) and both erasure
-routes, `POST /v1/members/{id}/erase` and `DELETE /community/v1/user/{email}`
-(erasure is owed to a third party).
+**Nothing inside `db.tenant()` can change it.** `ocmgr_app` may only read the row;
+`createHostingWriter` holds the owner-role handle, and the signed route is its only
+caller. `workspace_stats.hosting` is what every surface reports.
 
-**Nothing inside `db.tenant()` can change what a workspace has paid for.**
-Migration 0036 revokes `ocmgr_app`'s table-wide UPDATE on
-`workspace_settings` and re-grants it column by column, without the plan columns —
-otherwise the gate would be a check the thing it gates could switch off. The
-two writers, the `/webhooks/polar` handler and the nightly `billing.reconcile`
-job, hold the owner-role handle from `createBillingWriter`.
-
-Extra workspaces share their root workspace's plan and Polar customer; parent
-webhooks and reconciliation mirror plan columns without copying Polar ids.
-Usage caps and alerts evaluate the family's combined usage against the root's
-allowance and cap, and checkout and portal redirects are refused in children.
-
-**A lost webhook heals overnight.** `billing.reconcile` asks *Polar* which
-subscriptions exist for either product and writes each answer to the workspace its
-customer names, which also covers the case a "refresh what we know about" job
-cannot reach: a workspace whose very first delivery was the one that was lost.
+The `plan_*`, `polar_*`, `usage_cap_events` and `usage_alert_fraction` columns of
+`workspace_settings`, and `usage_days.billed_at` and `submitted_count`, are unread
+and wait for a contract migration in a later release.
 
 ## Layout
 
@@ -1064,16 +1042,10 @@ Saved reports: `list_reports`, `get_report`, `restore_default_reports`, `create_
 Report updates also pin up to six reports to Home.
 
 Usage (ADR 0034): `usage_days` holds derived UTC-day counts, written only by the
-owner-role rollup. `get_usage` / `ocmgr usage` / `GET /v1/usage` and Settings
-show this month and last. Backfill, presence, empty polls, reads, matching and
-BYO enrichment are free. `POLAR_PRODUCT_STARTER` and `POLAR_PRODUCT_PRO` select
-the hosted products; checkout requires a tier and reconcile caches the included
-allowance from Polar meter-credit benefits. Self-host shows counts only.
-
-Hosted `usage.sync` uses `POLAR_METER_EVENTS_IN` and `POLAR_METER_EVENTS_OUT`;
-SDK 0.49.0 supports meters, metered prices, credits and idempotent ingestion.
-It freezes submission counts and records Polar acknowledgement in `billed_at`.
-Usage caps and alerts never affect a self-host worker or any read surface.
+owner-role rollup. `get_usage` / `ocmgr usage` / `GET /v1/usage` and Settings →
+Usage show this month and last, with backfill separate, and on an instance with
+extra workspaces the month of each one the caller belongs to. It is a report:
+nothing is charged, capped or alerted on from it.
 
 **Agent privacy** (ADR 0047): `workspace_settings.agent_privacy` is `standard`, `masked` or `pseudonymous`. Hosted MCP, stdio, explore, agent-purpose `/v1` keys, MCP Events, routines and send-to-agent follow it; ordinary CLI, sessions, integration keys, webhooks and sinks retain their gates. `invokeTool` applies declared output privacy paths; every tool must classify its output in `tool-privacy.ts`, with schema paths checked by tests, and `packages/mcp/test/agent-privacy-sweep.test.ts` calls every tool with canary data, so a new tool needs a sweep entry. Its `refuse` annotations are checked before the handler outside standard: files and rendered content (every `export_*`, `mint_link_recipients`, `run_report` as csv/svg/png), new or retargeted destinations and sinks, turning `events_include_personal_data` on, and integration-purpose keys; `agent_visible: true` is refused on every agent channel. Masked mode masks every address in a result. Pseudonymous references are `memberRef`/`memberLabel`/`memberResolvable` (`{{datum:<member id>}}`) beside an object's own keys; code identifiers stay `ocmgr`. The analyst transaction suppresses `display_name`, small-organisation names and activity and thread titles before SQL expressions. Custom values need `agent_visible`. This is pseudonymisation, not anonymisation. Gateway resolution and `act` are built; embedded/ephemeral references and piece actions are built; sensitive custom fields wait for a customer.
 
@@ -1109,4 +1081,4 @@ bytes and `ceil(chars/4)` estimate, including a separate reviewed-plan compariso
 
 **Observed event attendance** (draft ADR 0044): `list_event_attendance` / `ocmgr attendance list` / `GET /v1/event-attendance` pages confirmations for one member across current accounts and events, or one configured Circle event. `export_event_attendance` / `ocmgr attendance export` / `GET /v1/export/event-attendance` streams all matching pages as admin-only CSV/JSON. Occurrence time is unknown; original receipt observation time survives replay. These insert-only, erasure-aware facts do not create contribution activity.
 
-**Tracked links** (ADR 0046): off unless `OCMGR_LINKS=on`, and while off every link tool refuses with `CONFIG` naming the switch and ingest stores no attribution. `create_tracked_link` / `ocmgr links create` / `POST /v1/tracked-links` and ten siblings (`https://ocmgr.com/docs/reference`) keep workspace-owned short links on the `OCMGR_LINK_POOL_HOSTS` domains or the instance's own `/l/<slug>`. A slug, once used, is held forever by its link (`link_slugs` is unique on `(host, slug)` across workspaces and insert-only); custom slugs are refused on the instance host and against a reserved list. On a hosted instance (`OCMGR_HOSTED=1` or `OCMGR_BILLING=polar`) a pool domain, or the instance host, needs a workspace owner with a verified email, and is refused `FORBIDDEN` otherwise; a custom slug on a pool domain also needs an active plan where billing is on; a self-host operator's pool domains are their own and carry no bar. `takedown_tracked_link` (admin scope, or `ocmgr links takedown` by id or short URL at a terminal) stops one link without touching its host, and only the operator restores it. Recipient tokens are minted per segment as CSV only, stored as SHA-256 and capped per day (`OCMGR_LINK_DAILY_MINT_CAP`); a token opened from three networks in a UTC day stops being evidence that day, so that day's clicks are marked `suspect` (`clear_link_click_suspect` undoes it). A connector may hand a registration `ActivityAttribution` (five UTMs, a click token, a referrer host; an email-shaped value is refused), stored insert-only in `activity_attributions`; a value that does not conform is dropped rather than refusing the delivery. `resolve_tracked_link(host, slug)` is the one pre-tenant read, executable only by `ocmgr_sweeper`. The redirect (`apps/api/src/link-redirect.ts`) answers `/l/<slug>`, `/l/<slug>/q` (a QR scan, `via = qr`) and `/l/<slug>/<token>` on the instance host, and the same three at the root of a pool or verified custom host, chosen by `Host` before any router so a link domain serves nothing else of the app (they are in `REST_WITHOUT_TOOL`); with the switch off all of it is 404. A 302 with the link's own UTMs; retired slugs still redirect, archived links answer 410. Resolutions are cached in-process for 60 seconds and a stale entry still redirects when the database cannot answer; a cached miss costs nothing; an uncached slug or `Host` is charged to the client (its /64 on IPv6), or past that to a small global overflow, before any lookup and coalesced per key, a stale entry stands in for five minutes at most, and lookups and inserts together hold at most a quarter of the pool (`sidePathSlots`); the click insert has a 250 ms budget and fails open into `clicksDropped` on `/healthz?deep=1`, with no queue job per click. A recipient token is looked up by hash and never forwarded; `Sec-GPC: 1` records an anonymous, hashless click; no client address is stored or logged for a redirect. User agents are classified from data in `packages/core/src/link-user-agents.ts` (preview, bot, scanner rows are kept and never counted). `links.compact` folds anonymous clicks older than 13 months into `link_click_days`; `doctor`'s `link_host` check asks every pool domain's `/healthz` for this instance's fingerprint. The resolver (hand-off 30) credits each conversion — an event registration, a join, a form, a sign-up — to a link in strict precedence: a reported click token, then a reported `utm_content` carrying exactly one link's first slug (or, for an overridden `utm_content`, a UTM tuple naming exactly one link), then the member's own latest click inside a fixed window (seven days before an event registration on a link to that event, 24 hours before anything else); anonymous, bot and suspect clicks never attribute. Answers live in `conversion_attributions`, `attribution.sweep` resolves new conversions every five minutes (a week's lookback), and a merge or split re-resolves its members inside the profile recompute that made it. `get_attribution_report` reads the last 90 days unless given `since` or an event, and `rebuild_attribution` commits a page at a time. `get_attribution_report`, `list_conversion_attributions`, `explain_attribution` and the admin `rebuild_attribution` (`ocmgr attribution report|conversions|explain|rebuild`) refuse with `CONFIG` while the switch is off, and leave your team out unless `team: true`.
+**Tracked links** (ADR 0046): off unless `OCMGR_LINKS=on`, and while off every link tool refuses with `CONFIG` naming the switch and ingest stores no attribution. `create_tracked_link` / `ocmgr links create` / `POST /v1/tracked-links` and ten siblings (`https://ocmgr.com/docs/reference`) keep workspace-owned short links on the `OCMGR_LINK_POOL_HOSTS` domains or the instance's own `/l/<slug>`. A slug, once used, is held forever by its link (`link_slugs` is unique on `(host, slug)` across workspaces and insert-only); custom slugs are refused on the instance host and against a reserved list. On a hosted instance (`OCMGR_HOSTED=1`) a pool domain, or the instance host, needs a workspace owner with a verified email, and is refused `FORBIDDEN` otherwise; a self-host operator's pool domains are their own and carry no bar. `takedown_tracked_link` (admin scope, or `ocmgr links takedown` by id or short URL at a terminal) stops one link without touching its host, and only the operator restores it. Recipient tokens are minted per segment as CSV only, stored as SHA-256 and capped per day (`OCMGR_LINK_DAILY_MINT_CAP`); a token opened from three networks in a UTC day stops being evidence that day, so that day's clicks are marked `suspect` (`clear_link_click_suspect` undoes it). A connector may hand a registration `ActivityAttribution` (five UTMs, a click token, a referrer host; an email-shaped value is refused), stored insert-only in `activity_attributions`; a value that does not conform is dropped rather than refusing the delivery. `resolve_tracked_link(host, slug)` is the one pre-tenant read, executable only by `ocmgr_sweeper`. The redirect (`apps/api/src/link-redirect.ts`) answers `/l/<slug>`, `/l/<slug>/q` (a QR scan, `via = qr`) and `/l/<slug>/<token>` on the instance host, and the same three at the root of a pool or verified custom host, chosen by `Host` before any router so a link domain serves nothing else of the app (they are in `REST_WITHOUT_TOOL`); with the switch off all of it is 404. A 302 with the link's own UTMs; retired slugs still redirect, archived links answer 410. Resolutions are cached in-process for 60 seconds and a stale entry still redirects when the database cannot answer; a cached miss costs nothing; an uncached slug or `Host` is charged to the client (its /64 on IPv6), or past that to a small global overflow, before any lookup and coalesced per key, a stale entry stands in for five minutes at most, and lookups and inserts together hold at most a quarter of the pool (`sidePathSlots`); the click insert has a 250 ms budget and fails open into `clicksDropped` on `/healthz?deep=1`, with no queue job per click. A recipient token is looked up by hash and never forwarded; `Sec-GPC: 1` records an anonymous, hashless click; no client address is stored or logged for a redirect. User agents are classified from data in `packages/core/src/link-user-agents.ts` (preview, bot, scanner rows are kept and never counted). `links.compact` folds anonymous clicks older than 13 months into `link_click_days`; `doctor`'s `link_host` check asks every pool domain's `/healthz` for this instance's fingerprint. The resolver (hand-off 30) credits each conversion — an event registration, a join, a form, a sign-up — to a link in strict precedence: a reported click token, then a reported `utm_content` carrying exactly one link's first slug (or, for an overridden `utm_content`, a UTM tuple naming exactly one link), then the member's own latest click inside a fixed window (seven days before an event registration on a link to that event, 24 hours before anything else); anonymous, bot and suspect clicks never attribute. Answers live in `conversion_attributions`, `attribution.sweep` resolves new conversions every five minutes (a week's lookback), and a merge or split re-resolves its members inside the profile recompute that made it. `get_attribution_report` reads the last 90 days unless given `since` or an event, and `rebuild_attribution` commits a page at a time. `get_attribution_report`, `list_conversion_attributions`, `explain_attribution` and the admin `rebuild_attribution` (`ocmgr attribution report|conversions|explain|rebuild`) refuse with `CONFIG` while the switch is off, and leave your team out unless `team: true`.

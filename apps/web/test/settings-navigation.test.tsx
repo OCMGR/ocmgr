@@ -5,7 +5,7 @@ import { api } from '../src/api/client.js';
 import { SESSION_KEY } from '../src/api/session-cache.js';
 import { settingsSections } from '../src/lib/settings.js';
 import { mountAt } from './render.js';
-import { recorded, reset, server, setAuth, setBilling, WORKSPACES } from './server.js';
+import { recorded, reset, server, setAuth, setHosting, WORKSPACES } from './server.js';
 
 beforeEach(reset);
 
@@ -13,7 +13,7 @@ const navigation = () => within(screen.getByRole('navigation', { name: 'Settings
 
 describe('Settings sections', () => {
   it.each(settingsSections)('redirects /settings/$id to its section', async ({ id, label }) => {
-    setBilling({ mode: 'polar', status: 'active', state: 'ok', writes: true });
+    setHosting();
     const { router } = mountAt(`/settings/${id}?section=general#details`);
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
     expect(router.state.location.search).toMatchObject({ section: id });
@@ -47,7 +47,6 @@ describe('Settings sections', () => {
         ['/v1/api-keys', '/auth/organization/list-members', '/v1/routing-rules'].includes(r.path),
       ),
     ).toBe(false);
-    expect(navigation().queryByRole('link', { name: 'Billing' })).toBeNull();
   });
 
   it('links sections, selects only the current item and supports browser back', async () => {
@@ -96,16 +95,6 @@ describe('Settings sections', () => {
     await user.click(navigation().getByRole('link', { name: 'General' }));
     expect(router.state.location.search).toEqual({ section: 'general' });
     expect(await screen.findByRole('heading', { name: 'Workspace', level: 2 })).toBeVisible();
-  });
-
-  it('opens the subscription after returning from checkout', async () => {
-    setBilling({ mode: 'polar', status: 'active', state: 'ok', writes: true });
-    mountAt('/settings?billing=done');
-    expect(await screen.findByTestId('billing')).toBeVisible();
-    expect(navigation().getByRole('link', { name: 'Billing' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
   });
 
   it('falls back to General for an unknown section', async () => {

@@ -23,15 +23,15 @@
  */
 import { OAuthClientError } from '@ocmgr/connector-oauth';
 import type { MessagePoster } from '@ocmgr/core';
-import { readUsageLimit, schema } from '@ocmgr/db';
+import { movementPaused, schema } from '@ocmgr/db';
 import {
-  CAP_DEFER_MAX_SECONDS,
-  capDeferralsField,
-  deferForUsageCap,
+  deferWhilePaused,
   defineJob,
   defineSystemJob,
   type JobContext,
   JobDeferredError,
+  PAUSE_DEFER_MAX_SECONDS,
+  pauseDeferralsField,
 } from '@ocmgr/jobs';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -77,7 +77,7 @@ export type RouteEvaluatePayload = z.infer<typeof RouteEvaluatePayload>;
 export const RouteDeliverPayload = z.object({
   workspaceId: z.uuid(),
   deliveryId: z.uuid(),
-  ...capDeferralsField,
+  ...pauseDeferralsField,
 });
 export type RouteDeliverPayload = z.infer<typeof RouteDeliverPayload>;
 
@@ -124,7 +124,7 @@ export type PosterResult = { poster: MessagePoster } | { skip: string };
  * that the credential is still unavailable.
  */
 export interface RoutingRuntime {
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   /** `signal` is the job's, for the credential read: a stopping worker starts no refresh. */
   posterFor(workspaceId: string, connectionId: string, signal?: AbortSignal): Promise<PosterResult>;
   publicUrl?: string;
@@ -181,10 +181,10 @@ export function routingJobs(runtime: RoutingRuntime) {
         );
         return;
       }
-      // An active cap retry is still looking after this card. Otherwise the
+      // An active pause retry is still looking after this card. Otherwise the
       // stranded-delivery sweep re-offers it and eventually skips it as stale.
       if (
-        await deferForUsageCap(ctx, deliverJob, payload, runtime.billingMode, (tx) =>
+        await deferWhilePaused(ctx, deliverJob, payload, runtime.hosted, (tx) =>
           tx
             .update(schema.deliveries)
             .set({ updatedAt: ctx.now() })
@@ -333,13 +333,10 @@ export function routingJobs(runtime: RoutingRuntime) {
     sendOptions: (payload) => ({ singletonKey: payload.memberId }),
     run: async (payload, ctx: JobContext) => {
       if (
-        runtime.billingMode === 'polar' &&
-        (await ctx.db.tenant(
-          payload.workspaceId,
-          async (tx) => (await readUsageLimit(tx, 'polar', ctx.now()))?.pausedBy === 'plan_lapsed',
-        ))
+        runtime.hosted === true &&
+        (await ctx.db.tenant(payload.workspaceId, (tx) => movementPaused(tx, true, ctx.now())))
       ) {
-        await ctx.enqueue(relabel, payload, { startAfter: CAP_DEFER_MAX_SECONDS });
+        await ctx.enqueue(relabel, payload, { startAfter: PAUSE_DEFER_MAX_SECONDS });
         return;
       }
       const connectionIds = await ctx.db.tenant(payload.workspaceId, (tx) =>

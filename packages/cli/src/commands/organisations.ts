@@ -9,7 +9,6 @@
  * after a bulk load or a version upgrade. Its allowlist entry in
  * `packages/mcp/src/parity.ts` says so.
  */
-import { billingFromEnv } from '@ocmgr/auth';
 import { connectorForConnection, posterFor } from '@ocmgr/connectors';
 import { linkSettingsFrom } from '@ocmgr/core';
 import { readWorkspaceFacts } from '@ocmgr/db';
@@ -815,7 +814,7 @@ export function registerWorkspaceSettings(program: Command): void {
       withOutput(async (out, opts: GlobalOptions) => {
         const ws = requireWorkspace(opts.workspace);
         const current = await read(ws, async (tx) => ({
-          ...(await getWorkspaceSettings(tx, billingFromEnv().mode)),
+          ...(await getWorkspaceSettings(tx)),
           ...(await getWorkspaceIdentity(tx, process.env.OCMGR_PUBLIC_URL)),
           ...(await readWorkspaceFacts(tx)),
         }));
@@ -855,8 +854,6 @@ export function registerWorkspaceSettings(program: Command): void {
     .option('--agent-privacy <mode>', 'standard, masked or pseudonymous')
     .option('--judgment-enabled', 'Allow instance judgment and thread tone for this workspace')
     .option('--no-judgment-enabled', 'Opt out of judgment and tone; sends nothing to TypeSafe')
-    .option('--usage-cap-events <n>', 'Monthly overage event limit; null clears it')
-    .option('--usage-alert-fraction <n>', 'Alert fraction, greater than zero and at most one')
     .option(
       '--reply-sla-hours <n>',
       `Hours before an unanswered question is flagged, 1 to ${MAX_REPLY_SLA_HOURS} (a year)`,
@@ -884,8 +881,6 @@ export function registerWorkspaceSettings(program: Command): void {
             eventsIncludePersonalData?: boolean;
             judgmentEnabled?: boolean;
             enrichmentCaps?: string;
-            usageCapEvents?: string;
-            usageAlertFraction?: string;
           },
         ) => {
           const ws = requireWorkspace(opts.workspace);
@@ -912,30 +907,13 @@ export function registerWorkspaceSettings(program: Command): void {
             opts.replySlaHours === undefined &&
             events === undefined &&
             opts.enrichmentCaps === undefined &&
-            judgment === undefined &&
-            opts.usageCapEvents === undefined &&
-            opts.usageAlertFraction === undefined
+            judgment === undefined
           ) {
             throw new CliError(
               'USAGE',
               'nothing to set: pass --agent-privacy, --team-domains (or --clear-team-domains), --reply-sla-hours, --judgment-enabled and/or --events-include-personal-data',
             );
           }
-          // The engine refuses these with billing off as a bare TypeError,
-          // which would be reported as INTERNAL ("a bug in OCMGR"). It is a
-          // call to fix: a self-host instance has no usage limits to set.
-          if (
-            (opts.usageCapEvents !== undefined || opts.usageAlertFraction !== undefined) &&
-            billingFromEnv().mode === 'off'
-          ) {
-            throw new CliError(
-              'USAGE',
-              'usage limits apply only to hosted billing, and billing is off on this instance',
-              'Leave out --usage-cap-events and --usage-alert-fraction; `ocmgr usage` shows the counts.',
-            );
-          }
-          if (opts.usageCapEvents?.trim() === '')
-            throw new CliError('USAGE', '--usage-cap-events requires a number or null.');
           // Before the transaction opens, like the JSON below: a window past a
           // year is the caller's to fix, and the engine refuses it too.
           const replySlaHours = positiveInt(opts.replySlaHours, '--reply-sla-hours');
@@ -952,40 +930,25 @@ export function registerWorkspaceSettings(program: Command): void {
               ? undefined
               : EnrichmentCaps.parse(parseJsonFlag(opts.enrichmentCaps, '--enrichment-caps'));
           const result = await write(ws, opts.dryRun === true, (tx) =>
-            setWorkspaceSettings(
-              tx,
-              {
-                ...(opts.usageCapEvents !== undefined
-                  ? {
-                      usageCapEvents:
-                        opts.usageCapEvents === 'null' ? null : Number(opts.usageCapEvents),
-                    }
-                  : {}),
-                ...(opts.usageAlertFraction !== undefined
-                  ? { usageAlertFraction: Number(opts.usageAlertFraction) }
-                  : {}),
-                // An explicit empty list is how the engine clears it, and
-                // only --clear-team-domains sends one.
-                ...(opts.agentPrivacy === undefined
-                  ? {}
-                  : { agentPrivacy: AgentPrivacyMode.parse(opts.agentPrivacy) }),
-                ...(opts.requireTwoFactor !== undefined
-                  ? { requireTwoFactor: opts.requireTwoFactor }
-                  : {}),
-                ...(opts.ssoDefaultRole !== undefined
-                  ? { ssoDefaultRole: opts.ssoDefaultRole }
-                  : {}),
-                ...(teamDomains !== undefined ? { teamDomains } : {}),
-                ...(replySlaHours !== undefined ? { replySlaHours } : {}),
-                ...(events !== undefined ? { eventsIncludePersonalData: events } : {}),
-                ...(enrichmentCaps !== undefined ? { enrichmentCaps } : {}),
-                ...(judgment !== undefined ? { judgmentEnabled: judgment } : {}),
-                // At a terminal the actor is a person holding DATABASE_URL; the
-                // audit row a changed setting writes says so.
-                actor: terminalActor(),
-              },
-              billingFromEnv().mode,
-            ),
+            setWorkspaceSettings(tx, {
+              // An explicit empty list is how the engine clears it, and
+              // only --clear-team-domains sends one.
+              ...(opts.agentPrivacy === undefined
+                ? {}
+                : { agentPrivacy: AgentPrivacyMode.parse(opts.agentPrivacy) }),
+              ...(opts.requireTwoFactor !== undefined
+                ? { requireTwoFactor: opts.requireTwoFactor }
+                : {}),
+              ...(opts.ssoDefaultRole !== undefined ? { ssoDefaultRole: opts.ssoDefaultRole } : {}),
+              ...(teamDomains !== undefined ? { teamDomains } : {}),
+              ...(replySlaHours !== undefined ? { replySlaHours } : {}),
+              ...(events !== undefined ? { eventsIncludePersonalData: events } : {}),
+              ...(enrichmentCaps !== undefined ? { enrichmentCaps } : {}),
+              ...(judgment !== undefined ? { judgmentEnabled: judgment } : {}),
+              // At a terminal the actor is a person holding DATABASE_URL; the
+              // audit row a changed setting writes says so.
+              actor: terminalActor(),
+            }),
           );
           // Team domains and the reply window both affect segment filters.
           if ((teamDomains !== undefined || replySlaHours !== undefined) && opts.dryRun !== true)

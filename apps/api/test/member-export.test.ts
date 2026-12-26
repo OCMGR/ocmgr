@@ -11,7 +11,7 @@ import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 import { OAuthClient, pkce } from './oauth-client.js';
 import { CIMD_ORIGIN, type OAuthHarness, oauthHarness } from './oauth-harness.js';
 
-it('keeps exports available on a read-only billing plan to callers with write scope', () => {
+it('keeps exports available on a read-only hosted instance to callers with write scope', () => {
   expect(exemptToolCall({ method: 'tools/call', params: { name: 'export_members' } })).toBe(true);
 });
 

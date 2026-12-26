@@ -1,5 +1,6 @@
 import { publicUrlOriginProblem } from '@ocmgr/auth';
 import { oauthRelayFromEnv } from '@ocmgr/connector-oauth';
+import { createHostingWriter } from '@ocmgr/db';
 import {
   cellAppProblem,
   configureEgress,
@@ -10,7 +11,7 @@ import { redactDeliveryFields } from '@ocmgr/events';
 import { startTelemetry } from '@ocmgr/telemetry';
 import { VERSION } from '../build-version.js';
 import { ExportTtlHours, resolveEgressConfig } from '../doctor/env.js';
-import { warnEgressHosts } from '../runtime-env.js';
+import { isHosted, warnEgressHosts } from '../runtime-env.js';
 import { openCheckedServedCredentialEnv, servedWorkspaceCreator } from '../system/workspace.js';
 /**
  * `ocmgr serve` and `ocmgr worker`: the long-running processes.
@@ -33,7 +34,6 @@ import {
 } from '@ocmgr/api';
 import { queueSnapshot } from '@ocmgr/jobs';
 import type { Command } from 'commander';
-import { openBilling } from '../billing.js';
 import { databaseUrl, openHandles } from '../context.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
@@ -300,12 +300,6 @@ export function registerServe(program: Command): void {
           if (auth !== null) cleanup.push(() => auth.close());
           // `--dry-run` on a server means "prove you can start": build the app,
           // reach the database, and report the routes without binding a port.
-          /*
-           * Polar, when this instance sells itself (ADR 0018). `null` on every
-           * self-host install, which is the default — and then `createApp` mounts
-           * no webhook, no `/v1/billing/*` and no gate at all.
-           */
-          const billing = await openBilling(h.pool, process.env, (m) => out.note(m));
           const oauthRelay = oauthRelayFromEnv();
           const cellOptions = {
             noindex: noindexFromEnv(),
@@ -314,6 +308,8 @@ export function registerServe(program: Command): void {
             createWorkspace: servedWorkspaceCreator(h.pool, process.env),
             // Signed-in people's photos: their sign-in's, then Gravatar's.
             photos: {},
+            hosted: isHosted(),
+            ...(isHosted() ? { hostingWriter: createHostingWriter(h.pool) } : {}),
             ...(process.env.OCMGR_POLAR_FORWARD_SECRET
               ? { controlSecret: process.env.OCMGR_POLAR_FORWARD_SECRET }
               : {}),
@@ -330,7 +326,6 @@ export function registerServe(program: Command): void {
               importRoot,
               rateLimit,
               trustProxy,
-              ...(billing !== null ? { billing } : {}),
               ...(auth !== null ? { auth: auth.auth } : {}),
             });
             out.result({
@@ -341,7 +336,7 @@ export function registerServe(program: Command): void {
               trustProxy: describeTrustPolicy(trustProxy),
               web: serving ? webRoot : null,
               signIn: auth === null ? null : auth.auth.methods,
-              billing: billing === null ? 'off' : 'polar',
+              hosted: isHosted(),
             });
             return;
           }
@@ -359,7 +354,6 @@ export function registerServe(program: Command): void {
                   connectionString: databaseUrl(),
                   work: true,
                   credentialEnv,
-                  ...(billing !== null ? { billing } : {}),
                   ...(publicUrl !== undefined ? { publicUrl } : {}),
                   log: (m, fields) =>
                     out.note(
@@ -459,7 +453,6 @@ export function registerServe(program: Command): void {
             rateLimit,
             trustProxy,
             ...(auth !== null ? { auth: auth.auth } : {}),
-            ...(billing !== null ? { billing } : {}),
             ...(publicUrl !== undefined ? { publicUrl } : {}),
             requestLog: mcpRequestLogger(out),
             log: (m) => out.note(m),
@@ -481,11 +474,6 @@ export function registerServe(program: Command): void {
                 ? ` (set ${TRUST_PROXY_ENV} if something terminates TLS in front of this)`
                 : ''
             }`,
-          );
-          out.note(
-            billing === null
-              ? 'billing: off — no gate on any write, no /webhooks/polar (OCMGR_BILLING=polar turns it on)'
-              : `billing: polar (${billing.config.server}) — webhook at ${server.url}/webhooks/polar`,
           );
           out.note(`health:  ${server.url}/healthz`);
           out.note(
@@ -578,17 +566,12 @@ export function registerWorker(program: Command): void {
           const credentials = await openCheckedServedCredentialEnv(h.pool, h.db, process.env);
           defer(() => credentials.close());
           const { credentialEnv } = credentials;
-          const billing =
-            opts.queues === 'pieces'
-              ? null
-              : await openBilling(h.pool, process.env, (m) => out.note(m));
           const jobs = buildWorker({
             db: h.db,
             connectionString: databaseUrl(),
             work: true,
             credentialEnv,
             queues: (opts.queues ?? 'all') as 'all' | 'core' | 'pieces',
-            ...(billing !== null ? { billing } : {}),
             ...(opts.publicUrl !== undefined ? { publicUrl: opts.publicUrl } : {}),
             log: (m, fields) =>
               out.note(

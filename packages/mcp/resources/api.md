@@ -192,7 +192,7 @@ The `hint` explains the corrective action.
 | --- | --- | --- |
 | `USAGE` | 400 | The parameter or request body is invalid. |
 | `UNAUTHENTICATED` | 401 | The key is missing or invalid. |
-| `PAYMENT_REQUIRED` | 402 | The hosted plan no longer permits writes. Reads remain available. |
+| `PAYMENT_REQUIRED` | 402 | The hosted subscription has ended. Reads remain available. |
 | `FORBIDDEN` | 403 | The key lacks permission for the route. |
 | `TWO_FACTOR_REQUIRED` | 403 | Complete two-factor authentication for this session. |
 | `NOT_FOUND` | 404 | The resource does not exist in this workspace. |
@@ -214,7 +214,7 @@ same code, message and hint in the text — `CONFLICT: member … was erased on 
 `NOT_FOUND: …`, and `FORBIDDEN: …` for a write tool on a read-only stdio server
 or a tool the token's scope does not reach. Read the hint — it names the fix.
 
-On the hosted service, a lapsed plan returns `402 PAYMENT_REQUIRED` for writes. You can still read and export your data.
+On the hosted service, an ended subscription returns `402 PAYMENT_REQUIRED` for writes after 14 days. You can still read and export your data.
 
 ## Paging
 
@@ -538,7 +538,7 @@ Tool: [`act`](https://ocmgr.com/docs/reference/act). The [tool reference](https:
 
 `act` runs an async JavaScript function body with allowlisted Datum reads and
 writes to registered gateway servers. It requires write access, including for a
-dry run. Hosted billing gates act like other writes, including dry runs.
+dry run. A read-only hosted instance refuses act like other writes, including dry runs.
 It is an agent channel on MCP, REST **and CLI**: the workspace's agent
 privacy mode applies even at a terminal. Datum writes such as tags and segments
 remain individual tools; `ocmgr.call` cannot execute them inside act.
@@ -1477,7 +1477,7 @@ URL-encoded JSON array of `{event_id,label}`. `dryRun=true` contacts nobody.
 admin and auditing changes. Reads include `judgmentEnabled` and `toneEvaluatedAt`.
 `get_usage` reports current `judgment` and `tone` calls independently and both
 purposes inside each `months` entry. The cap comes from the process environment;
-previous months retain their recorded cap. These calls are never billed.
+previous months retain their recorded cap.
 `get_ops_status.instanceJudgment` reports monthly calls, refunds, per-purpose
 totals and the count of opted-out workspaces across the instance, to the
 instance operator only: `ocmgr jobs status` fills it in; `GET /v1/ops` and the
@@ -2229,9 +2229,8 @@ that destination, and records skips and cancelled-by-disable deliveries in histo
 Events older than 72 hours are excluded from automatic catch-up.
 
 `get_usage` reports current and previous UTC calendar-month counts, four daily
-metrics, freshness, and hosted allowance/cap/overage estimates. Backfill is free.
-`analytics.usage_days` exposes day, metric, count, billed_at and rolled_up_at.
-Reads, including usage and analytics, never consume usage.
+metrics and freshness, with backfill separate. It is a report: nothing is charged
+or limited by it. `analytics.usage_days` exposes day, metric, count and rolled_up_at.
 
 ## Event-derived action retries
 
@@ -2837,7 +2836,7 @@ The catalogue has 283 MCP tools. Each one is also a CLI command and a REST route
 | `list_network_evidence` | `ocmgr network evidence` | `GET /v1/network/evidence` | read. Paged incoming/outgoing evidence for `memberId`, optionally `peerId`; same network filters, plus `cursor`. No message text or raw provider account IDs. |
 | `list_event_attendance` | `ocmgr attendance list` | `GET /v1/event-attendance` | read. Observed Circle attendance for `member_id` across current accounts/events, or a `connection` and `event_id` roster. Bounded `limit` and `cursor`; occurrence time unknown. No email or provider member ID. |
 | `export_event_attendance` | `ocmgr attendance export` | `GET /v1/export/event-attendance` | admin. Admin-only complete CSV/JSON export using the same member or event filters. Walks every page; small results answer inline, and large results return a private server file path with `truncated: true`. |
-| `create_tracked_link` | `ocmgr links create` | `POST /v1/tracked-links` | write. A workspace-owned short link with a random 7-character slug (no lookalike characters) on the first pool host, or the instance's own `/l/<slug>`; `slug` sets a custom one on a pool or verified custom host only. On a hosted instance a pool host or the instance host needs a workspace owner with a verified email (`FORBIDDEN` otherwise, with no fallback), and a custom slug on a pool host also needs an active plan where billing is on. Generated UTMs carry the first random slug in `utm_content`. The target is fixed. 201. Off unless `OCMGR_LINKS=on`. |
+| `create_tracked_link` | `ocmgr links create` | `POST /v1/tracked-links` | write. A workspace-owned short link with a random 7-character slug (no lookalike characters) on the first pool host, or the instance's own `/l/<slug>`; `slug` sets a custom one on a pool or verified custom host only. On a hosted instance a pool host or the instance host needs a workspace owner with a verified email (`FORBIDDEN` otherwise, with no fallback). Generated UTMs carry the first random slug in `utm_content`. The target is fixed. 201. Off unless `OCMGR_LINKS=on`. |
 | `update_tracked_link` | `ocmgr links update` | `PATCH /v1/tracked-links/{id}` | write. Custom slug, note, channel, labels, UTM policy or event. A new slug becomes current; every earlier slug keeps redirecting to the same link. |
 | `archive_tracked_link` | `ocmgr links archive` | `POST /v1/tracked-links/{id}/archive` | write. Stops redirecting; nothing is deleted and the slugs stay held by this workspace. |
 | `takedown_tracked_link` | `ocmgr links takedown` | `POST /v1/tracked-links/{id}/takedown` | admin. Within one minute, the link returns HTTP 410 without recording a click or revealing the target. Other links on the host still work. Datum records `reason` in the audit log and prevents further edits. Only the instance operator can restore the link at a terminal (`restore: true`). The CLI accepts a short URL for `<link>` and searches across workspaces. |
@@ -3003,12 +3002,12 @@ The catalogue has 283 MCP tools. Each one is also a CLI command and a REST route
 | `tag_organisation` | `ocmgr organisations tag` | `POST /v1/organisations/{id}/tags` | write. One assignment on a company, from the same tag vocabulary as people. An unused name creates the tag. |
 | `untag_organisation` | `ocmgr organisations untag` | `POST /v1/organisations/{id}/tags/remove` | write. Removes the assignment; the tag stays defined. |
 | `export_organisations` | `ocmgr organisations export` | `GET /v1/export/organisations` | read. The same filters as the list, as CSV or JSON. Same `download=1` / `Accept: text/csv` bargain as `export_members`, under `organisations.csv`, and the same formula neutralisation of text cells. |
-| `workspace_stats` | `ocmgr stats` | `GET /v1/stats` | read. Counts: accounts by source (provenance rows — manual contributions, API pushes, enrichment — under one `identities.provenance` count instead, never as a source kind), people (and how many hold more than one account, and `members.bySource`: community members holding any account of each kind, provenance accounts included — the `source` filter's own test, so each counts the same set as `search_members` with that `source`, without the list total cap), merges by method, the review queue by status. Plus `billing` — the plan, whether anything is enforcing it, and whether this workspace may currently write. `mode: "off"` on every self-hosted instance. |
+| `workspace_stats` | `ocmgr stats` | `GET /v1/stats` | read. Counts: accounts by source (provenance rows — manual contributions, API pushes, enrichment — under one `identities.provenance` count instead, never as a source kind), people (and how many hold more than one account, and `members.bySource`: community members holding any account of each kind, provenance accounts included — the `source` filter's own test, so each counts the same set as `search_members` with that `source`, without the list total cap), merges by method, the review queue by status. Plus `hosting`: the hosted subscription's `status`, its `state` (`open`, `grace` or `read_only`), whether writes are allowed, `readOnlyAt`, and the `manageUrl` where a person pays. `hosted` is false on every self-hosted instance. |
 | `evaluate_judgment` | `ocmgr judgment eval` | `GET /v1/match/judgment-eval` | admin. The calibration table for the instance judgment provider, over this workspace's review decisions or over the fixture's ground truth. **`admin`**, because it spends the instance provider allowance and its answer is the go/no-go for ever acting on a judgment. Writes nothing. |
 | `list_judgments` | `ocmgr judgment list` | `GET /v1/judgments` | read. Shadow answers about a pair, newest first. Nothing acts on one. |
 | `get_tone_summary` | `ocmgr tone summary` | `GET /v1/activity/tone-summary` | read. Latest judged tone per conversation in exactly one segment or organisation, 30 days by default. |
 | `evaluate_tone` | `ocmgr tone eval` | `GET /v1/activity/tone-eval` | admin. Admin: labelled source re-read and calibration; dryRun contacts nobody. |
-| `get_ops_status` | `ocmgr jobs status` | `GET /v1/ops` | admin. Is the pipeline moving? The job queue (depth by queue and state, the oldest runnable job's age, dead letters, and how long ago a worker completed the five-minute canary), every connection's last run, routing counted from the graph, `events` (recorded, pending, failed, the oldest pending event's age, and `events.delivery` — whether delivery is configured and answering), and `backups`: `known`, `last`, `ageHours` and `lastRestoreTest`, read from `ops.backup_runs`, which records skips as well as successes so that "no second copy exists" is a fact this route reports rather than a silence, and `keys`: whether the workspace's stored blocking keys are `behind` the key version this release writes, with `staleKeys` of `totalKeys` left for the `keys.rebuild` job (matching waits while they are). **`admin`**, because the queue belongs to the instance rather than to one workspace — and it returns no job payloads. Hosted deployments (the hosted flag or Polar billing) return workspace figures only: queue, delivery health and instance judgment are null; backups are unknown with null details. Self-hosted output is unchanged. |
+| `get_ops_status` | `ocmgr jobs status` | `GET /v1/ops` | admin. Is the pipeline moving? The job queue (depth by queue and state, the oldest runnable job's age, dead letters, and how long ago a worker completed the five-minute canary), every connection's last run, routing counted from the graph, `events` (recorded, pending, failed, the oldest pending event's age, and `events.delivery` — whether delivery is configured and answering), and `backups`: `known`, `last`, `ageHours` and `lastRestoreTest`, read from `ops.backup_runs`, which records skips as well as successes so that "no second copy exists" is a fact this route reports rather than a silence, and `keys`: whether the workspace's stored blocking keys are `behind` the key version this release writes, with `staleKeys` of `totalKeys` left for the `keys.rebuild` job (matching waits while they are). **`admin`**, because the queue belongs to the instance rather than to one workspace — and it returns no job payloads. Hosted deployments (`OCMGR_HOSTED=1`) return workspace figures only: queue, delivery health and instance judgment are null; backups are unknown with null details. Self-hosted output is unchanged. |
 | `get_db_statements` | `ocmgr db statements` | `GET /v1/ops/statements` | admin. Instance-operator CLI only: served REST and MCP refuse every workspace role, including admins. Current-database query statistics; `top` defaults to 20 (max 100), `sort` is `total`, `mean` or `calls`, optional `minCalls`. Stored text is capped at 2,000 characters with `truncated`; no parameters. `trackIoTiming` explains nullable read/write milliseconds. `statsSince` and `dealloc` are cluster-wide extension metadata. Missing extension, preload or statistics privileges returns `CONFIG` with an operator repair. |
 | `reset_db_statements` | `ocmgr db statements reset` | `POST /v1/ops/statements/reset` | admin. Instance-operator CLI only: served REST and MCP refuse every workspace role, including admins. Requires CLI `--yes`; the retained route shape accepts `{ "confirm": true }` but cannot grant operator authority. Clears query statistics only for this database; no community data changes. Actor-attributed request/completion audit in the initiating workspace (CLI requires `--workspace` or `OCMGR_WORKSPACE`). Missing EXECUTE privilege returns `CONFIG` with the installed function’s grant signature. |
 | `list_routing_rules` | `ocmgr routing rule list` | `GET /v1/routing-rules` | read. Lists the rules that send cards to Slack or Teams. Check the skipped count for delivery problems. Filter by segment ID or name with `segment`. |
@@ -3025,7 +3024,7 @@ The catalogue has 283 MCP tools. Each one is also a CLI command and a REST route
 | `get_event_context` | `ocmgr events show` | `GET /v1/events/context/{eventId}` | read. One retained event snapshot by native UUID or MCP eventId; read scope, RLS and erasure apply. Pass `<eventId> --json` at the terminal. Source/user fields are grouped under `untrusted_data`. |
 | `list_event_subscriptions` | `ocmgr events subscriptions list` | `GET /v1/events/subscriptions` | read. Callers with read or write scope see only subscriptions for their user and client or their API key. `expiresAt` gives the expiry time. Admins see all subscriptions and their principals. The optional `all` argument requires admin scope. Datum omits callback URLs, verification hashes and secrets. |
 | `cancel_event_subscription` | `ocmgr events subscriptions cancel` | `DELETE /v1/events/subscriptions/{id}` | admin. Owner cancellation; unknown IDs are a no-op. |
-| `publish_events` | `ocmgr events publish` | `POST /v1/events/publish` | admin. Admins can publish recorded events. Set `since` to an inclusive ISO timestamp to include `unpublished` history. Use `dry_run` to count events without writing or sending them. `limit` defaults to 100 and allows up to 500. Automatic publication starts when delivery first becomes available and skips earlier history. The response includes `matched`, `matchedTotal`, `unpublished`, `touched`, `dryRun`, `published`, `failed`, `alreadyPublished`, `pendingRemaining`, `ownedByJob`, `deferredByCap`, `capped`, `configured` and `errors`. It can also include `hint`. |
+| `publish_events` | `ocmgr events publish` | `POST /v1/events/publish` | admin. Admins can publish recorded events. Set `since` to an inclusive ISO timestamp to include `unpublished` history. Use `dry_run` to count events without writing or sending them. `limit` defaults to 100 and allows up to 500. Automatic publication starts when delivery first becomes available and skips earlier history. The response includes `matched`, `matchedTotal`, `unpublished`, `touched`, `dryRun`, `published`, `failed`, `alreadyPublished`, `pendingRemaining`, `ownedByJob`, `deferredByPause`, `paused`, `configured` and `errors`. It can also include `hint`. |
 | `start_event_delivery` | `ocmgr events delivery start` | `POST /v1/events/delivery/start` | admin. Admin. Probes delivery and registers the immutable workspace boundary using the same instance registration as the sweep. Returns `configured`, `ok`, `eventsDeliverySince`, and optional safe `detail`. Idempotent; never replays history or starts infrastructure. With no service, returns `configured: false`, `ok: false`; the web offers the setup docs. |
 | `get_destination_volume` | `ocmgr events destination volume` | `POST /v1/destinations/volume` | read |
 | `send_destination_test` | `ocmgr events destination test` | `POST /v1/destinations/{id}/test` | admin |

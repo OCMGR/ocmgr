@@ -336,8 +336,7 @@ export function deliveryEgressDenied(env: NodeJS.ProcessEnv = process.env): bool
   return (
     egressPolicy() === 'deny' ||
     env.OCMGR_EGRESS_PRIVATE === 'deny' ||
-    (env.OCMGR_EGRESS_PRIVATE !== 'allow' &&
-      (env.OCMGR_HOSTED === '1' || env.OCMGR_BILLING === 'polar'))
+    (env.OCMGR_EGRESS_PRIVATE !== 'allow' && env.OCMGR_HOSTED === '1')
   );
 }
 

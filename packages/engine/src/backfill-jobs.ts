@@ -16,11 +16,11 @@ import {
 import { currentJobAttempt, schema, type TenantDb } from '@ocmgr/db';
 import {
   BackfillMaxShare,
-  capDeferralsField,
-  deferForUsageCap,
+  deferWhilePaused,
   defineSystemJob,
   type JobContext,
-  usageCapped,
+  pauseDeferralsField,
+  workspacePaused,
 } from '@ocmgr/jobs';
 import { isPieceCapacityError } from '@ocmgr/pieces-host';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -109,13 +109,13 @@ export const BackfillPagePayload = z
      * connection's history.
      */
     poll: z.literal(true).optional(),
-    ...capDeferralsField,
+    ...pauseDeferralsField,
   });
 export type BackfillPagePayload = z.infer<typeof BackfillPagePayload>;
 export interface BackfillRuntime {
   onToneEvents?(ctx: JobContext, workspaceId: string, ids: readonly string[]): Promise<void>;
   importRoot?: string;
-  billingMode?: 'off' | 'polar';
+  hosted?: boolean;
   name?: string;
   forwardPiece?: import('@ocmgr/jobs').JobDefinition<BackfillPagePayload>;
   connectorFor(row: { kind: string; config: Record<string, unknown> }): Connector | undefined;
@@ -282,11 +282,11 @@ export function backfillPageJob(runtime: BackfillRuntime) {
       let committed = savedRuns.find((run) => run.jobId === pageId.toLowerCase());
       let dispatched = false;
       // Every new wait earns its own reason. Never pass a consumed budget
-      // marker to a usage-cap, HTTP, or worker-capacity retry.
+      // marker to a pause, HTTP, or worker-capacity retry.
       // A scheduled poll's head has nothing to resume: the sweep reserved the
       // source's next poll and will send another head then. Re-queueing it
-      // would add one endless chain per poll interval for the life of the cap,
-      // each a full walk once the cap lifts.
+      // would add one endless chain per poll interval for the life of the
+      // pause, each a full walk once it lifts.
       const scheduledHead =
         payload.scheduled === true &&
         payload.continuation !== true &&
@@ -294,19 +294,14 @@ export function backfillPageJob(runtime: BackfillRuntime) {
         payload.retryWalkId === undefined &&
         payload.deferredRunId === undefined &&
         committed === undefined;
-      // Older workers stamped ownerJobId onto cap-deferred heads before any
-      // page existed. Retire those chains even if the cap has since lifted;
+      // Older workers stamped ownerJobId onto deferred heads before any
+      // page existed. Retire those chains even if the pause has since lifted;
       // the sweep owns their replacement, and there is no receipt to resume.
       if (scheduledHead && (payload.capDeferrals ?? 0) > 0) return;
       if (
         scheduledHead
-          ? await usageCapped(ctx, payload.workspaceId, runtime.billingMode)
-          : await deferForUsageCap(
-              ctx,
-              job,
-              { ...payload, ownerJobId: pageId },
-              runtime.billingMode,
-            )
+          ? await workspacePaused(ctx, payload.workspaceId, runtime.hosted)
+          : await deferWhilePaused(ctx, job, { ...payload, ownerJobId: pageId }, runtime.hosted)
       )
         return;
       if (committed?.checkpoint == null) {

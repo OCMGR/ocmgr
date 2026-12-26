@@ -6,8 +6,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedConnection,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import {
@@ -104,11 +106,11 @@ describe.skipIf(databaseUrl() === null)('durable routing retry deadline', () => 
         .where(eq(schema.outboundEvents.topic, 'routing.delivered')),
     }));
 
-  it('keeps a capped card pending across the recovery sweep and stops retries after settlement', async () => {
+  it('keeps a paused card pending across the recovery sweep and stops retries after settlement', async () => {
     const payload = { workspaceId: ws, deliveryId, capDeferrals: 5 };
     const post = vi.fn(async () => ({ channelId: 'CTEST', ts: 'posted' }));
     const posterFor = vi.fn(async () => ({ poster: { post, update: async () => {} } }));
-    const jobs = routingJobs({ posterFor, billingMode: 'polar' });
+    const jobs = routingJobs({ posterFor, hosted: true });
     const enqueue = vi.fn(async () => randomUUID());
     const ctx = {
       db: dbx.db,
@@ -118,10 +120,7 @@ describe.skipIf(databaseUrl() === null)('durable routing retry deadline', () => 
       jobId: randomUUID(),
       jobName: 'route.deliver',
     };
-    await dbx.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
+    await pauseHosting(dbx);
     await dbx.db.tenant(ws, (tx) =>
       tx
         .update(schema.deliveries)
@@ -138,22 +137,17 @@ describe.skipIf(databaseUrl() === null)('durable routing retry deadline', () => 
     expect(posterFor).not.toHaveBeenCalled();
     expect(await dbx.db.tenant(ws, (tx) => strandedDeliveries(tx, clock))).toEqual([]);
     expect((await snapshot()).rows[0]).toMatchObject({ status: 'pending', attempts: 0 });
-    await dbx.superuser.query(
-      'update workspace_settings set usage_cap_events = null where workspace_id = $1',
-      [ws],
-    );
+    await setHosting(dbx, null);
     await jobs.deliver.run(payload, ctx);
     expect(post).toHaveBeenCalledOnce();
     expect((await snapshot()).rows[0]?.status).toBe('sent');
-    await dbx.superuser.query(
-      'update workspace_settings set usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
+    await pauseHosting(dbx);
     enqueue.mockClear();
     await jobs.deliver.run(payload, ctx);
     await jobs.deliver.run({ ...payload, deliveryId: randomUUID() }, ctx);
     expect(enqueue).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledOnce();
+    await setHosting(dbx, null);
   });
 
   it('does not let a duplicate delivery spend an attempt before Retry-After', async () => {

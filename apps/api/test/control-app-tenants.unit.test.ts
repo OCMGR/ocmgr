@@ -2,8 +2,8 @@ import type { OcmgrAuth } from '@ocmgr/auth';
 import { signForward } from '@ocmgr/auth/polar-webhook';
 import type { TenantDb } from '@ocmgr/db';
 import { expect, it, vi } from 'vitest';
-import { polarWebhookRouter } from '../src/billing.js';
 import { controlAppTenantsRouter, MAX_APP_TENANTS } from '../src/control-app-tenants.js';
+import { controlHostingRouter } from '../src/control-hosting.js';
 import { ApiError } from '../src/errors.js';
 
 const secret = 'app-tenants-test';
@@ -105,8 +105,9 @@ it('rejects an oversized snapshot in full and permits the cap', async () => {
   }
 });
 
-it('cannot replay discovery or app delivery IDs as Polar billing', async () => {
-  const app = polarWebhookRouter({ billing: {} } as Parameters<typeof polarWebhookRouter>[0]);
+it('cannot replay discovery or app delivery IDs as a hosting state', async () => {
+  const write = vi.fn();
+  const app = controlHostingRouter({ writer: { write }, controlSecret: secret });
   app.onError((error, c) =>
     c.json(
       { error: 'refused' },
@@ -114,7 +115,7 @@ it('cannot replay discovery or app delivery IDs as Polar billing', async () => {
     ),
   );
   for (const id of ['app-tenants:cross-route', 'app:github:delivery']) {
-    const response = await app.request('/webhooks/polar', {
+    const response = await app.request('/webhooks/control/hosting', {
       method: 'POST',
       body: '{}',
       headers: {
@@ -124,4 +125,5 @@ it('cannot replay discovery or app delivery IDs as Polar billing', async () => {
     });
     expect(response.status).toBe(401);
   }
+  expect(write).not.toHaveBeenCalled();
 });

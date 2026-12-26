@@ -91,8 +91,6 @@ describe('real CLI serve health with an unavailable database (deploy-check)', ()
             OCMGR_DRAIN_SECONDS: '0',
             OCMGR_AUTH_SECRET: undefined,
             OCMGR_PUBLIC_URL: undefined,
-            OCMGR_BILLING: 'off',
-            POLAR_ACCESS_TOKEN: undefined,
             OCMGR_PIECES_IMAGE_ONLY: undefined,
             OCMGR_DATA_DIR: join(root, kind),
           },

@@ -5,7 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  pauseHosting,
   seedWorkspace,
+  setHosting,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { sweepHeldDeliveries } from '../../engine/src/oauth-jobs.js';
@@ -629,14 +631,11 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
       }),
     ).toMatchObject({ rows: [] });
   });
-  it('reaches a later erasure behind a full page of capped receipts and resumes the backlog', async () => {
+  it('reaches a later erasure behind a full page of paused receipts and resumes the backlog', async () => {
     const ws = await seedDeliveryWorkspace(t);
     const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
     const since = new Date(Date.now() - 60_000);
-    await t.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [ws],
-    );
+    await pauseHosting(t);
     await run((tx) =>
       recordEvents(
         tx,
@@ -677,16 +676,13 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     } as unknown as EventsClient;
     const page = () =>
       processHeldPage(run, client, ws, window.id, () => new Date(), undefined, {
-        billingMode: 'polar',
+        hosted: true,
       });
     expect(await page()).toBe(true);
     expect(sent).toEqual([]);
     expect(await page()).toBe(false);
     expect(sent).toEqual([`held_${window.id}_${erasure.id}`]);
-    await t.superuser.query(
-      'update workspace_settings set usage_cap_events = null where workspace_id = $1',
-      [ws],
-    );
+    await setHosting(t, null);
     expect(await page()).toBe(true);
     expect(await page()).toBe(false);
     expect(sent).toHaveLength(HELD_PAGE + 1);

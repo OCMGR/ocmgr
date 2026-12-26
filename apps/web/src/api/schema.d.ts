@@ -158,7 +158,7 @@ export interface paths {
     put?: never;
     /**
      * Create a tracked link
-     * @description A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise), and a custom slug on a pool host also needs an active plan where billing is on. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
+     * @description A workspace-owned short link that records clicks and appends generated UTMs (the link's first random slug rides in utm_content, so a registration made through it names exactly this link). Starts with a random 7-character slug on the first pool host (or the instance host); pass slug for a custom one on a pool or custom host. The target is fixed at creation. The note is private to the team. On a hosted instance the pool and instance hosts need a workspace owner with a verified email (FORBIDDEN otherwise). Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
      *     Needs the `write` scope. The same capability is `create_tracked_link` over MCP and `ocmgr links create` at a terminal.
      */
@@ -2581,7 +2581,7 @@ export interface paths {
     put?: never;
     /**
      * Create workspace
-     * @description Create an empty workspace on this instance owned by the calling person. Owners only; shares the current workspace’s billing plan and obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO. Writes remain subject to the current plan.
+     * @description Create an empty workspace on this instance owned by the calling person. Owners only; obeys OCMGR_MAX_WORKSPACES. API keys and local stdio cannot create workspaces. Nothing else is copied, including SSO.
      *
      *     Needs the `admin` scope. The same capability is `create_workspace` over MCP and `ocmgr workspace create` at a terminal.
      */
@@ -4775,7 +4775,7 @@ export interface paths {
     };
     /**
      * Read data movement usage
-     * @description Daily incoming and outgoing event counts for this calendar month and last, with free backfill separate. Hosted includes the allowance, owner cap and estimated overage events. Workspace counts stay local; family adds this month’s combined billable counts and per-workspace split, and cap state uses the billing parent’s allowance and cap. Counts refresh twice daily; reads never consume usage. Over stdio MCP billing is always off (ADR 0018), so billing reads off there whatever OCMGR_BILLING says; ocmgr usage at the same terminal does read it.
+     * @description Daily incoming and outgoing event counts for this calendar month and last, with imported history separate. Reporting only: nothing is charged or limited by it. Counts are for this workspace; on a hosted instance with several workspaces, family adds this month’s total and the split. Counts refresh twice daily.
      *
      *     Needs the `read` scope. The same capability is `get_usage` over MCP and `ocmgr usage` at a terminal.
      */
@@ -5041,7 +5041,7 @@ export interface paths {
     put?: never;
     /**
      * Publish pending events
-     * @description Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it honours a hosted usage cap (only member.redacted is sent; capped says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.
+     * @description Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.
      *
      *     Needs the `admin` scope. The same capability is `publish_events` over MCP and `ocmgr events publish` at a terminal.
      */
@@ -24676,33 +24676,28 @@ export interface operations {
                 [key: string]: number;
               };
             };
-            /** @description Check before diagnosing a failed write: 402 means lapsed billing. A person must resolve it in Settings → Billing; retrying will not help. */
-            billing: {
-              billingWorkspace?: {
-                id: string;
-                name: string;
-              } | null;
-              /** @enum {string} */
-              tier?: 'none' | 'starter' | 'pro';
+            /** @description Check before diagnosing a failed write: 402 means the hosted subscription has ended. A person must resolve it at manageUrl; retrying will not help. */
+            hosting: {
+              /** @description False on a self-hosted instance, where nothing is ever stopped. */
+              hosted: boolean;
               /**
-               * @description Defaults to off on self-hosted instances: no billing gates or charges; remaining fields are inert.
+               * @description The hosted subscription. Null when self-hosted, or before a state has arrived.
+               * @enum {string|null}
+               */
+              status: 'active' | 'past_due' | 'canceled' | null;
+              /**
+               * @description open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.
                * @enum {string}
                */
-              mode: 'off' | 'polar';
-              /**
-               * @description What this workspace is paying for. `none` means it has never checked out.
-               * @enum {string}
-               */
-              status: 'none' | 'trialing' | 'active' | 'past_due' | 'canceled';
-              /** @description When the status stops being true: the end of the trial, or of the paid period. */
-              endsAt: string | null;
-              /**
-               * @description open: unrestricted. grace: failed payment or pending cancellation; unrestricted until the deadline. locked: writes return 402; reads, search and export continue. Always open when billing is off.
-               * @enum {string}
-               */
-              state: 'open' | 'grace' | 'locked';
-              /** @description Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; data, reads and exports remain available. Payment restores writes. */
+              state: 'open' | 'grace' | 'read_only';
+              /** @description Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; nothing is deleted, and paying restores writes. */
               writes: boolean;
+              /** @description When writes stop, or stopped. */
+              readOnlyAt: string | null;
+              /** @description Why, in one sentence. Null when open. */
+              message: string | null;
+              /** @description Where a person manages payment. */
+              manageUrl: string | null;
             };
             /** @description Tracked links on this instance (ADR 0046). */
             trackedLinks: {
@@ -25106,8 +25101,6 @@ export interface operations {
             /** @description Allow instance judgment and thread tone for this workspace. Default true; false sends nothing. */
             judgmentEnabled: boolean;
             toneEvaluatedAt: string | null;
-            usageCapEvents?: number | null;
-            usageAlertFraction?: number;
             enrichmentCaps: {
               /** @default 0 */
               pdl: number;
@@ -25124,10 +25117,6 @@ export interface operations {
             teamTag: string;
             /** @description Whether outbound event payloads may carry email addresses, profile URLs, avatar URLs and city and country alongside the ids and the display name. False by default: a webhook body ends up in the subscriber’s request log, queue, retry store and vendor’s delivery log, none of which an erasure request can reach. Turning it on is retroactive for nothing — an event already recorded keeps the payload it was recorded with. */
             eventsIncludePersonalData: boolean;
-            billingWorkspace: {
-              id: string;
-              name: string;
-            } | null;
             /** @description Instance workspace count and limit; null without admin scope and on hosted surfaces. Terminal operators retain access. */
             workspaceLimit: {
               used: number;
@@ -25180,8 +25169,6 @@ export interface operations {
           judgment?: {
             enabled: boolean;
           };
-          usage_cap_events?: number | null;
-          usage_alert_fraction?: number;
           enrichment_caps?: {
             /** @default 0 */
             pdl?: number;
@@ -25200,8 +25187,6 @@ export interface operations {
           teamDomains?: string[];
           /** @description Hours before an unanswered question is flagged: from 1 to 8760 (a year). */
           replySlaHours?: number;
-          usageCapEvents?: number | null;
-          usageAlertFraction?: number;
           enrichmentCaps?: {
             /** @default 0 */
             pdl?: number;
@@ -25237,8 +25222,6 @@ export interface operations {
             /** @description Allow instance judgment and thread tone for this workspace. Default true; false sends nothing. */
             judgmentEnabled: boolean;
             toneEvaluatedAt: string | null;
-            usageCapEvents?: number | null;
-            usageAlertFraction?: number;
             enrichmentCaps: {
               /** @default 0 */
               pdl: number;
@@ -26637,12 +26620,6 @@ export interface operations {
             } | null;
             usage: {
               lastRollupAt: string | null;
-              lastSyncAt: string | null;
-              /**
-               * @description Whether this workspace’s usage cap can be evaluated. `unknown` means it has a cap and the plan allowance has not been read back from Polar — our reconcile, not the customer’s spend. Nothing is paused for it.
-               * @enum {string}
-               */
-              allowance: 'known' | 'unknown' | 'not_applicable';
             };
             /** @description The instance’s queue. Null on hosted surfaces and when this process has no queue handle. */
             queue: {
@@ -29840,14 +29817,11 @@ export interface operations {
               hasKey: boolean;
               lastCallAt: string | null;
             };
-            /** @description Current calendar-month billable events for the billing family; null with billing off or for a standalone workspace. Existing counts remain local. */
+            /** @description This calendar month across every workspace made from the same first one, on a hosted instance with more than one. Null otherwise. All other counts are for this workspace alone. */
             family: {
-              billingWorkspaceId: string;
-              billingWorkspaceName: string;
               workspaces: {
                 id: string;
                 name: string;
-                holdsPlan: boolean;
                 current: boolean;
                 eventsIn: number;
                 eventsOut: number;
@@ -29855,15 +29829,11 @@ export interface operations {
               eventsIn: number;
               eventsOut: number;
             } | null;
-            /** @enum {string} */
-            billing: 'off' | 'polar';
             days: {
               day: string;
               /** @enum {string} */
               metric: 'events_in' | 'events_out' | 'events_in_backfill' | 'events_out_backfill';
               count: number;
-              billed_at: string | null;
-              submitted_count: number | null;
             }[];
             months: {
               month: string;
@@ -29895,20 +29865,8 @@ export interface operations {
                 hasKey: boolean;
                 lastCallAt: string | null;
               };
-              /** @description Calendar-month estimate using the root plan allowance and that month’s family total when billing is shared (including the current month); totals remain workspace-local. */
-              estimated_billable_events: number | null;
             }[];
             refreshed_at: string | null;
-            included_events?: number | null;
-            cap_events?: number | null;
-            alert_fraction?: number;
-            /** @enum {string} */
-            state?: 'open' | 'capped';
-            /** @enum {string} */
-            allowance?: 'known' | 'unknown';
-            allowance_note?: string;
-            /** @enum {string} */
-            tier?: 'none' | 'starter' | 'pro';
           };
         };
       };
@@ -30141,8 +30099,11 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @enum {string} */
-            usage_state?: 'capped';
+            /**
+             * @description Received and held: the subscription on this hosted instance has ended.
+             * @enum {boolean}
+             */
+            paused?: true;
             duplicate: boolean;
             /** @description Whether the stored delivery is processed as live for tag-filtered routing. The first delivery of a payload decides: a repeat of it is a duplicate, whatever its own live flag says, and this reports what the first one said. A replay keeps what the original said. */
             live?: boolean;
@@ -30197,8 +30158,11 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @enum {string} */
-            usage_state?: 'capped';
+            /**
+             * @description Received and held: the subscription on this hosted instance has ended.
+             * @enum {boolean}
+             */
+            paused?: true;
             /** Format: uuid */
             inbound_event_id: string;
             duplicate: boolean;
@@ -30272,8 +30236,11 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @enum {string} */
-            usage_state?: 'capped';
+            /**
+             * @description Received and held: the subscription on this hosted instance has ended.
+             * @enum {boolean}
+             */
+            paused?: true;
             /** Format: uuid */
             inbound_event_id: string;
             duplicate: boolean;
@@ -30340,8 +30307,11 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @enum {string} */
-            usage_state?: 'capped';
+            /**
+             * @description Received and held: the subscription on this hosted instance has ended.
+             * @enum {boolean}
+             */
+            paused?: true;
             /**
              * Format: uuid
              * @description Absent on a dry run: no delivery was stored.
@@ -30758,11 +30728,11 @@ export interface operations {
             pendingRemaining: number;
             /** @description Selected events an automatic publication job still owns and will attempt itself; left to it rather than attempted twice. */
             ownedByJob: number;
-            /** @description Selected events not sent because the workspace is over its usage cap. Always zero where billing is off. */
-            deferredByCap: number;
-            /** @description True when the hosted usage cap held this call to member.redacted events, as it holds automatic publication. Repeating the call will not send more until the cap is lifted. */
-            capped: boolean;
-            /** @description Present when capped: what lifts the cap. */
+            /** @description Selected events not sent because the hosted subscription has ended. Always zero when self-hosted. */
+            deferredByPause: number;
+            /** @description True when an ended hosted subscription held this call to member.redacted events, as it holds automatic publication. Repeating the call will not send more until somebody pays. */
+            paused: boolean;
+            /** @description Present when paused: what lifts the pause. */
             hint?: string;
             /** @description False when this instance has no event delivery configuration. Everything is still recorded and readable through list_events; nothing was sent. */
             configured: boolean;

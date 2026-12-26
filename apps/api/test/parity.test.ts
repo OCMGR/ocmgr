@@ -17,7 +17,7 @@ import {
 } from '@ocmgr/mcp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { exemptFromGate } from '../src/billing-gate.js';
+import { exemptFromGate } from '../src/hosting-gate.js';
 import { exemptToolCall, scopeForTool } from '../src/mcp.js';
 import { openApiDocument } from '../src/openapi.js';
 import { boundRoutes, openApiPath } from '../src/v1/bindings.js';
@@ -434,7 +434,7 @@ describe('route ↔ tool', () => {
     }
   });
 
-  it('requires write scope and billing access for act on REST and hosted MCP', () => {
+  it('requires write scope and an unpaused instance for act on REST and hosted MCP', () => {
     const route = routes.find((route) => route.tool === 'act');
     expect(route).toMatchObject({
       method: 'POST',
@@ -475,14 +475,14 @@ describe('route ↔ tool', () => {
   });
 
   /**
-   * …and the billing gate agrees with this list without being told it.
+   * …and the hosting gate agrees with this list without being told it.
    *
    * `exemptFromGate` derives the same set off `boundRoutes()`, so a read that
-   * has to POST is never answered `402` on a lapsed workspace (ADR 0018:
+   * has to POST is never answered `402` on a read-only instance (ADR 0018:
    * "reads never stop"). Deriving the exemptions avoids maintaining two lists
    * by hand; the derivation and the decision above must match in both directions.
    */
-  it('the billing gate exempts exactly the reads that have to POST', () => {
+  it('the hosting gate exempts exactly the reads that have to POST', () => {
     for (const named of READS_THAT_POST) {
       const [method, path] = named.split(' ') as [string, string];
       expect(exemptFromGate(method, path.replace(/\{[a-zA-Z_]+\}/g, 'x')), named).toBe(true);
@@ -497,7 +497,6 @@ describe('route ↔ tool', () => {
         path === '/v1/sso/scim' ||
         path.startsWith('/v1/sso/scim/') ||
         path.startsWith('/v1/api-keys') ||
-        path.startsWith('/v1/billing') ||
         (route.method === 'DELETE' && path.startsWith('/v1/events/subscriptions/')) ||
         route.route === 'POST /v1/members/{id}/erase';
       if (route.route === 'DELETE /v1/events/subscriptions/{id}') expect(gated).toBe(false);

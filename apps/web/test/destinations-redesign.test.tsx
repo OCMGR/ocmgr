@@ -185,7 +185,7 @@ it('previews replay, sends bounded batches and stops when no progress is possibl
         failed: body.dry_run ? 0 : 1,
         pendingRemaining: 3,
         ownedByJob: 0,
-        capped: false,
+        paused: false,
         configured: true,
         errors: body.dry_run ? [] : [{ eventId: 'event-1', error: 'Service unavailable' }],
       });
@@ -435,14 +435,14 @@ it('applies the seven-day cutoff and delivery problem filter on the server befor
   });
 });
 
-it('replaces capped replay CLI hints with a usage setting action and tooltip', async () => {
+it('explains a paused replay with a link to the subscription and no CLI hint', async () => {
   server.use(
     http.post('/v1/events/publish', async ({ request }) => {
       const body = (await request.json()) as { dry_run?: boolean };
       return HttpResponse.json({
         configured: true,
-        capped: !body.dry_run,
-        hint: 'Run ocmgr workspace settings set --usage-cap-events <n>',
+        paused: !body.dry_run,
+        hint: 'Run ocmgr events publish',
         matchedTotal: 3,
         matched: 3,
         published: 0,
@@ -453,11 +453,11 @@ it('replaces capped replay CLI hints with a usage setting action and tooltip', a
   const { user } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
   await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
-  expect(await screen.findByRole('link', { name: 'Usage cap settings' })).toHaveAttribute(
+  expect(await screen.findByRole('link', { name: 'See subscription' })).toHaveAttribute(
     'href',
-    '/settings?section=billing',
+    '/settings?section=usage',
   );
-  expect(screen.queryByText(/ocmgr workspace settings/)).toBeNull();
-  await user.hover(screen.getByText('Usage cap reached'));
-  expect(await screen.findByText(/Raise the usage cap/)).toBeVisible();
+  expect(screen.queryByText(/ocmgr events publish/)).toBeNull();
+  await user.hover(screen.getByText('Delivery is paused'));
+  expect(await screen.findByText(/when the subscription is renewed/)).toBeVisible();
 });

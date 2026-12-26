@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   handlesClose: vi.fn(),
   handlesOpen: vi.fn(),
   authOpen: vi.fn(),
-  billingOpen: vi.fn(),
   workerBuild: vi.fn(),
   relabelOpen: vi.fn(),
   serverStart: vi.fn(),
@@ -29,6 +28,10 @@ vi.mock('@ocmgr/engine', () => ({
   configureEgress: vi.fn(),
   defaultExportDir: () => '/tmp/exports',
   startExportSweeper: mocks.sweeperStart,
+}));
+vi.mock('@ocmgr/db', async (original) => ({
+  ...(await original<typeof import('@ocmgr/db')>()),
+  createHostingWriter: () => ({ write: vi.fn() }),
 }));
 vi.mock('@ocmgr/events', () => ({ redactDeliveryFields: (fields: unknown) => fields }));
 vi.mock('@ocmgr/jobs', () => ({ queueSnapshot: vi.fn() }));
@@ -50,7 +53,6 @@ vi.mock('../src/doctor/env.js', () => ({
   DrainSeconds: { parse: (value: string | undefined) => Number(value ?? 12) },
   resolveEgressConfig: () => ({ policy: 'deny', admit: {}, hosts: {} }),
 }));
-vi.mock('../src/billing.js', () => ({ openBilling: mocks.billingOpen }));
 vi.mock('../src/events.js', () => ({ eventsClientFromEnv: () => null }));
 vi.mock('../src/pieces.js', () => ({ syncPieceInventory: mocks.inventorySync }));
 vi.mock('../src/errors.js', () => ({
@@ -92,7 +94,6 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.handlesOpen.mockReturnValue({ db: {}, pool: {}, close: mocks.handlesClose });
   mocks.authOpen.mockReturnValue({ auth: { methods: {}, mailer: {} }, close: mocks.authClose });
-  mocks.billingOpen.mockResolvedValue(null);
   mocks.credentialEnvCheck.mockResolvedValue({
     credentialEnv: mocks.credentialEnv,
     close: mocks.credentialEnvClose,
@@ -233,7 +234,6 @@ it('accepts positive rate settings in dry-run mode', async () => {
 });
 it.each([
   ['authOpen', ['handlesClose']],
-  ['billingOpen', ['authClose', 'handlesClose']],
   ['workerBuild', ['authClose', 'handlesClose']],
   ['relabelOpen', ['workerStop', 'authClose', 'handlesClose']],
   ['serverStart', ['relabelClose', 'workerStop', 'authClose', 'handlesClose']],
@@ -261,8 +261,8 @@ it('preserves the startup error and continues through synchronous and asynchrono
   await expect(run()).rejects.toBe(mocks.failure);
   for (const name of closers) expect(mocks[name]).toHaveBeenCalledOnce();
 });
-it.each(['appCreate', 'billingOpen'] as const)('unwinds dry-run %s failures', async (stage) => {
-  mocks[stage].mockImplementation(() => {
+it('unwinds a dry run whose app cannot be created', async () => {
+  mocks.appCreate.mockImplementation(() => {
     throw mocks.failure;
   });
   await expect(run(true)).rejects.toBe(mocks.failure);
@@ -275,12 +275,17 @@ it('closes a successful dry run even when auth close fails', async () => {
   await expect(run(true)).rejects.toBe(mocks.failure);
   expect(mocks.handlesClose).toHaveBeenCalledOnce();
 });
-it('passes hosted billing into the embedded worker catalogue', async () => {
-  const billing = { config: {}, client: {}, usageClient: {}, writer: {} };
-  mocks.billingOpen.mockResolvedValue(billing);
+it.each([
+  ['1', true],
+  ['0', false],
+])('gates the server for hosted=%s', async (value, hosted) => {
+  vi.stubEnv('OCMGR_HOSTED', value);
   mocks.workerStart.mockRejectedValue(mocks.failure);
   await expect(run()).rejects.toBe(mocks.failure);
-  expect(mocks.workerBuild).toHaveBeenCalledWith(expect.objectContaining({ billing }));
+  // The worker reads the same variable itself, so the two cannot disagree.
+  expect(mocks.serverStart).toHaveBeenCalledWith(expect.objectContaining({ hosted }));
+  // Only a hosted instance can be told that its subscription ended.
+  expect('hostingWriter' in (mocks.serverStart.mock.calls[0]?.[0] ?? {})).toBe(hosted);
 });
 it('passes one checked credential environment to every served runtime', async () => {
   mocks.workerStart.mockRejectedValue(mocks.failure);
@@ -309,7 +314,7 @@ async function runWorker(dry = false) {
   registerWorker(program);
   await program.parseAsync(['worker', ...(dry ? ['--dry-run'] : [])], { from: 'user' });
 }
-it.each(['billingOpen', 'workerBuild', 'inventorySync', 'workerStart'] as const)(
+it.each(['workerBuild', 'inventorySync', 'workerStart'] as const)(
   'releases the standalone worker pool when %s fails',
   async (stage) => {
     mocks[stage].mockImplementation(() => {
@@ -317,15 +322,12 @@ it.each(['billingOpen', 'workerBuild', 'inventorySync', 'workerStart'] as const)
     });
     await expect(runWorker()).rejects.toBe(mocks.failure);
     expect(mocks.handlesClose).toHaveBeenCalledOnce();
-    expect(mocks.workerStop).toHaveBeenCalledTimes(
-      stage === 'billingOpen' || stage === 'workerBuild' ? 0 : 1,
-    );
+    expect(mocks.workerStop).toHaveBeenCalledTimes(stage === 'workerBuild' ? 0 : 1);
   },
 );
 it('stops standalone worker startup when the credential environment check fails', async () => {
   mocks.credentialEnvCheck.mockRejectedValue(mocks.failure);
   await expect(runWorker()).rejects.toBe(mocks.failure);
-  expect(mocks.billingOpen).not.toHaveBeenCalled();
   expect(mocks.workerBuild).not.toHaveBeenCalled();
   expect(mocks.credentialEnvClose).not.toHaveBeenCalled();
   expect(mocks.handlesClose).toHaveBeenCalledOnce();

@@ -1116,7 +1116,7 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
       error: expect.stringContaining('Mapping or connector'),
     });
   });
-  it('defers a busy billing preflight before running the connector', async () => {
+  it('defers a busy pause check before running the connector', async () => {
     const { inbound_event_id: id } = await run((tx) =>
       recordInbound(tx, {
         connectionId: connection,
@@ -1137,7 +1137,7 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     };
     const prepare = vi.fn();
     const dispatch = vi.fn();
-    const jobs = inboundJobs({ billingMode: 'polar', prepare, dispatch });
+    const jobs = inboundJobs({ hosted: true, prepare, dispatch });
     await jobs.process.run(
       { workspaceId: ws, id },
       {

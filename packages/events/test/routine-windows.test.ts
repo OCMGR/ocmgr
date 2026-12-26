@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { schema } from '@ocmgr/db';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  pauseHosting,
+  type TestDatabase,
+} from '../../db/test/harness.js';
 import { recordEvent } from '../src/log.js';
 import type { TenantRunner } from '../src/publish.js';
 import { deliverRoutine, scanRoutineEvents, sweepRoutines } from '../src/routine-delivery.js';
@@ -138,13 +143,10 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
     expect(all.get('busy')?.status).toBe('sending');
   });
 
-  it('expires held claims even while billing is capped and leaves old Claude retries alone', async () => {
-    const { run, workspace, destination, rows } = await setup();
+  it('expires held claims even while the subscription is paused and leaves old Claude retries alone', async () => {
+    const { run, destination, rows } = await setup();
     const now = new Date();
-    await db.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [workspace],
-    );
+    await pauseHosting(db);
     await run(async (tx) => {
       await tx.insert(schema.routineDestinations).values({
         id: 'zap',
@@ -173,7 +175,7 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
         },
       ]);
       await retryRoutine(tx, destination.id, 'old', actor);
-      await sweepRoutines(tx, now, 'polar');
+      await sweepRoutines(tx, now, true);
     });
     expect((await rows()).find((r) => r.id === 'held')).toMatchObject({
       status: 'failed',
@@ -406,24 +408,21 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('pauses backlog expiry across a usage-cap hold and resumes with pacing', async () => {
-    const { run, workspace, event, rows } = await setup();
+  it('pauses backlog expiry across a subscription pause and resumes with pacing', async () => {
+    const { run, event, rows } = await setup();
     for (let i = 0; i < 32; i++) await event();
     const now = new Date(Date.now() + 1000);
-    await db.superuser.query(
-      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
-      [workspace],
-    );
-    expect(await run((tx) => sweepRoutines(tx, now, 'polar'))).toEqual([]);
+    await pauseHosting(db);
+    expect(await run((tx) => sweepRoutines(tx, now, true))).toEqual([]);
     const later = new Date(+now + 25 * hour);
-    expect(await run((tx) => sweepRoutines(tx, later, 'polar'))).toEqual([]);
+    expect(await run((tx) => sweepRoutines(tx, later, true))).toEqual([]);
     expect((await rows()).every((r) => r.status === 'pending' && r.attempts === 0)).toBe(true);
     await run((tx) => tx.update(schema.workspaceSettings).set({ usageCapEvents: null }));
-    expect(await run((tx) => sweepRoutines(tx, later, 'polar'))).toHaveLength(30);
+    expect(await run((tx) => sweepRoutines(tx, later, true))).toHaveLength(30);
     const send = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     await Promise.all(
       (await rows()).map((r) =>
-        deliverRoutine(run, r.id, { now: later, billing: 'polar', fetch: send }),
+        deliverRoutine(run, r.id, { now: later, hosted: true, fetch: send }),
       ),
     );
     expect(send).toHaveBeenCalledTimes(30);
@@ -431,7 +430,7 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
     if (!waiting) throw new Error('Missing waiting delivery');
     // Releasing twice must not extend the deadline twice. A stale queued job
     // also checks expiry, even if no sweep ran after the remaining day elapsed.
-    await run((tx) => sweepRoutines(tx, later, 'polar'));
+    await run((tx) => sweepRoutines(tx, later, true));
     await deliverRoutine(run, waiting.id, { now: new Date(+later + 25 * hour), fetch: send });
     expect(send).toHaveBeenCalledTimes(30);
     expect((await rows()).find((r) => r.id === waiting.id)).toMatchObject({

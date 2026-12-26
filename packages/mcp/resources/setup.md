@@ -341,10 +341,6 @@ Skipped when a token is not set.
 `OCMGR_DATA_DIR` (`/data` in the image) exists and is writable by the uid
 the process runs as. Exports, the avatar cache and pre-upgrade dumps go there.
 
-### billing
-
-Doctor skips this check on self-hosted installations. Keep billing off in [Configuration](https://ocmgr.com/docs/self-hosting/configuration#backups-events-judgment-and-billing).
-
 ### backups
 
 Whether this instance could take a second copy of its database, and whether it

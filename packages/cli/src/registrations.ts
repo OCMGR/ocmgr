@@ -53,7 +53,6 @@ export const registrations = {
   registerApiKeys: lazy(() => import('./commands/apikey.js'), 'registerApiKeys'),
   registerWorker: lazy(() => import('./commands/serve.js'), 'registerWorker'),
   registerJobs: lazy(() => import('./commands/jobs.js'), 'registerJobs'),
-  registerBilling: lazy(() => import('./commands/billing.js'), 'registerBilling'),
   registerBackup: lazy(() => import('./commands/backup.js'), 'registerBackup'),
   registerRestore: lazy(() => import('./commands/restore.js'), 'registerRestore'),
   registerSpike: lazy(() => import('./commands/spike.js'), 'registerSpike'),
