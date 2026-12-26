@@ -551,7 +551,7 @@ function ReviewQueue({
             options={[
               {
                 value: 'judgement',
-                label: `Needs judgement ${queue.data?.pages[0]?.total.toLocaleString('en-GB') ?? '–'}`,
+                label: `Needs judgment ${queue.data?.pages[0]?.total.toLocaleString('en-GB') ?? '–'}`,
               },
               {
                 value: 'certain',

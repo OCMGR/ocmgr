@@ -16,6 +16,7 @@
 import { Link } from '@tanstack/react-router';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { ApiError } from '../api/client.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { Control } from './primitives.js';
 
 interface Props {
@@ -70,6 +71,7 @@ export function ScreenFailure({ reset }: { reset: () => void }) {
 
 /** An address no screen answers: a mistyped link, or one to a page that has gone. */
 export function NoSuchScreen() {
+  usePageTitle('Page not found');
   return (
     <div className="flex grow flex-col items-center justify-center gap-4 px-8 py-16">
       <p className="max-w-[52ch] text-center text-nav text-ink">

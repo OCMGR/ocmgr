@@ -1,3 +1,4 @@
+import { schema } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { InvalidCursorError } from './errors.js';
 
@@ -314,6 +315,23 @@ export function profileSearchSql(query: string): SQL {
 }
 
 /**
+ * Members of a company Datum worked out for them, from an email domain or a
+ * GitHub organization, by the whole words of its name: the rule a stated
+ * company follows. The members list shows that company beside the person, so a
+ * search for it has to find them.
+ *
+ * An uncorrelated select of ids, so a search reads the matching companies' own
+ * memberships and never one membership per member. Memberships an erasure
+ * invalidated are left out, as the list leaves them out.
+ */
+function organisationSearchSql(query: string): SQL {
+  return sql`select om.member_id from ${schema.organisationMembers} om
+    join ${schema.organisations} o on o.id = om.organisation_id
+    where not om.erasure_pending
+      and to_tsvector('simple', o.name) @@ plainto_tsquery('simple', ${query})`;
+}
+
+/**
  * The definer returns only current-workspace candidate ids using the GIN indexes.
  * Keep the original predicate on the joined profile: candidates may include
  * email-only full-text hits or matches spanning two considered handle values.
@@ -331,12 +349,16 @@ export function memberSearchSql(
         or exists (select 1 from jsonb_array_elements(coalesce(p.why->'handle'->'considered', '[]'::jsonb)) candidate
           where candidate->>'lost_on' <> 'source_cleared' and candidate->>'value' ilike ${like}))`
     : profileSearchSql(query);
+  const companies = organisationSearchSql(query);
+  // One set of ids, so the planner still starts from the matches rather than
+  // from every member, which an OR beside the candidate test would force.
   const candidates = sql`m.id in (select public.member_search_candidates(
     ${query}::text, ${like}::text, ${email === null ? null : `%"${email}"%`}::text, ${email}::text,
     ${consideredHandles ? like : null}::text
-  ))`;
+  ) union all ${companies})`;
   // A candidate is a superset of every recheck hit, so this is true exactly when
-  // the original predicate is. Segments wrap each leaf in coalesce(…, false),
-  // so an unknown original and a false candidate test both mean "not a match".
-  return sql`(${candidates} and ${recheck})`;
+  // the original predicate or the company match is. Segments wrap each leaf in
+  // coalesce(…, false), so an unknown original and a false candidate test both
+  // mean "not a match".
+  return sql`(${candidates} and (${recheck} or m.id in (${companies})))`;
 }

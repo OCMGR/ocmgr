@@ -25,6 +25,7 @@ import {
 } from '../api/queries.js';
 import { useReports } from '../api/reports.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { isCompletedCsv, isShownSource, sourceHealth } from '../lib/source-health.js';
 import { NewWorkspace } from './NewWorkspace.js';
 import { Overlay } from './Overlay.js';
@@ -1024,6 +1025,7 @@ export function PageHeader({
   phoneBack,
   phoneBarTitle,
   phoneTitle = title,
+  tabTitle = title,
   phoneSummary,
   inlinePhoneActions = false,
 }: {
@@ -1055,11 +1057,14 @@ export function PageHeader({
   phoneBarTitle?: ReactNode;
   /** The list page title on phones, when it differs from desktop's. */
   phoneTitle?: string;
+  /** What the browser tab calls this page, when it isn't `title`. */
+  tabTitle?: string;
   /** The summary on phones; `null` drops it. Defaults to `summary`. */
   phoneSummary?: ReactNode;
   /** Put a list page's phone actions to the right of its title, not under it. */
   inlinePhoneActions?: boolean;
 }) {
+  usePageTitle(tabTitle, parent?.label);
   const viewer = activeWorkspace(useSession().data)?.role === 'viewer';
   const shell = useContext(MobileShellContext);
   const phone = shell?.phone ?? false;

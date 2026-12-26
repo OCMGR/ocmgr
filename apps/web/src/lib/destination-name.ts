@@ -37,7 +37,10 @@ export function attentionService(
     : service;
 }
 
-/** Keep exact values and never guess between two services with the same name. */
+/**
+ * The stored value for what somebody typed: a service's name in any case. Keep
+ * exact values and never guess between two services with the same name.
+ */
 export function serviceValue(
   value: string,
   items: readonly Service[],
@@ -49,11 +52,13 @@ export function serviceValue(
     destinations?.some((d) => d.id === value)
   )
     return value;
+  const typed = value.trim().toLowerCase();
+  const named = (name: string) => name.toLowerCase() === typed;
   const matches = new Set(
-    items.filter((i) => attentionService(i, destinations) === value).map((i) => i.service),
+    items.filter((i) => named(attentionService(i, destinations))).map((i) => i.service),
   );
   // A previous filter may have taken the source off the current page.
-  for (const kind of Object.keys(manifest.kinds)) if (sourceName(kind) === value) matches.add(kind);
-  for (const d of destinations ?? []) if (destinationName(d) === value) matches.add(d.id);
+  for (const kind of Object.keys(manifest.kinds)) if (named(sourceName(kind))) matches.add(kind);
+  for (const d of destinations ?? []) if (named(destinationName(d))) matches.add(d.id);
   return matches.size === 1 ? ([...matches][0] ?? value) : value;
 }

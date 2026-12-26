@@ -1410,6 +1410,7 @@ it('filters attention by shown service names while keeping stored values and unk
   for (const [typed, stored] of [
     ['hooks.example', id],
     ['GitHub', 'github'],
+    ['stack Overflow ', 'stackoverflow'],
     ['custom', 'custom'],
     [id, id],
   ] as const) {
@@ -1418,7 +1419,7 @@ it('filters attention by shown service names while keeping stored values and unk
     await waitFor(() => expect(services.at(-1)).toBe(stored));
     if (stored === id) await screen.findByText(/hooks.example/);
   }
-  expect(services).toEqual(['github', id, 'github', 'custom', id]);
+  expect(services).toEqual(['github', id, 'github', 'stackoverflow', 'custom', id]);
 });
 
 it('keeps gateway names literal and distinguishes unknown attention destinations', async () => {
