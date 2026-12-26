@@ -117,7 +117,32 @@ it.skipIf(process.env.OCMGR_PRESENCE_VISUAL !== '1' || databaseUrl() === null)(
       await page.getByRole('region', { name: 'Community presence' }).getByRole('link').click();
       const history = page.getByRole('region', { name: 'Community presence' });
       await history.getByRole('link', { name: 'Alex Reader' }).waitFor();
-      await history.getByRole('table', { name: 'Days this community saw them' }).waitFor();
+      const table = history.getByRole('table', { name: 'Days this community saw them' });
+      await table.waitFor();
+      // The tab and final column must fit before any clicks can scroll them into view.
+      const rightEdge = page.viewportSize()?.width ?? 0;
+      const tab = page.getByRole('button', { name: 'Presence', exact: true });
+      for (const locator of [tab, table.getByRole('columnheader').last()]) {
+        const box = await locator.boundingBox();
+        if (!box) throw new Error('Missing presence controls');
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(rightEdge);
+      }
+      const chart = history.getByRole('img', { name: /People present each day/ });
+      // A column gap that consumes the entire chart leaves bars with zero width.
+      await chart
+        .getByTitle(/1 person/)
+        .first()
+        .waitFor({ state: 'visible' });
+      await table.getByText('Daily history').click();
+      await table.locator('time').first().waitFor();
+      await history.getByRole('button', { name: 'Last 30 days' }).click();
+      await page.getByText('Last 90 days', { exact: true }).click();
+      await page.waitForURL((url) => url.searchParams.get('days') === '90');
+      await chart
+        .getByTitle(/1 person/)
+        .first()
+        .waitFor({ state: 'visible' });
       expect(await page.getByText('Sam Contributor', { exact: true }).count()).toBe(0);
       expect(await page.getByRole('link', { name: 'Export CSV' }).count()).toBe(0);
       await history.getByRole('button', { name: 'Clear member' }).click();

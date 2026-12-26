@@ -1,7 +1,16 @@
 import { type ShownTone, shownTone, toneIsSure } from '@ocmgr/core/tone-confidence';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   type ActivityEvent,
   ApiError,
@@ -122,8 +131,29 @@ function ViewTabs({
 }) {
   const phone = usePhone();
   const enabled = useSession().data?.workflows;
+  const tabs = useRef<HTMLFieldSetElement>(null);
+  // A profile opens the last tab directly, often beyond the visible strip.
+  useLayoutEffect(() => {
+    const row = tabs.current;
+    if (!row) return;
+    const reveal = () => {
+      const active = row.querySelector(`button[data-view="${view}"]`);
+      if (!active) return;
+      const bounds = row.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.right > bounds.right) row.scrollLeft += tab.right - bounds.right + 16;
+      else if (tab.left < bounds.left) row.scrollLeft -= bounds.left - tab.left + 16;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [view]);
   return (
-    <fieldset className="m-0 flex h-14 w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-0 px-4 py-2 max-md:[scrollbar-width:none] md:overflow-visible md:h-[42px] md:w-auto md:items-stretch md:gap-6 md:px-6 md:py-0">
+    <fieldset
+      ref={tabs}
+      className="m-0 flex h-14 w-full max-w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-0 px-4 py-2 max-md:[scrollbar-width:none] md:h-[42px] md:w-auto md:items-stretch md:gap-6 md:px-6 md:py-0"
+    >
       <legend className="sr-only">Activity view</legend>
       {VIEWS.filter(([value]) =>
         value === 'milestones' ? enabled : presence || value !== 'presence',
@@ -145,6 +175,7 @@ function ViewTabs({
             key={value}
             type="button"
             aria-label={`${displayLabel}${value === 'reply' || value === 'first' ? ` ${counts[value] === undefined ? '–' : grouped(counts[value])}` : ''}`}
+            data-view={value}
             aria-pressed={view === value}
             onClick={() => onChange(value)}
             className={cx(

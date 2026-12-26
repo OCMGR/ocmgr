@@ -88,6 +88,18 @@ it('opens the member profile’s presence link without workspace totals or expor
   });
 });
 
+it('keeps contributions, last visit and daily history readable in a narrow member view', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320);
+  const { user } = mountAt('/activity?view=presence&member=018f0000-0000-7000-8000-000000000010');
+  const table = within(await screen.findByRole('table', { name: 'Days this community saw them' }));
+  const row = await table.findByRole('row', { name: /forum.example.com/ });
+  expect(within(row).getAllByRole('cell')).toHaveLength(2);
+  expect(row).toHaveTextContent('0 contributions');
+  expect(row).toHaveTextContent('Last seen');
+  await user.click(table.getByText('Daily history'));
+  expect(table.getByText('2026-09-01')).toBeVisible();
+});
+
 it('shows visits apart from contributions, and exposes collection uncertainty', async () => {
   mountAt('/activity?view=presence');
   expect(await screen.findByText('Quiet member')).toBeVisible();

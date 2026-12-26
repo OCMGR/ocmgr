@@ -203,6 +203,9 @@ function MemberPresence({
     scope,
     onScopeChange,
   );
+  const [box, width] = useWidth();
+  // Keep room for the community name beside the three fixed-width columns.
+  const compact = width < 700;
   const [quiet, setQuiet] = useState(false);
   const [minDays, setMinDays] = useState(1);
   const connections = useConnections();
@@ -367,30 +370,45 @@ function MemberPresence({
         <Table label="Days this community saw them" aria-busy={query.isPending} framed>
           <TableHead>
             <Th>Community</Th>
-            <Th width="w-63">Days here</Th>
-            <Th align="right" width="w-31.5">
-              Contributions
-            </Th>
-            <Th align="right" width="w-28">
-              Last seen
-            </Th>
+            <Th width={compact ? 'w-33' : 'w-63'}>Days here</Th>
+            {!compact && (
+              <>
+                <Th align="right" width="w-31.5">
+                  Contributions
+                </Th>
+                <Th align="right" width="w-28">
+                  Last seen
+                </Th>
+              </>
+            )}
           </TableHead>
           <TableBody>
             {query.isPending &&
               SKELETON_ROWS.map((row) => (
                 <TableRow key={row} density="compact">
-                  <Td colSpan={4}>
-                    <Skeleton className="h-3.5 w-64" />
+                  <Td colSpan={compact ? 2 : 4}>
+                    <Skeleton className="h-3.5 w-full max-w-64" />
                   </Td>
                 </TableRow>
               ))}
             {visitors.map((v) => (
-              <TableRow key={v.key} density="compact">
-                <Td wrap>{communityName(v.connectionId)}</Td>
+              <TableRow key={v.key} density="compact" className="[&_td]:align-top">
+                <Td wrap className="wrap-anywhere">
+                  {communityName(v.connectionId)}
+                  {compact && (
+                    <div className="text-fine text-muted">
+                      <div>
+                        {grouped(v.contributions)}{' '}
+                        {v.contributions === 1 ? 'contribution' : 'contributions'}
+                      </div>
+                      <div>Last seen · {sinceDay(v.lastDay, today)}</div>
+                    </div>
+                  )}
+                </Td>
                 <Td wrap>
                   <span className="flex items-center gap-2.5">
                     <Meter
-                      className="w-37.5 shrink-0"
+                      className="grow max-w-37.5"
                       value={(v.daysVisited / windowLength) * 100}
                     />
                     <span className="font-mono text-fine text-ink">{v.daysVisited}</span>
@@ -414,17 +432,21 @@ function MemberPresence({
                     )}
                   </Disclosure>
                 </Td>
-                <Td
-                  align="right"
-                  kind={v.contributions === 0 ? 'meta' : 'value'}
-                  wrap
-                  className="tabular-nums"
-                >
-                  {grouped(v.contributions)}
-                </Td>
-                <Td align="right" kind="meta">
-                  {sinceDay(v.lastDay, today)}
-                </Td>
+                {!compact && (
+                  <>
+                    <Td
+                      align="right"
+                      kind={v.contributions === 0 ? 'meta' : 'value'}
+                      wrap
+                      className="tabular-nums"
+                    >
+                      {grouped(v.contributions)}
+                    </Td>
+                    <Td align="right" kind="meta">
+                      {sinceDay(v.lastDay, today)}
+                    </Td>
+                  </>
+                )}
               </TableRow>
             ))}
           </TableBody>
@@ -443,8 +465,12 @@ function MemberPresence({
   );
 
   return (
-    <section className="min-h-0 grow overflow-auto" aria-label="Community presence">
-      <div className="flex flex-col gap-4 p-6">
+    <section
+      ref={box}
+      className="contain-inline-size min-h-0 grow overflow-auto"
+      aria-label="Community presence"
+    >
+      <div className="flex flex-col gap-4 p-4 md:p-6">
         <div className="flex flex-wrap items-center gap-3">
           <Link
             to="/members/$id"
@@ -1480,17 +1506,42 @@ export function PresenceChart({
   const days = windowDays(from, to);
   const counts = new Map(perDay.map((d) => [d.day, d.members]));
   const peak = Math.max(1, ...perDay.map((d) => d.members));
+  const [chart, width] = useWidth();
   const n = days.length;
-  const step = n <= 10 ? 1 : n <= 31 ? 7 : n <= 120 ? 14 : 30;
+  // Leave at least half of each day for the bar, including on narrow screens.
+  const dayWidth = width / n;
+  const gap =
+    n <= 31 && dayWidth >= 24
+      ? 'gap-3'
+      : n <= 92 && dayWidth >= 8
+        ? 'gap-1'
+        : dayWidth >= 2
+          ? 'gap-px'
+          : 'gap-0';
+  // End labels sit flush with the axis, so the nearest tick needs room
+  // for a full date plus half of the next one.
+  const labelSpacing = 68;
+  const step = Math.max(
+    n <= 10 ? 1 : n <= 31 ? 7 : n <= 120 ? 14 : 30,
+    Math.ceil(labelSpacing / dayWidth),
+  );
   const ticks = days
     .map((day, index) => ({ day, index }))
-    .filter(({ index }) => index === n - 1 || (index % step === 0 && n - 1 - index >= step / 2));
+    .filter(
+      ({ index }) =>
+        index === 0 ||
+        index === n - 1 ||
+        (index % step === 0 &&
+          n - 1 - index >= step / 2 &&
+          (n - index - 0.5) * dayWidth >= labelSpacing),
+    );
   const busiest = perDay.reduce<{ day: string; members: number } | undefined>(
     (best, d) => (best === undefined || d.members > best.members ? d : best),
     undefined,
   );
   return (
     <section
+      ref={chart}
       aria-label="People present each day"
       aria-busy={loading}
       className="relative flex flex-col gap-2"
@@ -1524,7 +1575,7 @@ export function PresenceChart({
             onSelect
               ? 'flex h-30 items-end border-b border-rule'
               : 'flex h-35 items-end border-b border-rule',
-            n <= 31 ? 'gap-3' : n <= 92 ? 'gap-1' : 'gap-px',
+            gap,
           )}
         >
           {days.map((day) => {
