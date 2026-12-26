@@ -63,15 +63,19 @@ export class KeysBehindError extends Error {
 
 /** Expand union branches so nested mapping typos retain their paths. */
 function flattenIssues(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
-  return issues.flatMap((issue) =>
+  return issues.flatMap((issue) => {
     // A discriminator that matches no branch has no branch problems to expand.
-    issue.code === 'invalid_union' && issue.errors.some((branch) => branch.length > 0)
-      ? // A branch's paths start at the union, so name the field the union is in.
-        issue.errors
-          .flatMap(flattenIssues)
-          .map((inner) => ({ ...inner, path: [...issue.path, ...inner.path] }))
-      : [issue],
-  );
+    if (issue.code !== 'invalid_union' || !issue.errors.some((branch) => branch.length > 0))
+      return [issue];
+    const distinct = new Map<string, z.core.$ZodIssue>();
+    for (const inner of issue.errors.flatMap(flattenIssues))
+      distinct.set(JSON.stringify([inner.path, inner.message]), inner);
+    // A branch's paths start at the union, so name the field the union is in.
+    return [...distinct.values()].map((inner) => ({
+      ...inner,
+      path: [...issue.path, ...inner.path],
+    }));
+  });
 }
 
 /** A vocabulary that is not one, or a status outside the vocabulary. */
@@ -1414,7 +1418,7 @@ export class SecretInConfigError extends Error {
     const names = this.secrets.map((s) => `credentials.${s.name}`).join(', ');
     const flags = this.secrets.map((s) => `--secret ${s.name}=<value>`).join(' ');
     const fallback = this.secrets.flatMap((s) => (s.env ? [s.env] : [])).join(', ');
-    return `Send ${names} when you create or update the connection (CLI: \`${flags}\`) and remove those keys from config.${fallback ? ` Environment fallback: ${fallback}.` : ''}`;
+    return `Send ${names} when you create or update the connection (CLI: \`${flags}\`${fallback ? `; environment fallback: ${fallback}` : ''}) and remove those keys from config.`;
   }
 }
 

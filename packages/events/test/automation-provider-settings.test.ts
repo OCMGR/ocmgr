@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { DestinationConfigError, providerSettings } from '../src/index.js';
+import { createRoutine, DestinationConfigError, providerSettings } from '../src/index.js';
 
 const settings = (endpoint: string) =>
   providerSettings(
@@ -44,3 +44,40 @@ it('names the refused fields, and never their values', () => {
   expect(message).not.toContain('credentials.token');
   expect(message).not.toContain(secret);
 });
+
+const url = 'https://api.anthropic.com/v1/claude_code/routines/trig_test/fire';
+const token = 'test-only-token';
+it.each([
+  [{ url }, { token, other: token }, 'credentials.other', 'credentials.token'],
+  [
+    { fire_url: token },
+    { token, other: token },
+    'config.fire_url, credentials.other',
+    'Paste the Fire URL',
+  ],
+  [{ url: token, extra: token }, { token }, 'config.extra', 'Paste the Fire URL'],
+  [
+    { url, instructions: 'x'.repeat(4001), extra: token },
+    { token },
+    'config.extra',
+    '4,000 characters',
+  ],
+  [{ url }, { token: '', other: token }, 'credentials.other', 'Paste the API trigger token'],
+] as const)(
+  'names unknown routine fields beside specific hints (%#)',
+  async (config, credentials, fields, hint) => {
+    const refused = createRoutine(
+      {} as never,
+      { type: 'claude_routine', topics: '*', config, credentials },
+      { type: 'user' },
+    );
+    await expect(refused).rejects.toMatchObject({
+      message: expect.stringContaining(fields),
+      hint: expect.stringContaining(hint),
+    });
+    await expect(refused).rejects.toMatchObject({
+      message: expect.not.stringContaining(token),
+      hint: expect.not.stringContaining(token),
+    });
+  },
+);

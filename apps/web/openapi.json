@@ -42001,13 +42001,25 @@
                               },
                               "memberId": {
                                 "type": "string"
+                              },
+                              "memberRef": {
+                                "type": "string",
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                              },
+                              "memberLabel": {
+                                "type": "string"
+                              },
+                              "memberResolvable": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": [
                               "identityId",
                               "memberId"
-                            ],
-                            "description": "The first account of the pair, and the member it was on."
+                            ]
                           },
                           "b": {
                             "type": "object",
@@ -42017,13 +42029,25 @@
                               },
                               "memberId": {
                                 "type": "string"
+                              },
+                              "memberRef": {
+                                "type": "string",
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                              },
+                              "memberLabel": {
+                                "type": "string"
+                              },
+                              "memberResolvable": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": [
                               "identityId",
                               "memberId"
-                            ],
-                            "description": "The second account of the pair, and the member it was on."
+                            ]
                           },
                           "memberId": {
                             "type": "string",
@@ -42544,13 +42568,25 @@
                         },
                         "memberId": {
                           "type": "string"
+                        },
+                        "memberRef": {
+                          "type": "string",
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                        },
+                        "memberLabel": {
+                          "type": "string"
+                        },
+                        "memberResolvable": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "identityId",
                         "memberId"
-                      ],
-                      "description": "The first account of the pair, and the member it was on."
+                      ]
                     },
                     "b": {
                       "type": "object",
@@ -42560,13 +42596,25 @@
                         },
                         "memberId": {
                           "type": "string"
+                        },
+                        "memberRef": {
+                          "type": "string",
+                          "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                        },
+                        "memberLabel": {
+                          "type": "string"
+                        },
+                        "memberResolvable": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "identityId",
                         "memberId"
-                      ],
-                      "description": "The second account of the pair, and the member it was on."
+                      ]
                     },
                     "memberId": {
                       "type": "string",
@@ -56585,7 +56633,8 @@
                 },
                 {
                   "type": "string",
-                  "maxLength": 8192
+                  "maxLength": 8192,
+                  "pattern": "^ap1\\..*"
                 }
               ]
             },
@@ -74505,7 +74554,7 @@
       "get": {
         "operationId": "list_event_triggers",
         "summary": "List agent event triggers",
-        "description": "Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling.\n\nNeeds the `read` scope. The same capability is `list_event_triggers` over MCP and `ocmgr events subscriptions triggers` at a terminal.",
+        "description": "Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling. To fit the 64 KB explore return limit, use {pick:[\"events.name\",\"events.label\"]}.\n\nNeeds the `read` scope. The same capability is `list_event_triggers` over MCP and `ocmgr events subscriptions triggers` at a terminal.",
         "security": [
           {
             "ApiKey": []

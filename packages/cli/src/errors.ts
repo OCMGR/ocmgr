@@ -290,7 +290,7 @@ export function toCliError(err: unknown): CliError {
     ? `Save the parameter with --params '{"${parameter[1]}":null}' on ocmgr reports create/update, or pass --param ${parameter[1]}=<value> to ocmgr reports run or ocmgr analytics query.`
     : hint?.includes('pinned: false')
       ? 'Run `ocmgr reports update <id> --unpin` on one of the six pinned reports, then pin this one.'
-      : c.message.includes('untag_member')
+      : c.kind === 'reserved_tag'
         ? 'Run `ocmgr tags remove <memberId> team`, or `ocmgr workspace settings set --team-domains <domains>`.'
         : hint;
   return new CliError(

@@ -76,7 +76,7 @@ export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
     .strictObject(shape)
     .superRefine(
       (value, ctx) => {
-        if (typeof value !== 'object' || value === null) return;
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
         const seen: Record<string, unknown> = { ...value };
         for (const [alias, key] of active) {
           if (seen[alias] === undefined) continue;
@@ -93,12 +93,27 @@ export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
         // The shape above has already reported what is wrong with a field somebody
         // supplied; what it cannot see is a missing selector or a cross-field rule.
         const canonicalKey = new Map<PropertyKey | undefined, string>(active);
+        const key = (issue: z.core.$ZodIssue) => {
+          const [first, ...rest] = issue.path;
+          return JSON.stringify([
+            canonicalKey.get(first) ?? first,
+            ...rest,
+            issue.code,
+            // The outer shape may have replaced a union's generic message with branch hints.
+            issue.code === 'unrecognized_keys'
+              ? issue.keys
+              : issue.code === 'invalid_union'
+                ? issue.errors
+                : issue.message,
+          ]);
+        };
         const reported = new Set(
-          ctx.issues.map(({ path = [] }) => canonicalKey.get(path[0]) ?? path[0]),
+          ctx.issues.map((issue) =>
+            key(z.core.util.finalizeIssue({ ...issue }, undefined, z.config())),
+          ),
         );
         for (const issue of parsed.error.issues)
-          if (issue.path.length === 0 ? !reported.size : !reported.has(issue.path[0]))
-            ctx.addIssue({ ...issue });
+          if (!reported.has(key(issue))) ctx.addIssue({ ...issue });
         // Run beside a field the shape refused, so one answer names every problem.
       },
       { when: () => true },

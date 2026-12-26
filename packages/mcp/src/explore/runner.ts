@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { setPriority } from 'node:os';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ZodError } from 'zod';
 import { exploreLimits } from './config.js';
 import { readFrames, writeFrame } from './framing.js';
 import { childEnvironment, childExecArgv } from './isolation.js';
@@ -21,16 +22,21 @@ import {
 } from './protocol.js';
 
 /** Why a sandbox call was refused before any tool ran. */
-function requestRefusal(json: string): string {
-  let pick: unknown;
-  try {
-    pick = JSON.parse(json).pick;
-  } catch {
-    // Not a request at all: the message below covers it.
-  }
-  return Request.shape.pick.safeParse(pick).success
-    ? 'Expected call/help/search with a string name (at most 256 characters)'
-    : 'pick must be an array of at most 100 field paths, such as {pick:["members.memberId"]}';
+function requestRefusal(error: unknown, mode: 'explore' | 'act'): string {
+  const issue = error instanceof ZodError ? error.issues[0] : undefined;
+  const [field, index] = issue?.path ?? [];
+  if (field === 'server') return 'server must be a string of 1 to 256 characters';
+  if (field === 'pick')
+    return typeof index !== 'number'
+      ? 'pick must be an array of at most 100 field paths, such as {pick:["members.memberId"]}'
+      : `pick[${index}] must be a field path of 1 to 256 characters`;
+  if (field === 'op' && issue?.code === 'invalid_value')
+    return `op must be one of ${issue.values.join(', ')}`;
+  if (field === 'name')
+    return mode === 'act'
+      ? 'Expected a string name (at most 256 characters)'
+      : 'Expected call/help/search with a string name (at most 256 characters)';
+  return 'Invalid sandbox request';
 }
 
 const admissions = {
@@ -248,7 +254,7 @@ export async function runSandbox(
               ...JSON.parse(m.json),
               id: m.id,
             });
-          } catch {
+          } catch (error) {
             if (
               typeof m.id !== 'number' ||
               !Number.isInteger(m.id) ||
@@ -261,7 +267,7 @@ export async function runSandbox(
             reply(m.id, {
               error: {
                 code: 'USAGE',
-                message: requestRefusal(m.json),
+                message: requestRefusal(error, mode),
               },
             });
             return;

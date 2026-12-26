@@ -17,13 +17,14 @@ async function run<T>(
   credential: boolean,
   fn: (access: NonNullable<ToolContext['scimAccess']>) => Promise<T>,
 ): Promise<T> {
+  const advice = credential && 'Issue SCIM tokens in Settings → Security or the CLI.';
+  if (ctx.surface === 'mcp' && !ctx.hosted && !ctx.scimAccess) {
+    if (advice) throw new RequestRefusedError('CONFIG', advice);
+    throw signInUnavailable(ctx);
+  }
   if (!ctx.adminEnabled)
     throw new RequestRefusedError('FORBIDDEN', 'SCIM administration requires admin scope.');
-  if (credential && ctx.hosted)
-    throw new RequestRefusedError(
-      'FORBIDDEN',
-      'Issue SCIM tokens in Settings → Security or the CLI.',
-    );
+  if (advice && ctx.hosted) throw new RequestRefusedError('FORBIDDEN', advice);
   if (!ctx.scimAccess) throw signInUnavailable(ctx);
   try {
     return await fn(ctx.scimAccess);

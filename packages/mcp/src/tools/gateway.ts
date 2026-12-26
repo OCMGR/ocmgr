@@ -32,9 +32,9 @@ import {
 
 const OWNER_REVIEW = {
   register:
-    'An agent cannot register a gateway server. Ask a workspace owner to add it in Settings → Agents & connectors, or with `ocmgr gateway create` at a terminal. Then call propose_gateway_policy to request access to its tools.',
+    'An agent cannot register a gateway server. Ask a workspace owner to add it in Settings → Agents & privacy → Gateways, or with `ocmgr gateway create` at a terminal. After the owner connects it, call list_gateway_actions for the action fingerprints, then propose_gateway_policy.',
   change:
-    'An agent cannot change a gateway server. Ask a workspace owner to change it in Settings → Agents & connectors, or with `ocmgr gateway update` at a terminal. To request access to its tools, call propose_gateway_policy.',
+    'An agent cannot change a gateway server. Ask a workspace owner to change it in Settings → Agents & privacy → Gateways, or with `ocmgr gateway update` at a terminal. After the owner connects it, call list_gateway_actions for the action fingerprints, then propose_gateway_policy.',
   policy:
     'An agent cannot set a gateway policy. Call list_gateway_actions, then propose_gateway_policy, and a workspace owner reviews the request.',
 } as const;

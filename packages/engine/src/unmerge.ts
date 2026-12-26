@@ -613,6 +613,7 @@ export async function splitMemberIdentity(
     }
   }
 
+  identityId = identity.id;
   const touching = await tx
     .select({
       id: links.id,

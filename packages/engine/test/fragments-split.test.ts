@@ -112,6 +112,8 @@ describe.skipIf(databaseUrl() === null)('fragment attribution after a split', ()
     const { github, slack } = await t.db.tenant(ws, async (tx) => {
       const conn = await seedConnection(tx);
       const github = await seedIdentity(tx, conn, {
+        // Carrier links sort their ends. Put the split account on side A.
+        id: '00000000-0000-4000-8000-00000000000a',
         externalId: 'oldest',
         memberCreatedAt: new Date('2020-01-01T00:00:00Z'),
       });
@@ -138,8 +140,9 @@ describe.skipIf(databaseUrl() === null)('fragment attribution after a split', ()
     expect(fact.linked).toBe(true);
     // Write scope, no pin override: the carrier's pin is not a person's merge.
     const split = await t.db.tenant(ws, (tx) =>
-      splitMemberIdentity(tx, github.id, { by: { type: 'user' } }),
+      splitMemberIdentity(tx, github.id.toUpperCase(), { by: { type: 'user' } }),
     );
+    expect(split.identityId).toBe(github.id);
     expect(split.linksRemoved).toBe(1);
     const holders = await t.db.tenant(ws, async (tx) => {
       const rows = await tx
@@ -155,6 +158,18 @@ describe.skipIf(databaseUrl() === null)('fragment attribution after a split', ()
     );
     expect(alone.linksRemoved).toBe(0);
     expect(alone.toMemberId).toBe(holders.get(slack.id));
+    const supplied = github.id.toUpperCase();
+    await expect(
+      t.db.tenant(ws, (tx) =>
+        splitMemberIdentity(tx, supplied, {
+          by: { type: 'user' },
+          expectMemberId: alone.toMemberId,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      identityId: supplied,
+      message: `no identity ${supplied} in this workspace`,
+    });
     const after = await t.db.tenant(ws, (tx) =>
       tx
         .select({ memberId: schema.identities.memberId })

@@ -589,7 +589,7 @@ export async function redactMember(
     const tombstonedIds = tombstoned.map((h) => h.memberId);
     if (input.expectedScopeVersion !== undefined) {
       // Previewing again would not clear this one: the preview names the survivor.
-      if (memberId !== input.memberId)
+      if (memberId !== input.memberId.toLowerCase())
         throw new RequestRefusedError(
           'CONFLICT',
           `Member ${input.memberId} was merged into ${memberId}. Preview ${memberId} and confirm with the memberId that preview returns.`,

@@ -103,7 +103,7 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
     const f = await fixture();
     const checked = await preview(f.ws, f.target.memberId);
     const result = await redactMember(t.db, f.ws, {
-      memberId: checked.memberId,
+      memberId: checked.memberId.toUpperCase(),
       reason: 'synthetic acceptance',
       expectedScopeVersion: checked.scopeVersion,
     });

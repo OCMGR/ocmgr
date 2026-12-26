@@ -1,12 +1,13 @@
 import { agentTextScrubber, MEMBER_REFERENCE_RE, maskPhonesIn, memberRef } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
-import { personalOrganisationReferences } from '@ocmgr/engine';
+import { personalOrganisationReferences, SecretInConfigError } from '@ocmgr/engine';
 import { agentGraph } from '@ocmgr/events';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { invokeTool, projectPseudonymous } from '../src/agent-privacy.js';
 import type { ToolContext } from '../src/context.js';
+import { renderError } from '../src/server.js';
 import { TOOLS_BY_NAME } from '../src/tools/index.js';
 
 const id = 'aaaa0000-0000-4000-8000-000000000001';
@@ -38,6 +39,56 @@ async function project(name: string, value: unknown) {
   return projectPseudonymous(ctx, tool, value);
 }
 describe('graph-aware projection', () => {
+  it.each(['masked', 'pseudonymous'] as const)(
+    'preserves usage errors and scrubs getter hints in %s mode',
+    async (mode) => {
+      const tool = TOOLS_BY_NAME.get('create_connection');
+      if (!tool) throw new Error('Missing create_connection');
+      const context = {
+        ...ctx,
+        adminEnabled: true,
+        writeEnabled: true,
+        agentChannel: true,
+        agentPrivacy: { mode: Promise.resolve(mode) },
+      };
+      const input = tool.input.parse({ kind: 'github', config: { token: 'example' } });
+      const refusal = await invokeTool(tool, context, input).catch(renderError);
+      expect(refusal).toMatchObject({
+        code: 'USAGE',
+        hint: expect.stringContaining('credentials.token'),
+      });
+      const error = new SecretInConfigError([{ name: 'ada@example.org', env: null }]);
+      await expect(
+        invokeTool(
+          {
+            ...tool,
+            handler: async () => {
+              throw error;
+            },
+          },
+          context,
+          input,
+        ),
+      ).rejects.toMatchObject({
+        hint: expect.stringContaining('a***@example.org'),
+      });
+    },
+  );
+
+  it('projects both sides of single and batch skip decisions', async () => {
+    const account = { memberId: id, identityId: identity };
+    const decision = { decision: 'skip', status: 'skipped', a: account, b: { ...account } };
+    const side = {
+      memberRef: memberRef(id),
+      memberLabel: expect.any(String),
+      memberResolvable: known.resolvable,
+    };
+    expect(await project('resolve_review_item', decision)).toMatchObject({ a: side, b: side });
+    expect(await project('resolve_review_items', { decided: [decision] })).toMatchObject({
+      decided: [{ a: side, b: side }],
+    });
+  });
+
   it.each(['list_sink_deliveries', 'retry_sink_delivery', 'close_sink_erasure', 'send_sink_test'])(
     '%s withholds vendor IDs from pseudonymous admins, including IDs absent from the graph',
     async (name) => {
@@ -455,6 +506,22 @@ describe('agent invocation in masked mode', () => {
         {},
       ),
     ).rejects.toThrow('no member with a***@example.com');
+  });
+  it('scrubs a writable own hint even when it is non-configurable', async () => {
+    const error = Object.defineProperty(new Error(), 'hint', {
+      value: 'ada@example.com',
+      writable: true,
+    });
+    await expect(
+      invokeTool(
+        tool(async () => {
+          throw error;
+        }),
+        ctxFor('masked'),
+        {},
+      ),
+    ).rejects.toBe(error);
+    expect(error).toHaveProperty('hint', 'a***@example.com');
   });
 });
 

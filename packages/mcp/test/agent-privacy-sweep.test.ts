@@ -948,7 +948,7 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
         outputSchema ? [[name, ajv.compile(outputSchema)] as const] : [],
       ),
     );
-    let answered = 0;
+    const answered = new Set<string>();
     // Reads first, so no write changes what they see.
     for (const tool of [...TOOLS.filter((t) => !t.write), ...TOOLS.filter((t) => t.write)]) {
       const entry = entries[tool.name];
@@ -966,7 +966,7 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
           args,
         );
         text = JSON.stringify(result);
-        answered++;
+        answered.add(tool.name);
         // An MCP client checks the answer against the listed schema and throws
         // away one with a key the schema does not name.
         const matches = published.get(tool.name);
@@ -985,7 +985,14 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     expect(leaks).toEqual([]);
     expect(mismatches).toEqual([]);
     // Most of the catalogue answers rather than refusing, or the sweep proves little.
-    expect(answered).toBeGreaterThan(90);
+    expect(answered.size).toBeGreaterThan(90);
+    for (const name of [
+      'resolve_review_item',
+      'resolve_review_items',
+      'add_identity_fragment',
+      'list_event_subscriptions',
+    ])
+      expect(answered.has(name), name).toBe(true);
     expect(await readdir(exportDir)).toEqual([]);
   });
 });

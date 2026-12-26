@@ -362,6 +362,9 @@ describe('scope-aware discovery', () => {
       ),
     );
     expect(formats).not.toContain('starts_with');
+    const discovery = TOOLS.find((tool) => tool.name === 'list_discovered_targets');
+    if (!discovery) throw new Error('Missing discovery tool');
+    expect(JSON.stringify(toolHelp(discovery))).not.toContain('"format":"starts_with"');
   });
 
   it('names only inputs that act has in its instructions', async () => {

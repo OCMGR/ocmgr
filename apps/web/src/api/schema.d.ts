@@ -5409,7 +5409,7 @@ export interface paths {
     };
     /**
      * List agent event triggers
-     * @description Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling.
+     * @description Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling. To fit the 64 KB explore return limit, use {pick:["events.name","events.label"]}.
      *
      *     Needs the `read` scope. The same capability is `list_event_triggers` over MCP and `ocmgr events subscriptions triggers` at a terminal.
      */
@@ -20383,15 +20383,19 @@ export interface operations {
               status: string;
               /** @description True when the item already carried this decision, so nothing new was written. */
               alreadyDecided: boolean;
-              /** @description The first account of the pair, and the member it was on. */
               a: {
                 identityId: string;
                 memberId: string;
+                memberRef?: string;
+                memberLabel?: string;
+                memberResolvable?: string[];
               };
-              /** @description The second account of the pair, and the member it was on. */
               b: {
                 identityId: string;
                 memberId: string;
+                memberRef?: string;
+                memberLabel?: string;
+                memberResolvable?: string[];
               };
               /** @description After a merge: the member that now holds both sides. */
               memberId?: string;
@@ -20551,15 +20555,19 @@ export interface operations {
             status: string;
             /** @description True when the item already carried this decision, so nothing new was written. */
             alreadyDecided: boolean;
-            /** @description The first account of the pair, and the member it was on. */
             a: {
               identityId: string;
               memberId: string;
+              memberRef?: string;
+              memberLabel?: string;
+              memberResolvable?: string[];
             };
-            /** @description The second account of the pair, and the member it was on. */
             b: {
               identityId: string;
               memberId: string;
+              memberRef?: string;
+              memberLabel?: string;
+              memberResolvable?: string[];
             };
             /** @description After a merge: the member that now holds both sides. */
             memberId?: string;

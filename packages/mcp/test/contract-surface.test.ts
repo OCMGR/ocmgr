@@ -7,12 +7,13 @@ import {
   listRoutingRules,
   MissingConnectionInputsError,
   RequestRefusedError,
+  ReservedTagError,
   RoutingDestinationError,
   RoutingDestinationNotTeamError,
   runDiscover,
   SinkConnectionError,
 } from '@ocmgr/engine';
-import { UnpublishedEventRetryError } from '@ocmgr/events';
+import { DestinationConfigError, UnpublishedEventRetryError } from '@ocmgr/events';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../apps/api/src/app.js';
 import { toApiError } from '../../../apps/api/src/errors.js';
@@ -56,6 +57,14 @@ it('keeps execution IDs to one path segment and rejects reporter-supplied links'
   expect(begin.safeParse({ ...start, link }).success).toBe(false);
   expect(begin.safeParse({ ...start, update: { ...update, link } }).success).toBe(false);
   expect(progress.safeParse({ run_id: id, ...update, link }).success).toBe(false);
+});
+
+it('asks for the request body on an empty REST push', async () => {
+  const response = await router().request(`/v1/sources/${id}/push`, { method: 'POST' });
+  expect(response.status).toBe(400);
+  const text = await response.text();
+  expect(text).toContain('JSON request body');
+  expect(text).not.toContain('as `payload`');
 });
 
 describe('contract query validation', () => {
@@ -322,6 +331,27 @@ it('disconnecting an unknown agent is NOT_FOUND on the shared tool', async () =>
       { client_id: 'missing', user_id: id },
     ),
   ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+});
+
+it('gives the CLI team hint only for a reserved tag', () => {
+  const hint =
+    'Settings are config.url and config.instructions; the token goes in credentials.token.';
+  const error = new DestinationConfigError(
+    'A Claude routine has no setting named config.untag_member.',
+    hint,
+  );
+  expect(toCliError(error).hint).toBe(hint);
+  expect(toCliError(new ReservedTagError('team', 'deleted')).hint).toContain('ocmgr tags remove');
+});
+
+it('names the routine token in the destination update file', async () => {
+  const rotation = TOOL_DEFINITIONS.rotate_destination_secret.handler(
+    { adminEnabled: true, surface: 'cli' } as never,
+    { id: 'cr_example' },
+  );
+  await expect(rotation.catch(toCliError)).resolves.toMatchObject({
+    hint: 'Replace credentials.token using ocmgr events destination update <id> --file <path>.',
+  });
 });
 
 it('CLI rejects unknown flags with USAGE before loading a command', async () => {

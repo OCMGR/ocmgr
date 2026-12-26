@@ -683,7 +683,8 @@ export const SetWorkspaceSettingsInput = LegacyWorkspaceSettingsInput.extend({
     if (value.judgmentEnabled !== undefined)
       normalized.judgment = { enabled: value.judgmentEnabled };
     delete normalized.judgmentEnabled;
-    return LegacyWorkspaceSettingsInput.parse(normalized);
+    const parsed = LegacyWorkspaceSettingsInput.safeParse(normalized);
+    return parsed.success ? parsed.data : value;
   });
 
 export const SetWorkspaceSettingsOutput = WorkspaceSettingsView;

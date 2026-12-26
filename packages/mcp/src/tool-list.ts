@@ -98,9 +98,6 @@ function portableSchema(node: unknown): unknown {
   const copy = Object.fromEntries(
     Object.entries(node).map(([key, value]) => [key, portableSchema(value)]),
   );
-  // Zod names its own string checks as formats; `starts_with` is not one JSON
-  // Schema defines, and the pattern beside it already says the same thing.
-  if (copy.format === 'starts_with') delete copy.format;
   // A property that happens to be named "pattern" holds a schema, not a string.
   if (typeof copy.pattern !== 'string' || portablePattern(copy.pattern)) return copy;
   const { pattern, ...rest } = copy;

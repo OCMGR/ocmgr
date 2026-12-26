@@ -56,7 +56,7 @@ export const list_event_triggers = defineTool({
   privacy: TOOL_PRIVACY.list_event_triggers,
   title: 'List agent event triggers',
   description:
-    'Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling.',
+    'Every MCP event trigger with its optional filters and pointer payload schema. Recommended triggers appear first; all native topics remain available. Subscribe using the MCP client’s own monitoring feature (events/subscribe), not a tool. There is no create-subscription tool; do not fall back to polling. To fit the 64 KB explore return limit, use {pick:["events.name","events.label"]}.',
   input: z.object({}).strict(),
   output: z.object({
     events: z.array(
@@ -352,7 +352,7 @@ export const get_event_context = defineTool({
       if (!event || event.redactedAt !== null)
         throw new ToolAccessError(
           'NOT_FOUND',
-          'Event context is unavailable. Pass the eventId from an event notification or list_events, not an activity or member ID; an erased or expired event has no context.',
+          'Event context is unavailable. Pass the eventId from an event notification or events[].id from list_events, not an activity or member ID; an erased or expired event has no context.',
         );
       return {
         eventId: event.id,

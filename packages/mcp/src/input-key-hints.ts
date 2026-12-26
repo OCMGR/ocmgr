@@ -4,25 +4,25 @@ const UNION_MESSAGE_LIMIT = 600;
 
 /** What each alternative of a union wanted. Zod's own message is "Invalid input". */
 function unionMessage(errors: readonly (readonly z.core.$ZodIssue[])[]): string | undefined {
+  const first = errors.flatMap((issues) => issues.slice(0, 1));
   const wanted = new Set(
-    errors.flatMap((issues) =>
-      issues
-        .slice(0, 1)
-        .map(({ message, path }) => (path.length ? `${message} at ${path.join('.')}` : message)),
-    ),
+    first.map(({ message, path }) => (path.length ? `${path.join('.')}: ${message}` : message)),
   );
   // Zod states each simple branch in full; say what was received once.
-  const kinds = [...wanted].map((text) =>
-    /^Invalid input: expected (.+?)(?:, received (\w+))?$/.exec(text),
+  const kinds = first.map(({ code, path, message }) =>
+    !path.length && (code === 'invalid_type' || code === 'invalid_value')
+      ? /^Invalid input: expected (.+?)(?:, received (\w+))?$/.exec(message)
+      : null,
   );
+  const expected = new Set(kinds.map((kind) => kind?.[1]));
   const received = new Set(kinds.flatMap((kind) => (kind?.[2] ? [kind[2]] : [])));
   const message =
     kinds.every((kind) => kind !== null) && received.size === 1
-      ? `Invalid input: expected ${kinds.map((kind) => kind?.[1]).join(' or ')}, received ${[...received][0]}`
+      ? `Invalid input: expected ${[...expected].join(' or ')}, received ${[...received][0]}`
       : [...wanted].join('; or ');
   if (!message) return undefined;
   return message.length > UNION_MESSAGE_LIMIT
-    ? `${message.slice(0, UNION_MESSAGE_LIMIT)}…`
+    ? `${message.slice(0, UNION_MESSAGE_LIMIT - 1)}…`
     : message;
 }
 

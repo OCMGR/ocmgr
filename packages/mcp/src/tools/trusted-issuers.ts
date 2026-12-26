@@ -17,6 +17,8 @@ async function run<T>(
   dryRun: boolean,
   fn: (service: TrustedIssuerAccess) => Promise<T>,
 ): Promise<T> {
+  if (ctx.surface === 'mcp' && !ctx.hosted && !ctx.trustedIssuerAccess)
+    throw signInUnavailable(ctx);
   if (!ctx.adminEnabled)
     throw new RequestRefusedError(
       'FORBIDDEN',

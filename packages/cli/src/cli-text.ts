@@ -44,19 +44,32 @@ const COMMANDS: Record<string, string> = {
 };
 
 export function cliText(text: string): string {
+  // Destination commands take a JSON file, including its credential fields.
+  if (
+    /^(Invalid automation settings:|A Claude routine has no setting|Settings are config\.url)/.test(
+      text,
+    )
+  )
+    return text;
   return text
     .replace(
       /Use explore with ocmgr\.help\("[^"]+"\) for the full schema\./g,
       'Run this command with --help for the full schema.',
     )
     .replace(/run_backfill and cursor: null/g, 'ocmgr ingest <connectionId> --cursor null')
-    .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (name) => COMMANDS[name] ?? name)
-    .replace(/credentials\.token/g, '--secret-file <path> (JSON containing token)')
+    .replace(
+      /(?<!\b(?:config|credentials)\.)\b[a-z]+(?:_[a-z]+)+\b/g,
+      (name) => COMMANDS[name] ?? name,
+    )
+    .replace(
+      /credentials\.token(?! using ocmgr events destination update\b)/g,
+      '--secret-file <path> (JSON containing token)',
+    )
     .replace(/pinned: false/g, '--unpin')
     .replace(/cursor: null/g, '--cursor null')
     .replace(/archived: false/g, '--restore')
     .replace(/include_archived: true/g, '--include-archived')
-    .replace(/teamDomains/g, '--team-domains')
+    .replace(/(?<!\b(?:config|credentials)\.)teamDomains/g, '--team-domains')
     .replace(/name for a display label/g, '--name for a display label')
     .replace(/credentials\.apiKey/g, '--secret-file <path> (JSON containing apiKey)')
     .replace(/credentials\.apiToken/g, '--secret-file <path> (JSON containing apiToken)')
