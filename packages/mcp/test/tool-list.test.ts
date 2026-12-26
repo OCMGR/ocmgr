@@ -94,6 +94,7 @@ describe('scope-aware discovery', () => {
     const { result } = await toolListFixture(true, true, { toolListMode: 'full' });
     const annotations = new Map(result.tools.map((tool) => [tool.name, tool.annotations]));
     for (const name of [
+      'get_ops_status',
       'list_gateway_actions',
       'inspect_migration',
       'test_sso_provider',
@@ -106,6 +107,18 @@ describe('scope-aware discovery', () => {
         .toMatchObject({ openWorldHint: true, readOnlyHint: true });
     }
     for (const name of [
+      'sync_presence',
+      'create_signal_webhook',
+      'manage_signal_webhook',
+      'revoke_api_key',
+      'resolve_review_item',
+      'resolve_review_items',
+      'merge_members',
+      'unmerge_link',
+      'bulk_unmerge',
+      'undo_bulk_action',
+      'split_identity',
+      'redact_member',
       'send_member_card',
       'send_organisation_card',
       'send_routing_test',
@@ -135,8 +148,10 @@ describe('scope-aware discovery', () => {
     }
   });
 
-  it('does not recommend terminal-only diagnostics as unlisted MCP reads', () => {
-    expect(compactDiscoveryInstructions()).not.toMatch(/(?:get|reset)_db_statements/);
+  it('excludes terminal diagnostics and grant changes from unlisted read guidance', () => {
+    expect(compactDiscoveryInstructions()).not.toMatch(
+      /(?:get|reset)_db_statements|reconnect_agent/,
+    );
   });
 
   it('warns about irreversible operations during MCP initialization', async () => {
@@ -340,7 +355,8 @@ describe('scope-aware discovery', () => {
         hostedScopes: ['read'],
       });
       for (const t of TOOLS.filter(
-        (t) => listedForScopes(t, ['read']) && !listedInMode(t, 'compact'),
+        (t) =>
+          t.annotations.readOnlyHint && listedForScopes(t, ['read']) && !listedInMode(t, 'compact'),
       ))
         expect(instructions).toContain(t.name);
       expect(instructions).toContain('outside the sandbox allowlist');

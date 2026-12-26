@@ -103,7 +103,7 @@ describe('explore explicit policy', () => {
     expect(Buffer.byteLength(JSON.stringify(found))).toBeLessThanOrEqual(
       EXPLORE_LIMITS.returnBytes,
     );
-    for (const { name } of TOOLS) {
+    for (const { name, annotations } of TOOLS) {
       const help = await exploreDispatch(ctx, { id: 1, op: 'help', name });
       const match = found.find((result) => result.name === name);
       if (match) {
@@ -111,6 +111,7 @@ describe('explore explicit policy', () => {
         expect(match, name).toMatchObject({ callableInExplore });
         expect(help, name).toMatchObject({ callableInExplore });
       }
+      expect(help, name).toHaveProperty('annotations', annotations);
       expect(help, name).not.toHaveProperty('error');
       expect(help, name).toHaveProperty('outputSchema');
       expect(Buffer.byteLength(JSON.stringify(help)), name).toBeLessThanOrEqual(HELP_BYTES);

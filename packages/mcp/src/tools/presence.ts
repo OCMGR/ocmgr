@@ -81,7 +81,7 @@ export const sync_presence = defineTool({
     'Read one page of Discourse last-seen snapshots. Repeat until complete. The worker also polls hourly. PostHog uses its existing piece poller.',
   input: SyncPresenceInput,
   output: SyncPresenceOutput,
-  annotations: WRITE('Sync presence', true),
+  annotations: { ...WRITE('Sync presence', true), openWorldHint: true },
   write: true,
   adminOnly: true,
   cli: 'ocmgr presence sync',

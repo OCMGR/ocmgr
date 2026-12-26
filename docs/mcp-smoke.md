@@ -483,9 +483,9 @@ What to look at, not just that it exits 0:
 - [ ] The full catalogue contains **283** tools. Set `OCMGR_MCP_TOOLS=full`
       and verify `tools/list`, including the analytics, saved-report
       and native-destination tools below. Each has a description, an input
-      **and** an output schema. `redact_member` and `resolve_hubspot_conflict`
-      advertise `destructiveHint: true` for confirmed erasure and provider
-      email clearing; the remaining tools advertise `destructiveHint: false`.
+      **and** an output schema. Check `destructiveHint: true` on `redact_member`,
+      `close_sink_erasure` and `resolve_hubspot_conflict`. Each can remove
+      personal data locally or at a provider after confirmation.
       (`packages/mcp/src/tools.ts`'s `TOOLS` is the list;
       `packages/cli/test/parity.test.ts` is what keeps it matching the CLI.)
 - [ ] `search_members` output contains no `@` at all. It always includes `totalCapped`; `total` is exact up to 10,000, then 10,000 with `totalCapped: true`. Only unfiltered capped views may include the hourly `estimatedTotal` and ISO `estimatedAt`. Follow `nextCursor`, not `total`, to finish paging.
@@ -528,14 +528,13 @@ What to look at, not just that it exits 0:
       cannot tell" must not read as "nobody answered".
 - [ ] The refused write says `OCMGR_MCP_WRITE=1` and "Nothing was written".
 - [ ] The four routing writes refuse **even with** `OCMGR_MCP_WRITE=1`, and
-      say `admin`. A routing rule makes ocmgr post into somebody's Slack,
-      which is the one thing here that writes where other people can see; over
-      stdio an agent reads the rules and a person creates them.
+      say `admin`. Over stdio an agent reads the rules and a person creates them.
 - [ ] `list_discovered_targets` on the Slack connection lists the public
       channels with their `C…` ids, and marks a channel the bot is not in with
       a `note` rather than hiding it — inviting the bot is five seconds' work
-      and hiding the channel is how somebody concludes it does not exist. It is
-      also the one read tool with `openWorldHint: true`: it asks the vendor.
+      and hiding the channel is how somebody concludes it does not exist.
+      Check that it and `list_gateway_actions` advertise both `readOnlyHint: true`
+      and `openWorldHint: true` because they can query external services.
 - [ ] The same call lists `kind: "user"` targets — the workspace's people, with
       their `U…` ids — and no bots and no deactivated accounts among them,
       because neither can be sent a direct message at all.
@@ -1007,8 +1006,10 @@ available inside Explore, use `return (await ocmgr.search()).filter(t => t.calla
 Scope, privacy and input checks still apply.
 
 Check that `ocmgr.help('search_members')` returns the same flag and the input
-and output schemas. Searching for "members activity" should rank `search_members`
-and `list_activity` above settings. Run the same checks at a terminal.
+and output schemas. Compare `(await ocmgr.help('sync_presence')).annotations` with the
+full listing. Both should have `openWorldHint: true` and `readOnlyHint: false`.
+Searching for "members activity" should rank `search_members` and `list_activity`
+above settings. Run the same checks at a terminal.
 
 ```sh
 $INSPECT --method tools/call --tool-name explore --tool-arg 'code=return await ocmgr.search("members")'

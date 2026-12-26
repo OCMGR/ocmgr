@@ -670,7 +670,10 @@ export const create_signal_webhook = defineTool({
   description: 'Create a disabled webhook and return its signing secret once',
   input: tracking.webhookInput,
   output: tracking.webhookCreated,
-  annotations: WRITE('Create a disabled webhook and return its signing secret once', false),
+  annotations: {
+    ...WRITE('Create a disabled webhook and return its signing secret once', false),
+    openWorldHint: true,
+  },
   write: true,
   adminOnly: true,
   privacy: TOOL_PRIVACY.create_signal_webhook,
@@ -687,10 +690,13 @@ export const manage_signal_webhook = defineTool({
   description: 'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
   input: tracking.webhookActionInput,
   output: tracking.webhookActionOutput,
-  annotations: WRITE(
-    'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
-    false,
-  ),
+  annotations: {
+    ...WRITE(
+      'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
+      false,
+    ),
+    openWorldHint: true,
+  },
   write: true,
   adminOnly: true,
   privacy: TOOL_PRIVACY.manage_signal_webhook,

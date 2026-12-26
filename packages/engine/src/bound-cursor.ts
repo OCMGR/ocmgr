@@ -39,16 +39,19 @@ export async function boundPage<
       .digest('base64url');
   };
   const { cursor } = options;
-  const binding = bindingFor(normalize ? normalize(options) : options);
+  // Keep q compatible with older replicas during a rolling upgrade. Only
+  // add a second binding when the normalized query differs from the original.
+  const binding = bindingFor(options);
+  const query = normalize ? bindingFor(normalize(options)) : binding;
   let position: string | undefined;
   if (cursor !== undefined) {
     try {
       if (cursor.length > 16 * 1024) throw new Error('size');
       const data = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-      // Older pages used the original options. Accept them with the same
-      // settings, then issue a normalized cursor for subsequent pages.
-      const matches = data.q === binding || (normalize && data.q === bindingFor(options));
-      if (data.v !== 1 || typeof data.p !== 'string' || !matches) throw new Error('binding');
+      if (data.v !== 1 || typeof data.q !== 'string' || typeof data.p !== 'string')
+        throw new Error('cursor');
+      if (data.q !== binding && (!normalize || (data.query ?? data.q) !== query))
+        throw new Error('binding');
       position = data.p;
     } catch {
       throw new InvalidCursorError(
@@ -66,7 +69,12 @@ export async function boundPage<
     : {
         ...result,
         nextCursor: Buffer.from(
-          JSON.stringify({ v: 1, q: binding, p: result.nextCursor }),
+          JSON.stringify({
+            v: 1,
+            q: binding,
+            p: result.nextCursor,
+            ...(query === binding ? {} : { query }),
+          }),
         ).toString('base64url'),
       };
 }

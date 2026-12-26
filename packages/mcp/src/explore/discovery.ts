@@ -61,6 +61,7 @@ export function toolHelp(tool: AnyToolDefinition) {
   for (const depth of [10, 8, 6, 4, 2, 0]) {
     const help = {
       name: tool.name,
+      annotations: tool.annotations,
       callableInExplore: callableInExplore(tool),
       description: tool.description.slice(0, 4000),
       inputSchema: compactSchema(input, depth),

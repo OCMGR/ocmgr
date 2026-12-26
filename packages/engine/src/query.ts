@@ -2226,7 +2226,8 @@ export async function listActivity(
     rest,
     (bound) => listActivityPage(tx, bound),
     // Local calendar settings only decorate the page with daily counts.
-    ({ tz: _tz, days: _days, sort = 'newest', ...filters }) => ({ ...filters, sort }),
+    ({ tz: _tz, days: _days, sort, ...filters }) =>
+      sort === 'oldest' ? { ...filters, sort } : filters,
   );
   if (!links?.enabled) return page;
   const via = await activityLinkVia(
