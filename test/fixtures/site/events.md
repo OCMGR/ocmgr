@@ -394,8 +394,8 @@ applies to every destination including loopback, and through which RabbitMQ
 `CONNECT` tunnels, and `HTTP_PROXY`/`HTTPS_PROXY`
 (with `NO_PROXY` empty) for its other HTTP clients. The proxy:
 
-- listens on loopback only, and forwards plain HTTP and `CONNECT` tunnels for
-  HTTPS, nothing else;
+- listens on loopback only, refuses plain HTTP before forwarding its headers or
+  body, and forwards `CONNECT` tunnels for HTTPS, nothing else;
 - resolves each destination itself and refuses it unless every address is
   public: RFC 1918, CGNAT (`100.64.0.0/10`), loopback, link-local and the
   `169.254.169.254` metadata address, ULA (`fc00::/7`, which includes Fly's 6PN
@@ -408,9 +408,6 @@ applies to every destination including loopback, and through which RabbitMQ
   request through the proxy, is checked again;
 - resolves through c-ares with a timeout, not the system resolver's small
   thread pool, so one destination's slow name server cannot stall the others;
-- treats a destination that answers with something it cannot pass back (an
-  invalid status, an upgrade) as that destination's failed attempt, and never
-  passes a destination's own `x-envoy-*` headers through;
 - holds at most `OCMGR_EGRESS_PROXY_MAX_CONNECTIONS` upstream connections at
   once. Unset, the ceiling sits above what Outpost's own connection pools can
   hold for its `DELIVERY_MAX_CONCURRENCY` (592 for the eight this stack sets):
@@ -515,9 +512,10 @@ Cloudflare Queues) open their own connections, which an HTTP proxy cannot see;
 Kafka also tunnels through it, but franz-go's broker discovery through a proxy
 has not been reviewed, so it stays outside. Under deny the app therefore lists
 only `webhook`, `hookdeck` and `rabbitmq` in `ocmgr events destination types`,
-refuses to create, re-enable or retry any other type, refuses a webhook URL or
-RabbitMQ `server_url` that resolves to a private address when it is saved (the
-proxy checks it again on every connection), and refuses the operator portal,
+refuses to create, re-enable or retry any other type, requires webhook URLs to
+use HTTPS, refuses a webhook URL or RabbitMQ `server_url` that resolves to a
+private address when it is saved (the proxy checks it again on every
+connection), and refuses the operator portal,
 which could create any type. Each RabbitMQ destination holds one long-lived
 tunnel, which counts against the proxy's connection ceiling
 (`OCMGR_EGRESS_PROXY_MAX_CONNECTIONS`, 592 by default at eight deliveries at once,
@@ -529,6 +527,8 @@ every enabled destination of another type in a workspace before that
 workspace's first publish, and checks again every five minutes; a publish whose
 check fails is retried rather than sent. Disabling keeps the destination and its
 history, and enabling it again needs `allow`.
+An HTTP webhook saved before the policy changes is refused by the proxy until
+it is migrated to HTTPS or the instance explicitly switches to `allow`.
 
 The pre-publication check can miss retries Outpost scheduled before a policy change.
 It can also miss destinations created directly in Outpost for a workspace that sends no events.

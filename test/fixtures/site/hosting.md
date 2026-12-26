@@ -387,6 +387,11 @@ dumps. Existing copies still need the old identity.
 
 Set these values on the process that runs the backup jobs. On Fly, [import them as secrets](https://ocmgr.com/docs/self-hosting/configuration#on-flyio). For Docker Compose use `deploy/.env`. On Render use the environment group.
 
+Generate a separate Ed25519 manifest-signing key. The private DER value belongs
+only on backup writers and never in object storage; restore runners need only
+the public DER value. Encode each DER file as single-line base64. During
+rotation, list both public keys until backups signed by the old key expire.
+
 ```sh
 OCMGR_BACKUP_PUBKEY=age1pq1…                    # the public half
 OCMGR_BACKUP_S3_URL=s3://my-bucket/ocmgr    # the bucket must exist
@@ -394,6 +399,8 @@ OCMGR_BACKUP_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com
 OCMGR_BACKUP_S3_REGION=auto                      # `auto` for R2
 AWS_ACCESS_KEY_ID=…                                   # an Object Read & Write
 AWS_SECRET_ACCESS_KEY=…                               # token, scoped to it
+OCMGR_BACKUP_SIGNING_KEY=…                       # base64 PKCS#8 Ed25519 private DER
+OCMGR_BACKUP_VERIFY_KEYS=…                       # base64 SPKI public DER, comma-separated
 ```
 
 The backup command uploads the completed dump and its manifest to the configured
@@ -404,7 +411,9 @@ succeed while replication is unverified. Check `upload.verified` in
 recipient from `OCMGR_BACKUP_PUBKEY` or `--recipient`. Without one, a backup is
 refused with `CONFIG` before anything is dumped, and the run is recorded as
 failed: a dump leaves the machine encrypted or not at all. `--no-upload` permits
-a local-only backup without a recipient.
+a local-only backup without a recipient. Uploading also requires
+`OCMGR_BACKUP_SIGNING_KEY`; restore authenticates the manifest against
+`OCMGR_BACKUP_VERIFY_KEYS` before decryption or `pg_restore`.
 
 Two things OCMGR deliberately does not do:
 
@@ -541,7 +550,8 @@ and raw verification text, including when reading older history. The operator's
 `restore-test --json` output retains the full report for diagnosis. It needs
 `CREATEDB` (`ALTER ROLE <role> CREATEDB;`) and the private key, from
 `OCMGR_BACKUP_PRIVKEY` or `--privkey` (a file path). Also supply the original
-`OCMGR_MASTER_KEYS` through the environment, including every key ID still used
+`OCMGR_BACKUP_VERIFY_KEYS` and `OCMGR_MASTER_KEYS` through the environment,
+including every key ID still used
 by the backup. The age identity decrypts the dump; the master keys open the vault
 inside it. Missing or mismatched master keys fail `vault` when stored keys exist.
 With neither stored nor configured keys, `vault` reports `status: skipped` rather

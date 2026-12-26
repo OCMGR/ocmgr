@@ -65,7 +65,7 @@ import { readIdentity } from './backup-identity.js';
 
 export { readIdentity } from './backup-identity.js';
 
-import { parseBackupManifest } from './backup-manifest.js';
+import { parseBackupManifest, verifyRemoteBackupManifest } from './backup-manifest.js';
 import { backupNameMatcher, isLegacyDump, newestLocalDump } from './backup-name.js';
 import { checkOutpostOwnership, restoreOutpostOwners } from './backup-outpost.js';
 import { recordBackupRun } from './backup-runs.js';
@@ -95,7 +95,7 @@ export interface DumpSource {
   cleanup(): Promise<void>;
 }
 
-/** Anything a v1 or v2 manifest is missing, filled in as "we do not know". */
+/** Anything a legacy v1 or v2 manifest is missing, filled in as "we do not know". */
 function readManifest(text: string): BackupManifest {
   let parsed: unknown;
   try {
@@ -169,7 +169,7 @@ export async function resolveDump(
         'Set OCMGR_BACKUP_S3_URL to that bucket (and the AWS_* credentials) before restoring from it.',
       );
     }
-    return fetchFromBucket(target, key);
+    return fetchFromBucket(target, key, env);
   }
 
   if (target !== null) {
@@ -181,7 +181,7 @@ export async function resolveDump(
         'Run `ocmgr backup` first, or name a dump to restore. An empty bucket after a month of nightly backups is the failure this command exists to find.',
       );
     }
-    return fetchFromBucket(target, newest.key, !isLegacyDump(newest.key));
+    return fetchFromBucket(target, newest.key, env);
   }
 
   const dir = backupDir(env);
@@ -220,7 +220,7 @@ async function fromLocalPath(path: string, requireManifest = false): Promise<Dum
 async function fetchFromBucket(
   target: S3Target,
   key: string,
-  requireManifest = false,
+  env: NodeJS.ProcessEnv,
 ): Promise<DumpSource> {
   const dir = await mkdtemp(join(tmpdir(), 'ocmgr-restore-'));
   const path = join(dir, basename(key));
@@ -232,11 +232,13 @@ async function fetchFromBucket(
       await downloadObject(target, `${key}.manifest.json`, manifestPath);
       manifest = readManifest(await readFile(manifestPath, 'utf8'));
     } catch (err) {
-      // A dump with no manifest beside it still restores; it just cannot be
-      // *checked*, and `verifyRestore` says so rather than passing vacuously.
       if (!(err instanceof CliError && err.code === 'NOT_FOUND')) throw err;
     }
-    await verifyArchive(path, manifest, requireManifest);
+    // The archive and sidecar are writable by the same storage principal.
+    // Authenticate their producer before archive inspection, decryption or
+    // any database connection gives those bytes more authority than storage.
+    verifyRemoteBackupManifest(manifest, key, env.OCMGR_BACKUP_VERIFY_KEYS);
+    await verifyArchive(path, manifest, true);
     return {
       path,
       origin: `s3://${target.bucket}/${key}`,

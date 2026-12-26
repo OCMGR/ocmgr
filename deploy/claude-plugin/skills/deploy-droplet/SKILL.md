@@ -216,6 +216,10 @@ age-keygen -pq -o backup-key.txt    # on YOUR machine, never on the droplet; age
 Give the user the file. Then put the **public** half and a bucket into
 `deploy/.env` on the droplet:
 
+Generate a separate Ed25519 manifest-signing key in DER form. Put its one-line
+base64 PKCS#8 private value on the backup writer and its one-line base64 SPKI
+public value on every restore runner; keep the private value out of the bucket.
+
 ```sh
 ssh <target> 'cd /opt/ocmgr && sudo tee -a deploy/.env >/dev/null' <<'ENV'
 OCMGR_BACKUP_PUBKEY=age1pq1…
@@ -224,6 +228,8 @@ OCMGR_BACKUP_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com
 OCMGR_BACKUP_S3_REGION=auto
 AWS_ACCESS_KEY_ID=…
 AWS_SECRET_ACCESS_KEY=…
+OCMGR_BACKUP_SIGNING_KEY=…
+OCMGR_BACKUP_VERIFY_KEYS=…
 ENV
 ssh <target> 'cd /opt/ocmgr && sudo docker compose -f deploy/docker-compose.yml up -d'
 ```

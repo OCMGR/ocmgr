@@ -30,6 +30,8 @@
  * every run writes the migration head, an exact row count per public table and
  * the ciphertext's SHA-256 beside it — all three taken *in the snapshot the
  * dump was taken in*, so they are a yardstick rather than an approximation.
+ * A remote manifest is signed with a key independent of its object-store
+ * credential, so replacing both objects cannot replace that yardstick.
  * `ocmgr restore-test` is what compares them, weekly and on demand.
  *
  * **The upload is what makes it a backup.** `OCMGR_BACKUP_S3_URL` sends
@@ -49,7 +51,11 @@ import { BACKUP_ROLE, tolerateLostConnections } from '@ocmgr/db';
 import { SAFE_BACKUP_ERROR } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import pg from 'pg';
-import type { BackupManifest } from './backup-manifest.js';
+import {
+  type BackupManifest,
+  backupSigningKeyProblem,
+  signBackupManifest,
+} from './backup-manifest.js';
 
 export type { BackupManifest, RemoteCopy } from './backup-manifest.js';
 
@@ -723,19 +729,28 @@ export interface BackupOptions {
    * explicit "local only", which is what `--no-upload` and the tests pass.
    */
   s3?: S3Target | null;
+  /** Dedicated manifest signer. `undefined` reads OCMGR_BACKUP_SIGNING_KEY. */
+  signingKey?: string | null;
   /** `pg_dump -t` this list instead of the whole database (the hourly dump). */
   onlyTables?: readonly string[] | null;
   /** Distinguishes one run's files from another's: `ocmgr-<label>-<stamp>`. */
   label?: string;
 }
 
-export function backupUploadProblem(target: S3Target | null, recipient: string | null | undefined) {
-  if (!target || recipient) return null;
-  return {
-    detail:
-      'An S3 backup requires OCMGR_BACKUP_PUBKEY or an explicit age recipient. No dump will be written or uploaded.',
-    hint: 'Set OCMGR_BACKUP_PUBKEY to the public key from `age-keygen -pq` and keep the private key off this instance. For a local-only backup use `ocmgr backup --no-upload`.',
-  };
+export function backupUploadProblem(
+  target: S3Target | null,
+  recipient: string | null | undefined,
+  signingKey?: string | null,
+) {
+  if (!target) return null;
+  if (!recipient) {
+    return {
+      detail:
+        'An S3 backup requires OCMGR_BACKUP_PUBKEY or an explicit age recipient. No dump will be written or uploaded.',
+      hint: 'Set OCMGR_BACKUP_PUBKEY to the public key from `age-keygen -pq` and keep the private key off this instance. For a local-only backup use `ocmgr backup --no-upload`.',
+    };
+  }
+  return backupSigningKeyProblem(signingKey);
 }
 
 export async function runBackup(
@@ -748,8 +763,10 @@ export async function runBackup(
     options.recipient === undefined ? (env.OCMGR_BACKUP_PUBKEY ?? null) || null : options.recipient;
   const keep = options.keep ?? DEFAULT_KEEP;
   const target = options.s3 === undefined ? s3TargetFromEnv(env) : options.s3;
+  const signingKey =
+    options.signingKey === undefined ? env.OCMGR_BACKUP_SIGNING_KEY : options.signingKey;
   const onlyTables = options.onlyTables ?? null;
-  const uploadProblem = backupUploadProblem(target, recipient);
+  const uploadProblem = backupUploadProblem(target, recipient, signingKey);
   if (uploadProblem) throw new CliError('CONFIG', uploadProblem.detail, uploadProblem.hint);
 
   /*
@@ -897,6 +914,7 @@ export async function runBackup(
         onlyTables,
         snapshot: snapshot !== null,
         target,
+        signingKey: target === null ? null : (signingKey ?? null),
       }).finally(() => rm(`${path}${PARTIAL_SUFFIX}`, { force: true }));
       return { ...result, pruned: await prune(dir, keep, label) };
     } finally {
@@ -926,6 +944,7 @@ async function finishBackup(input: {
   onlyTables: readonly string[] | null;
   snapshot: boolean;
   target: S3Target | null;
+  signingKey: string | null;
 }): Promise<Omit<BackupResult, 'pruned'>> {
   const { bytes, sha256, file, path, recipient, onlyTables, target, startedAt } = input;
 
@@ -945,8 +964,7 @@ async function finishBackup(input: {
     });
   }
 
-  const manifest: BackupManifest = {
-    version: 2,
+  const fields = {
     startedAt,
     finishedAt: new Date().toISOString(),
     file,
@@ -967,6 +985,22 @@ async function finishBackup(input: {
     onlyTables: onlyTables === null ? null : [...onlyTables],
     ...(input.outpostTables === undefined ? {} : { outpostTables: input.outpostTables }),
   };
+  let manifest: BackupManifest;
+  if (target === null) {
+    manifest = { version: 2, ...fields };
+  } else {
+    if (input.signingKey === null) {
+      throw new CliError('CONFIG', 'The remote backup manifest has no signing key.');
+    }
+    manifest = signBackupManifest(
+      {
+        version: 3,
+        format: 'postgresql-custom',
+        ...fields,
+      },
+      input.signingKey,
+    );
+  }
   const manifestPath = `${path}.manifest.json`;
   const body = `${JSON.stringify(manifest, null, 2)}\n`;
   const partialManifest = `${manifestPath}${PARTIAL_SUFFIX}`;
@@ -1238,7 +1272,11 @@ export function registerBackup(program: Command): void {
           // arrives as `upload: false` and its absence as `undefined`.
           if (opts.dryRun === true) {
             const target = opts.upload === false ? null : s3TargetFromEnv();
-            const problem = backupUploadProblem(target, recipient);
+            const problem = backupUploadProblem(
+              target,
+              recipient,
+              process.env.OCMGR_BACKUP_SIGNING_KEY,
+            );
             if (problem) throw new CliError('CONFIG', problem.detail, problem.hint);
             /*
              * `--dry-run` cannot be a rolled-back transaction: the write is a

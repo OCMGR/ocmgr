@@ -13,6 +13,7 @@ import pg from 'pg';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { runBackup } from '../src/commands/backup.js';
 import type { S3Target } from '../src/commands/backup-s3.js';
+import { pqRecipient } from './backup-tools.js';
 
 const tempDirs: string[] = [];
 afterEach(() => vi.restoreAllMocks());
@@ -66,6 +67,17 @@ describe('a bucket without a recipient', () => {
     ).rejects.toMatchObject({
       code: 'CONFIG',
       message: expect.stringContaining('OCMGR_BACKUP_PUBKEY'),
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unsigned remote backup before reading the database', async () => {
+    const query = vi.spyOn(pg.Pool.prototype, 'query');
+    await expect(
+      runBackup('postgres://ocmgr@127.0.0.1:9/none', { recipient: pqRecipient, s3: target }, {}),
+    ).rejects.toMatchObject({
+      code: 'CONFIG',
+      message: expect.stringContaining('OCMGR_BACKUP_SIGNING_KEY'),
     });
     expect(query).not.toHaveBeenCalled();
   });

@@ -37,7 +37,7 @@ import {
   s3TargetFromEnv,
   uploadFile,
 } from '../src/commands/backup-s3.js';
-import { backupTools, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
+import { backupSigningKey, backupTools, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
 import { dockerAvailable, type Minio, startMinio } from './minio.js';
 
 const tools = backupTools();
@@ -320,9 +320,16 @@ describe.skipIf(!dockerAvailable() || databaseUrl() === null || !tools.all)(
     it('writes the dump, uploads it with its manifest, and verifies the copy', async () => {
       // A bucket is refused without a recipient (ADR 0014).
       if (!hasPostQuantumAge()) return;
-      const result = await runBackup(dumpUrl, { dir, recipient: pqRecipient, s3: minio.target });
+      const result = await runBackup(dumpUrl, {
+        dir,
+        recipient: pqRecipient,
+        s3: minio.target,
+        signingKey: backupSigningKey,
+      });
 
       expect(result.manifest.snapshot).toBe(true);
+      expect(result.manifest.version).toBe(3);
+      expect(result.manifest.signature?.algorithm).toBe('ed25519');
       expect(result.manifest.rows.workspaces).toBe(1);
       expect(result.upload?.verified).toBe(true);
       expect(result.manifest.remote?.verified).toBe(true);

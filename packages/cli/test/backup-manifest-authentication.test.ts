@@ -1,0 +1,127 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { expect, it } from 'vitest';
+import {
+  type BackupManifest,
+  parseBackupManifest,
+  signBackupManifest,
+  type UnsignedBackupManifest,
+  verifyRemoteBackupManifest,
+} from '../src/commands/backup-manifest.js';
+
+function signingKeys(): { privateKey: string; publicKey: string } {
+  const pair = generateKeyPairSync('ed25519');
+  return {
+    privateKey: Buffer.from(pair.privateKey.export({ format: 'der', type: 'pkcs8' })).toString(
+      'base64',
+    ),
+    publicKey: Buffer.from(pair.publicKey.export({ format: 'der', type: 'spki' })).toString(
+      'base64',
+    ),
+  };
+}
+
+const objectKey = 'nightly/ocmgr-20261201T030000.000001Z-0123456789abcdef0123456789abcdef.dump.age';
+
+function unsignedManifest(): UnsignedBackupManifest {
+  return {
+    version: 3,
+    format: 'postgresql-custom',
+    startedAt: '2026-12-01T03:00:00.000001Z',
+    finishedAt: '2026-12-01T03:01:00.000001Z',
+    file: objectKey.slice(objectKey.lastIndexOf('/') + 1),
+    bytes: 4096,
+    sha256: 'a'.repeat(64),
+    encrypted: true,
+    recipient: `age1pq1${'q'.repeat(60)}`,
+    source: 'database.internal:5432/ocmgr',
+    serverVersion: '17.2',
+    migrations: 400,
+    rows: { members: 3, workspaces: 1 },
+    excludedTableData: ['pgboss.archive'],
+    snapshot: true,
+    remote: {
+      url: `https://storage.example.invalid/backups/${objectKey}`,
+      key: objectKey,
+      verified: true,
+      etag: null,
+    },
+    onlyTables: null,
+  };
+}
+
+it('accepts a signed manifest from any explicitly trusted rotation key', () => {
+  const producer = signingKeys();
+  const historical = signingKeys();
+  const parsed = parseBackupManifest(
+    JSON.parse(JSON.stringify(signBackupManifest(unsignedManifest(), producer.privateKey))),
+  );
+
+  expect(() =>
+    verifyRemoteBackupManifest(parsed, objectKey, `${historical.publicKey},${producer.publicKey}`),
+  ).not.toThrow();
+});
+
+it.each([
+  ['digest', (manifest: BackupManifest) => ({ ...manifest, sha256: 'b'.repeat(64) })],
+  ['size', (manifest: BackupManifest) => ({ ...manifest, bytes: manifest.bytes + 1 })],
+  [
+    'format',
+    (manifest: BackupManifest) => {
+      const modified = { ...manifest };
+      delete modified.format;
+      return modified;
+    },
+  ],
+  [
+    'creation time',
+    (manifest: BackupManifest) => ({ ...manifest, startedAt: '2026-12-02T03:00:00.000001Z' }),
+  ],
+  [
+    'recipient',
+    (manifest: BackupManifest) => ({ ...manifest, recipient: `age1pq1${'p'.repeat(60)}` }),
+  ],
+  [
+    'object key',
+    (manifest: BackupManifest) => ({
+      ...manifest,
+      remote:
+        manifest.remote === null
+          ? null
+          : { ...manifest.remote, key: `replaced/${manifest.remote.key}` },
+    }),
+  ],
+] as const)('rejects a signed manifest with a modified %s', (_field, modify) => {
+  const producer = signingKeys();
+  const signed = signBackupManifest(unsignedManifest(), producer.privateKey);
+  expect(() => verifyRemoteBackupManifest(modify(signed), objectKey, producer.publicKey)).toThrow(
+    'signature is invalid',
+  );
+});
+
+it('rejects a valid signed archive moved to a different object key', () => {
+  const producer = signingKeys();
+  const signed = signBackupManifest(unsignedManifest(), producer.privateKey);
+  expect(() =>
+    verifyRemoteBackupManifest(signed, `replaced/${objectKey}`, producer.publicKey),
+  ).toThrow('names a different object key');
+});
+
+it('rejects unsigned and untrusted remote manifests', () => {
+  const producer = signingKeys();
+  const stranger = signingKeys();
+  const signed = signBackupManifest(unsignedManifest(), producer.privateKey);
+  const unsigned = { ...signed };
+  unsigned.version = 2;
+  delete unsigned.format;
+  delete unsigned.signature;
+
+  expect(() => verifyRemoteBackupManifest(unsigned, objectKey, producer.publicKey)).toThrow(
+    'signed version 3 manifest',
+  );
+  expect(() => verifyRemoteBackupManifest(signed, objectKey, undefined)).toThrow(
+    'No trusted backup manifest verification keys',
+  );
+  expect(() => verifyRemoteBackupManifest(signed, objectKey, stranger.publicKey)).toThrow(
+    'not signed by a trusted key',
+  );
+});

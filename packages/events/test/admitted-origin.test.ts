@@ -173,21 +173,35 @@ it('offers RabbitMQ under deny and refuses a private broker before asking the se
   }
 });
 
-it('refuses a private webhook URL on the tenant path, the admitted origin included', async () => {
+it('requires a public HTTPS webhook URL on the deny tenant path', async () => {
   const fake = await fakeDeliveryServer();
   try {
     configureEgress('deny', { admit: { events: fake.url } });
     const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
     for (const url of [
-      `${fake.url}/api/v1/publish`,
-      'http://127.0.0.1:9/hook',
-      'http://169.254.169.254/latest/meta-data/',
-      'http://[fdaa:0:1::3]:8080/',
+      `${fake.url.replace('http:', 'https:')}/api/v1/publish`,
+      'https://127.0.0.1:9/hook',
+      'https://169.254.169.254/latest/meta-data/',
+      'https://[fdaa:0:1::3]:8080/',
     ])
       await expect(
         client.createDestination('w1', { type: 'webhook', topics: '*', config: { url } }),
         url,
       ).rejects.toBeInstanceOf(DestinationEgressError);
+    await expect(
+      client.createDestination('w1', {
+        type: 'webhook',
+        topics: '*',
+        config: {
+          url: 'http://93.184.215.14/hooks/ocmgr',
+          custom_headers: '{"Authorization":"SECRET-MARKER"}',
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: 'DestinationConfigError',
+      message: expect.stringMatching(/must use HTTPS/),
+    });
+    expect(fake.tenants.has('w1')).toBe(false);
     // A public literal needs no DNS, so this does not reach the network.
     const created = await client.createDestination('w1', {
       type: 'webhook',
@@ -197,9 +211,31 @@ it('refuses a private webhook URL on the tenant path, the admitted origin includ
     expect(created.signingSecret).toBeTruthy();
     await expect(
       client.updateDestination('w1', created.destination.id, {
-        config: { url: 'http://10.1.2.3/hook' },
+        config: { url: 'http://93.184.215.14/hook' },
       }),
-    ).rejects.toBeInstanceOf(DestinationEgressError);
+    ).rejects.toMatchObject({
+      name: 'DestinationConfigError',
+      message: expect.stringMatching(/must use HTTPS/),
+    });
+    expect(fake.tenants.get('w1')?.get(created.destination.id)?.config).toMatchObject({
+      url: 'https://93.184.215.14/hooks/ocmgr',
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+it('keeps HTTP webhook destinations available when private egress is allowed', async () => {
+  const fake = await fakeDeliveryServer();
+  try {
+    configureEgress('allow');
+    const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
+    const created = await client.createDestination('w-http-allowed', {
+      type: 'webhook',
+      topics: '*',
+      config: { url: 'http://93.184.215.14/hooks/ocmgr' },
+    });
+    expect(created.destination.target).toBe('http://93.184.215.14/hooks/ocmgr');
   } finally {
     await fake.close();
   }
