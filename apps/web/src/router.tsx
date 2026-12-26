@@ -291,9 +291,12 @@ const automationsRoute = createRoute({
         ? { executor: text(search.executor)?.trim().slice(0, 256) }
         : {}),
       ...dayRange(search),
-      ...(isChoice(search.origin, ['datum', 'slack']) ? { origin: search.origin } : {}),
+      ...(isChoice(search.origin, ['datum', 'slack', 'tightknit'])
+        ? { origin: search.origin }
+        : {}),
       ...(isChoice(search.state, [
         'running',
+        'stalled',
         'waiting',
         'failed',
         'completed',
@@ -440,7 +443,7 @@ const membersRoute = createRoute({
     const organisation = text(search.organisation);
     const tag = text(search.tag);
     const segment = text(search.segment);
-    const filter = text(search.filter);
+    const filter = filterParam(search.filter);
     // Whole days back from today, capped at a century so `daysAgo` stays within
     // the range of `Date`.
     const seen = decimal(search.seen);
@@ -496,7 +499,7 @@ const ORGANISATION_SORTS = ['members', 'growth', 'activity', 'name', 'impact', '
 const organisationsSearch = discarding(
   ['filter', 'q', 'min', 'corporate', 'tag', 'team', 'open', 'sort'],
   (search: Record<string, unknown>) => {
-    const filter = text(search.filter);
+    const filter = filterParam(search.filter);
     const q = text(search.q);
     const tag = text(search.tag);
     const open = text(search.open);
@@ -579,7 +582,7 @@ const segmentsRoute = createRoute({
     ['open', 'tab', 'filter', 'team'],
     (search: Record<string, unknown>) => {
       const open = text(search.open);
-      const filter = text(search.filter);
+      const filter = filterParam(search.filter);
       return {
         ...(open !== undefined ? { open } : {}),
         ...(typeof search.tab === 'string' &&
@@ -694,14 +697,22 @@ function dayRange({ since, until }: Record<string, unknown>): { since?: string; 
  * A free-text or id parameter, kept as typed text. `parseSearch` preserves
  * numeric strings; booleans such as `?q=true` still need converting back to
  * text before a screen calls `.trim()`. Arrays and objects are not text-box
- * values, and an empty value says nothing.
+ * values, and an empty or blank value says nothing.
  */
 function text(value: unknown): string | undefined {
-  if (typeof value === 'string') return value === '' ? undefined : value;
+  if (typeof value === 'string') return value.trim() === '' ? undefined : value;
   if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
     return String(value);
   }
   return undefined;
+}
+
+// The router parses JSON before validation. Keep an object-shaped filter for
+// the screen's own language parser, and let it warn about other supplied values
+// (including duplicate parameters) instead of treating them as absent.
+function filterParam(value: unknown): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
 /** A finite number: the one the router parsed, or a quoted one. */

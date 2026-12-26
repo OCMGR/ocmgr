@@ -2,7 +2,34 @@ import type { Context } from 'hono';
 import { badRequest } from '../errors.js';
 import type { ApiEnv } from '../principal.js';
 import { sessionQueryFields } from '../workspace-precondition.js';
-import type { RouteBinding } from './bindings/shared.js';
+import { type RouteBinding, TAG_PARAMS } from './bindings/shared.js';
+
+/**
+ * Elsewhere a blank filter can mean "no filter". On an export that hands over
+ * every row when a script's variable was unset, so it has to be left out.
+ * Checks what the binding reads: a single filter's first value, or whether a
+ * list selects anything at all.
+ */
+function refuseBlankExportFilter(
+  c: Context<ApiEnv>,
+  name: string,
+  value: string | string[] | undefined,
+): void {
+  // These shape the file, and never which rows are in it.
+  if (value === undefined || name === 'format' || name === 'sort' || name === 'tz') return;
+  if (Array.isArray(value)) {
+    if (value.some((v) => /[^\s,]/.test(v))) return;
+    if ((TAG_PARAMS as readonly string[]).includes(name) && value.some((v) => v.includes(','))) {
+      // A tag can be named ",". The router looks the names up, then reads again.
+      const whole = c.get('wholeTagNames');
+      if (whole === undefined || value.some((v) => whole.has(v.trim().toLowerCase()))) return;
+    }
+  } else if (value.trim() !== '') return;
+  throw badRequest(
+    `No value was given for: ${name}. Nothing was exported.`,
+    `Give ${name} a value, or leave it out to export without that filter.`,
+  );
+}
 
 /** Validate against the parameters the binding actually reads, including aliases.
  * Tracking the reads keeps a newly added filter and its allowlist inseparable. */
@@ -16,7 +43,9 @@ export function queryInput(c: Context<ApiEnv>, route: RouteBinding, body: unknow
       if (key === 'query' || key === 'queries')
         return (name: string) => {
           accepted.add(name);
-          return target[key](name);
+          const value = target[key](name);
+          if (route.tool.startsWith('export_')) refuseBlankExportFilter(c, name, value);
+          return value;
         };
       const value = Reflect.get(target, key, target);
       return typeof value === 'function' ? value.bind(target) : value;

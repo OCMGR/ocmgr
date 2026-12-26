@@ -201,7 +201,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
           'wholeTagNames',
           await deps.db.tenant(principal.workspaceId, (tx) => liveTagNames(tx, commaTagValues)),
         );
-        raw = route.input(c, body);
+        raw = queryInput(c, route, body);
       }
       // The tool's schema is the validator. A REST client and an agent get the
       // same "you sent the wrong thing" for the same mistake, because it is the

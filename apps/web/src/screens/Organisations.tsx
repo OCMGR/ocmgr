@@ -56,7 +56,7 @@ import { Table } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
-import { FilterBuilder } from './FilterBuilder.js';
+import { FilterBuilder, InvalidFilterNotice } from './FilterBuilder.js';
 import { OrganisationSets } from './OrganisationSets.js';
 
 const organisationFields = ORGANISATION_FIELDS.map((field) => ({
@@ -321,6 +321,9 @@ export function Organisations() {
           </Menu>
         </div>
       </details>
+      {search.filter && !tree && (
+        <InvalidFilterNotice onRemove={() => set({ filter: undefined })} />
+      )}
       {editing && (
         <OrganisationFilterPanel
           initial={tree}

@@ -541,6 +541,76 @@ it('filters automation runs and opens a failed Slack execution without a member 
   expect(screen.queryByText('View member')).toBeNull();
 });
 
+it('follows a member through a Tightknit journey, and says who is stalled', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000104';
+  const asked = vi.fn();
+  server.use(
+    http.get('/v1/automations', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      asked(query.get('origin'), query.get('state'));
+      return HttpResponse.json({
+        runs: [
+          {
+            id,
+            type: 'provider_execution',
+            origin: 'tightknit',
+            executor: 'Tightknit',
+            evidence: 'provider',
+            at,
+            name: 'Onboarding',
+            subject: 'Ada Lovelace',
+            state: 'stalled',
+            step: 'Join a group',
+            progress: { done: 1, total: 2 },
+          },
+        ],
+        nextCursor: null,
+      });
+    }),
+    http.get('/v1/community-actions/:id', () =>
+      HttpResponse.json({
+        id,
+        record_type: 'provider_execution',
+        provider: 'tightknit',
+        kind: 'tightknit_journey',
+        member_id: '018f0000-0000-7000-8000-000000000001',
+        member_name: 'Ada Lovelace',
+        actor: 'Our community',
+        occurred_at: at,
+        evidence: 'confirmed',
+        state: 'attempted',
+        run_id: null,
+        parent_id: null,
+        history: [{ source: 'milestone_completed', state: 'succeeded', at }],
+        journey: {
+          name: 'Onboarding',
+          state: 'stalled',
+          milestones: [
+            { id: 'mile_SAMPLE000001', name: 'Join a group', completed_at: at },
+            { id: 'mile_SAMPLE000002', name: 'Say hello', completed_at: null },
+          ],
+        },
+      }),
+    ),
+  );
+  const { user } = mountAt('/automations?origin=tightknit&state=stalled');
+  const row = await screen.findByRole('row', { name: /Onboarding/ });
+  expect(asked).toHaveBeenCalledWith('tightknit', 'stalled');
+  expect(screen.getByLabelText('Origin')).toHaveDisplayValue('Tightknit journeys');
+  for (const words of ['Ada Lovelace', 'Stalled', '1 of 2 milestones · Join a group'])
+    expect(row).toHaveTextContent(words);
+  await user.click(within(row).getByRole('link', { name: 'Onboarding' }));
+  const drawer = await screen.findByRole('dialog', { name: 'Journey details' });
+  expect(await within(drawer).findByText('Onboarding · Stalled')).toBeVisible();
+  expect(within(drawer).getByText('Milestones · 1 of 2')).toBeVisible();
+  const [reached, waiting] = within(drawer).getAllByRole('listitem');
+  expect(reached).toHaveTextContent('Join a group');
+  expect(reached).not.toHaveTextContent('Not reached yet');
+  expect(waiting).toHaveTextContent('Say helloNot reached yet');
+  expect(within(drawer).getByRole('link', { name: /Ada Lovelace/ })).toBeVisible();
+});
+
 it('tells a missing run apart from one that did not load', async () => {
   setAuth({ workflows: true });
   const id = '018f0000-0000-7000-8000-000000000105';

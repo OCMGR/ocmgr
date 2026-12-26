@@ -5,7 +5,7 @@ import type { ActivityEvent } from '../src/api/client.js';
 import { feedKey } from '../src/api/queries/keys.js';
 import { collapseActivity, stripRange } from '../src/screens/Activity.js';
 import { mountAt } from './render.js';
-import { reset, server } from './server.js';
+import { reset, server, setAuth } from './server.js';
 
 const now = new Date();
 const day = (offset: number) => {
@@ -83,6 +83,60 @@ it('defaults to unanswered, with exact job filters and unbounded old questions',
   expect(screen.queryByLabelText('Since')).toBeNull();
   expect(screen.queryByText('Not routed')).toBeNull();
 });
+it('keeps the currently displayed default tab in a shared date filter', async () => {
+  const { user, router } = mountAt('/activity');
+  await screen.findByText('Oldest waiting first', { exact: false });
+  const handle = await screen.findByRole('slider', { name: 'End date' });
+  handle.focus();
+  await user.keyboard('{ArrowLeft}');
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ until: day(-1) }));
+  expect(router.state.location.search).toMatchObject({ view: 'reply' });
+});
+
+it('keeps a member and the feed filters across the milestones tab', async () => {
+  setAuth({ workflows: true });
+  const member = '018f0000-0000-7000-8000-000000000010';
+  const milestone = {
+    id: '018f0000-0000-7000-8000-000000000011',
+    member_id: member,
+    kind: 'milestone_completed',
+    actor: 'Example',
+    evidence: 'reported',
+    state: 'succeeded',
+    occurred_at: now.toISOString(),
+  };
+  const reads: URLSearchParams[] = [];
+  server.use(
+    http.get('/v1/community-actions', ({ request }) => {
+      reads.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ actions: [milestone], nextCursor: null });
+    }),
+    http.get('/v1/community-actions/:id', () => HttpResponse.json({ ...milestone, history: [] })),
+  );
+  const { user, router } = mountAt(`/activity?view=all&member=${member}&source=github&team=true`);
+  await user.click(await screen.findByRole('button', { name: 'Milestones & events' }));
+  await user.click(await screen.findByRole('button', { name: 'Milestone reached' }));
+  expect(reads[0]?.get('member_id')).toBe(member);
+  await screen.findByText('Recorded by Example');
+  expect(router.state.location.search).toMatchObject({ member, item: milestone.id });
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(router.state.location.search.item).toBeUndefined());
+  await user.click(await screen.findByRole('button', { name: 'Contributions' }));
+  await waitFor(() => expect(router.state.location.search.view).toBe('all'));
+  expect(router.state.location.search).toMatchObject({ member, source: 'github', team: true });
+  await user.click(await screen.findByRole('button', { name: 'Milestones & events' }));
+  await user.click(await screen.findByRole('button', { name: 'Clear member' }));
+  await waitFor(() => expect(reads.at(-1)?.has('member_id')).toBe(false));
+  expect(router.state.location.search.member).toBeUndefined();
+});
+
+it('labels a shared oldest-first contribution feed with its actual order', async () => {
+  mountAt('/activity?view=all&sort=oldest');
+  await screen.findByText('Question a');
+  expect(calls.some(({ url }) => url.searchParams.get('sort') === 'oldest')).toBe(true);
+  expect(screen.getByText('Oldest first')).toBeVisible();
+});
+
 it('switches jobs and commits the keyboard brush as inclusive local calendar dates', async () => {
   const { user, router } = mountAt('/activity?view=all');
   await user.click(await screen.findByRole('button', { name: 'First contributions 1' }));

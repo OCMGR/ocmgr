@@ -235,6 +235,31 @@ describe('lazy command registration', () => {
     await expect(program.parseAsync(['members'], { from: 'user' })).resolves.toBe(program);
   });
 
+  it('replays the validated arguments even if the caller reuses its array while loading', async () => {
+    const seen: unknown[] = [];
+    const program = new LazyCommand(commandRoot, {
+      save: async () => (root) => {
+        root.command('save [values...]').action((values) => {
+          seen.push({ values, dryRun: root.opts().dryRun });
+        });
+      },
+    });
+    commandRoot(program);
+    program.register([
+      {
+        name: 'save',
+        description: '',
+        arguments: [{ name: '[values...]', description: '' }],
+        registration: 'save',
+      },
+    ]);
+    const args = ['save', '--dry-run', '--', '--actor', '--json'];
+    const pending = program.parseAsync(args, { from: 'user' });
+    args.splice(1);
+    await pending;
+    expect(seen).toEqual([{ values: ['--actor', '--json'], dryRun: true }]);
+  });
+
   it('loads only the chosen registrar and preserves hooks, globals and repeat parsing', async () => {
     const calls: string[] = [];
     const root = (command = new Command('ocmgr')) =>

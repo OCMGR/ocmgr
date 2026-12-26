@@ -1514,6 +1514,23 @@ describe.skipIf(databaseUrl() === null)('the hosted MCP endpoint', () => {
       expect(response.status).toBe(400);
       expect(((await response.json()) as { error: { code: number } }).error.code).toBe(-32700);
     });
+
+    it.each(['', '/gateway/example'])(
+      'refuses invalid UTF-8 at %j instead of running a tool with changed text',
+      async (suffix) => {
+        const response = await fetch(`${h.resource}${suffix}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.concat([
+            Buffer.from('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"'),
+            Buffer.of(0xff),
+            Buffer.from('"}}'),
+          ]),
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ error: { code: -32700 } });
+      },
+    );
   });
 
   // -------------------------------------------------------------------------

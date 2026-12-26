@@ -36,6 +36,7 @@ import {
 } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
+import { z } from 'zod';
 import { DEFAULT_MAX_BODY_BYTES, readJson } from '../body.js';
 import { activityTypes } from '../compat/activity-types.js';
 import { type ApiEnv, actorFor, principalId, principalName, requireScope } from '../principal.js';
@@ -94,13 +95,17 @@ function publicUrl(deps: ServerDeps, requestUrl: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
-async function json(c: Context<ApiEnv>, limit: number): Promise<Record<string, unknown>> {
-  const body = await readJson(c, limit);
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw v2Error('invalid_parameters', 'the request body must be a JSON object');
-  }
-  return body as Record<string, unknown>;
-}
+// A missing entityType defaults to contact. A malformed one must never
+// select that default and create a different kind of segment.
+const RenameSegmentBody = z.object({
+  name: z.string().trim().min(1).max(500),
+});
+const CreateSegmentBody = RenameSegmentBody.extend({
+  description: z.string().optional(),
+  entityType: z.enum(['contact', 'object', 'organization']).default('contact'),
+  objectTypeId: z.string().optional(),
+});
+const DataAvailableBody = z.object({ sourceId: z.int() });
 
 /**
  * The endpoints that answer 501, with the reason each one does.
@@ -401,12 +406,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   });
 
   app.post('/segments', requireScope('write'), async (c) => {
-    const body = await json(c, maxBody);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (name === '' || name.length > 500) {
-      throw v2Error('invalid_parameters', 'a segment needs a name of 1–500 characters');
-    }
-    const entityType = typeof body.entityType === 'string' ? body.entityType : 'contact';
+    const { name, description, entityType } = CreateSegmentBody.parse(await readJson(c, maxBody));
     if (entityType !== 'contact') {
       // Their `object` and `organization` segments need entities ocmgr does
       // not have; saying so beats creating one that can never have a member.
@@ -418,7 +418,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
     const created = await tenant<Awaited<ReturnType<typeof createSegment>>>(c, (tx) =>
       createSegment(tx, {
         name,
-        ...(typeof body.description === 'string' ? { description: body.description } : {}),
+        ...(description !== undefined ? { description } : {}),
         actor: actorFor(c.get('principal')),
       }),
     );
@@ -427,11 +427,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
 
   app.patch('/segments/:id', requireScope('write'), async (c) => {
     const id = unprefixed('segment', c.req.param('id'), 'invalid_segment_id');
-    const body = await json(c, maxBody);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (name === '' || name.length > 500) {
-      throw v2Error('invalid_parameters', 'a segment needs a name of 1–500 characters');
-    }
+    const { name } = RenameSegmentBody.parse(await readJson(c, maxBody));
     const renamed = await tenant<Awaited<ReturnType<typeof updateSegment>> | undefined>(
       c,
       async (tx) => {
@@ -576,9 +572,9 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
    * working, and does nothing, which is the honest no-op.
    */
   app.post('/data-available', requireScope('write'), async (c) => {
-    const body = await json(c, maxBody);
-    if (body.sourceId === undefined || body.sourceId === null) {
-      return c.json({ success: false, message: 'sourceId is required' }, 400);
+    const result = DataAvailableBody.safeParse(await readJson(c, maxBody));
+    if (!result.success) {
+      throw v2Error('invalid_parameters', 'sourceId is required and must be an integer');
     }
     return c.json({ success: true });
   });

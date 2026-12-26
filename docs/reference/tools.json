@@ -1755,7 +1755,7 @@
   {
     "name": "list_automations",
     "title": "List automation runs and pending reports",
-    "description": "List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.",
+    "description": "List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum. A Tightknit journey is one run per member, and stalled means no milestone for the days set on its source.",
     "group": "agent-operations",
     "write": false,
     "scope": "read",
@@ -1804,13 +1804,15 @@
           "type": "string",
           "enum": [
             "datum",
-            "slack"
+            "slack",
+            "tightknit"
           ]
         },
         "state": {
           "type": "string",
           "enum": [
             "running",
+            "stalled",
             "waiting",
             "failed",
             "completed",
@@ -1927,6 +1929,7 @@
             "contact",
             "decision",
             "slack_workflow",
+            "tightknit_journey",
             "journey_completed",
             "milestone_completed",
             "award_given",
@@ -1969,7 +1972,7 @@
   {
     "name": "get_community_action",
     "title": "Inspect action evidence and outcome",
-    "description": "Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts.",
+    "description": "Inspect action evidence and outcome. A reported outcome is a claim from the caller, independent of contribution counts. For a Tightknit journey, also lists its milestones, reached or not.",
     "group": "agent-operations",
     "write": false,
     "scope": "read",

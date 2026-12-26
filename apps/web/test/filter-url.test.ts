@@ -3,6 +3,25 @@ import { decodeFilter, encodeFilter } from '../src/lib/filter-url.js';
 import { describeFilter, type SegmentFilter, toBuilderRoot } from '../src/lib/segment-filter.js';
 
 describe('shared filter URLs', () => {
+  it('rejects invalid UTF-8 without changing a filter value to a replacement character', () => {
+    const filter: SegmentFilter = { field: 'contact.company', op: 'contains', value: 'É\uFFFD' };
+    const invalid = Buffer.concat([
+      Buffer.from('{"field":"contact.company","op":"contains","value":"É'),
+      Buffer.of(0xff),
+      Buffer.from('"}'),
+    ]);
+    expect(decodeFilter(invalid.toString('base64url'), 'member')).toBeUndefined();
+    expect(decodeFilter(encodeFilter(filter), 'member')).toEqual(filter);
+  });
+
+  it('accepts full or omitted padding but refuses partial padding', () => {
+    const filter: SegmentFilter = { field: 'contact.has_email', op: 'is', value: true };
+    const encoded = encodeFilter(filter);
+    expect(decodeFilter(encoded)).toEqual(filter);
+    expect(decodeFilter(`${encoded}==`)).toEqual(filter);
+    expect(decodeFilter(`${encoded}=`)).toBeUndefined();
+  });
+
   it.each([
     { field: 'contact.company', op: 'is', value: null },
     { all: [null] },

@@ -59,7 +59,10 @@ export const TOOL_PRIVACY = {
     freeText: ['runs[].name', 'runs[].executor', 'runs[].step', 'runs[].subject'],
   },
   list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
-  get_community_action: { members: [{ path: '', id: 'member_id' }] },
+  get_community_action: {
+    freeText: ['journey.name', 'journey.milestones[].name'],
+    members: [{ path: '', id: 'member_id' }],
+  },
   report_community_action: { members: [{ path: '', id: 'member_id' }] },
   list_attention_items: {
     none: 'Operational metadata and permissions. No member values or private comments on agent channels.',

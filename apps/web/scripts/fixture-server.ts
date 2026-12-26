@@ -34,6 +34,7 @@ import {
   describeConnector,
   listConnectors,
 } from '../../../packages/connectors/registry/src/index.js';
+import type { Json200 } from '../src/api/client.js';
 import type { GatewayClient } from '../src/api/gateway-clients.js';
 import type { ScimConnection } from '../src/api/scim.js';
 import type { TrustedIssuer } from '../src/api/trusted-issuers.js';
@@ -1964,7 +1965,21 @@ createServer(async (req, res) => {
     else if (url.pathname.startsWith('/v1/destinations/'))
       body = (ROUTES['/v1/destinations'] as (url: URL) => { destinations: unknown[] })(url)
         .destinations[0];
-    else if (url.pathname.startsWith('/v1/connections/') && url.pathname.endsWith('/runs'))
+    else if (url.pathname.startsWith('/v1/connections/') && url.pathname.endsWith('/stats')) {
+      // The overview reads a rollup, not the connection settings returned below.
+      const connectionId = url.pathname.split('/')[3] ?? '';
+      const accounts = SOURCE_FIXTURES.find((c) => c.id === connectionId)?.identityCount ?? 0;
+      body = {
+        connectionId,
+        since: iso(30),
+        computedAt: iso(0),
+        accounts,
+        linked: { accounts: 0, share: accounts ? 0 : null },
+        review: { open: 0, created: 0, workspaceOpen: 143 },
+        contributions30d: 0,
+        historyEnabled: null,
+      } satisfies Json200<'get_connection_stats'>;
+    } else if (url.pathname.startsWith('/v1/connections/') && url.pathname.endsWith('/runs'))
       body = {
         runs: [
           ['r-1', 'poll', 'succeeded', 0.5, 134, 412, 38],

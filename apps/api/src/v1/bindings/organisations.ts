@@ -17,8 +17,12 @@ export const binding70 = bindTool(TOOL_DEFINITIONS.list_organisations, {
   method: 'GET',
   path: '/organisations',
   input: (c) => ({
-    ...(filterTree(c) !== undefined ? { filter: filterTree(c) } : {}),
-    ...only({ query: str(c, 'query'), cursor: str(c, 'cursor'), sort: str(c, 'sort') }),
+    ...only({
+      filter: filterTree(c),
+      query: str(c, 'query'),
+      cursor: str(c, 'cursor'),
+      sort: str(c, 'sort'),
+    }),
     ...(int(c, 'limit') !== undefined ? { limit: int(c, 'limit') } : {}),
     ...nested('filters', organisationFilters(c)),
   }),
@@ -58,11 +62,12 @@ export const binding74 = bindTool(TOOL_DEFINITIONS.export_organisations, {
   input: (c) => ({
     ...only({ format: str(c, 'format') }),
     ...nested('filter', {
-      ...(list(c, 'organisation_ids') !== undefined
-        ? { organisation_ids: list(c, 'organisation_ids') }
-        : {}),
-      ...(filterTree(c) !== undefined ? { filter: filterTree(c) } : {}),
-      ...only({ query: str(c, 'query'), sort: str(c, 'sort') }),
+      ...only({
+        organisation_ids: list(c, 'organisation_ids', { preserveEmpty: true }),
+        filter: filterTree(c),
+        query: str(c, 'query'),
+        sort: str(c, 'sort'),
+      }),
       ...nested('filters', organisationFilters(c)),
     }),
   }),

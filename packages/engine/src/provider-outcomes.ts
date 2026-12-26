@@ -4,7 +4,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openDeliveryIssues, recoverAttention } from './attention.js';
-import { erasedGuard } from './erasedGuard.js';
+import { erasedGuard, erasedSourceIdentities } from './erasedGuard.js';
 
 function digest(...parts: string[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -42,8 +42,14 @@ export async function writeProviderOutcomes(
     people.flatMap((p) => (p.member ? [p.member] : [])),
     'drop',
   );
+  // Another connection to this community may have held the erased copy.
+  const erasedAccounts = await erasedSourceIdentities(tx, connection, ids);
   const members = new Map(
-    people.flatMap((p) => (p.member && !erased.has(p.member) ? [[p.id, p.member] as const] : [])),
+    people.flatMap((p) =>
+      p.member && !erased.has(p.member) && !erasedAccounts.has(p.id)
+        ? [[p.id, p.member] as const]
+        : [],
+    ),
   );
   const facts = rows.flatMap((row) => {
     const slack = row.provider === 'slack-workflows';

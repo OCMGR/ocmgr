@@ -160,8 +160,12 @@ export async function validateBackfill(
       'This source receives pushes or webhook deliveries and has no backfill to run.',
       'Use push_source_data or prepare_connection_webhook.',
     );
-  if (row.lastVerifyOk === false) {
-    const detail = row.lastVerifyDetail as { message?: string } | null;
+  const detail = row.lastVerifyDetail as {
+    message?: string;
+    details?: { optionalScope?: unknown };
+  } | null;
+  // One optional part being refused leaves the rest to read (optional-scope.ts).
+  if (row.lastVerifyOk === false && detail?.details?.optionalScope !== true) {
     throw new RequestRefusedError(
       'USAGE',
       detail?.message ?? 'The last connection verification failed.',

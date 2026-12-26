@@ -1,4 +1,3 @@
-import { open } from 'node:fs/promises';
 import type { TenantTx } from '@ocmgr/db';
 import {
   getInbound,
@@ -15,8 +14,8 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
 import { isoDate } from '../date-flag.js';
-import { CliError } from '../errors.js';
 import { submitInbound } from '../worker.js';
+import { readJsonFile } from './json-file.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 async function execute<T>(
@@ -129,36 +128,12 @@ export function registerInbound(program: Command): void {
     .action(
       withOutput(
         async (out, opts: GlobalOptions & { file: string; live?: boolean }, id: string) => {
-          const file = await open(opts.file, 'r');
-          let raw: Buffer;
-          try {
-            if (!(await file.stat()).isFile())
-              throw new CliError('USAGE', '--file must be a regular JSON file');
-            // Bounded read even when the file grows after stat().
-            const buffer = Buffer.alloc(INBOUND_MAX_BYTES + 1);
-            let bytesRead = 0;
-            while (bytesRead < buffer.length) {
-              const chunk = await file.read(
-                buffer,
-                bytesRead,
-                buffer.length - bytesRead,
-                bytesRead,
-              );
-              if (chunk.bytesRead === 0) break;
-              bytesRead += chunk.bytesRead;
-            }
-            if (bytesRead > INBOUND_MAX_BYTES)
-              throw new CliError('USAGE', 'Inbound payload exceeds 1 MiB');
-            raw = buffer.subarray(0, bytesRead);
-          } finally {
-            await file.close();
-          }
-          let payload: unknown;
-          try {
-            payload = JSON.parse(raw.toString('utf8'));
-          } catch {
-            throw new CliError('USAGE', '--file must contain JSON');
-          }
+          const payload = await readJsonFile(
+            opts.file,
+            '--file',
+            INBOUND_MAX_BYTES,
+            'Inbound payload exceeds 1 MiB',
+          );
           out.result(
             await execute(
               opts,

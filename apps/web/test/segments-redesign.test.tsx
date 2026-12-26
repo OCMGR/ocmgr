@@ -557,6 +557,43 @@ describe('approved segment editor', () => {
       'Cross-platform regulars edited',
     );
   });
+  it('changes the draft when following a different new segment link', async () => {
+    const { router } = mountAt(`/segments?open=new&filter=${QUIET_SEARCH.filter}`);
+    await screen.findByDisplayValue('Gone quiet');
+    await act(() =>
+      router.navigate({ to: '/segments', search: { open: 'new', filter: 'broken' } }),
+    );
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+    expect(screen.getByText(/couldn’t apply the advanced filter/i)).toBeVisible();
+    await act(() => router.navigate({ to: '/segments', search: { open: 'new', ...QUIET_SEARCH } }));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Gone quiet');
+    expect(screen.queryByText(/couldn’t apply the advanced filter/i)).toBeNull();
+  });
+
+  it('does not report unsaved edits for an untouched single-condition draft', async () => {
+    const filter = { field: 'contact.company', op: 'contains', value: 'Acme' };
+    const { user, router } = mountAt(
+      `/segments?open=new&filter=${encodeURIComponent(JSON.stringify(filter))}`,
+    );
+    await screen.findByDisplayValue('Acme');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(router.state.location.search.open).toBeUndefined());
+  });
+
+  it('protects unsaved edits before replacing a draft with a different filter', async () => {
+    const { user, router } = mountAt('/segments?open=new');
+    const name = await screen.findByRole('textbox', { name: 'Name' });
+    await user.type(name, 'In progress');
+    const follow = () =>
+      router.navigate({ to: '/segments', search: { open: 'new', ...QUIET_SEARCH } });
+    void follow();
+    await user.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(name).toHaveValue('In progress');
+    void follow();
+    await user.click(await screen.findByRole('button', { name: 'Discard' }));
+    expect(await screen.findByDisplayValue('Gone quiet')).toBeVisible();
+  });
+
   it('starts explicit-only and saves a new segment with the API', async () => {
     const { user, router } = mountAt('/segments?open=new');
     expect(await screen.findByText('Only people added by hand')).toBeVisible();
