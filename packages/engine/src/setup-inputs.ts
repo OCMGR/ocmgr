@@ -34,6 +34,7 @@ export function missingSetupInputs(
   row: { kind: string; name: string; config: Record<string, unknown>; status: string },
   connector: Connector | undefined,
   credentials: Record<string, string>,
+  options: { verifying?: boolean } = {},
 ): string[] {
   // Nobody connects the row a manual activity lands on, so it has no setup to finish.
   const internal = isCarrierConnection(row);
@@ -86,7 +87,7 @@ export function missingSetupInputs(
   // (Slack also accepts access_token); neither needs the app fields to ingest.
   if (
     !internal &&
-    (row.status === 'needs_reauth' ||
+    ((row.status === 'needs_reauth' && !(options.verifying && connector?.name === 'enrichment')) ||
       (connector?.setup.auth?.kind === 'oauth2' &&
         (connector.name !== 'piece:calendly' || setup?.auth?.kind === 'oauth2') &&
         !(credentials.accessToken ?? credentials.access_token ?? credentials.token) &&

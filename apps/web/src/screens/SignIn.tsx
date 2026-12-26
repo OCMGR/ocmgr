@@ -32,6 +32,7 @@ import {
 import { passkeysSupported, signInWithPasskey } from '../api/passkeys.js';
 import { SESSION_KEY, useSession } from '../api/session.js';
 import { localCallback } from '../api/two-factor.js';
+import { usePageTitle } from '../lib/page-title.js';
 import { providerHref } from '../lib/redirect.js';
 import { ssoProviderInfo } from '../lib/sso.js';
 import { Control } from '../ui/primitives.js';
@@ -113,6 +114,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
   const idp = sso ? ssoProviderInfo(sso) : null;
   // Keep the confirmation visible while a resend is pending or fails.
   const [sentAddress, setSentAddress] = useState<string | null>(null);
+  usePageTitle(sentAddress ? 'Check your inbox' : 'Sign in');
   const link = useMutation({
     mutationFn: (address: string) => sendMagicLink(address, next),
     onSuccess: (_data, address) => setSentAddress(address),
@@ -435,6 +437,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
  * so it says who they are and what the two ways out are.
  */
 export function NoWorkspace({ email }: { email: string }) {
+  usePageTitle('No workspace');
   const session = useSession();
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-ground px-6 py-16">
@@ -508,6 +511,8 @@ export function AcceptInvitation({ id }: { id: string }) {
       await navigate({ to: '/' });
     },
   });
+
+  usePageTitle(signedIn && !invitation.isPending ? 'Invitation' : null);
 
   if (session.isPending) return <div className="min-h-screen bg-ground" />;
 

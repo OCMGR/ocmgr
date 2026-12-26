@@ -1151,7 +1151,7 @@ function Where({
     (connections.data?.connections ?? []).filter((c) => c.status === 'active'),
   );
   if (w.source && !sources.some((s) => s.value === w.source)) {
-    sources.push({ value: w.source, label: w.source });
+    sources.push({ value: w.source, label: sourceName(w.source) });
   }
   /*
    * The types box keeps its draft text so parsing does not discard a trailing

@@ -13,6 +13,7 @@ import type {
   SegmentFilter,
   SegmentDefinition as StoredSegmentDefinition,
 } from '@ocmgr/core/filter-types';
+import { sourceName } from '@ocmgr/core/segment-description';
 
 export type {
   ActivityWhere,
@@ -108,7 +109,8 @@ export function legacyRows(
   const d = definition ?? {};
   const activeSince = d.seen_since ?? d.activeSince;
   const rows: { key: string; label: string; value: string }[] = [];
-  if (d.source !== undefined) rows.push({ key: 'source', label: 'Source', value: d.source });
+  if (d.source !== undefined)
+    rows.push({ key: 'source', label: 'Source', value: sourceName(d.source) });
   if (d.company !== undefined && d.company !== '') {
     rows.push({ key: 'company', label: 'Company', value: d.company });
   }

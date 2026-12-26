@@ -834,13 +834,13 @@ describe('the filter builder', () => {
   it('converts a pre-language definition instead of editing it in place', async () => {
     const { user } = mountAt('/segments?open=seg-3&tab=filter');
     // The flat keys are shown as they are, read-only, because they still work.
-    expect(await screen.findByText('Source: github')).toBeVisible();
+    expect(await screen.findByText('Source: GitHub')).toBeVisible();
     await user.click(await screen.findByRole('button', { name: 'Edit as filter' }));
     // Five keys, five conditions, and the saved search panel is gone — a
     // definition carrying both would mean both, so leaving them would double
     // every condition the conversion just wrote.
     expect(await screen.findAllByTestId('condition-row')).toHaveLength(5);
-    expect(screen.queryByText('Source: github')).not.toBeInTheDocument();
+    expect(screen.queryByText('Source: GitHub')).not.toBeInTheDocument();
   });
 
   /**

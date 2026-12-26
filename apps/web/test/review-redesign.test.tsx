@@ -84,7 +84,7 @@ describe('approved review layout', () => {
     expect(await screen.findByText('High confidence ≥ 95%')).toHaveTextContent(
       'High confidence ≥ 95% · 2',
     );
-    expect(screen.getByText('Needs judgement')).toHaveTextContent('Needs judgement · 3');
+    expect(screen.getByText('Needs judgment')).toHaveTextContent('Needs judgment · 3');
     expect(await screen.findByText('Resulting person')).toBeVisible();
     expect(screen.getByText('Regulars')).toBeVisible();
     expect(screen.getByText('111 → 112')).toBeVisible();

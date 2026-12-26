@@ -47,6 +47,52 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
   });
 
   it.each([
+    ['oauth2', 'oauth2', 'reconnect'],
+    ['cimd', 'oauth2', 'reconnect'],
+    ['secret', 'secret', 'replace_token'],
+    ['none', 'secret', 'verify'],
+  ] as const)(
+    'reports the configured MCP repair for %s even without a client secret',
+    async (auth, authKind, action) => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const [row] = await tx
+          .insert(schema.connections)
+          .values({
+            kind: 'enrichment',
+            name: 'Provider',
+            status: 'needs_reauth',
+            config: {
+              connector: 'enrichment',
+              provider: 'mcp',
+              auth,
+              url: 'http://127.0.0.1/mcp',
+              tool: 'lookup',
+              argument: 'key',
+              mapping: 'mcp-example',
+              keyKinds: ['email'],
+              costRank: 0,
+            },
+          })
+          .returning();
+        const id = present(row).id;
+        if (auth === 'oauth2') await setCredentials(tx, id, { clientId: 'public-client' });
+        expect(
+          (await listConnections(tx, connectionHealthDescriptor, { now, setup, id }))[0],
+        ).toMatchObject({
+          authKind,
+          status: 'needs_reauth',
+          health: { state: 'attention', fix: { action } },
+        });
+        expect((await setupStatus(tx, setup)).connections[0]).toMatchObject({
+          auth: { kind: authKind, configured: false },
+          missing: ['authorization'],
+        });
+      });
+    },
+  );
+
+  it.each([
     ['token only', { token: 'synthetic-slack-token' }, 'replace_token', 'replace_token'],
     [
       'missing client secret',

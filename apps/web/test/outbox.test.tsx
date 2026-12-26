@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { routineLabel, routinePage } from '../src/lib/claude-routine.js';
+import { serviceValue } from '../src/lib/destination-name.js';
 import { agentSessionHref } from '../src/lib/href.js';
 import { agentSendToast } from '../src/screens/member/send-card.js';
 import { eventSummary } from '../src/screens/OutboxHistory.js';
@@ -1372,6 +1373,32 @@ it('describes changes to seen dates without claiming activity', () => {
   );
 });
 
+it('prefers stored values, then exact service names, and never guesses between matches', () => {
+  const destinations = ['Welcome', 'WELCOME', 'Welcome back', 'Welcome back', ' Farewell '].map(
+    (workflow, i) => ({
+      id: String(i),
+      type: 'routine',
+      target: null,
+      config: { workflow },
+      topics: [],
+      disabledAt: null,
+      createdAt: null,
+      recentFailures: null,
+      lastAttemptStatus: null,
+      deliveryStats: null,
+    }),
+  );
+  const resolve = (name: string) => serviceValue(name, [], destinations);
+  expect.soft(resolve('Welcome')).toBe('0');
+  expect.soft(resolve('WELCOME')).toBe('1');
+  expect(resolve('welcome')).toBe('welcome');
+  expect(resolve('Welcome back')).toBe('Welcome back');
+  expect(serviceValue('Welcome', [{ source: 'gateway', service: 'Welcome' }], destinations)).toBe(
+    'Welcome',
+  );
+  expect(resolve(' farewell')).toBe('4');
+});
+
 it('filters attention by shown service names while keeping stored values and unknowns', async () => {
   setAuth({ role: 'owner', workflows: true });
   const id = '018f0000-0000-7000-8000-000000000103';
@@ -1410,6 +1437,7 @@ it('filters attention by shown service names while keeping stored values and unk
   for (const [typed, stored] of [
     ['hooks.example', id],
     ['GitHub', 'github'],
+    ['stack Overflow ', 'stackoverflow'],
     ['custom', 'custom'],
     [id, id],
   ] as const) {
@@ -1418,7 +1446,7 @@ it('filters attention by shown service names while keeping stored values and unk
     await waitFor(() => expect(services.at(-1)).toBe(stored));
     if (stored === id) await screen.findByText(/hooks.example/);
   }
-  expect(services).toEqual(['github', id, 'github', 'custom', id]);
+  expect(services).toEqual(['github', id, 'github', 'stackoverflow', 'custom', id]);
 });
 
 it('keeps gateway names literal and distinguishes unknown attention destinations', async () => {
