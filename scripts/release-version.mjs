@@ -260,7 +260,7 @@ function githubRelease(version, cwd) {
  * Create the draft Release and return GitHub's own answer. Reading it back can
  * miss it: the list leaves out a new draft for a while.
  */
-export function createDraft(tag, notes, cwd = ROOT) {
+function createDraft(tag, notes, cwd) {
   const dir = mkdtempSync(join(tmpdir(), 'ocmgr-release-notes-'));
   try {
     const file = join(dir, 'notes.md');
@@ -287,7 +287,10 @@ export function createDraft(tag, notes, cwd = ROOT) {
       ],
       { cwd },
     );
-    return JSON.parse(created);
+    const release = JSON.parse(created);
+    if (!Number.isInteger(release.id) || release.draft !== true)
+      throw new Error(`GitHub did not answer with the new draft for ${tag}`);
+    return release;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

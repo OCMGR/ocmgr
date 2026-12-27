@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,6 @@ import { contextFor, RELEASE_TARGETS, TARGETS } from '../scripts/ci-local.mjs';
 import {
   breakingNotes,
   compareVersions,
-  createDraft,
   type Entry,
   entryFor,
   hasLiveSuites,
@@ -223,22 +222,65 @@ describe('publication gate', () => {
     ]);
   });
 
-  it('keeps the new draft from the answer that made it, as the list can miss it', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ocmgr-release-draft-'));
-    const path = process.env.PATH;
-    // Every read fails, so only the answer to the POST can name the draft.
-    writeFileSync(
-      join(dir, 'gh'),
-      `#!/bin/sh\ncase " $* " in *" POST "*) echo '{"id":7,"draft":true}' ;; *) exit 1 ;; esac\n`,
-      { mode: 0o755 },
+  /** Runs `release:publish` on a tagged commit with a fake git and gh. The list never shows a draft. */
+  const publishDraft = (answer: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'ocmgr-release-publish-'));
+    const sha = 'a'.repeat(40);
+    const calls = join(dir, 'calls');
+    const statuses = RELEASE_TARGETS.map((target) => ({
+      context: contextFor(target),
+      state: 'success',
+    }));
+    const fake = (name: string, cases: string) =>
+      writeFileSync(join(dir, name), `#!/bin/sh\ncase " $* " in\n${cases}\nesac\n`, {
+        mode: 0o755,
+      });
+    fake(
+      'git',
+      `*" show "*) printf '## [0.0.1]\\n\\nNotes.\\n' ;;
+*" ls-remote "*) echo '${sha}' ;;
+*" ls-tree "*) echo scripts/ci-live.mjs ;;
+*" fetch "* | *" merge-base "*) ;;
+*) exit 1 ;;`,
+    );
+    fake(
+      'gh',
+      `*" POST "*) echo POST >> '${calls}'; echo '${answer}' ;;
+*" PATCH "*) echo "$*" >> '${calls}' ;;
+*"/status?"*) echo '${JSON.stringify([{ statuses }])}' ;;
+*"/releases/tags/"*) echo 'HTTP 404' >&2; exit 1 ;;
+*"/releases?"*) ;;
+*) exit 1 ;;`,
     );
     try {
-      process.env.PATH = `${dir}:${path}`;
-      expect(createDraft('v0.0.1', 'Notes.', dir)).toEqual({ id: 7, draft: true });
+      const run = spawnSync(
+        process.execPath,
+        [join(ROOT, 'scripts/release-version.mjs'), 'publish', '--commit', sha],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${dir}:${process.env.PATH}`,
+            OCMGR_RELEASE_IMAGE: '',
+          },
+        },
+      );
+      return { ...run, calls: readFileSync(calls, 'utf8').trim().split('\n') };
     } finally {
-      process.env.PATH = path;
       rmSync(dir, { recursive: true, force: true });
     }
+  };
+  it('publishes the draft it just created when the list does not show it yet', () => {
+    const run = publishDraft('{"id":7,"draft":true}');
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]).toContain('releases/7 -F draft=false');
+  });
+  it.each(['{}', '{"id":7}', '{"draft":true}'])('stops when creating the draft answers %s', (a) => {
+    const run = publishDraft(a);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('GitHub did not answer with the new draft for v0.0.1');
+    expect(run.calls).toEqual(['POST']);
   });
 
   it('does not ask for live of a commit that predates the live suites', async () => {
