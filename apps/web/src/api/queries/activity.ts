@@ -114,7 +114,7 @@ export function useActivityFeed(filter: FeedFilter, enabled = true) {
             query: {
               limit: filter.memberId ? 200 : PAGE,
               ...activityParams(filter),
-              include: 'actor,status,totals',
+              include: ['actor', 'status', 'totals'],
               ...(pageParam !== undefined ? { cursor: pageParam } : {}),
             },
           },
@@ -143,13 +143,13 @@ export function useBusyThreads(filter: FeedFilter) {
               ...(filter.initiatedByMember === undefined
                 ? {}
                 : { initiated_by_member: filter.initiatedByMember }),
-              ...(filter.tone?.length ? { tone: filter.tone.join(',') } : {}),
+              ...(filter.tone?.length ? { tone: filter.tone } : {}),
               ...(filter.segment === undefined ? {} : { segment: filter.segment }),
-              ...(filter.actorTags === undefined ? {} : { actor_tags: filter.actorTags.join(',') }),
-              ...(filter.tags === undefined ? {} : { tags: filter.tags.join(',') }),
+              ...(filter.actorTags === undefined ? {} : { actor_tags: filter.actorTags }),
+              ...(filter.tags === undefined ? {} : { tags: filter.tags }),
               ...(filter.excludeActivityTags === undefined
                 ? {}
-                : { exclude_activity_tags: filter.excludeActivityTags.join(',') }),
+                : { exclude_activity_tags: filter.excludeActivityTags }),
               ...(filter.firstContribution === undefined
                 ? {}
                 : { first_contribution: filter.firstContribution }),
@@ -209,13 +209,13 @@ export function useActivityTag() {
 export function activityParams(filter: FeedFilter) {
   return {
     ...(filter.memberId === undefined ? {} : { member_id: filter.memberId }),
-    ...(filter.tone?.length ? { tone: filter.tone.join(',') } : {}),
+    ...(filter.tone?.length ? { tone: filter.tone } : {}),
     ...(filter.segment === undefined ? {} : { segment: filter.segment }),
-    ...(filter.actorTags === undefined ? {} : { actor_tags: filter.actorTags.join(',') }),
-    ...(filter.tags === undefined ? {} : { tags: filter.tags.join(',') }),
+    ...(filter.actorTags === undefined ? {} : { actor_tags: filter.actorTags }),
+    ...(filter.tags === undefined ? {} : { tags: filter.tags }),
     ...(filter.excludeActivityTags === undefined
       ? {}
-      : { exclude_activity_tags: filter.excludeActivityTags.join(',') }),
+      : { exclude_activity_tags: filter.excludeActivityTags }),
     ...(filter.firstContribution === undefined
       ? {}
       : { first_contribution: filter.firstContribution }),
@@ -246,7 +246,7 @@ export function useActivityCount(filter: FeedFilter, enabled = true) {
             actor_tags: filter.actorTags,
             exclude_activity_tags: filter.excludeActivityTags,
           }),
-          params: { query: { ...activityParams(filter), limit: 1, include: 'totals' } },
+          params: { query: { ...activityParams(filter), limit: 1, include: ['totals'] } },
         }),
       ),
   });
@@ -266,7 +266,7 @@ export function useActivityDaily(filter: FeedFilter, enabled = true) {
             exclude_activity_tags: filter.excludeActivityTags,
           }),
           params: {
-            query: { ...activityParams(filter), limit: 1, include: 'daily', days: 30, tz },
+            query: { ...activityParams(filter), limit: 1, include: ['daily'], days: 30, tz },
           },
         }),
       ),

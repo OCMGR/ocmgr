@@ -947,7 +947,12 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 50
             },
             "required": false,
             "name": "connectionIds",
@@ -955,7 +960,17 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "reply",
+                  "root_response",
+                  "answer"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 3
             },
             "required": false,
             "name": "kinds",
@@ -985,10 +1000,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
             },
             "required": false,
             "name": "limit",
@@ -1336,7 +1351,12 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 50
             },
             "required": false,
             "name": "connectionIds",
@@ -1344,7 +1364,17 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "reply",
+                  "root_response",
+                  "answer"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 3
             },
             "required": false,
             "name": "kinds",
@@ -1374,10 +1404,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
             },
             "required": false,
             "name": "limit",
@@ -2218,10 +2248,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "required": false,
             "name": "limit",
@@ -4435,10 +4464,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "required": false,
             "name": "limit",
@@ -4659,10 +4687,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 128,
+              "maximum": 4096,
               "description": "Pixel width and height (default 1024)."
             },
             "required": false,
@@ -5141,10 +5168,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "required": false,
             "name": "limit",
@@ -5380,10 +5406,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "required": false,
             "name": "limit",
@@ -10890,10 +10915,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
             },
             "required": false,
             "name": "limit",
@@ -11379,10 +11404,9 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "required": false,
             "name": "limit",
@@ -12680,10 +12704,10 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
             },
             "required": false,
             "name": "limit",
@@ -13151,10 +13175,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
             },
             "required": false,
             "name": "limit",
@@ -13771,10 +13795,9 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 730
             },
             "required": false,
             "name": "days",
@@ -15347,10 +15370,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 730
             },
             "required": false,
             "name": "days",
@@ -15358,10 +15380,8 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "exclusiveMinimum": 0
             },
             "required": false,
             "name": "revision",
@@ -15408,10 +15428,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3,
               "description": "Position in `groups`, from 0."
             },
             "required": false,
@@ -15445,10 +15464,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
             },
             "required": false,
             "name": "limit",
@@ -16296,10 +16315,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
             },
             "required": false,
             "name": "limit",
@@ -19967,10 +19986,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
             },
             "required": false,
             "name": "limit",
@@ -20232,10 +20251,10 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
             },
             "required": false,
             "name": "limit",
@@ -20635,10 +20654,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
             },
             "required": false,
             "name": "limit",
@@ -20816,7 +20835,13 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 20,
               "description": "Only members with any of these tags, by name or id."
             },
             "required": false,
@@ -21787,10 +21812,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
             },
             "required": false,
             "name": "limit",
@@ -23702,10 +23727,10 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
             },
             "required": false,
             "name": "limit",
@@ -25620,10 +25645,10 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
             },
             "required": false,
             "name": "limit",
@@ -26367,7 +26392,12 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 499,
               "description": "More event IDs to tag or untag atomically, at most 500 total."
             },
             "required": false,
@@ -29787,10 +29817,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
             },
             "required": false,
             "name": "limit",
@@ -30533,10 +30563,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366,
+              "default": 1,
               "description": "Minimum observed visit days in the window."
             },
             "required": false,
@@ -30546,10 +30576,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25,
               "description": "Maximum rows per page."
             },
             "required": false,
@@ -32657,10 +32687,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
             },
             "required": false,
             "name": "limit",
@@ -36780,7 +36810,10 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
               "description": "Only members carrying at least one of these tags, by name or id."
             },
             "required": false,
@@ -36859,7 +36892,21 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "activity",
+                  "accounts",
+                  "organisation",
+                  "tags",
+                  "segments",
+                  "review",
+                  "title",
+                  "status",
+                  "custom"
+                ]
+              },
               "description": "Optional columns: activity (12-week histogram/total), accounts (one per source account), organisation, tags, segments (current membership), review (open account proposals), title (personal job title), status (requires segment), custom (asserted custom-field values by key). Computed together; request only what you need."
             },
             "required": false,
@@ -36869,12 +36916,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -37272,12 +37320,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           }
@@ -37488,7 +37537,22 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "emails",
+                  "emails_masked",
+                  "masked_emails",
+                  "urls",
+                  "profile",
+                  "custom",
+                  "provenance",
+                  "enrichment",
+                  "gamification",
+                  "quizResults"
+                ]
+              },
               "description": "Optional groups: emails (whole addresses; write scope; audited), emails_masked (always masked in emailsMasked), masked_emails (legacy masked addresses in emails), urls (profile links/cross-references), profile (golden record), custom (workspace custom values), provenance (source and selection reason per profile row), gamification (current source-account points and level snapshots), quizResults (latest observed source-account quiz outcomes, capped at 100 with hasMore). Request personal data only when needed."
             },
             "required": false,
@@ -38192,7 +38256,18 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "positive",
+                  "neutral",
+                  "negative",
+                  "mixed",
+                  "unclear"
+                ]
+              },
+              "maxItems": 5,
               "description": "Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label."
             },
             "required": false,
@@ -38213,7 +38288,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Actor tags, any-of by name or id; distinct from activity tags."
             },
             "required": false,
@@ -38223,7 +38302,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Activity thread tags, any-of by name or id; distinct from actor_tags."
             },
             "required": false,
@@ -38233,7 +38316,13 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 20,
               "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing."
             },
             "required": false,
@@ -38368,12 +38457,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -38585,10 +38675,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366,
+              "default": 90,
               "description": "Complete window in days, ending at until."
             },
             "required": false,
@@ -38777,7 +38867,18 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "positive",
+                  "neutral",
+                  "negative",
+                  "mixed",
+                  "unclear"
+                ]
+              },
+              "maxItems": 5,
               "description": "Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label."
             },
             "required": false,
@@ -38798,7 +38899,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Actor tags, any-of by name or id; distinct from activity tags."
             },
             "required": false,
@@ -38808,7 +38913,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Activity thread tags, any-of by name or id; distinct from actor_tags."
             },
             "required": false,
@@ -38818,7 +38927,13 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 20,
               "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing."
             },
             "required": false,
@@ -38977,10 +39092,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
               "description": "Daily buckets ending today in tz; 1–90, default 30."
             },
             "required": false,
@@ -38990,7 +39104,17 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "actor",
+                  "status",
+                  "totals",
+                  "daily",
+                  "routing_draft"
+                ]
+              },
               "description": "Extra columns, each one grouped query for the whole page: \"actor\" (the person’s name, title, organisation and tags), \"status\" (pending review items, and whether a question has gone unanswered past the workspace’s reply window), \"totals\" (the header’s two counts), and \"daily\" (zero-filled local calendar days, ignoring since/until, needs_reply, first_contribution and exclude_activity_tags). Status also includes firstContribution."
             },
             "required": false,
@@ -39000,12 +39124,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -39562,7 +39687,18 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "positive",
+                  "neutral",
+                  "negative",
+                  "mixed",
+                  "unclear"
+                ]
+              },
+              "maxItems": 5,
               "description": "Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label."
             },
             "required": false,
@@ -39583,7 +39719,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Actor tags, any-of by name or id; distinct from activity tags."
             },
             "required": false,
@@ -39593,7 +39733,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Activity thread tags, any-of by name or id; distinct from actor_tags."
             },
             "required": false,
@@ -39603,7 +39747,13 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 20,
               "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing."
             },
             "required": false,
@@ -39762,10 +39912,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
               "description": "Daily buckets ending today in tz; 1–90, default 30."
             },
             "required": false,
@@ -39775,7 +39924,17 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "actor",
+                  "status",
+                  "totals",
+                  "daily",
+                  "routing_draft"
+                ]
+              },
               "description": "Extra columns, each one grouped query for the whole page: \"actor\" (the person’s name, title, organisation and tags), \"status\" (pending review items, and whether a question has gone unanswered past the workspace’s reply window), \"totals\" (the header’s two counts), and \"daily\" (zero-filled local calendar days, ignoring since/until, needs_reply, first_contribution and exclude_activity_tags). Status also includes firstContribution."
             },
             "required": false,
@@ -39785,12 +39944,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -40325,10 +40485,9 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
               "description": "Exclusive upper score bound (0–1)."
             },
             "required": false,
@@ -40349,10 +40508,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
               "description": "Only items scoring at or above this (0–1). Use it to skim the confident end first."
             },
             "required": false,
@@ -40380,12 +40538,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -43355,12 +43514,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -44882,12 +45042,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -47828,7 +47989,14 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "title",
+                  "organisation"
+                ]
+              },
               "description": "Optional person subtitles; no email addresses."
             },
             "required": false,
@@ -47857,10 +48025,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
               "description": "Page size; 50 by default, 500 at most."
             },
             "required": false,
@@ -49361,10 +49528,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
               "description": "Only merges at or below this confidence. 0.9 is a reasonable audit floor."
             },
             "required": false,
@@ -49398,12 +49564,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -50945,12 +51112,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -52371,10 +52539,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
             },
             "required": false,
             "name": "limit",
@@ -53251,7 +53419,18 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "positive",
+                  "neutral",
+                  "negative",
+                  "mixed",
+                  "unclear"
+                ]
+              },
+              "maxItems": 5,
               "description": "Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label."
             },
             "required": false,
@@ -53272,7 +53451,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Actor tags, any-of by name or id; distinct from activity tags."
             },
             "required": false,
@@ -53282,7 +53465,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Activity thread tags, any-of by name or id; distinct from actor_tags."
             },
             "required": false,
@@ -53292,7 +53479,13 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 20,
               "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing."
             },
             "required": false,
@@ -53957,7 +54150,10 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
               "description": "Only members carrying one of these tags."
             },
             "required": false,
@@ -54019,7 +54215,14 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid",
+                "description": "A member id as returned by search_members or get_member. Ids of merged members keep working: the survivor is returned instead."
+              },
+              "minItems": 1,
+              "maxItems": 500,
               "description": "Only these members — an explicit selection, at most 500. Combines with the rest by AND."
             },
             "required": false,
@@ -54079,7 +54282,10 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
               "description": "Alias for tags."
             },
             "required": false,
@@ -55333,10 +55539,7 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
               "description": "Minimum community members, default 2. Set 0 to include smaller organisations."
             },
             "required": false,
@@ -55356,7 +55559,10 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
               "description": "Only organisations carrying one of these tags."
             },
             "required": false,
@@ -55394,12 +55600,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -55681,12 +55888,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -56460,10 +56668,7 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
               "description": "Minimum community members, default 2. Set 0 to include smaller organisations."
             },
             "required": false,
@@ -56483,7 +56688,10 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
               "description": "Only organisations carrying one of these tags."
             },
             "required": false,
@@ -56531,7 +56739,14 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "description": "An organisation, by key (\"domain:acme.io\", \"github:acme\") or by id."
+              },
+              "minItems": 1,
+              "maxItems": 200,
               "description": "Export these selected organisation IDs or stable keys, intersected with any other filters."
             },
             "required": false,
@@ -56879,10 +57094,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
               "description": "Luma event guest rows per page (1–100). Keep the same value when following a cursor. Other connectors reject this option."
             },
             "required": false,
@@ -56892,10 +57106,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
               "description": "One-based discovery page; defaults to 1."
             },
             "required": false,
@@ -57092,10 +57305,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365,
+              "default": 30
             },
             "required": false,
             "name": "days",
@@ -57287,10 +57500,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 40
             },
             "required": false,
             "name": "maxCalls",
@@ -57788,10 +58001,9 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "required": false,
             "name": "limit",
@@ -58032,10 +58244,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000,
+              "default": 300,
               "description": "Labelled pairs to evaluate, newest (or highest scoring) first."
             },
             "required": false,
@@ -58045,10 +58257,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 50000,
+              "default": 20000,
               "description": "Fixture size, for source=fixture."
             },
             "required": false,
@@ -58113,10 +58325,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 40,
               "description": "Provider calls this run may make. Fifteen pairs travel in each."
             },
             "required": false,
@@ -58560,7 +58772,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
               "description": "Both identity ids of one pair, in either order."
             },
             "required": false,
@@ -58581,10 +58797,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 25,
               "description": "Rows, newest first."
             },
             "required": false,
@@ -59692,10 +59908,10 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
             },
             "required": false,
             "name": "top",
@@ -59717,10 +59933,8 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 0
             },
             "required": false,
             "name": "minCalls",
@@ -60044,10 +60258,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7,
               "description": "Delivery window in days, 1–90; defaults to 7. Counts use a rolling window; day buckets are UTC, oldest first."
             },
             "required": false,
@@ -60120,12 +60334,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },
@@ -66508,10 +66723,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
             },
             "required": false,
             "name": "limit",
@@ -68182,10 +68397,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
             },
             "required": false,
             "name": "limit",
@@ -69751,10 +69966,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
               "description": "Default 50, max 500."
             },
             "required": false,
@@ -72480,10 +72694,10 @@
         "parameters": [
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7,
               "description": "Delivery window in days, 1–90; defaults to 7. Counts use a rolling window; day buckets are UTC, oldest first."
             },
             "required": false,
@@ -73658,10 +73872,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             },
             "required": false,
             "name": "limit",
@@ -75369,10 +75582,10 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7,
               "description": "Delivery window in days, 1–90; defaults to 7. Counts use a rolling window; day buckets are UTC, oldest first."
             },
             "required": false,
@@ -75402,10 +75615,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
               "description": "How many to return, 1–200. Defaults to 50."
             },
             "required": false,
@@ -77887,10 +78099,8 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 0,
               "description": "Number of matching deliveries to skip (default 0). Apply the same filters to subsequent pages."
             },
             "required": false,
@@ -77970,10 +78180,9 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
               "description": "How many to return, 1–200. Defaults to 25."
             },
             "required": false,
@@ -78309,7 +78518,11 @@
           },
           {
             "schema": {
-              "type": "string",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
               "description": "Deliveries for these activity events — what an activity feed’s \"routed\" chips read."
             },
             "required": false,
@@ -78336,12 +78549,13 @@
           },
           {
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read."
             },
             "required": false,
+            "description": "How many rows to return, 1–200. Defaults to 25. Ask for what you will read.",
             "name": "limit",
             "in": "query"
           },

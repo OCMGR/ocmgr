@@ -6221,11 +6221,11 @@ export interface operations {
       query?: {
         since?: string;
         until?: string;
-        connectionIds?: string;
-        kinds?: string;
+        connectionIds?: string[];
+        kinds?: ('reply' | 'root_response' | 'answer')[];
         includeTeam?: boolean;
         rankBy?: 'connections' | 'bridges';
-        limit?: number | null;
+        limit?: number;
       };
       header?: never;
       path?: never;
@@ -6321,11 +6321,11 @@ export interface operations {
       query: {
         since?: string;
         until?: string;
-        connectionIds?: string;
-        kinds?: string;
+        connectionIds?: string[];
+        kinds?: ('reply' | 'root_response' | 'answer')[];
         includeTeam?: boolean;
         rankBy?: 'connections' | 'bridges';
-        limit?: number | null;
+        limit?: number;
         memberId: string;
         peerId?: string;
         cursor?: string;
@@ -6460,7 +6460,7 @@ export interface operations {
         include_archived?: boolean;
         /** @description Include staff and classified non-person members. They are excluded by default. */
         team?: boolean;
-        limit?: number | null;
+        limit?: number;
         /** @description nextCursor from the previous page. */
         cursor?: string;
       };
@@ -7436,7 +7436,7 @@ export interface operations {
         /** @description Include staff and classified non-person members. They are excluded by default. */
         team?: boolean;
         via?: 'link' | 'qr';
-        limit?: number | null;
+        limit?: number;
         /** @description nextCursor from the previous page. */
         cursor?: string;
       };
@@ -7503,7 +7503,7 @@ export interface operations {
         /** @description SVG (default) or PNG. */
         format?: 'svg' | 'png';
         /** @description Pixel width and height (default 1024). */
-        size?: number | null;
+        size?: number;
         /** @description Foreground #rrggbb. Refused below 4.5:1 contrast against white, so it still scans. */
         color?: string;
       };
@@ -7650,7 +7650,7 @@ export interface operations {
         team?: boolean;
         /** @description newest (default) or oldest first; with member_id, sort: oldest and limit: 1 is how the member first came. */
         sort?: 'newest' | 'oldest';
-        limit?: number | null;
+        limit?: number;
         /** @description nextCursor from the previous page. */
         cursor?: string;
       };
@@ -7720,7 +7720,7 @@ export interface operations {
   list_member_link_clicks: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         /** @description nextCursor from the previous page. */
         cursor?: string;
       };
@@ -9604,7 +9604,7 @@ export interface operations {
         connection?: string;
         /** @description Provider event ID within the selected connection. */
         event_id?: string;
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -9754,7 +9754,7 @@ export interface operations {
   list_organisation_exclusions: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         /** @description The last key from the preceding page. */
         cursor?: string;
       };
@@ -10175,7 +10175,7 @@ export interface operations {
   list_organisation_sets: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
         include_archived?: boolean;
       };
@@ -10349,7 +10349,7 @@ export interface operations {
   get_organisation_set: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
         include_archived?: boolean;
       };
@@ -10583,7 +10583,7 @@ export interface operations {
   list_outcomes: {
     parameters: {
       query?: {
-        days?: number | null;
+        days?: number;
       };
       header?: never;
       path?: never;
@@ -11057,17 +11057,17 @@ export interface operations {
   get_outcome_report: {
     parameters: {
       query?: {
-        days?: number | null;
-        revision?: number | null;
+        days?: number;
+        revision?: number;
         member?: string;
         timing?: 'after' | 'before' | 'same' | 'unreported' | 'reported';
         /** @description yes: met or missed. waiting: no result yet. no: left out of the result. */
         measured?: 'yes' | 'waiting' | 'no';
         /** @description Position in `groups`, from 0. */
-        group?: number | null;
+        group?: number;
         state?: 'met' | 'missed' | 'incomplete' | 'pending' | 'excluded';
         cursor?: string;
-        limit?: number | null;
+        limit?: number;
       };
       header?: never;
       path: {
@@ -11295,7 +11295,7 @@ export interface operations {
     parameters: {
       query?: {
         cursor?: string;
-        limit?: number | null;
+        limit?: number;
         hook?: string;
         state?: string;
       };
@@ -12552,7 +12552,7 @@ export interface operations {
       query?: {
         /** @description member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course. */
         record_type?: 'member_event' | 'intervention' | 'contribution';
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -12664,7 +12664,7 @@ export interface operations {
   list_automations: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         id?: string;
         cursor?: string;
         origin?: 'datum' | 'slack' | 'tightknit';
@@ -12767,7 +12767,7 @@ export interface operations {
         record_type?: 'intervention' | 'member_event' | 'provider_execution';
         until?: string;
         cursor?: string;
-        limit?: number | null;
+        limit?: number;
         member_id?: string;
         /** @description Select observed community outcomes only. Use all for both providers. */
         provider?: 'all' | 'tightknit' | 'slack-workflows';
@@ -12837,7 +12837,7 @@ export interface operations {
         /** @description Only people in this organisation, by key ("domain:acme.io", "github:acme") or id. */
         organisation?: string;
         /** @description Only members with any of these tags, by name or id. */
-        actor_tags?: string;
+        actor_tags?: string[];
       };
       header?: never;
       path?: never;
@@ -13298,7 +13298,7 @@ export interface operations {
     parameters: {
       query?: {
         cursor?: string;
-        limit?: number | null;
+        limit?: number;
         area?: 'sources' | 'deliveries' | 'automations' | 'access';
         connection_id?: string;
         kind?: 'issue' | 'request';
@@ -13775,7 +13775,7 @@ export interface operations {
   list_gateway_servers: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -14528,7 +14528,7 @@ export interface operations {
   list_resolutions: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
         server?: string;
         member?: string;
@@ -14793,7 +14793,7 @@ export interface operations {
     parameters: {
       query?: {
         /** @description More event IDs to tag or untag atomically, at most 500 total. */
-        also?: string;
+        also?: string[];
       };
       header?: never;
       path: {
@@ -15967,7 +15967,7 @@ export interface operations {
         includeData?: boolean;
         /** @description Reveal addresses in CRM facts; requires write scope. Omit to mask addresses, including inside other properties. */
         unmask?: 'emails';
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -16147,9 +16147,9 @@ export interface operations {
         /** @description Only visitors with no recorded contributions in this community and period. */
         quiet?: boolean;
         /** @description Minimum observed visit days in the window. */
-        minDays?: number | null;
+        minDays?: number;
         /** @description Maximum rows per page. */
-        limit?: number | null;
+        limit?: number;
         /** @description Opaque nextCursor from the previous page; retain the same filters. */
         cursor?: string;
         /** @description Day rows, or complete member/community strips in people. Person cursors page whole strips. */
@@ -16837,7 +16837,7 @@ export interface operations {
         targetType: 'member' | 'segment' | 'organisation';
         /** @description Member UUID, segment name or UUID, or organisation key or UUID. */
         targetId: string;
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -18482,7 +18482,7 @@ export interface operations {
         /** @description Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team; the web app’s ?team=true). */
         team?: boolean | 'all';
         /** @description Only members carrying at least one of these tags, by name or id. */
-        tags?: string;
+        tags?: string[];
         /** @description Only members in this organisation, by key ("domain:acme.io") or id. */
         organisation?: string;
         /** @description Segment ID or name. Selects its current materialised filter matches plus manual adds, matching memberCount. ANDs with other filters. */
@@ -18496,8 +18496,19 @@ export interface operations {
         /** @description last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first. */
         sort?: 'last_seen' | 'most_active' | 'name' | 'first_seen' | 'impact';
         /** @description Optional columns: activity (12-week histogram/total), accounts (one per source account), organisation, tags, segments (current membership), review (open account proposals), title (personal job title), status (requires segment), custom (asserted custom-field values by key). Computed together; request only what you need. */
-        include?: string;
-        limit?: number | null;
+        include?: (
+          | 'activity'
+          | 'accounts'
+          | 'organisation'
+          | 'tags'
+          | 'segments'
+          | 'review'
+          | 'title'
+          | 'status'
+          | 'custom'
+        )[];
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -18677,7 +18688,8 @@ export interface operations {
       query?: {
         /** @description Which items to return; defaults to the two that are still waiting. */
         status?: 'open' | 'skipped' | 'accepted' | 'rejected' | 'linked' | 'stale';
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
       };
       header?: never;
       path: {
@@ -18775,7 +18787,18 @@ export interface operations {
     parameters: {
       query?: {
         /** @description Optional groups: emails (whole addresses; write scope; audited), emails_masked (always masked in emailsMasked), masked_emails (legacy masked addresses in emails), urls (profile links/cross-references), profile (golden record), custom (workspace custom values), provenance (source and selection reason per profile row), gamification (current source-account points and level snapshots), quizResults (latest observed source-account quiz outcomes, capped at 100 with hasMore). Request personal data only when needed. */
-        fields?: string;
+        fields?: (
+          | 'emails'
+          | 'emails_masked'
+          | 'masked_emails'
+          | 'urls'
+          | 'profile'
+          | 'custom'
+          | 'provenance'
+          | 'enrichment'
+          | 'gamification'
+          | 'quizResults'
+        )[];
       };
       header?: never;
       path: {
@@ -19043,15 +19066,15 @@ export interface operations {
         /** @description One member’s activity. Omit to read the whole workspace’s. Merged ids are followed. */
         member_id?: string;
         /** @description Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label. */
-        tone?: string;
+        tone?: ('positive' | 'neutral' | 'negative' | 'mixed' | 'unclear')[];
         /** @description Current segment membership, by id or name. */
         segment?: string;
         /** @description Actor tags, any-of by name or id; distinct from activity tags. */
-        actor_tags?: string;
+        actor_tags?: string[];
         /** @description Activity thread tags, any-of by name or id; distinct from actor_tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
-        exclude_activity_tags?: string;
+        exclude_activity_tags?: string[];
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -19092,7 +19115,8 @@ export interface operations {
         since?: string;
         /** @description Exclusive upper bound; must be later than since. */
         until?: string;
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -19183,7 +19207,7 @@ export interface operations {
         /** @description Member to count, following merged ids to the survivor. */
         member_id: string;
         /** @description Complete window in days, ending at until. */
-        days?: number | null;
+        days?: number;
         /** @description Default week uses rolling seven-day buckets. Day counts UTC calendar dates including the date of until, starting at midnight on the first date. */
         granularity?: 'week' | 'day';
         /** @description Inclusive window end; defaults to the server time. */
@@ -19255,15 +19279,15 @@ export interface operations {
         /** @description One member’s activity. Omit to read the whole workspace’s. Merged ids are followed. */
         member_id?: string;
         /** @description Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label. */
-        tone?: string;
+        tone?: ('positive' | 'neutral' | 'negative' | 'mixed' | 'unclear')[];
         /** @description Current segment membership, by id or name. */
         segment?: string;
         /** @description Actor tags, any-of by name or id; distinct from activity tags. */
-        actor_tags?: string;
+        actor_tags?: string[];
         /** @description Activity thread tags, any-of by name or id; distinct from actor_tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
-        exclude_activity_tags?: string;
+        exclude_activity_tags?: string[];
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -19309,10 +19333,11 @@ export interface operations {
         /** @description IANA time zone for daily counts; default UTC. */
         tz?: string;
         /** @description Daily buckets ending today in tz; 1–90, default 30. */
-        days?: number | null;
+        days?: number;
         /** @description Extra columns, each one grouped query for the whole page: "actor" (the person’s name, title, organisation and tags), "status" (pending review items, and whether a question has gone unanswered past the workspace’s reply window), "totals" (the header’s two counts), and "daily" (zero-filled local calendar days, ignoring since/until, needs_reply, first_contribution and exclude_activity_tags). Status also includes firstContribution. */
-        include?: string;
-        limit?: number | null;
+        include?: ('actor' | 'status' | 'totals' | 'daily' | 'routing_draft')[];
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
         /** @description Alias for member_id; use either spelling. */
@@ -19534,15 +19559,15 @@ export interface operations {
     parameters: {
       query?: {
         /** @description Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label. */
-        tone?: string;
+        tone?: ('positive' | 'neutral' | 'negative' | 'mixed' | 'unclear')[];
         /** @description Current segment membership, by id or name. */
         segment?: string;
         /** @description Actor tags, any-of by name or id; distinct from activity tags. */
-        actor_tags?: string;
+        actor_tags?: string[];
         /** @description Activity thread tags, any-of by name or id; distinct from actor_tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
-        exclude_activity_tags?: string;
+        exclude_activity_tags?: string[];
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -19588,10 +19613,11 @@ export interface operations {
         /** @description IANA time zone for daily counts; default UTC. */
         tz?: string;
         /** @description Daily buckets ending today in tz; 1–90, default 30. */
-        days?: number | null;
+        days?: number;
         /** @description Extra columns, each one grouped query for the whole page: "actor" (the person’s name, title, organisation and tags), "status" (pending review items, and whether a question has gone unanswered past the workspace’s reply window), "totals" (the header’s two counts), and "daily" (zero-filled local calendar days, ignoring since/until, needs_reply, first_contribution and exclude_activity_tags). Status also includes firstContribution. */
-        include?: string;
-        limit?: number | null;
+        include?: ('actor' | 'status' | 'totals' | 'daily' | 'routing_draft')[];
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -19814,14 +19840,15 @@ export interface operations {
     parameters: {
       query?: {
         /** @description Exclusive upper score bound (0–1). */
-        max_score?: number | null;
+        max_score?: number;
         /** @description Only pairs with an identity from this connection on either side. */
         connection?: string;
         /** @description Only items scoring at or above this (0–1). Use it to skim the confident end first. */
-        min_score?: number | null;
+        min_score?: number;
         /** @description Which items to read. Defaults to "open" — the ones still waiting on a decision. */
         status?: 'open' | 'skipped' | 'accepted' | 'rejected' | 'linked' | 'stale';
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
         /** @description How to order the page: `priority` (the default — score × recent activity) or `jev`, a judgment provider’s probability, highest first, with unjudged items keeping their priority order behind them. A sort, not a decision. */
@@ -20931,7 +20958,8 @@ export interface operations {
         query?: string;
         /** @description Include tags that were deleted. Deleting a tag keeps the row and drops the assignments. */
         include_deleted?: boolean;
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -21574,7 +21602,8 @@ export interface operations {
         pinned?: boolean;
         /** @description Case-insensitive substring of the segment name. */
         query?: string;
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -22908,11 +22937,11 @@ export interface operations {
         /** @description Only this direction; omitted returns all directions. */
         direction?: 'entered' | 'left' | 'status';
         /** @description Optional person subtitles; no email addresses. */
-        include?: string;
+        include?: ('title' | 'organisation')[];
         /** @description Only transitions at or after this timestamp or date (midnight UTC). */
         since?: string;
         /** @description Page size; 50 by default, 500 at most. */
-        limit?: number | null;
+        limit?: number;
         /** @description Pass back a previous page’s `nextCursor` for the next one. */
         cursor?: string;
       };
@@ -23502,12 +23531,13 @@ export interface operations {
         /** @description Only merges made at or after this instant, e.g. the start of last night’s run. */
         since?: string;
         /** @description Only merges at or below this confidence. 0.9 is a reasonable audit floor. */
-        max_confidence?: number | null;
+        max_confidence?: number;
         /** @description Include merges already undone, so a history read shows both halves. Off by default. */
         include_removed?: boolean;
         /** @description `weakest` (default) is lowest confidence first, the order to audit in. `newest` is most recent first, the order to check a run in. */
         order?: 'weakest' | 'newest';
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -24134,7 +24164,8 @@ export interface operations {
         actor_type?: 'system' | 'user' | 'import' | 'api' | 'operator' | 'scim';
         /** @description Only events at or after this instant. */
         since?: string;
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -24603,7 +24634,7 @@ export interface operations {
   list_connection_runs: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -24944,15 +24975,15 @@ export interface operations {
         /** @description One member’s activity. Omit to read the whole workspace’s. Merged ids are followed. */
         member_id?: string;
         /** @description Any of these tones. A label under 0.5 confidence is `unclear` and is selected only by `unclear`, never by its raw label. */
-        tone?: string;
+        tone?: ('positive' | 'neutral' | 'negative' | 'mixed' | 'unclear')[];
         /** @description Current segment membership, by id or name. */
         segment?: string;
         /** @description Actor tags, any-of by name or id; distinct from activity tags. */
-        actor_tags?: string;
+        actor_tags?: string[];
         /** @description Activity thread tags, any-of by name or id; distinct from actor_tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
-        exclude_activity_tags?: string;
+        exclude_activity_tags?: string[];
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -25193,7 +25224,7 @@ export interface operations {
         /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
         team?: boolean | 'all';
         /** @description Only members carrying one of these tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Only members in this organisation, by key or id. */
         organisation?: string;
         /** @description Only the people in this segment now, by id or by name: the set its `memberCount` counts. */
@@ -25205,7 +25236,7 @@ export interface operations {
         /** @description With `segment`: only the people whose status in that segment is this key — the same narrowing search_members takes, so an export is what the table showed. Refused as USAGE without `segment`. */
         segment_status?: string;
         /** @description Only these members — an explicit selection, at most 500. Combines with the rest by AND. */
-        member_ids?: string;
+        member_ids?: string[];
         /** @description csv for a spreadsheet (one row per member), json for the full records. Defaults to csv. */
         format?: 'csv' | 'json';
         /** @description Cookie-session precondition: the workspace displayed when this request was prepared. A mismatch returns 409; this never selects a tenant and is ignored for API keys. */
@@ -25215,7 +25246,7 @@ export interface operations {
         /** @description Pass 1 to return the export itself as an attachment, in the requested format. For CSV, Accept: text/csv does the same. */
         download?: '0' | '1' | 'true' | 'false';
         /** @description Alias for tags. */
-        tag?: string;
+        tag?: string[];
       };
       header?: never;
       path?: never;
@@ -25679,16 +25710,17 @@ export interface operations {
         /** @description Case-insensitive substring of the name, domain or login. */
         query?: string;
         /** @description Minimum community members, default 2. Set 0 to include smaller organisations. */
-        min_members?: number | null;
+        min_members?: number;
         /** @description Drop freemail domains (default true; false opts out). They are already excluded when the aggregate is built, so this only matters for rows built before a domain was added to the list. */
         corporate_only?: boolean;
         /** @description Only organisations carrying one of these tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only. */
         team?: boolean;
         /** @description members (default) is largest first; growth is fastest growing over twelve weeks; activity is the last ninety days; name is alphabetical; impact is weighted activity; warming ranks the change in active members between consecutive 90-day windows, then current active count, name and id. */
         sort?: 'members' | 'growth' | 'activity' | 'name' | 'impact' | 'warming';
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -25801,7 +25833,8 @@ export interface operations {
       query?: {
         /** @description Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone. */
         team?: boolean;
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -26095,11 +26128,11 @@ export interface operations {
         /** @description Case-insensitive substring of the name, domain or login. */
         query?: string;
         /** @description Minimum community members, default 2. Set 0 to include smaller organisations. */
-        min_members?: number | null;
+        min_members?: number;
         /** @description Drop freemail domains (default true; false opts out). They are already excluded when the aggregate is built, so this only matters for rows built before a domain was added to the list. */
         corporate_only?: boolean;
         /** @description Only organisations carrying one of these tags. */
-        tags?: string;
+        tags?: string[];
         /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only. */
         team?: boolean;
         /** @description Organisation filter tree: all/any/not and organisation conditions. Independent of member fields; invalid fields name their path. In a query string: the tree as JSON, or base64url-encoded JSON. */
@@ -26107,7 +26140,7 @@ export interface operations {
         /** @description members (default) is largest first; growth is fastest growing over twelve weeks; activity is the last ninety days; name is alphabetical; impact is weighted activity; warming ranks the change in active members between consecutive 90-day windows, then current active count, name and id. */
         sort?: 'members' | 'growth' | 'activity' | 'name' | 'impact' | 'warming';
         /** @description Export these selected organisation IDs or stable keys, intersected with any other filters. */
-        organisation_ids?: string;
+        organisation_ids?: string[];
         /** @description csv for a spreadsheet, json for the full records. Defaults to csv. */
         format?: 'csv' | 'json';
         /** @description Cookie-session precondition: the workspace displayed when this request was prepared. A mismatch returns 409; this never selects a tenant and is ignored for API keys. */
@@ -26232,9 +26265,9 @@ export interface operations {
         /** @description A source resource to inspect, such as a Typeform form or Luma event ID. */
         resource_id?: string;
         /** @description Luma event guest rows per page (1–100). Keep the same value when following a cursor. Other connectors reject this option. */
-        page_size?: number | null;
+        page_size?: number;
         /** @description One-based discovery page; defaults to 1. */
-        page?: number | null;
+        page?: number;
         cursor?: string;
       };
       header?: never;
@@ -26308,7 +26341,7 @@ export interface operations {
       query?: {
         segment?: string;
         organisation?: string;
-        days?: number | null;
+        days?: number;
       };
       header?: never;
       path?: never;
@@ -26368,7 +26401,7 @@ export interface operations {
         labels: string;
         dryRun?: boolean;
         provider?: 'configured' | 'fake';
-        maxCalls?: number | null;
+        maxCalls?: number;
       };
       header?: never;
       path?: never;
@@ -26454,7 +26487,7 @@ export interface operations {
   list_feedback: {
     parameters: {
       query?: {
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -26591,9 +26624,9 @@ export interface operations {
         /** @description Labelled pairs: this workspace’s own review decisions, or the synthetic fixture. */
         source?: 'decisions' | 'fixture';
         /** @description Labelled pairs to evaluate, newest (or highest scoring) first. */
-        limit?: number | null;
+        limit?: number;
         /** @description Fixture size, for source=fixture. */
-        humans?: number | null;
+        humans?: number;
         /** @description Fixture seed, for source=fixture. */
         seed?: string;
         /** @description Fixture noise level, for source=fixture. */
@@ -26603,7 +26636,7 @@ export interface operations {
         /** @description Ask again even where a stored shadow answer still matches the evidence. */
         refresh?: boolean;
         /** @description Provider calls this run may make. Fifteen pairs travel in each. */
-        maxCalls?: number | null;
+        maxCalls?: number;
       };
       header?: never;
       path?: never;
@@ -26706,11 +26739,11 @@ export interface operations {
     parameters: {
       query?: {
         /** @description Both identity ids of one pair, in either order. */
-        pair?: string;
+        pair?: string[];
         /** @description Every judgment touching this identity. */
         identity_id?: string;
         /** @description Rows, newest first. */
-        limit?: number | null;
+        limit?: number;
       };
       header?: never;
       path?: never;
@@ -27072,9 +27105,9 @@ export interface operations {
   get_db_statements: {
     parameters: {
       query?: {
-        top?: number | null;
+        top?: number;
         sort?: 'total' | 'mean' | 'calls';
-        minCalls?: number | null;
+        minCalls?: number;
       };
       header?: never;
       path?: never;
@@ -27187,7 +27220,7 @@ export interface operations {
         /** @description Only entries using this segment, by id or name. */
         segment?: string;
         /** @description Delivery window in days, 1–90; defaults to 7. Counts use a rolling window; day buckets are UTC, oldest first. */
-        window_days?: number | null;
+        window_days?: number;
         /** @description Rules explicitly following this member, including merged ids. */
         member_id?: string;
         /** @description Only rules watching this source. */
@@ -27216,7 +27249,8 @@ export interface operations {
         enabled?: boolean;
         /** @description Include archived rules; they keep their ids. */
         include_deleted?: boolean;
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -29627,7 +29661,7 @@ export interface operations {
           | 'memberships'
           | 'providers';
         cursor?: string;
-        limit?: number | null;
+        limit?: number;
         includeData?: boolean;
       };
       header?: never;
@@ -30148,7 +30182,7 @@ export interface operations {
         connection?: string;
         status?: 'received' | 'processed' | 'failed' | 'ignored';
         since?: string;
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -30696,7 +30730,7 @@ export interface operations {
         /** @description ISO 8601. A filter: events that occurred *after* this instant. Not a polling cursor — an event can be recorded after a poll with an earlier occurredAt; poll with after. */
         since?: string;
         /** @description Default 50, max 500. */
-        limit?: number | null;
+        limit?: number;
         /** @description Newest first: from a previous newest-first page’s nextCursor. */
         cursor?: string;
         /** @description Oldest first: everything recorded after this position — an event’s position, a previous oldest-first page’s nextCursor, or 0 for the start of the log. The polling read. Not with cursor. */
@@ -31684,7 +31718,7 @@ export interface operations {
     parameters: {
       query?: {
         /** @description Delivery window in days, 1–90; defaults to 7. Counts use a rolling window; day buckets are UTC, oldest first. */
-        window_days?: number | null;
+        window_days?: number;
       };
       header?: never;
       path?: never;
@@ -32278,7 +32312,7 @@ export interface operations {
           | 'attention';
         since?: string;
         until?: string;
-        limit?: number | null;
+        limit?: number;
         cursor?: string;
       };
       header?: never;
@@ -32912,13 +32946,13 @@ export interface operations {
         /** @description Only entries using this segment, by id or name. */
         segment?: string;
         /** @description Delivery window in days, 1–90; defaults to 7. Counts use a rolling window; day buckets are UTC, oldest first. */
-        window_days?: number | null;
+        window_days?: number;
         /** @description true for live sinks, false for switched-off ones. */
         enabled?: boolean;
         /** @description Only sinks through this catalogue mapping. */
         mapping?: string;
         /** @description How many to return, 1–200. Defaults to 50. */
-        limit?: number | null;
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
@@ -33999,7 +34033,7 @@ export interface operations {
         /** @description Only deliveries updated at or after this instant; orders by updated time, newest first, then id. Without it, orders by creation time. Pages are a live view, not a snapshot. */
         since?: string;
         /** @description Number of matching deliveries to skip (default 0). Apply the same filters to subsequent pages. */
-        offset?: number | null;
+        offset?: number;
         /** @description Only this sink’s deliveries, by id or by name. */
         sink_id?: string;
         /** @description Everything sent about one person. Merged ids follow to the survivor. */
@@ -34013,7 +34047,7 @@ export interface operations {
         /** @description Only erasures that `close_sink_erasure` can close, held for admin confirmation, a missing Segment Public API token, a vendor rejection (including 400 or 422), local repair or a reconnect. */
         held_erasures?: boolean;
         /** @description How many to return, 1–200. Defaults to 25. */
-        limit?: number | null;
+        limit?: number;
       };
       header?: never;
       path?: never;
@@ -34139,10 +34173,11 @@ export interface operations {
         /** @description Everything routed about one person. Merged ids are followed to the survivor. */
         member_id?: string;
         /** @description Deliveries for these activity events — what an activity feed’s "routed" chips read. */
-        activity_ids?: string;
+        activity_ids?: string[];
         /** @description Only deliveries in this state. */
         status?: 'pending' | 'sent' | 'failed' | 'skipped' | 'held';
-        limit?: number | null;
+        /** @description How many rows to return, 1–200. Defaults to 25. Ask for what you will read. */
+        limit?: number;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
         cursor?: string;
       };
