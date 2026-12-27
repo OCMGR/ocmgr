@@ -29,7 +29,8 @@ const contactStates = ['attempted', 'succeeded', 'unknown'];
  * `from` finds the last row of the previous page. A reporter can change a
  * shared row to failed between two pages, and that must not end the list. The
  * evidence keeps every reported state, so a row that was never shared stays
- * indistinguishable from an unknown ID.
+ * indistinguishable from an unknown ID. A queued CRM send is not contact: its
+ * evidence says attempted while the action is still only approved.
  */
 export function actionHistoryAccess(
   a: OperationsAccess,
@@ -50,7 +51,7 @@ export function actionHistoryAccess(
   return {
     where: sql`(${strict} or (${shared} and ${inArray(actions.state, contactStates)}))`,
     from: sql`(${strict} or (${shared} and (${inArray(actions.state, contactStates)} or exists(
-      select 1 from ${evidence} where ${evidence.actionId}=${actions.id} and ${inArray(evidence.state, contactStates)}))))`,
+      select 1 from ${evidence} where ${evidence.actionId}=${actions.id} and ${evidence.source}<>'crm_queue' and ${inArray(evidence.state, contactStates)}))))`,
     limited: sql<boolean>`not coalesce(${strict}, false)`,
   };
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -8,6 +9,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import {
+  bindContactDelivery,
   getAction,
   listActions,
   memberTimeline,
@@ -178,6 +180,9 @@ describe.skipIf(databaseUrl() === null)('workspace outreach history', () => {
       const hidden = await reportAction(tx, reporter, plan);
       const next = { limit: 1, cursor: hidden.id };
       expect((await listActions(tx, reporter, next)).actions).toHaveLength(1);
+      expect(await listActions(tx, reader, next)).toEqual({ actions: [], nextCursor: null });
+      await reportAction(tx, reporter, { ...plan, state: 'approved', update_id: 'agreed' });
+      await bindContactDelivery(tx, reporter, hidden.id, input.member_id, randomUUID());
       expect(await listActions(tx, reader, next)).toEqual({ actions: [], nextCursor: null });
       await reportAction(tx, reporter, { ...plan, state: 'failed', update_id: 'refused' });
       expect(await listActions(tx, reader, next)).toEqual({ actions: [], nextCursor: null });
