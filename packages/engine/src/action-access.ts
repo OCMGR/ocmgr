@@ -3,7 +3,8 @@ import { and, inArray, sql } from 'drizzle-orm';
 import type { OperationsAccess } from './operations-access.js';
 
 const actions = schema.communityActions,
-  subjects = schema.communityActionSubjects;
+  subjects = schema.communityActionSubjects,
+  evidence = schema.communityActionEvidence;
 export function visibleAction(a: OperationsAccess) {
   return and(
     sql`(${subjects.memberId} is not null or (${actions.principal}='workspace' and ${actions.kind}='slack_workflow' and ${subjects.role}='execution'))`,
@@ -26,7 +27,9 @@ const contactStates = ['attempted', 'succeeded', 'unknown'];
  * filter on the reporter must not reveal one. A filter that no shared row can
  * pass keeps the strict rule too, which can use the reporter's index.
  * `from` finds the last row of the previous page. A reporter can change a
- * shared row to failed between two pages, and that must not end the list.
+ * shared row to failed between two pages, and that must not end the list. The
+ * evidence keeps every reported state, so a row that was never shared stays
+ * indistinguishable from an unknown ID.
  */
 export function actionHistoryAccess(
   a: OperationsAccess,
@@ -46,7 +49,8 @@ export function actionHistoryAccess(
   const shared = sql`${subjects.memberId} is not null and ${actions.principal}<>'workspace' and ${inArray(actions.kind, contactKinds)}`;
   return {
     where: sql`(${strict} or (${shared} and ${inArray(actions.state, contactStates)}))`,
-    from: sql`(${strict} or (${shared}))`,
+    from: sql`(${strict} or (${shared} and (${inArray(actions.state, contactStates)} or exists(
+      select 1 from ${evidence} where ${evidence.actionId}=${actions.id} and ${inArray(evidence.state, contactStates)}))))`,
     limited: sql<boolean>`not coalesce(${strict}, false)`,
   };
 }

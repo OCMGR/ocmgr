@@ -170,4 +170,17 @@ describe.skipIf(databaseUrl() === null)('workspace outreach history', () => {
       );
     });
   });
+
+  it('answers a contact that was never shared like an unknown cursor', async () => {
+    const { ws, input } = await fixture();
+    await t.db.tenant(ws, async (tx) => {
+      const plan = { ...input, state: 'proposed', operation_key: 'plan' } as const;
+      const hidden = await reportAction(tx, reporter, plan);
+      const next = { limit: 1, cursor: hidden.id };
+      expect((await listActions(tx, reporter, next)).actions).toHaveLength(1);
+      expect(await listActions(tx, reader, next)).toEqual({ actions: [], nextCursor: null });
+      await reportAction(tx, reporter, { ...plan, state: 'failed', update_id: 'refused' });
+      expect(await listActions(tx, reader, next)).toEqual({ actions: [], nextCursor: null });
+    });
+  });
 });
