@@ -20,7 +20,7 @@ import {
 import type { Command } from 'commander';
 import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
-import { readJsonFile } from './json-file.js';
+import { readJsonFile } from './input-file.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 import { read, write } from './tenant.js';
 

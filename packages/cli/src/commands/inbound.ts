@@ -15,7 +15,7 @@ import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
 import { isoDate } from '../date-flag.js';
 import { submitInbound } from '../worker.js';
-import { readJsonFile } from './json-file.js';
+import { readJsonFile } from './input-file.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 async function execute<T>(

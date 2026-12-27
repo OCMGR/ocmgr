@@ -82,6 +82,9 @@ describe('an empty value', () => {
     ['--max-confidence', ['merge', 'bulk-undo', '--max-confidence', '', '--reason', 'x']],
     ['--min-score', ['review', 'list', '--min-score', '']],
     ['--out', ['export', '--out', '']],
+    ['--cursor', ['members', 'search', '--cursor', '  ']],
+    ['--cursor', ['ingest', ID, '--cursor', '']],
+    ['--cursor', ['migration', 'stage', ID, '--page-file', 'page.json', '--cursor', '']],
     ['--fields', ['sink', 'create', 'S', '--mapping', 'm', '--connection', ID, '--fields', '']],
   ])('is refused for %s', async (flag, args) => {
     expect(await refusal(...args)).toMatchObject({
@@ -105,6 +108,22 @@ describe('an empty value', () => {
     ['is not a tab delimiter', ['csv', 'propose', '--file', '/nope.csv', '--delimiter', '\t']],
   ])('%s', async (_name, args) => {
     expect((await refusal(...args)).message).not.toContain('needs a value');
+  });
+});
+
+it.each([
+  ['--file', ['events', 'destination', 'create', '--file', 'request.json', '--topics', 'none']],
+  [
+    '--file',
+    ['events', 'destination', 'create', '--file', 'request.json', '--instructions', 'Review'],
+  ],
+  ['--cursor', ['migration', 'stage', ID, '--bundle', 'export', '--cursor', 'null']],
+  ['--transport', ['migration', 'inspect', ID, '--bundle', 'export', '--transport', 'rest']],
+])('refuses conflicting %s options before opening a file', async (flag, args) => {
+  expect(await refusal(...args)).toMatchObject({
+    exit: 2,
+    code: 'USAGE',
+    message: expect.stringContaining(flag),
   });
 });
 

@@ -176,8 +176,6 @@ export function registerEventDestinations(events: Command): void {
           },
         ) => {
           const ws = requireWorkspace(opts.workspace);
-          if (opts.file && (opts.type || opts.url || opts.tokenStdin))
-            throw new CliError('USAGE', 'Use --file or the routine flags, not both.');
           let raw: unknown;
           if (opts.file) raw = await jsonFile(opts.file);
           else {

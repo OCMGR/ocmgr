@@ -102,7 +102,10 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       const tk = await source(tx, 'generic', 'never', { connector: 'tightknit' });
       const journey = () => result(tx, [live], undefined, undefined, 'journey_completed');
       const registered = () => result(tx, [live], 'tightknit', undefined, 'event_registered');
+      // The same milestone chosen as a specific activity waits for the same read.
+      const activity = () => result(tx, [live, tk], undefined, 'tightknit.journey_completed');
       expect(await journey()).toBe('incomplete');
+      expect(await activity()).toBe('incomplete');
       expect(await registered()).toBe('incomplete');
       expect(await result(tx, [live, tk], 'generic', 'post')).toBe('missed');
       expect(await result(tx, [live, tk], 'generic', undefined, 'event_registered')).toBe('missed');
@@ -110,14 +113,17 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,counts,completed_ingest,started_at,finished_at)
       values(${tk},'poll','succeeded','{"pages":1}',false,now(),now())`);
       expect(await journey()).toBe('incomplete');
+      expect(await activity()).toBe('incomplete');
       await tx.execute(sql`update ingest_runs set completed_ingest=true where connection_id=${tk}`);
       expect(await journey()).toBe('missed');
+      expect(await activity()).toBe('missed');
       expect(await registered()).toBe('missed');
       await tx.execute(
         sql`update connections set last_verify_detail='{"details":{"optionalScope":true}}' where id=${tk}`,
       );
       await source(tx, 'generic', 'after', { connector: 'tightknit' });
       expect(await journey()).toBe('incomplete');
+      expect(await activity()).toBe('incomplete');
       expect(await result(tx, [live], undefined, undefined, 'quiz_taken')).toBe('incomplete');
       await source(tx, 'circle', 'after');
       expect(await result(tx, [live], undefined, undefined, 'quiz_taken')).toBe('missed');

@@ -61,6 +61,7 @@ import {
   notErasedActivitySql,
   notErasureTombstoneSql,
 } from './erasedGuard.js';
+import { InvalidCursorError } from './errors.js';
 import { readGamification } from './gamification.js';
 import { parseInstantBound } from './instant.js';
 import { judgmentsForPairs } from './judgment.js';
@@ -81,6 +82,7 @@ import {
   encodeThreadCursor,
   likeEscape,
   memberSearchSql,
+  threadPosition,
 } from './query-helpers.js';
 import { readQuizResults } from './quiz-results.js';
 import { accountLabel, maskEmail, maskEmailsIn, shownExternalId } from './review-export.js';
@@ -1997,6 +1999,7 @@ export interface BusyThread {
   answered: boolean;
   needsReply: boolean;
 }
+
 /**
  * Replies after the first observed contribution, never inferred message contents.
  * Discord's thread-created metadata and same-id starter message describe one
@@ -2063,6 +2066,22 @@ async function listBusyThreadsPage(
   const cursor = decodeThreadCursor(options.cursor);
   const offset = 'offset' in cursor ? cursor.offset : 0;
   const key = 'keyset' in cursor ? cursor.keyset : undefined;
+  let threadRef = key?.threadRef;
+  if (key && typeof threadRef === 'object') {
+    const [event] = await tx
+      .select({ ref: activityEvents.threadRef })
+      .from(activityEvents)
+      .where(
+        and(
+          eq(activityEvents.connectionId, key.connectionId),
+          eq(activityEvents.id, threadRef.eventId),
+        ),
+      )
+      .limit(1);
+    if (!event?.ref)
+      throw new InvalidCursorError(options.cursor ?? '', 'Thread changed. Restart pagination.');
+    threadRef = event.ref;
+  }
   const asOf =
     key?.asOf ??
     (await tx.execute<{ t: string }>(sql`select now()::text as t`)).rows[0]?.t ??
@@ -2073,10 +2092,11 @@ async function listBusyThreadsPage(
       : sql`(replies < ${key.replies} or (replies = ${key.replies} and (
           participants < ${key.participants} or (participants = ${key.participants} and (
             last_at < ${key.lastAt}::timestamptz or (last_at = ${key.lastAt}::timestamptz and
-              (connection_id, thread_ref) > (${key.connectionId}::uuid, ${key.threadRef})))))))`;
+              (connection_id, thread_ref) > (${key.connectionId}::uuid, ${threadRef})))))))`;
   const rows = (
     await tx.execute<{
       connection_id: string;
+      cursor_event_id: string;
       thread_ref: string;
       source: SourceKind;
       ref: string | null;
@@ -2112,6 +2132,9 @@ async function listBusyThreadsPage(
     ),
     ranked as (
       select m.connection_id, m.thread_ref, m.source_kind as source,
+        -- Any matched event identifies this exact thread. Its root can be
+        -- outside the filters or absent altogether on passive-only threads.
+        any_value(m.id) as cursor_event_id,
         (array_agg(m.ref order by m.occurred_at, m.id) filter (where m.ref is not null))[1] as ref,
         count(*) filter (where m.type not in (${passive}) and m.reply_contribution
           and ${boundedRoots ? sql`m.id not in (select id from roots where id is not null)` : sql`(m.occurred_at, m.id) > (r.occurred_at, r.id)`})::int as replies,
@@ -2127,7 +2150,7 @@ async function listBusyThreadsPage(
     select page.*,
            (select r.id from roots r where r.connection_id = page.connection_id and r.thread_ref = page.thread_ref) as root_id
     from (
-    select connection_id, thread_ref, source, ref, replies, participants, last_at, tone, negative,
+    select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
            -- The root's own title, else the thread fact's.
            coalesce(
@@ -2198,7 +2221,7 @@ async function listBusyThreadsPage(
             participants: last.participants,
             lastAt: last.last_at_text,
             connectionId: last.connection_id,
-            threadRef: last.thread_ref,
+            threadRef: threadPosition(last.thread_ref, last.cursor_event_id),
           }),
         }
       : {}),

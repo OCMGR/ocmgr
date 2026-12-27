@@ -7,6 +7,7 @@ import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
 import { writeJourneyProgress } from './journey-progress.js';
 import { writeProviderOutcomes } from './provider-outcomes.js';
+import { tightknitMilestones } from './recorded-milestones.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
 
@@ -700,6 +701,11 @@ export async function runBackfill(
       for (const [index, rows] of batches.entries()) {
         const final = index === batches.length - 1;
         const batch = final ? { ...page, ...rows } : rows;
+        if (final && connector.name === 'tightknit')
+          batch.activities = [
+            ...batch.activities,
+            ...tightknitMilestones(workspaceId, connectionId, page),
+          ];
         // A profile without a name can still finish things, so it still needs an account.
         const achievers = final
           ? [...(page.journeyProgress ?? []), ...(page.outcomes ?? [])].flatMap((row) =>

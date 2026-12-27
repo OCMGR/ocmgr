@@ -1,4 +1,4 @@
-import { schema } from '@ocmgr/db';
+import { isWorkspaceId, schema } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { InvalidCursorError } from './errors.js';
 
@@ -129,7 +129,18 @@ export interface ThreadCursor {
   participants: number;
   lastAt: string;
   connectionId: string;
-  threadRef: string;
+  threadRef: string | { eventId: string };
+}
+
+const MAX_THREAD_REF_LENGTH = 2048;
+
+export function threadPosition(ref: string, eventId: string): ThreadCursor['threadRef'] {
+  // Older readers accept 2,048 UTF-16 units. Most fit as-is, even multibyte
+  // text. Leave room in the 16 KiB bound cursor for both base64 encodings
+  // when JSON escaping expands a control character to six bytes.
+  return ref.length <= MAX_THREAD_REF_LENGTH && Buffer.byteLength(JSON.stringify(ref)) <= 8192
+    ? ref
+    : { eventId };
 }
 
 export function encodeThreadCursor(cursor: ThreadCursor): string {
@@ -162,10 +173,10 @@ export function decodeThreadCursor(
       !count(value.r) ||
       !count(value.p) ||
       typeof value.c !== 'string' ||
-      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value.c) ||
-      typeof value.th !== 'string' ||
-      value.th === '' ||
-      value.th.length > 2048
+      !isWorkspaceId(value.c) ||
+      !(typeof value.th === 'string'
+        ? value.th !== '' && value.th.length <= MAX_THREAD_REF_LENGTH
+        : typeof value.th?.eventId === 'string' && isWorkspaceId(value.th.eventId))
     )
       throw new Error('invalid thread cursor');
     return {

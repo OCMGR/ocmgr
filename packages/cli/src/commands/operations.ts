@@ -43,14 +43,12 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
         const input = {
           ...body,
           ...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
-          ...(opts.cursor === undefined ? {} : { cursor: opts.cursor || undefined }),
+          ...(Object.hasOwn(opts, 'cursor') ? { cursor: opts.cursor } : {}),
           ...(opts.id === undefined ? {} : { id: opts.id }),
         };
         // Subscription IDs and some cursors accept opaque strings.
         if (typeof input.id === 'string' && !input.id.trim())
           throw new CliError('USAGE', 'Provide a non-empty record ID in --id or --input.');
-        if (opts.cursor && !opts.cursor.trim())
-          throw new CliError('USAGE', '--cursor requires a non-empty page token.');
         const q = tool.input.parse(input);
         if (opts.dryRun && tool.write) {
           out.result({ dryRun: true, action: tool.name });

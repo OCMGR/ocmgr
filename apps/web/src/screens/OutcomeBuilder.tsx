@@ -591,7 +591,7 @@ export function Builder({
         id === 'quiz_taken'
           ? 'Quiz taken'
           : id === 'course_ended'
-            ? 'Course enrolment ended'
+            ? 'Course enrollment ended'
             : wording(id),
     }));
     return (

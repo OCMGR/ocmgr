@@ -2780,6 +2780,13 @@
       "when": 1798322469987,
       "tag": "0396_badges_not_contributions",
       "breakpoints": true
+    },
+    {
+      "idx": 397,
+      "version": "7",
+      "when": 1798365194901,
+      "tag": "0397_recorded_milestones",
+      "breakpoints": true
     }
   ]
 }

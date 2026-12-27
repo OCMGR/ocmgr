@@ -51,7 +51,7 @@ export function withOutput<O extends GlobalOptions, A extends unknown[]>(
 ): (...commanderArgs: unknown[]) => Promise<void> {
   return async (...commanderArgs: unknown[]) => {
     const command = commanderArgs[commanderArgs.length - 1] as Command;
-    const opts = command.optsWithGlobals() as O;
+    const opts = command.optsWithGlobals() as O & { cursor?: string | undefined };
     const positionals = commanderArgs.slice(0, -2) as A;
     const out = new Output(opts.json === true);
     try {
@@ -59,6 +59,9 @@ export function withOutput<O extends GlobalOptions, A extends unknown[]>(
       const egress = resolveEgressConfig();
       configureEgress(egress.policy, egress);
       await validateToolFlags(command, opts);
+      // Treat an empty page token like the first page. Keep the property
+      // present so it still overrides a token supplied through --input.
+      if (opts.cursor === '') opts.cursor = undefined;
       await withTerminalActor(opts.actor, () => action(out, opts, ...positionals));
     } catch (err) {
       // A dry run writes nothing, its refusal row included.
