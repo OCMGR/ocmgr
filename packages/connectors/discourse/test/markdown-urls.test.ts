@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { expectLinearTime } from '../../../core/test/linear-time.js';
 import { markdownUrls } from '../src/markdown-urls.js';
 
 it('resolves linked reference definitions and skips unused URLs and titles', () => {
@@ -37,4 +38,26 @@ it('uses the source positions of nested or quoted references', () => {
     '>   "github.com/title"',
   ].join('\n');
   expect(markdownUrls(bio)).toEqual(['https://github.com/ada']);
+});
+
+it.each(['1. ', '*a_', '\n=', '[a](b (', '[\r', '[a]: b (\n\n', '- [a]: b (\n', '_ ', '> a\n'])(
+  'reads a long post of repeated %j in linear time',
+  (chunk) =>
+    expectLinearTime((n) => markdownUrls(`[a]: /x\n\n${chunk.repeat(n / chunk.length)}) x`)),
+);
+
+/** Text after the links, so that a post is too long for the Markdown parser. */
+const PADDING = `\n\n${'word '.repeat(2_000)}`;
+
+it.each([
+  '[my github.com/editor profile][home]\n\n[home]: https://github.com/ada',
+  '[unused]:\n  <https://github.com/other>',
+  '`[home]`\n\n[home]: https://github.com/other',
+  '[me](<https://github.com/other file>) and github.com/grace',
+])('takes no URL from a long post with the Markdown link %j', (text) => {
+  expect(markdownUrls(text + PADDING)).toEqual([]);
+});
+
+it('still finds the URLs of a long post with no Markdown link', () => {
+  expect(markdownUrls(`By [Ada], github.com/grace.${PADDING}`)).toEqual(['github.com/grace']);
 });

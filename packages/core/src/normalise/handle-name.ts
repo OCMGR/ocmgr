@@ -26,7 +26,13 @@
  * Pure, and no opinion about what the caller should do with the answer.
  */
 
-import { HANDLE_MIN_LENGTH, handleForms, handleStem, normaliseHandle } from './handle.js';
+import {
+  HANDLE_MIN_LENGTH,
+  handleForms,
+  handleStem,
+  MAX_HANDLE_FORM_LENGTH,
+  normaliseHandle,
+} from './handle.js';
 import { nameTokens, sameGivenName } from './name.js';
 import { romanisedName } from './romanised-name.js';
 import { stripTrailingCharacters } from './suffix.js';
@@ -166,9 +172,14 @@ function foldHandle(s: string): string {
  * Every form `handleStem` passes through is classified, not just the stem:
  * stripping a suffix can hide name material. The reported `stem` is the stem
  * when the stem is what matched, and otherwise the form that did.
+ *
+ * A handle too long to compare every form counts as derived from the name, so
+ * that a person decides about it.
  */
 export function handleNameRelation(handle: string, names: readonly string[]): HandleNameRelation {
   const stem = handleStem(handle) ?? normaliseHandle(handle);
+  if (names.length > 0 && normaliseHandle(handle).length > MAX_HANDLE_FORM_LENGTH)
+    return relation('derived', 'too_long', stem);
   const stripped = handleForms(handle);
   // The gate also reads through a leading `the` that `handleStem` keeps
   // when nothing separates it (`thetheodore`): keeping it is right for the key,

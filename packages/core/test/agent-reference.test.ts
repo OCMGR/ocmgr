@@ -63,6 +63,19 @@ describe('email masking', () => {
     expect(maskEmailsIn('alice@bücher.de👩‍💻')).toBe('a***@bücher.de👩‍💻');
     expect(maskEmailsIn('alice@💩.la👩‍💻.today')).toBe('a***@💩.la👩‍💻.today');
   });
+  it.each(['שלום', 'مرحبا', '-שלום', '\u200d', '\u200dx'])(
+    'masks an address that %j follows with no space',
+    (after) => {
+      expect(maskEmailsIn(`ada@example.org${after}`)).toBe(`a***@example.org${after}`);
+      expect(maskEmailsIn(`ada@bücher.de${after}`)).toBe(`a***@bücher.de${after}`);
+    },
+  );
+  it('masks an address inside quotes that an at sign follows', () => {
+    expect(maskEmailsIn('"ada@example.org"@grace')).toBe('"a***@example.org"@grace');
+    expect(maskEmailsIn('She said "ask ada@example.org"@grace')).toBe(
+      'She said "ask a***@example.org"@grace',
+    );
+  });
   it('masks slash and equals signs in mailbox names and preserves adjacent prose', () => {
     expect(maskEmailsIn('Contact support/desk=@example.org-- see note')).toBe(
       'Contact s***@example.org-- see note',
