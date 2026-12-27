@@ -74,6 +74,21 @@ describe('boolean query parameters', () => {
     );
     expect(review.definition.input.parse(input)).toMatchObject({ min_score: 0, max_score: 0.95 });
   });
+
+  it.each(['1e-400', '1.00000000000000001', '9.99999999999999999e-1'])(
+    'refuses a fractional offset that rounds to an integer (%s)',
+    (offset) => {
+      expect(() =>
+        route('/sink-deliveries').input(context({ offset }) as never, undefined),
+      ).toThrow(/offset must be a whole number/);
+    },
+  );
+
+  it.each(['.25e2', '25.00', '2500e-2'])('keeps the exact integer offset %s', (offset) => {
+    expect(route('/sink-deliveries').input(context({ offset }) as never, undefined)).toMatchObject({
+      offset: 25,
+    });
+  });
 });
 
 it('forwards opaque discovery cursors alongside child-resource IDs', () => {

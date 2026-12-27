@@ -72,6 +72,34 @@ describe.skipIf(databaseUrl() === null)('browser workspace preconditions', () =>
     expect((await h.request(avatar, { cookies: first })).status).toBe(404);
   });
 
+  it('checks every download precondition and compares workspace IDs case-insensitively', async () => {
+    const { activeWorkspaceId, user } = await h.json<{
+      activeWorkspaceId: string;
+      user: { id: string };
+    }>('/auth/context', { cookies: owner });
+    const path = `/v1/export?format=json&expected_workspace=${activeWorkspaceId}&expected_user=${user.id}`;
+    for (const [key, reason] of [
+      ['expected_workspace', 'workspace_changed'],
+      ['expected_user', 'user_changed'],
+    ]) {
+      const response = await h.request(`${path}&${key}=stale`, { cookies: owner });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { details: { reason } } });
+    }
+    const avatar = '/v1/members/11111111-1111-4111-8111-111111111111/avatar';
+    const query = `expected_workspace=${activeWorkspaceId}&expected_workspace=${activeWorkspaceId.toUpperCase()}`;
+    expect((await h.request(`${avatar}?${query}`, { cookies: owner })).status).toBe(404);
+    const keyed = await h.request(`${avatar}?${query}&expected_user=a&expected_user=b`, {
+      token: h.readToken,
+    });
+    expect(keyed.status).toBe(404);
+    const conflicting = await h.request(`${avatar}?identity=a&identity=b`, { token: h.readToken });
+    expect(conflicting.status).toBe(400);
+    expect(await conflicting.json()).toMatchObject({
+      error: { code: 'USAGE', message: expect.stringContaining('Conflicting values for identity') },
+    });
+  });
+
   it('refuses a stale settings draft after another tab switches the shared session', async () => {
     const saved = await h.request('/v1/settings', {
       cookies: owner,

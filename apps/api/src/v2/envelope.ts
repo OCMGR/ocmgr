@@ -17,7 +17,7 @@
  * of ocmgr speaks them.
  */
 import { ApiError } from '../errors.js';
-import { decimalQueryValue, singleQueryValue } from '../query-value.js';
+import { decimalQueryValue, type QueryValues, singleQueryValue } from '../query-value.js';
 
 export const V2_DOCS = 'https://ocmgr.com/docs/agents/common-room-api#api-v2';
 
@@ -177,19 +177,13 @@ export interface ListParams {
   query?: string;
 }
 
-interface QueryReader {
-  req: { queries: (name: string) => string[] | undefined };
+export function queryValue(values: QueryValues, name: string): string | undefined {
+  return singleQueryValue(name, values[name], (message) => v2Error('invalid_parameters', message));
 }
 
-export function queryValue(c: QueryReader, name: string): string | undefined {
-  return singleQueryValue(name, c.req.queries(name), (message) =>
-    v2Error('invalid_parameters', message),
-  );
-}
-
-export function listParams(c: QueryReader): ListParams {
+export function listParams(values: QueryValues): ListParams {
   const raw = (name: string): string | undefined => {
-    const v = queryValue(c, name);
+    const v = queryValue(values, name);
     return v === undefined || v === '' ? undefined : v;
   };
   const limitRaw = raw('limit');
@@ -209,7 +203,7 @@ export function listParams(c: QueryReader): ListParams {
     throw v2Error('invalid_parameters', `direction must be asc or desc, got "${directionRaw}"`);
   }
   const cols = new Set(
-    (c.req.queries('cols') ?? [])
+    (values.cols ?? [])
       .flatMap((value) => value.split(','))
       .map((s) => s.trim())
       .filter((s) => s !== '')

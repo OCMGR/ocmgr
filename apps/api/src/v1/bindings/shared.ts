@@ -131,15 +131,17 @@ export const numeric = (c: Context<ApiEnv>, name: string): number | undefined =>
   const raw = str(c, name);
   if (raw === undefined) return undefined;
   const n = decimalQueryValue(raw);
-  if (n === undefined) throw badRequest(`${name} must be a decimal number.`);
+  if (n === undefined)
+    throw badRequest(`${name} must be a finite decimal within the supported precision.`);
   return n;
 };
 
 /** Validate pagination controls without clamping them. */
 export const int = (c: Context<ApiEnv>, name: string): number | undefined => {
-  const n = numeric(c, name);
-  if (n !== undefined && !Number.isInteger(n))
-    throw badRequest(`${name} must be a whole number, got "${n}"`);
+  const raw = str(c, name);
+  if (raw === undefined) return undefined;
+  const n = decimalQueryValue(raw);
+  if (n === undefined || !Number.isInteger(n)) throw badRequest(`${name} must be a whole number.`);
   return n;
 };
 

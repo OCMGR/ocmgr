@@ -76,9 +76,10 @@ function publicUrl(deps: ServerDeps, requestUrl: string): string {
 }
 
 function contactLookup(c: Context<ApiEnv>): ContactLookup {
+  const query = c.req.queries();
   const given = CONTACT_LOOKUP_KEYS.map((key) => ({
     key,
-    value: singleQueryValue(key, c.req.queries(key)),
+    value: singleQueryValue(key, query[key]),
   })).filter((lookup): lookup is ContactLookup => !!lookup.value);
   if (given.length !== 1) {
     throw badRequest(

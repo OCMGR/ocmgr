@@ -40,6 +40,7 @@ import { z } from 'zod';
 import { DEFAULT_MAX_BODY_BYTES, readJson } from '../body.js';
 import { activityTypes } from '../compat/activity-types.js';
 import { type ApiEnv, actorFor, principalId, principalName, requireScope } from '../principal.js';
+import type { QueryValues } from '../query-value.js';
 import type { ServerDeps } from '../types.js';
 import { activityPage, oneActivity } from './activities.js';
 import { contactPage, oneContact } from './contacts.js';
@@ -243,11 +244,12 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   // -------------------------------------------------------------------------
 
   app.get('/contacts', requireScope('read'), async (c) => {
-    rejectLightFilter(c);
-    const params = listParams(c);
+    const query = c.req.queries();
+    rejectLightFilter(query);
+    const params = listParams(query);
     const offset = decodeCursor(params.cursor);
-    const segmentRaw = queryValue(c, 'segmentId');
-    const organizationId = queryValue(c, 'organizationId');
+    const segmentRaw = queryValue(query, 'segmentId');
+    const organizationId = queryValue(query, 'organizationId');
     const page = await tenant<Awaited<ReturnType<typeof contactPage>>>(c, async (tx) => {
       const segment =
         segmentRaw === undefined || segmentRaw === ''
@@ -273,7 +275,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   });
 
   app.get('/contacts/:id', requireScope('read'), async (c) => {
-    const params = listParams(c);
+    const params = listParams(c.req.queries());
     const memberId = unprefixed('contact', c.req.param('id'), 'invalid_contact_id');
     const contact = await tenant<Awaited<ReturnType<typeof oneContact>>>(c, (tx) =>
       oneContact(tx, memberId, {
@@ -295,11 +297,12 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   // -------------------------------------------------------------------------
 
   app.get('/activities', requireScope('read'), async (c) => {
-    rejectLightFilter(c);
-    const params = listParams(c);
+    const query = c.req.queries();
+    rejectLightFilter(query);
+    const params = listParams(query);
     const offset = decodeCursor(params.cursor);
-    const contactId = queryValue(c, 'contactId');
-    const organizationId = queryValue(c, 'organizationId');
+    const contactId = queryValue(query, 'contactId');
+    const organizationId = queryValue(query, 'organizationId');
     const page = await tenant<Awaited<ReturnType<typeof activityPage>>>(c, (tx) =>
       activityPage(tx, {
         ...params,
@@ -308,7 +311,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
           ? { memberId: unprefixed('contact', contactId, 'invalid_contact_id') }
           : {}),
         ...(organizationId !== undefined && organizationId !== '' ? { organizationId } : {}),
-        ...isoRange(c),
+        ...isoRange(query),
       }),
     );
     return c.json(
@@ -320,7 +323,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   });
 
   app.get('/activities/:id', requireScope('read'), async (c) => {
-    const params = listParams(c);
+    const params = listParams(c.req.queries());
     const id = unprefixed('activity', c.req.param('id'), 'invalid_activity_id');
     const activity = await tenant<Awaited<ReturnType<typeof oneActivity>>>(c, (tx) =>
       oneActivity(tx, id, params),
@@ -353,7 +356,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   // -------------------------------------------------------------------------
 
   app.get('/segments', requireScope('read'), async (c) => {
-    const params = listParams(c);
+    const params = listParams(c.req.queries());
     const offset = decodeCursor(params.cursor);
     const result = await tenant<{
       total: number;
@@ -377,7 +380,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   });
 
   app.get('/segments/:id', requireScope('read'), async (c) => {
-    const params = listParams(c);
+    const params = listParams(c.req.queries());
     const id = unprefixed('segment', c.req.param('id'), 'invalid_segment_id');
     const segment = await tenant<Awaited<ReturnType<typeof segmentStatus>> | undefined>(
       c,
@@ -456,8 +459,9 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   // -------------------------------------------------------------------------
 
   app.get('/tags', requireScope('read'), async (c) => {
-    const params = listParams(c);
-    const entityType = queryValue(c, 'entityType');
+    const query = c.req.queries();
+    const params = listParams(query);
+    const entityType = queryValue(query, 'entityType');
     const cursor = params.cursor ?? '';
     const filteredCursor =
       cursor.startsWith(FILTERED_TAG_CURSOR_PREFIX) &&
@@ -512,7 +516,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   });
 
   app.get('/custom-fields', requireScope('read'), async (c) => {
-    const entityType = queryValue(c, 'entityType');
+    const entityType = queryValue(c.req.queries(), 'entityType');
     const { fields } = await tenant<Awaited<ReturnType<typeof listCustomFields>>>(c, (tx) =>
       listCustomFields(tx, entityType !== undefined ? { entityType } : {}),
     );
@@ -539,7 +543,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
    * different word: the place data comes from, with a kind and a name.
    */
   app.get('/providers', requireScope('read'), async (c) => {
-    const params = listParams(c);
+    const params = listParams(c.req.queries());
     const offset = decodeCursor(params.cursor);
     const rows = await tenant<{ id: string; name: string; kind: string }[]>(c, (tx) =>
       tx
@@ -624,8 +628,8 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
 }
 
 /** A requested restriction must never silently become an unrestricted listing. */
-function rejectLightFilter(c: Context<ApiEnv>): void {
-  const raw = queryValue(c, 'lightFilter');
+function rejectLightFilter(query: QueryValues): void {
+  const raw = queryValue(query, 'lightFilter');
   if (raw === undefined) return;
   let expression: unknown;
   try {
@@ -676,10 +680,10 @@ function customFieldBody(field: {
 }
 
 /** `startDate` / `endDate`, validated as instants rather than passed through. */
-function isoRange(c: Context<ApiEnv>): { startDate?: string; endDate?: string } {
+function isoRange(query: QueryValues): { startDate?: string; endDate?: string } {
   const out: { startDate?: string; endDate?: string } = {};
   for (const name of ['startDate', 'endDate'] as const) {
-    const raw = queryValue(c, name);
+    const raw = queryValue(query, name);
     if (raw === undefined || raw === '') continue;
     try {
       out[name] = instantParam(raw);

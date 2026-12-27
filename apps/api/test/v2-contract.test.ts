@@ -195,6 +195,7 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
   it.each([
     '/api/v2/contacts?limit=1&limit=10',
     '/api/v2/contacts?limit=0x10',
+    '/api/v2/contacts?limit=1.00000000000000001',
     '/api/v2/activities?contactId=&contactId=c_123',
     '/api/v2/tags?entityType=contact&entityType=organization',
   ])('rejects invalid scalar parameters on %s', async (path) => {

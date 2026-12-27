@@ -1,15 +1,14 @@
 import type { Context } from 'hono';
 import { badRequest } from '../errors.js';
 import type { ApiEnv } from '../principal.js';
-import { singleQueryValue } from '../query-value.js';
+import { type QueryValues, singleQueryValue } from '../query-value.js';
 import { sessionQueryFields } from '../workspace-precondition.js';
 import { type RouteBinding, TAG_PARAMS } from './bindings/shared.js';
 
 /**
  * Elsewhere a blank filter can mean "no filter". On an export that hands over
  * every row when a script's variable was unset, so it has to be left out.
- * Checks what the binding reads: a single filter's first value, or whether a
- * list selects anything at all.
+ * Check the binding's selection before querying the database.
  */
 function refuseBlankExportFilter(
   c: Context<ApiEnv>,
@@ -34,21 +33,25 @@ function refuseBlankExportFilter(
 
 /** Validate against the parameters the binding actually reads, including aliases.
  * Tracking the reads keeps a newly added filter and its allowlist inseparable. */
-export function queryInput(c: Context<ApiEnv>, route: RouteBinding, body: unknown): unknown {
+export function queryInput(
+  c: Context<ApiEnv>,
+  route: RouteBinding,
+  body: unknown,
+  query: QueryValues = c.req.queries(),
+): unknown {
   const accepted = new Set<string>([
     ...(route.csvAttachment ? ['download'] : []),
     ...(route.csvAttachment || route.csvFile ? Object.keys(sessionQueryFields) : []),
   ]);
-  const scalar = new Set<string>();
   const req = new Proxy(c.req, {
     get(target, key) {
       if (key === 'query' || key === 'queries')
         return (name: string) => {
           accepted.add(name);
-          if (key === 'query') scalar.add(name);
-          const value = target[key](name);
-          if (route.tool.startsWith('export_')) refuseBlankExportFilter(c, name, value);
-          return value;
+          const values = query[name];
+          if (route.tool.startsWith('export_'))
+            refuseBlankExportFilter(c, name, key === 'query' ? values?.[0] : values);
+          return key === 'query' ? singleQueryValue(name, values) : values;
         };
       const value = Reflect.get(target, key, target);
       return typeof value === 'function' ? value.bind(target) : value;
@@ -63,7 +66,7 @@ export function queryInput(c: Context<ApiEnv>, route: RouteBinding, body: unknow
   });
   const input = route.input(context, body);
   if (!readsBody(route)) rejectUnreadBody(body, [...accepted]);
-  rejectUnknownQuery(c, [...accepted], scalar);
+  rejectUnknownQuery(query, [...accepted]);
   return input;
 }
 
@@ -89,12 +92,7 @@ export function rejectUnreadBody(body: unknown, accepted: readonly string[]): vo
   );
 }
 
-export function rejectUnknownQuery(
-  c: Context<ApiEnv>,
-  accepted: readonly string[],
-  scalar: ReadonlySet<string> = new Set(accepted),
-): void {
-  const query = c.req.queries();
+export function rejectUnknownQuery(query: QueryValues, accepted: readonly string[]): void {
   // A blank filter can mean "no filter". A blank or conflicting preview
   // flag must never fall back to executing the action.
   for (const key of ['dry_run', 'dryRun']) {
@@ -102,7 +100,6 @@ export function rejectUnknownQuery(
     if (values?.some((value) => value === '' || value !== values[0]))
       throw badRequest(`Supply a single true or false value for ${key}.`);
   }
-  for (const name of scalar) singleQueryValue(name, query[name]);
   const unknown = Object.keys(query).filter((key) => !accepted.includes(key));
   if (!unknown.length) return;
   const suggestions = unknown.flatMap((key) => {
