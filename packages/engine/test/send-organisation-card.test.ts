@@ -544,5 +544,16 @@ describe.skipIf(databaseUrl() === null)(
       );
       expect(slack.posts).toEqual([]);
     });
+
+    it('does not name somebody for a badge alone', async () => {
+      const subject = await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`insert into activity_events
+            (connection_id, external_id, identity_id, type, occurred_at, payload)
+          select ${source}::uuid, 'olga-badge', id, 'badge_granted', ${recent(1).toISOString()}::timestamptz, '{}'::jsonb
+          from identities where external_id = 'olga'`);
+        return loadOrganisationCard((work) => work(tx), old);
+      });
+      expect(subject.contributors).toEqual(['Ana Asks']);
+    });
   },
 );

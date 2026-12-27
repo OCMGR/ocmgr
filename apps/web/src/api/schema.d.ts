@@ -19387,7 +19387,7 @@ export interface operations {
                 tags?: string[];
                 /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
                 not_team?: boolean;
-                /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+                /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
                 first_time_contributor?: boolean;
                 /**
                  * Format: uuid
@@ -19667,7 +19667,7 @@ export interface operations {
                 tags?: string[];
                 /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
                 not_team?: boolean;
-                /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+                /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
                 first_time_contributor?: boolean;
                 /**
                  * Format: uuid
@@ -27316,7 +27316,7 @@ export interface operations {
                 tags?: string[];
                 /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
                 not_team?: boolean;
-                /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+                /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
                 first_time_contributor?: boolean;
                 /**
                  * Format: uuid
@@ -27488,7 +27488,7 @@ export interface operations {
             tags?: string[];
             /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
             not_team?: boolean;
-            /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+            /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
             first_time_contributor?: boolean;
             /**
              * Format: uuid
@@ -27581,7 +27581,7 @@ export interface operations {
               tags?: string[];
               /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
               not_team?: boolean;
-              /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
               first_time_contributor?: boolean;
               /**
                * Format: uuid
@@ -27731,7 +27731,7 @@ export interface operations {
               tags?: string[];
               /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
               not_team?: boolean;
-              /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
               first_time_contributor?: boolean;
               /**
                * Format: uuid
@@ -27902,7 +27902,7 @@ export interface operations {
             tags?: string[];
             /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
             not_team?: boolean;
-            /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+            /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
             first_time_contributor?: boolean;
             /**
              * Format: uuid
@@ -27993,7 +27993,7 @@ export interface operations {
               tags?: string[];
               /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
               not_team?: boolean;
-              /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
               first_time_contributor?: boolean;
               /**
                * Format: uuid

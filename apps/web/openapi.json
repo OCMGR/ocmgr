@@ -39181,7 +39181,7 @@
                             },
                             "first_time_contributor": {
                               "type": "boolean",
-                              "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                              "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                             },
                             "member": {
                               "type": "string",
@@ -39955,7 +39955,7 @@
                             },
                             "first_time_contributor": {
                               "type": "boolean",
-                              "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                              "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                             },
                             "member": {
                               "type": "string",
@@ -60428,7 +60428,7 @@
                               },
                               "first_time_contributor": {
                                 "type": "boolean",
-                                "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                                "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                               },
                               "member": {
                                 "type": "string",
@@ -60869,7 +60869,7 @@
                       },
                       "first_time_contributor": {
                         "type": "boolean",
-                        "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                        "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                       },
                       "member": {
                         "type": "string",
@@ -61123,7 +61123,7 @@
                         },
                         "first_time_contributor": {
                           "type": "boolean",
-                          "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                         },
                         "member": {
                           "type": "string",
@@ -61520,7 +61520,7 @@
                         },
                         "first_time_contributor": {
                           "type": "boolean",
-                          "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                         },
                         "member": {
                           "type": "string",
@@ -61826,7 +61826,7 @@
                       },
                       "first_time_contributor": {
                         "type": "boolean",
-                        "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                        "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                       },
                       "member": {
                         "type": "string",
@@ -62074,7 +62074,7 @@
                         },
                         "first_time_contributor": {
                           "type": "boolean",
-                          "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                         },
                         "member": {
                           "type": "string",

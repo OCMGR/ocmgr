@@ -170,6 +170,7 @@ async function snapshotOrganisationCard(
         join ${activityEvents} a on a.identity_id = i.id
         where om.organisation_id = ${org.id}::uuid and ${notTeam}
           and a.occurred_at >= ${since}
+          and a.type <> 'badge_granted'
           and ${memberNotErasedSql(sql`om.member_id`)}
           and ${notErasedIdentitySql(sql`i.id`)}
           and ${activityErasure}

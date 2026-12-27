@@ -76,6 +76,10 @@ function boundedRoutingAssignments(tx: TenantTx) {
  * who has been in Slack for a year and whose second Slack account we have just
  * matched is not a first-time contributor, and a rule that announced them as
  * one would be the identity graph publishing its own duplicate.
+ *
+ * A badge is given to somebody, so it is neither a first activity nor an
+ * earlier one: a member who only reads must not be announced for a badge, and
+ * their first post must be.
  */
 export async function routingCandidate(
   tx: TenantTx,
@@ -96,12 +100,12 @@ export async function routingCandidate(
              c.created_at as connection_created_at,
              i.member_id, i.id as identity_id, i.source_kind,
              ${isOutsideCommunitySql(settings, sql`i.member_id`)} as is_team,
-             not exists (
+             a.type <> 'badge_granted' and not exists (
                select 1
                ${
                  boundedActivity
                    ? sql`from ${identities} i2 cross join lateral (
-                 select a2.id, a2.occurred_at from ${activityEvents} a2
+                 select a2.id, a2.occurred_at, a2.type from ${activityEvents} a2
                  where a2.workspace_id=i2.workspace_id and a2.identity_id=i2.id
                    and (a2.occurred_at, a2.id) < (a.occurred_at, a.id) offset 0
                ) a2`
@@ -110,6 +114,7 @@ export async function routingCandidate(
                where i2.member_id = i.member_id
                  ${boundedActivity ? sql`and i2.workspace_id=i.workspace_id` : sql``}
                  and i2.source_kind = i.source_kind
+                 and a2.type <> 'badge_granted'
                  and ${notErasedIdentitySql(sql`i2.id`, boundedActivity ? sql`i2.workspace_id` : undefined)}
                  and (a2.occurred_at, a2.id) < (a.occurred_at, a.id)
              ) as first_on_source
