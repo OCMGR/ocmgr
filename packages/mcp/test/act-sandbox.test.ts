@@ -75,9 +75,33 @@ describe('act parent bridge', { timeout: 20000 }, () => {
       partial: true,
       reason: 'LIMIT',
       error: { code: 'LIMIT', message: 'Act message limit exceeded' },
-      value: { i: 99 },
+      value: null,
     });
     expect(f.forwarded).not.toHaveBeenCalled();
+  });
+  it('does not forward after an oversized preview falls back to a checkpoint', async () => {
+    const f = fixture();
+    const code = `
+      await ocmgr.gateway('one', 'send', {});
+      ocmgr.checkpoint({sent: 2});
+      return 'x'.repeat(70000);
+    `;
+    const saved = { sent: 1 };
+    const checkpoint = vi.fn();
+    const result = await executeAct(
+      { code },
+      f.services,
+      { workspaceId: randomUUID(), resume: saved, onCheckpoint: checkpoint },
+      randomUUID(),
+    );
+    expect(f.forwarded).not.toHaveBeenCalled();
+    expect(checkpoint).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ partial: true, reason: 'RESULT_TOO_LARGE', value: saved });
+    expect(result.stats.bytesOut).toBe(
+      Buffer.byteLength(JSON.stringify({ value: saved, logs: [] })),
+    );
+    const dry = await f.run(code, { dry_run: true });
+    expect(dry).toMatchObject({ partial: true, reason: 'RESULT_TOO_LARGE', value: { sent: 2 } });
   });
   it('keeps gateway capabilities out of explore and supplies all three only to act', async () => {
     expect(
