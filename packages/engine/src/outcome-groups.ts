@@ -1,3 +1,4 @@
+import { OUTCOME_MILESTONES, type OutcomeMilestone } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -43,6 +44,7 @@ export async function outcomeStarts(tx: TenantTx, enabled = true) {
 export function outcomeClashes(
   d: Plan & {
     start: string;
+    startMilestone?: OutcomeMilestone | undefined;
     startActivity?: string | undefined;
     startSource?: string | undefined;
     startSegment?: string | undefined;
@@ -55,13 +57,21 @@ export function outcomeClashes(
   return starts
     .filter((s) => {
       const f = s.filters[topic] ?? {};
-      return (
-        d.groups?.some((g) => g.workflow === s.id) &&
-        (s.topics.includes('*') || s.topics.includes(topic)) &&
-        !(d.start === 'segment'
-          ? differs(f.segment_id, d.startSegment)
-          : differs(f.source, d.startSource) || differs(f.activity_type, d.startActivity))
-      );
+      if (
+        !d.groups?.some((g) => g.workflow === s.id) ||
+        !(s.topics.includes('*') || s.topics.includes(topic))
+      )
+        return false;
+      if (d.start === 'segment') return !differs(f.segment_id, d.startSegment);
+      if (d.start === 'milestone' && d.startMilestone) {
+        // Tightknit activity.created events carry the generic identity source.
+        const source = d.startSource === 'tightknit' ? 'generic' : d.startSource;
+        return (
+          !differs(f.source, source) &&
+          (!f.activity_type || OUTCOME_MILESTONES[d.startMilestone].includes(f.activity_type))
+        );
+      }
+      return !differs(f.source, d.startSource) && !differs(f.activity_type, d.startActivity);
     })
     .map((s) => ({ workflow: s.id, topic }));
 }

@@ -43,6 +43,8 @@ export const TOOL_PRIVACY = {
       'rules[].name',
       'workflows[].name',
       'starts[].name',
+      'journeys[].name',
+      'journeys[].steps[].name',
       'tests[].groups[].name',
     ],
   },

@@ -581,7 +581,7 @@ export const list_outcomes = defineTool({
   name: 'list_outcomes',
   title: 'List outcome plans and available tracking options',
   description:
-    'List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.',
+    'List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use. `milestones` lists kinds and sources for starts and goals. `journeys` lists journeys and their steps.',
   input: tracking.outcomeListInput,
   output: tracking.outcomeOptions,
   annotations: READ('List outcome plans and available tracking options'),
@@ -597,7 +597,7 @@ export const preview_outcome = defineTool({
   name: 'preview_outcome',
   title: 'Estimate matches without enrolling members or sending messages',
   description:
-    'Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.',
+    'Estimate matches without enrolling members or sending messages. Use list_outcomes for milestone kinds, journeys and steps. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.',
   input: tracking.previewOutcomeInput,
   output: tracking.outcomePreview,
   annotations: READ('Estimate matches without enrolling members or sending messages'),
@@ -617,7 +617,7 @@ export const save_outcome = defineTool({
   name: 'save_outcome',
   title: 'Save an outcome plan for future matches',
   description:
-    'Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.',
+    'Save an outcome plan for future matches. For a milestone start or goal, choose `startMilestone` or `goalMilestone` from list_outcomes. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.',
   input: tracking.saveOutcomeInput,
   output: tracking.outcomePlan,
   annotations: WRITE('Save an outcome plan for future matches', false),

@@ -63,6 +63,7 @@ export * from './network.js';
 export * from './normalise/index.js';
 export * from './oauth-failures.js';
 export * from './organisation-filter.js';
+export * from './outcome-milestones.js';
 export * from './presence.js';
 export * from './presence-cohorts.js';
 export * from './quiz-results.js';

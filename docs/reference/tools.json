@@ -982,7 +982,7 @@
   {
     "name": "list_outcomes",
     "title": "List outcome plans and available tracking options",
-    "description": "List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.",
+    "description": "List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use. `milestones` lists kinds and sources for starts and goals. `journeys` lists journeys and their steps.",
     "group": "agent-operations",
     "write": false,
     "scope": "read",
@@ -1012,7 +1012,7 @@
   {
     "name": "preview_outcome",
     "title": "Estimate matches without enrolling members or sending messages",
-    "description": "Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.",
+    "description": "Estimate matches without enrolling members or sending messages. Use list_outcomes for milestone kinds, journeys and steps. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.",
     "group": "agent-operations",
     "write": false,
     "scope": "admin",
@@ -1038,6 +1038,7 @@
               "enum": [
                 "first",
                 "activity",
+                "milestone",
                 "segment",
                 "question",
                 "workflow"
@@ -1049,6 +1050,36 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "startActivity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "startMilestone": {
+              "type": "string",
+              "enum": [
+                "event_registered",
+                "event_unregistered",
+                "event_attended",
+                "event_checked_in",
+                "course_enrolled",
+                "course_completed",
+                "course_ended",
+                "certificate_issued",
+                "certificate_revoked",
+                "onboarding_completed",
+                "award_given",
+                "milestone_completed",
+                "journey_completed",
+                "quiz_passed",
+                "quiz_taken"
+              ]
+            },
+            "startJourney": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "startStep": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160
@@ -1073,12 +1104,43 @@
               "enum": [
                 "contribution",
                 "activity",
+                "milestone",
                 "segment",
                 "reply",
                 "team_reply"
               ]
             },
             "goalActivity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "goalMilestone": {
+              "type": "string",
+              "enum": [
+                "event_registered",
+                "event_unregistered",
+                "event_attended",
+                "event_checked_in",
+                "course_enrolled",
+                "course_completed",
+                "course_ended",
+                "certificate_issued",
+                "certificate_revoked",
+                "onboarding_completed",
+                "award_given",
+                "milestone_completed",
+                "journey_completed",
+                "quiz_passed",
+                "quiz_taken"
+              ]
+            },
+            "goalJourney": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "goalStep": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160
@@ -1209,7 +1271,7 @@
   {
     "name": "save_outcome",
     "title": "Save an outcome plan for future matches",
-    "description": "Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.",
+    "description": "Save an outcome plan for future matches. For a milestone start or goal, choose `startMilestone` or `goalMilestone` from list_outcomes. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.",
     "group": "agent-operations",
     "write": true,
     "scope": "admin",
@@ -1267,6 +1329,7 @@
               "enum": [
                 "first",
                 "activity",
+                "milestone",
                 "segment",
                 "question",
                 "workflow"
@@ -1278,6 +1341,36 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "startActivity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "startMilestone": {
+              "type": "string",
+              "enum": [
+                "event_registered",
+                "event_unregistered",
+                "event_attended",
+                "event_checked_in",
+                "course_enrolled",
+                "course_completed",
+                "course_ended",
+                "certificate_issued",
+                "certificate_revoked",
+                "onboarding_completed",
+                "award_given",
+                "milestone_completed",
+                "journey_completed",
+                "quiz_passed",
+                "quiz_taken"
+              ]
+            },
+            "startJourney": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "startStep": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160
@@ -1302,12 +1395,43 @@
               "enum": [
                 "contribution",
                 "activity",
+                "milestone",
                 "segment",
                 "reply",
                 "team_reply"
               ]
             },
             "goalActivity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "goalMilestone": {
+              "type": "string",
+              "enum": [
+                "event_registered",
+                "event_unregistered",
+                "event_attended",
+                "event_checked_in",
+                "course_enrolled",
+                "course_completed",
+                "course_ended",
+                "certificate_issued",
+                "certificate_revoked",
+                "onboarding_completed",
+                "award_given",
+                "milestone_completed",
+                "journey_completed",
+                "quiz_passed",
+                "quiz_taken"
+              ]
+            },
+            "goalJourney": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "goalStep": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160

@@ -706,23 +706,37 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     });
   });
 
-  it('enrols from real activity', async () => {
+  it.each(['activity', 'milestone', 'single'])('enrols from real activity (%s)', async (kind) => {
     const ws = await workspace();
     await t.db.tenant(ws, async (tx) => {
-      const plan = await save(tx, definition([{}, { workflow: await routine(tx) }]));
+      const action = { workflow: await routine(tx) };
+      const groups = kind === 'single' ? [action] : [{}, action];
+      const plan = await save(
+        tx,
+        definition(
+          groups,
+          kind === 'activity'
+            ? {}
+            : { start: 'milestone', startActivity: undefined, startMilestone: 'award_given' },
+        ),
+      );
       const connection = await seedConnection(tx, 'github');
       const { id: identityId } = await seedIdentity(tx, connection, { externalId: 'live' });
       const activity = (
         await tx.execute<{
           id: string;
         }>(sql`insert into activity_events(identity_id,connection_id,type,occurred_at,external_id)
-          values(${identityId},${connection},'post',clock_timestamp(),'live-1') returning id`)
+          values(${identityId},${connection},${kind === 'activity' ? 'post' : 'badge_granted'},clock_timestamp(),'live-1') returning id`)
       ).rows[0]?.id;
       if (!activity) throw new Error('No activity.');
       await tx.execute(sql`insert into outbound_events(topic,occurred_at,payload,activity_id)
         values('activity.created',clock_timestamp(),${JSON.stringify({ activity_id: activity })}::jsonb,${activity})`);
       await enrolActivities(tx, [activity]);
       expect(await entries(tx, plan.id)).toMatchObject([{ group_index: expect.any(Number) }]);
+      if (kind === 'single')
+        expect((await tx.execute(sql`select destination_id from routine_deliveries`)).rows).toEqual(
+          [{ destination_id: action.workflow }],
+        );
     });
   });
 

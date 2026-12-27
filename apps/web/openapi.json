@@ -13759,7 +13759,7 @@
       "get": {
         "operationId": "list_outcomes",
         "summary": "List outcome plans and available tracking options",
-        "description": "List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.\n\nNeeds the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.",
+        "description": "List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use. `milestones` lists kinds and sources for starts and goals. `journeys` lists journeys and their steps.\n\nNeeds the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -13837,6 +13837,7 @@
                                 "enum": [
                                   "first",
                                   "activity",
+                                  "milestone",
                                   "segment",
                                   "question",
                                   "workflow"
@@ -13847,6 +13848,36 @@
                                 "format": "uuid"
                               },
                               "startActivity": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "startMilestone": {
+                                "type": "string",
+                                "enum": [
+                                  "event_registered",
+                                  "event_unregistered",
+                                  "event_attended",
+                                  "event_checked_in",
+                                  "course_enrolled",
+                                  "course_completed",
+                                  "course_ended",
+                                  "certificate_issued",
+                                  "certificate_revoked",
+                                  "onboarding_completed",
+                                  "award_given",
+                                  "milestone_completed",
+                                  "journey_completed",
+                                  "quiz_passed",
+                                  "quiz_taken"
+                                ]
+                              },
+                              "startJourney": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "startStep": {
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 160
@@ -13870,12 +13901,43 @@
                                 "enum": [
                                   "contribution",
                                   "activity",
+                                  "milestone",
                                   "segment",
                                   "reply",
                                   "team_reply"
                                 ]
                               },
                               "goalActivity": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "goalMilestone": {
+                                "type": "string",
+                                "enum": [
+                                  "event_registered",
+                                  "event_unregistered",
+                                  "event_attended",
+                                  "event_checked_in",
+                                  "course_enrolled",
+                                  "course_completed",
+                                  "course_ended",
+                                  "certificate_issued",
+                                  "certificate_revoked",
+                                  "onboarding_completed",
+                                  "award_given",
+                                  "milestone_completed",
+                                  "journey_completed",
+                                  "quiz_passed",
+                                  "quiz_taken"
+                                ]
+                              },
+                              "goalJourney": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "goalStep": {
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 160
@@ -14352,6 +14414,81 @@
                       },
                       "description": "Results of each outcome that compares groups, for its current version."
                     },
+                    "milestones": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "enum": [
+                              "event_registered",
+                              "event_unregistered",
+                              "event_attended",
+                              "event_checked_in",
+                              "course_enrolled",
+                              "course_completed",
+                              "course_ended",
+                              "certificate_issued",
+                              "certificate_revoked",
+                              "onboarding_completed",
+                              "award_given",
+                              "milestone_completed",
+                              "journey_completed",
+                              "quiz_passed",
+                              "quiz_taken"
+                            ]
+                          },
+                          "sources": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "sources"
+                        ]
+                      }
+                    },
+                    "journeys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "steps"
+                        ]
+                      }
+                    },
                     "activities": {
                       "type": "array",
                       "items": {
@@ -14398,6 +14535,8 @@
                     "workflows",
                     "starts",
                     "tests",
+                    "milestones",
+                    "journeys",
                     "activities",
                     "sources"
                   ]
@@ -14443,7 +14582,7 @@
       "post": {
         "operationId": "save_outcome",
         "summary": "Save an outcome plan for future matches",
-        "description": "Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.\n\nNeeds the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.",
+        "description": "Save an outcome plan for future matches. For a milestone start or goal, choose `startMilestone` or `goalMilestone` from list_outcomes. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.\n\nNeeds the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -14493,6 +14632,7 @@
                         "enum": [
                           "first",
                           "activity",
+                          "milestone",
                           "segment",
                           "question",
                           "workflow"
@@ -14503,6 +14643,36 @@
                         "format": "uuid"
                       },
                       "startActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "startMilestone": {
+                        "type": "string",
+                        "enum": [
+                          "event_registered",
+                          "event_unregistered",
+                          "event_attended",
+                          "event_checked_in",
+                          "course_enrolled",
+                          "course_completed",
+                          "course_ended",
+                          "certificate_issued",
+                          "certificate_revoked",
+                          "onboarding_completed",
+                          "award_given",
+                          "milestone_completed",
+                          "journey_completed",
+                          "quiz_passed",
+                          "quiz_taken"
+                        ]
+                      },
+                      "startJourney": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "startStep": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 160
@@ -14526,12 +14696,43 @@
                         "enum": [
                           "contribution",
                           "activity",
+                          "milestone",
                           "segment",
                           "reply",
                           "team_reply"
                         ]
                       },
                       "goalActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goalMilestone": {
+                        "type": "string",
+                        "enum": [
+                          "event_registered",
+                          "event_unregistered",
+                          "event_attended",
+                          "event_checked_in",
+                          "course_enrolled",
+                          "course_completed",
+                          "course_ended",
+                          "certificate_issued",
+                          "certificate_revoked",
+                          "onboarding_completed",
+                          "award_given",
+                          "milestone_completed",
+                          "journey_completed",
+                          "quiz_passed",
+                          "quiz_taken"
+                        ]
+                      },
+                      "goalJourney": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goalStep": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 160
@@ -14712,6 +14913,7 @@
                           "enum": [
                             "first",
                             "activity",
+                            "milestone",
                             "segment",
                             "question",
                             "workflow"
@@ -14722,6 +14924,36 @@
                           "format": "uuid"
                         },
                         "startActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "startMilestone": {
+                          "type": "string",
+                          "enum": [
+                            "event_registered",
+                            "event_unregistered",
+                            "event_attended",
+                            "event_checked_in",
+                            "course_enrolled",
+                            "course_completed",
+                            "course_ended",
+                            "certificate_issued",
+                            "certificate_revoked",
+                            "onboarding_completed",
+                            "award_given",
+                            "milestone_completed",
+                            "journey_completed",
+                            "quiz_passed",
+                            "quiz_taken"
+                          ]
+                        },
+                        "startJourney": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "startStep": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160
@@ -14745,12 +14977,43 @@
                           "enum": [
                             "contribution",
                             "activity",
+                            "milestone",
                             "segment",
                             "reply",
                             "team_reply"
                           ]
                         },
                         "goalActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goalMilestone": {
+                          "type": "string",
+                          "enum": [
+                            "event_registered",
+                            "event_unregistered",
+                            "event_attended",
+                            "event_checked_in",
+                            "course_enrolled",
+                            "course_completed",
+                            "course_ended",
+                            "certificate_issued",
+                            "certificate_revoked",
+                            "onboarding_completed",
+                            "award_given",
+                            "milestone_completed",
+                            "journey_completed",
+                            "quiz_passed",
+                            "quiz_taken"
+                          ]
+                        },
+                        "goalJourney": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goalStep": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160
@@ -14931,7 +15194,7 @@
       "post": {
         "operationId": "preview_outcome",
         "summary": "Estimate matches without enrolling members or sending messages",
-        "description": "Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.\n\nNeeds the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.",
+        "description": "Estimate matches without enrolling members or sending messages. Use list_outcomes for milestone kinds, journeys and steps. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.\n\nNeeds the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -14955,6 +15218,7 @@
                         "enum": [
                           "first",
                           "activity",
+                          "milestone",
                           "segment",
                           "question",
                           "workflow"
@@ -14965,6 +15229,36 @@
                         "format": "uuid"
                       },
                       "startActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "startMilestone": {
+                        "type": "string",
+                        "enum": [
+                          "event_registered",
+                          "event_unregistered",
+                          "event_attended",
+                          "event_checked_in",
+                          "course_enrolled",
+                          "course_completed",
+                          "course_ended",
+                          "certificate_issued",
+                          "certificate_revoked",
+                          "onboarding_completed",
+                          "award_given",
+                          "milestone_completed",
+                          "journey_completed",
+                          "quiz_passed",
+                          "quiz_taken"
+                        ]
+                      },
+                      "startJourney": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "startStep": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 160
@@ -14988,12 +15282,43 @@
                         "enum": [
                           "contribution",
                           "activity",
+                          "milestone",
                           "segment",
                           "reply",
                           "team_reply"
                         ]
                       },
                       "goalActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goalMilestone": {
+                        "type": "string",
+                        "enum": [
+                          "event_registered",
+                          "event_unregistered",
+                          "event_attended",
+                          "event_checked_in",
+                          "course_enrolled",
+                          "course_completed",
+                          "course_ended",
+                          "certificate_issued",
+                          "certificate_revoked",
+                          "onboarding_completed",
+                          "award_given",
+                          "milestone_completed",
+                          "journey_completed",
+                          "quiz_passed",
+                          "quiz_taken"
+                        ]
+                      },
+                      "goalJourney": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goalStep": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 160
@@ -15494,6 +15819,7 @@
                           "enum": [
                             "first",
                             "activity",
+                            "milestone",
                             "segment",
                             "question",
                             "workflow"
@@ -15504,6 +15830,36 @@
                           "format": "uuid"
                         },
                         "startActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "startMilestone": {
+                          "type": "string",
+                          "enum": [
+                            "event_registered",
+                            "event_unregistered",
+                            "event_attended",
+                            "event_checked_in",
+                            "course_enrolled",
+                            "course_completed",
+                            "course_ended",
+                            "certificate_issued",
+                            "certificate_revoked",
+                            "onboarding_completed",
+                            "award_given",
+                            "milestone_completed",
+                            "journey_completed",
+                            "quiz_passed",
+                            "quiz_taken"
+                          ]
+                        },
+                        "startJourney": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "startStep": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160
@@ -15527,12 +15883,43 @@
                           "enum": [
                             "contribution",
                             "activity",
+                            "milestone",
                             "segment",
                             "reply",
                             "team_reply"
                           ]
                         },
                         "goalActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goalMilestone": {
+                          "type": "string",
+                          "enum": [
+                            "event_registered",
+                            "event_unregistered",
+                            "event_attended",
+                            "event_checked_in",
+                            "course_enrolled",
+                            "course_completed",
+                            "course_ended",
+                            "certificate_issued",
+                            "certificate_revoked",
+                            "onboarding_completed",
+                            "award_given",
+                            "milestone_completed",
+                            "journey_completed",
+                            "quiz_passed",
+                            "quiz_taken"
+                          ]
+                        },
+                        "goalJourney": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goalStep": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160

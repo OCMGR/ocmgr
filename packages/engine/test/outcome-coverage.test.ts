@@ -45,7 +45,13 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
     return id;
   }
   /** The state of one member's case, who has an account on each connection and did not return. */
-  async function result(tx: TenantTx, accounts: string[], goalSource?: string, activity?: string) {
+  async function result(
+    tx: TenantTx,
+    accounts: string[],
+    goalSource?: string,
+    activity?: string,
+    milestone?: string,
+  ) {
     const plan = await saveOutcome(
       tx,
       saveOutcomeInput.parse({
@@ -54,7 +60,11 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
         request_key: randomUUID(),
         definition: {
           start: 'first',
-          ...(activity ? { goal: 'activity', goalActivity: activity } : { goal: 'contribution' }),
+          ...(milestone
+            ? { goal: 'milestone', goalMilestone: milestone }
+            : activity
+              ? { goal: 'activity', goalActivity: activity }
+              : { goal: 'contribution' }),
           hours: 24,
           ...(goalSource ? { source: goalSource } : {}),
         },
@@ -85,6 +95,36 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
   }
   const inWorkspace = async (run: (tx: TenantTx) => Promise<void>) =>
     t.db.tenant(await seedWorkspace(t.system), run);
+
+  it('requires a completed Tightknit poll only for the relevant milestones', () =>
+    inWorkspace(async (tx) => {
+      const live = await source(tx, 'generic', 'after', { connector: 'generic' });
+      const tk = await source(tx, 'generic', 'never', { connector: 'tightknit' });
+      const journey = () => result(tx, [live], undefined, undefined, 'journey_completed');
+      const registered = () => result(tx, [live], 'tightknit', undefined, 'event_registered');
+      expect(await journey()).toBe('incomplete');
+      expect(await registered()).toBe('incomplete');
+      expect(await result(tx, [live, tk], 'generic', 'post')).toBe('missed');
+      expect(await result(tx, [live, tk], 'generic', undefined, 'event_registered')).toBe('missed');
+      expect(await result(tx, [live, tk], undefined, undefined, 'event_attended')).toBe('missed');
+      await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,counts,completed_ingest,started_at,finished_at)
+      values(${tk},'poll','succeeded','{"pages":1}',false,now(),now())`);
+      expect(await journey()).toBe('incomplete');
+      await tx.execute(sql`update ingest_runs set completed_ingest=true where connection_id=${tk}`);
+      expect(await journey()).toBe('missed');
+      expect(await registered()).toBe('missed');
+      await tx.execute(
+        sql`update connections set last_verify_detail='{"details":{"optionalScope":true}}' where id=${tk}`,
+      );
+      await source(tx, 'generic', 'after', { connector: 'tightknit' });
+      expect(await journey()).toBe('incomplete');
+      expect(await result(tx, [live], undefined, undefined, 'quiz_taken')).toBe('incomplete');
+      await source(tx, 'circle', 'after');
+      expect(await result(tx, [live], undefined, undefined, 'quiz_taken')).toBe('missed');
+      expect(await result(tx, [live], undefined, undefined, 'course_completed')).toBe('incomplete');
+      await source(tx, 'gradual', 'after');
+      expect(await result(tx, [live], undefined, undefined, 'course_completed')).toBe('missed');
+    }));
 
   it.each<[string, Kind, Record<string, unknown>]>([
     ['a CSV file', 'csv', { connector: 'csv' }],
