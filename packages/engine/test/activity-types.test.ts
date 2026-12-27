@@ -215,3 +215,20 @@ describe('activity type classification', () => {
     expect([...VOCABULARY_ACTIVITY_TYPES].filter((type) => type.startsWith('erased:'))).toEqual([]);
   });
 });
+
+it('uses the database spelling of UUIDs for Tightknit replay keys', async () => {
+  const { tightknitMilestones } = await import('../src/recorded-milestones.js');
+  const ws = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
+  const page = {
+    journeyProgress: [
+      {
+        journeyId: 'jour_Mixed1234567',
+        externalId: 'prof_Mixed1234567',
+        at: '2026-01-01T00:00:00Z',
+      },
+    ],
+  };
+  expect(tightknitMilestones(ws, ws.toLowerCase(), page)[0]?.externalId).toBe(
+    tightknitMilestones(ws.toLowerCase(), ws.toLowerCase(), page)[0]?.externalId,
+  );
+});

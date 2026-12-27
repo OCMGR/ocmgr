@@ -2,6 +2,7 @@ import { SourceKind } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { approximatePlace } from './geography.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
@@ -101,7 +102,7 @@ export async function communityPulse(tx: TenantTx, source?: string): Promise<Pul
   const erased = await notErasedActivitySql(tx);
   const scope = sql`m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)} and not ${isOutsideCommunitySetSql(settings)}
     ${erased === undefined ? sql`` : sql`and ${erased}`}
-    and a.occurred_at <= ${asOf}::timestamptz
+    and a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at <= ${asOf}::timestamptz
     ${source === undefined ? sql`` : sql`and i.source_kind = ${source}`}`;
   const joins = sql`from ${schema.activityEvents} a join ${schema.identities} i on i.id = a.identity_id
     join ${schema.members} m on m.id = i.member_id`;

@@ -1,5 +1,6 @@
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
+import { liveActivitySql } from '../analytics-contribution.js';
 import { RoutingRuleNotFoundError } from '../errors.js';
 import { parseInstantBound } from '../instant.js';
 import { memberAliasIds, resolveMemberId, resolveMemberIds } from '../member-resolution.js';
@@ -296,7 +297,7 @@ export async function unroutedActivityIds(
     await tx.execute<{ id: string }>(sql`
       select a.id
       from ${activityEvents} a
-      where not exists (select 1 from ${deliveries} d where d.activity_id = a.id
+      where ${liveActivitySql} and not exists (select 1 from ${deliveries} d where d.activity_id = a.id
         ${bounded ? sql`and d.workspace_id=a.workspace_id offset 0` : sql``})
       ${since}
       order by a.occurred_at desc, a.id

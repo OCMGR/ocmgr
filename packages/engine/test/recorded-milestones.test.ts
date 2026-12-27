@@ -3,34 +3,50 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Connector, type ProviderOutcome, RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
-import { MIGRATIONS_FOLDER, runMigrations, type TenantTx } from '@ocmgr/db';
+import { link, MIGRATIONS_FOLDER, runMigrations, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tightknitConnector } from '../../connectors/registry/src/community-outcomes.js';
+import { activityByIdentity } from '../../db/src/cluster-persist.js';
+import { countUsageDay } from '../../db/src/usage.js';
 import {
   databaseUrl,
   freshDatabase,
+  linkMeta,
   seedConnection,
   seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import { NON_CONTRIBUTION_TYPES } from '../src/analytics-contribution.js';
 import { recordAttendance } from '../src/attendance.js';
+import { hasEnrichmentActivity } from '../src/enrichment-state.js';
 import {
+  getMember,
+  getOrganisation,
   ingest,
   memberTimeline,
   operationsAccess,
   redactMember,
   runBackfill,
+  segmentPredicate,
 } from '../src/index.js';
 import { writeJourneyProgress } from '../src/journey-progress.js';
+import { activitySummaries } from '../src/judgment.js';
+import { activityShapes } from '../src/match.js';
+import { listMembers, refreshMemberActivityRanks } from '../src/members-list.js';
 import { evaluateOutcomes, saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
+import { communityPulse } from '../src/pulse.js';
 import { recordQuizResults } from '../src/quiz-results.js';
 import { routingCandidate } from '../src/routing/evaluation.js';
+import { unroutedActivityIds } from '../src/routing/queries.js';
 import { descriptiveActivity } from '../src/sinks/analytics-taxonomy.js';
+import { memberActivityFields } from '../src/sinks-render.js';
+import { unmergeLink } from '../src/unmerge.js';
+import { memberActivityCounts } from '../src/v2-queries.js';
 
 const ada = 'prof_SAMPLE000001';
 const journey = {
@@ -246,11 +262,154 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
     }
   });
 
+  it('keeps identical attempt IDs on different accounts separate, including across a split', async () => {
+    const c = await community();
+    const other = await t.db.tenant(c.ws, (tx) =>
+      seedIdentity(tx, c.circle, { externalId: '42:user:78' }),
+    );
+    const linkId = await t.db.tenant(
+      c.ws,
+      async (tx) => (await link(tx, c.person.id, other.id, linkMeta())).linkId,
+    );
+    const row = quiz('same:"\\雪', null, 7);
+    await c.readCircle({
+      attendance: [],
+      quizResults: [row, { ...row, externalId: '42:user:78' }],
+    });
+    expect(await c.announced()).toHaveLength(2);
+    await t.db.tenant(c.ws, async (tx) => {
+      await unmergeLink(tx, linkId, { by: userActor, reason: 'different people' });
+      const owners = await tx.execute(sql`select distinct i.member_id from activity_events a
+        join identities i on a.identity_id=i.id`);
+      expect(owners.rows).toHaveLength(2);
+    });
+  });
+
+  it('does not publish a stale attempt or a stale correction rejected by the quiz writer', async () => {
+    const c = await community();
+    const current = quiz('2', 'passed', 8);
+    await c.readCircle({ attendance: [], quizResults: [current] });
+    await c.readCircle({
+      attendance: [],
+      quizResults: [{ ...quiz('1', 'failed', 7), quizId: '2', observedAt: at(11) }],
+    });
+    await c.readCircle({
+      attendance: [],
+      quizResults: [{ ...current, result: 'failed', observedAt: at(9) }],
+    });
+    expect((await c.announced()).map((r) => r.type)).toEqual(['circle.quiz_passed']);
+  });
+
+  it('repairs a page written by an old replica without announcing the page', async () => {
+    const c = await community();
+    await t.db.tenant(c.ws, async (tx) => {
+      await recordAttendance(tx, c.circle, await seedIngestRun(tx, c.circle), attendance);
+      await recordQuizResults(tx, c.circle, quizResults);
+      await writeProviderOutcomes(tx, c.tightknit, 'tightknit', outcomes);
+      await writeJourneyProgress(tx, c.tightknit, 'tightknit', {
+        journeys: [journey],
+        journeyProgress,
+        journeysThrough: at(10),
+      });
+    });
+    await c.readCircle({
+      attendance: attendance.map((r) => ({ ...r, observedAt: at(11) })),
+      quizResults: quizResults.map((r) => ({ ...r, courseId: '8', observedAt: at(11) })),
+    });
+    await c.readTightknit();
+    expect(await c.activity()).toHaveLength(9);
+    expect(await c.announced()).toEqual([]);
+    expect(await t.db.tenant(c.ws, (tx) => unroutedActivityIds(tx))).toEqual([]);
+  });
+
+  it('erases copy keys and payloads without restoring them on replay', async () => {
+    const c = await community();
+    await c.readCircle();
+    await c.readTightknit();
+    for (const { memberId } of [c.person, c.ada])
+      await redactMember(t.db, c.ws, { memberId, reason: 'synthetic erasure' });
+    await c.readCircle();
+    await c.readTightknit();
+    await t.db.tenant(c.ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(sql`select id from activity_events
+        where payload is not null or external_id not like 'erased:%'`)
+        ).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await tx.execute(sql`select id from outbound_events
+        where topic='activity.created' and redacted_at is null`)
+        ).rows,
+      ).toEqual([]);
+    });
+  });
+
+  it('leaves seen times, activity counts, rankings, segments and sink fields alone', async () => {
+    const c = await community();
+    const id = c.person.memberId;
+    const recent = new Date(Date.now() - 3600000).toISOString();
+    await c.readCircle({
+      quizResults: quizResults.map((q) => ({ ...q, attemptCreatedAt: recent, observedAt: recent })),
+    });
+    await c.readTightknit();
+    await t.db.tenant(c.ws, refreshMemberActivityRanks);
+    await t.db.tenant(c.ws, async (tx) => {
+      expect(
+        (
+          await tx.execute(sql`select id from identities
+        where first_seen is not null or last_seen is not null`)
+        ).rows,
+      ).toEqual([]);
+      const accounts = [c.person.id, c.ada.id];
+      expect((await activityByIdentity(tx, accounts)).size).toBe(0);
+      expect((await activityShapes(tx, accounts)).size).toBe(0);
+      expect((await activitySummaries(tx, accounts)).size).toBe(0);
+      expect((await getMember(tx, id)).activityCount).toBe(0);
+      expect((await memberActivityCounts(tx, [id])).size).toBe(0);
+      expect((await memberActivityFields(tx, [id], undefined)).get(id)).toEqual({
+        activity_90d: 0,
+      });
+      expect((await tx.execute(sql`select * from member_activity_ranks`)).rows).toEqual([]);
+      const page = await listMembers(tx, { include: ['activity'] });
+      expect(page.members.map((m) => m.activityCount)).toEqual([0, 0]);
+      expect(await hasEnrichmentActivity(tx, id, new Date())).toBe(false);
+      expect((await communityPulse(tx)).activeMembers).toBe(0);
+      const predicate = await segmentPredicate(tx, {
+        filter: { field: 'activity.count', op: 'gte', value: 1, where: { within_last_days: 7 } },
+      });
+      expect((await tx.execute(sql`select id from members m where ${predicate}`)).rows).toEqual([]);
+      await tx.execute(sql`with org as (
+        insert into organisations(key,kind,name) values ('github:demo','github_org','Demo') returning id
+      ) insert into organisation_members(organisation_id,member_id) select id,${id} from org`);
+      expect((await getOrganisation(tx, 'github:demo', { team: false })).activity90d).toBe(0);
+    });
+    await t.db.tenant(c.ws, (tx) => tx.execute(sql`select analytics_private.refresh()`));
+    for (const name of [
+      'daily_activity',
+      'member_months',
+      'contribution_weeks_v5',
+      'contribution_days',
+    ])
+      expect(
+        (
+          await t.superuser.query(`select * from analytics_private.${name} where workspace_id=$1`, [
+            c.ws,
+          ])
+        ).rows,
+      ).toEqual([]);
+  });
+
   it('announces a quiz again only when its result changes', async () => {
     const c = await community();
     await c.readCircle({ attendance: [], quizResults: [quiz('1', null, 7)] });
     await c.readCircle({ attendance: [], quizResults: [quiz('1', 'passed', 7)] });
     await c.readCircle({ attendance: [], quizResults: [quiz('1', 'passed', 7)] });
+    const result = await t.db.tenant(c.ws, (tx) =>
+      tx.execute(sql`select result from identity_quiz_results`),
+    );
+    expect(result.rows).toEqual([{ result: 'passed' }]);
     expect((await c.announced()).map((row) => row.type)).toEqual([
       'circle.quiz_passed',
       'circle.quiz_taken',
@@ -372,7 +531,91 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
           journeysThrough: at(10),
         });
       });
-      await runMigrations(old.pool);
+      // An award recorded while two accounts shared a member cannot be
+      // assigned to the single account left on that member after a split.
+      const split = await community(old);
+      const merged = await old.db.tenant(split.ws, async (tx) => {
+        const second = await seedIdentity(tx, split.tightknit, { externalId: 'prof_SAMPLE000002' });
+        return link(tx, split.ada.id, second.id, linkMeta());
+      });
+      await old.db.tenant(split.ws, (tx) =>
+        writeProviderOutcomes(tx, split.tightknit, 'tightknit', outcomes),
+      );
+      await old.db.tenant(split.ws, (tx) =>
+        unmergeLink(tx, merged.linkId, { by: userActor, reason: 'different people' }),
+      );
+      const bulk = await community(old);
+      const externalId = '42:user:MiXeD:"\\雪';
+      const observations = attendance.flatMap((row) =>
+        Array.from({ length: 501 }, (_, n) => ({
+          ...row,
+          externalId,
+          eventId: `Call:"\\雪:${n}`,
+          observedAt: '2026-12-06T11:00:00.123456+01:00',
+        })),
+      );
+      const attempts = [{ ...quiz('Quiz:"\\雪', null, 7), externalId }];
+      await old.db.tenant(bulk.ws, async (tx) => {
+        const account = await seedIdentity(tx, bulk.circle, { externalId });
+        await tx.execute(sql`with staff as (insert into tags(name) values ('team') returning id)
+          insert into member_tags(member_id,tag_id) select ${account.memberId},id from staff`);
+        await recordAttendance(tx, bulk.circle, await seedIngestRun(tx, bulk.circle), observations);
+        await recordQuizResults(tx, bulk.circle, attempts);
+      });
+      // Lose the journal write after the migration SQL has committed. Both
+      // replicas must still be able to complete startup on the same database.
+      const migration = await readFile(join(folder, '0397_recorded_milestones.sql'), 'utf8');
+      for (const statement of migration.split('--> statement-breakpoint'))
+        if (statement.trim()) await old.pool.query(statement);
+      await Promise.all([runMigrations(old.pool), runMigrations(old.pool)]);
+      expect(await bulk.activity()).toHaveLength(502);
+      await bulk.readCircle({
+        attendance: observations.map((row) => ({ ...row, spaceId: 'changed', observedAt: at(11) })),
+        quizResults: attempts.map((row) => ({ ...row, observedAt: at(11) })),
+      });
+      expect(await bulk.activity()).toHaveLength(502);
+      expect(await bulk.announced()).toEqual([]);
+      expect(await split.activity()).toEqual([]);
+      await split.readTightknit();
+      await old.db.tenant(split.ws, async (tx) => {
+        expect(
+          (
+            await tx.execute(sql`select id from activity_events
+          where external_id like 'outcome:%' and identity_id=${split.ada.id}
+            and payload->>'historical'='true'`)
+          ).rows,
+        ).toHaveLength(3);
+      });
+      await old.db.tenant(c.ws, async (tx) => {
+        const predicate = await segmentPredicate(tx, {
+          filter: {
+            field: 'activity.count',
+            op: 'gte',
+            value: 1,
+            where: { is_contribution: false },
+          },
+        });
+        expect((await tx.execute(sql`select id from members m where ${predicate}`)).rows).toEqual(
+          [],
+        );
+        expect(await unroutedActivityIds(tx)).toEqual([]);
+        const usage = await countUsageDay(tx, new Date().toISOString().slice(0, 10));
+        expect(usage.filter((r) => r.metric.startsWith('events_in') && r.count)).toEqual([]);
+        expect(
+          (await tx.execute(sql`select id from connections where last_event_at is not null`)).rows,
+        ).toEqual([]);
+        await tx.execute(sql`with plan as (
+          insert into outcome_plans(name,request_key,state,definition)
+          values ('Quiz','quiz','active','{"start":"first","goal":"activity","goalActivity":"circle.quiz_passed","hours":24}')
+          returning id,revision,definition
+        ) insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,next_check)
+          select id,revision,definition,gen_random_uuid(),${c.person.memberId},${at(6)},${at(7)},now() from plan`);
+        // A goal asks what the member did, so a real pass inside its window counts.
+        await evaluateOutcomes(tx);
+        expect((await tx.execute(sql`select state from outcome_cases`)).rows).toEqual([
+          { state: 'met' },
+        ]);
+      });
       expect(await c.activity()).toEqual(stored);
       await c.readCircle();
       await c.readTightknit();

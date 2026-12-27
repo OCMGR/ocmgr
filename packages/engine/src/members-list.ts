@@ -41,6 +41,7 @@ import {
 import { type SQL, sql } from 'drizzle-orm';
 import { contributedSinceSql } from './activity-types.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
 import {
   accountCountSql,
@@ -485,7 +486,7 @@ function activityCte(
         offset 0
       ) i
       cross join lateral (
-        select a.occurred_at from ${activityEvents} a
+        select a.occurred_at, a.type from ${activityEvents} a
         where a.workspace_id = i.workspace_id and a.identity_id = i.id
           and a.occurred_at >= ${WINDOW_START}
           and a.occurred_at < ${WINDOW_START} + interval '${sql.raw(String(HISTOGRAM_WEEKS))} weeks'
@@ -493,7 +494,7 @@ function activityCte(
       ) a`
         : sql`from ${activityEvents} a join ${identities} i on i.id = a.identity_id`
     }
-    where a.occurred_at >= ${WINDOW_START}
+    where a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= ${WINDOW_START}
       and a.occurred_at < ${WINDOW_START} + interval '${sql.raw(String(HISTOGRAM_WEEKS))} weeks'
       ${scope === null ? sql`` : bounded ? sql`and am.id in ${scope}` : sql`and i.member_id in ${scope}`}
       ${erasure && !(bounded && scope !== null) ? sql`and ${erasure}` : sql``}
