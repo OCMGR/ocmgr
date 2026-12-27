@@ -17,6 +17,7 @@
  * of ocmgr speaks them.
  */
 import { ApiError } from '../errors.js';
+import { decimalQueryValue, singleQueryValue } from '../query-value.js';
 
 export const V2_DOCS = 'https://ocmgr.com/docs/agents/common-room-api#api-v2';
 
@@ -177,19 +178,25 @@ export interface ListParams {
 }
 
 interface QueryReader {
-  req: { query: (name: string) => string | undefined };
+  req: { queries: (name: string) => string[] | undefined };
+}
+
+export function queryValue(c: QueryReader, name: string): string | undefined {
+  return singleQueryValue(name, c.req.queries(name), (message) =>
+    v2Error('invalid_parameters', message),
+  );
 }
 
 export function listParams(c: QueryReader): ListParams {
   const raw = (name: string): string | undefined => {
-    const v = c.req.query(name);
+    const v = queryValue(c, name);
     return v === undefined || v === '' ? undefined : v;
   };
   const limitRaw = raw('limit');
   let limit = V2_DEFAULT_LIMIT;
   if (limitRaw !== undefined) {
-    const n = Number(limitRaw);
-    if (!Number.isInteger(n) || n < 1 || n > 1000) {
+    const n = decimalQueryValue(limitRaw);
+    if (n === undefined || !Number.isInteger(n) || n < 1 || n > 1000) {
       throw v2Error(
         'invalid_parameters',
         `limit must be a whole number between 1 and 1000, got "${limitRaw}"`,
@@ -202,20 +209,23 @@ export function listParams(c: QueryReader): ListParams {
     throw v2Error('invalid_parameters', `direction must be asc or desc, got "${directionRaw}"`);
   }
   const cols = new Set(
-    (raw('cols') ?? '')
-      .split(',')
+    (c.req.queries('cols') ?? [])
+      .flatMap((value) => value.split(','))
       .map((s) => s.trim())
       .filter((s) => s !== '')
       .map((s) => s.toLowerCase()),
   );
+  const cursor = raw('cursor');
+  const sort = raw('sort');
+  const query = raw('query');
   return {
     limit,
-    ...(raw('cursor') !== undefined ? { cursor: raw('cursor') as string } : {}),
-    ...(raw('sort') !== undefined ? { sort: raw('sort') as string } : {}),
+    ...(cursor !== undefined ? { cursor } : {}),
+    ...(sort !== undefined ? { sort } : {}),
     direction: (directionRaw as 'asc' | 'desc') ?? 'asc',
     cols,
     wantsRecordCount: cols.has('recordcount'),
-    ...(raw('query') !== undefined ? { query: raw('query') as string } : {}),
+    ...(query !== undefined ? { query } : {}),
   };
 }
 

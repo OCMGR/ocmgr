@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import { badRequest } from '../errors.js';
 import type { ApiEnv } from '../principal.js';
+import { singleQueryValue } from '../query-value.js';
 import { sessionQueryFields } from '../workspace-precondition.js';
 import { type RouteBinding, TAG_PARAMS } from './bindings/shared.js';
 
@@ -38,11 +39,13 @@ export function queryInput(c: Context<ApiEnv>, route: RouteBinding, body: unknow
     ...(route.csvAttachment ? ['download'] : []),
     ...(route.csvAttachment || route.csvFile ? Object.keys(sessionQueryFields) : []),
   ]);
+  const scalar = new Set<string>();
   const req = new Proxy(c.req, {
     get(target, key) {
       if (key === 'query' || key === 'queries')
         return (name: string) => {
           accepted.add(name);
+          if (key === 'query') scalar.add(name);
           const value = target[key](name);
           if (route.tool.startsWith('export_')) refuseBlankExportFilter(c, name, value);
           return value;
@@ -60,7 +63,7 @@ export function queryInput(c: Context<ApiEnv>, route: RouteBinding, body: unknow
   });
   const input = route.input(context, body);
   if (!readsBody(route)) rejectUnreadBody(body, [...accepted]);
-  rejectUnknownQuery(c, [...accepted]);
+  rejectUnknownQuery(c, [...accepted], scalar);
   return input;
 }
 
@@ -86,7 +89,11 @@ export function rejectUnreadBody(body: unknown, accepted: readonly string[]): vo
   );
 }
 
-export function rejectUnknownQuery(c: Context<ApiEnv>, accepted: readonly string[]): void {
+export function rejectUnknownQuery(
+  c: Context<ApiEnv>,
+  accepted: readonly string[],
+  scalar: ReadonlySet<string> = new Set(accepted),
+): void {
   const query = c.req.queries();
   // A blank filter can mean "no filter". A blank or conflicting preview
   // flag must never fall back to executing the action.
@@ -95,6 +102,7 @@ export function rejectUnknownQuery(c: Context<ApiEnv>, accepted: readonly string
     if (values?.some((value) => value === '' || value !== values[0]))
       throw badRequest(`Supply a single true or false value for ${key}.`);
   }
+  for (const name of scalar) singleQueryValue(name, query[name]);
   const unknown = Object.keys(query).filter((key) => !accepted.includes(key));
   if (!unknown.length) return;
   const suggestions = unknown.flatMap((key) => {

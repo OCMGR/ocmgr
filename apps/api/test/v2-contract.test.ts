@@ -185,6 +185,27 @@ describe.skipIf(databaseUrl() === null)('/api/v2 against the spec', () => {
     expect(body.meta.recordCount).toBe(1);
   });
 
+  it('combines repeated cols with comma-separated columns on lists and detail reads', async () => {
+    for (const path of ['/api/v2/contacts', `/api/v2/contacts/${contactId}`]) {
+      const selected = await h.json(`${path}?cols=primaryEmail,tags,recordCount`);
+      expect(await h.json(`${path}?cols=primaryEmail&cols=tags,recordCount`)).toEqual(selected);
+    }
+  });
+
+  it.each([
+    '/api/v2/contacts?limit=1&limit=10',
+    '/api/v2/contacts?limit=0x10',
+    '/api/v2/activities?contactId=&contactId=c_123',
+    '/api/v2/tags?entityType=contact&entityType=organization',
+  ])('rejects invalid scalar parameters on %s', async (path) => {
+    const response = await h.request(path);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'invalid_parameters' },
+    });
+  });
+
   it('GET /contacts/{id} matches ContactResponse, and the id round-trips', async () => {
     const res = await h.request(`/api/v2/contacts/${contactId}?cols=${ALL_CONTACT_COLS}`);
     expect(res.status, await res.clone().text()).toBe(200);

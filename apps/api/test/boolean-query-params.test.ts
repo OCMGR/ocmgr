@@ -65,6 +65,15 @@ describe('boolean query parameters', () => {
       /limit must be a whole number/,
     );
   });
+
+  it('keeps zero and fractional score bounds, including decimal exponents', () => {
+    const review = route('/review');
+    const input = review.input(
+      context({ min_score: '0', max_score: '9.5e-1' }) as never,
+      undefined,
+    );
+    expect(review.definition.input.parse(input)).toMatchObject({ min_score: 0, max_score: 0.95 });
+  });
 });
 
 it('forwards opaque discovery cursors alongside child-resource IDs', () => {

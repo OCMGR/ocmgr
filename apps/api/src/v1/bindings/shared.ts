@@ -33,6 +33,7 @@ import type { Context } from 'hono';
 import type { z } from 'zod';
 import { badRequest, notFound } from '../../errors.js';
 import type { ApiEnv } from '../../principal.js';
+import { decimalQueryValue } from '../../query-value.js';
 
 export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -126,17 +127,19 @@ export const str = (c: Context<ApiEnv>, name: string): string | undefined => {
   return v === undefined || v === '' ? undefined : v;
 };
 
-/**
- * `limit=25`. Rejected rather than clamped: a client that asked for 5,000 rows
- * has misunderstood something, and silently giving it 200 hides that.
- */
-export const int = (c: Context<ApiEnv>, name: string): number | undefined => {
+export const numeric = (c: Context<ApiEnv>, name: string): number | undefined => {
   const raw = str(c, name);
   if (raw === undefined) return undefined;
-  const n = Number(raw);
-  if (!Number.isInteger(n)) {
-    throw badRequest(`${name} must be a whole number, got "${raw}"`);
-  }
+  const n = decimalQueryValue(raw);
+  if (n === undefined) throw badRequest(`${name} must be a decimal number.`);
+  return n;
+};
+
+/** Validate pagination controls without clamping them. */
+export const int = (c: Context<ApiEnv>, name: string): number | undefined => {
+  const n = numeric(c, name);
+  if (n !== undefined && !Number.isInteger(n))
+    throw badRequest(`${name} must be a whole number, got "${n}"`);
   return n;
 };
 

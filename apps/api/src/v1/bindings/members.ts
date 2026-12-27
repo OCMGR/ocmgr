@@ -47,8 +47,7 @@ export const binding16 = bindTool(TOOL_DEFINITIONS.list_notes, {
   input: (c) => ({
     targetType: c.req.query('targetType'),
     targetId: c.req.query('targetId'),
-    ...(c.req.query('cursor') ? { cursor: c.req.query('cursor') } : {}),
-    ...(c.req.query('limit') ? { limit: Number(c.req.query('limit')) } : {}),
+    ...only({ cursor: str(c, 'cursor'), limit: int(c, 'limit') }),
   }),
 });
 

@@ -49,6 +49,7 @@ import {
   list,
   listParams,
   prefixed,
+  queryValue,
   unprefixed,
   V2NotImplemented,
   v2Error,
@@ -245,8 +246,8 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
     rejectLightFilter(c);
     const params = listParams(c);
     const offset = decodeCursor(params.cursor);
-    const segmentRaw = c.req.query('segmentId');
-    const organizationId = c.req.query('organizationId');
+    const segmentRaw = queryValue(c, 'segmentId');
+    const organizationId = queryValue(c, 'organizationId');
     const page = await tenant<Awaited<ReturnType<typeof contactPage>>>(c, async (tx) => {
       const segment =
         segmentRaw === undefined || segmentRaw === ''
@@ -297,8 +298,8 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
     rejectLightFilter(c);
     const params = listParams(c);
     const offset = decodeCursor(params.cursor);
-    const contactId = c.req.query('contactId');
-    const organizationId = c.req.query('organizationId');
+    const contactId = queryValue(c, 'contactId');
+    const organizationId = queryValue(c, 'organizationId');
     const page = await tenant<Awaited<ReturnType<typeof activityPage>>>(c, (tx) =>
       activityPage(tx, {
         ...params,
@@ -456,7 +457,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
 
   app.get('/tags', requireScope('read'), async (c) => {
     const params = listParams(c);
-    const entityType = c.req.query('entityType');
+    const entityType = queryValue(c, 'entityType');
     const cursor = params.cursor ?? '';
     const filteredCursor =
       cursor.startsWith(FILTERED_TAG_CURSOR_PREFIX) &&
@@ -511,7 +512,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
   });
 
   app.get('/custom-fields', requireScope('read'), async (c) => {
-    const entityType = c.req.query('entityType');
+    const entityType = queryValue(c, 'entityType');
     const { fields } = await tenant<Awaited<ReturnType<typeof listCustomFields>>>(c, (tx) =>
       listCustomFields(tx, entityType !== undefined ? { entityType } : {}),
     );
@@ -624,7 +625,7 @@ export function apiV2Router(deps: ServerDeps): Hono<ApiEnv> {
 
 /** A requested restriction must never silently become an unrestricted listing. */
 function rejectLightFilter(c: Context<ApiEnv>): void {
-  const raw = c.req.query('lightFilter');
+  const raw = queryValue(c, 'lightFilter');
   if (raw === undefined) return;
   let expression: unknown;
   try {
@@ -678,7 +679,7 @@ function customFieldBody(field: {
 function isoRange(c: Context<ApiEnv>): { startDate?: string; endDate?: string } {
   const out: { startDate?: string; endDate?: string } = {};
   for (const name of ['startDate', 'endDate'] as const) {
-    const raw = c.req.query(name);
+    const raw = queryValue(c, name);
     if (raw === undefined || raw === '') continue;
     try {
       out[name] = instantParam(raw);

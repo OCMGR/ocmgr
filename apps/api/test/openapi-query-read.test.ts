@@ -54,6 +54,37 @@ it('marks a POST body optional when the path alone supplies a valid input', () =
 });
 
 describe('documented query parameters', () => {
+  it('preserves numeric bounds and list items for generated clients', () => {
+    const { paths } = openApiDocument() as {
+      paths: Record<string, { get: { parameters: { name: string; schema: unknown }[] } }>;
+    };
+    const schema = (path: string, name: string) =>
+      paths[path]?.get.parameters.find((p) => p.name === name)?.schema;
+    expect(schema('/v1/members', 'limit')).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 200,
+    });
+    expect(schema('/v1/events', 'limit')).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 500,
+    });
+    expect(schema('/v1/review', 'max_score')).toMatchObject({
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
+    });
+    expect(schema('/v1/export', 'member_ids')).toMatchObject({
+      type: 'array',
+      items: { type: 'string', format: 'uuid' },
+      minItems: 1,
+      maxItems: 500,
+    });
+    // Labels are sent as JSON, unlike the flat lists above.
+    expect(schema('/v1/activity/tone-eval', 'labels')).toMatchObject({ type: 'string' });
+  });
+
   it('are all read by their GET or DELETE binding', () => {
     const unread: string[] = [];
     for (const route of boundRoutes()) {
