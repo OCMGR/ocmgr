@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { inspectCsvUpload, readHeader, scanRows } from '@ocmgr/connector-csv';
 import { mapCsvUpload, proposeCsvMapping } from '@ocmgr/connectors';
-import { sendCsvUploadBatch } from '@ocmgr/core';
+import { CSV_UPLOAD_MAX_BATCH_BYTES, sendCsvUploadBatch } from '@ocmgr/core';
 import { CSV_UPLOAD_ROWS, importCsvBatch } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { z } from 'zod';
@@ -12,7 +12,7 @@ import { CliError } from '../errors.js';
 import { submitInbound } from '../worker.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
-/** Under the 768 KiB batch cap once JSON quoting is added. */
+/** Batching target. JSON escaping can still require splitting a batch. */
 const BATCH_CELL_BYTES = 512 * 1024;
 
 const StringArray = z.array(z.string());
@@ -99,9 +99,25 @@ export function registerCsvUpload(program: Command) {
         ) => {
           const delimiter = opts.delimiter === '\\t' ? '\t' : opts.delimiter;
           const options = { delimiter, relaxColumnCount: true };
-          const { headers, fileHash } = await inspectCsvUpload(opts.file, options);
+          const { headers, fileHash, largestRow } = await inspectCsvUpload(opts.file, options);
           if (!headers) throw new CliError('USAGE', `${basename(opts.file)} has no header row.`);
-          const observedAt = new Date().toISOString();
+          const upload = {
+            id: connectionId,
+            observedAt: new Date().toISOString(),
+            file: basename(opts.file),
+            headers,
+          };
+          // A batch can split down to one row. Every batch ID has the same
+          // encoded length as the file hash, including after a split.
+          const overhead = Buffer.byteLength(
+            JSON.stringify({ ...upload, batchId: fileHash, rows: [] }),
+          );
+          if (largestRow && overhead + largestRow.bytes > CSV_UPLOAD_MAX_BATCH_BYTES)
+            throw new CliError(
+              'USAGE',
+              `CSV record ${largestRow.record} cannot fit in a single upload batch.`,
+              `Reduce the row or header size to fit the ${CSV_UPLOAD_MAX_BATCH_BYTES / 1024} KiB limit including JSON encoding.`,
+            );
           const workspace = requireWorkspace(opts.workspace);
           const h = openHandles();
           const receipts: unknown[] = [];
@@ -112,14 +128,7 @@ export function registerCsvUpload(program: Command) {
             const batchId = createHash('sha256').update(`${fileHash}:${index}`).digest('hex');
             index += 1;
             await sendCsvUploadBatch(batch, batchId, async (part, id) => {
-              const input = {
-                id: connectionId,
-                batchId: id,
-                observedAt,
-                file: basename(opts.file),
-                headers,
-                rows: part,
-              };
+              const input = { ...upload, batchId: id, rows: part };
               const receipt = await h.db
                 .tenant(workspace, async (tx) => {
                   const result = await importCsvBatch(tx, input, terminalActor(), mapCsvUpload);

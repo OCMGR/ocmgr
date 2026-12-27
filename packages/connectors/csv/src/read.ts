@@ -169,6 +169,7 @@ async function* records(
 export async function inspectCsvUpload(file: string, options: ReadOptions) {
   const digest = createHash('sha256');
   let headers: string[] | undefined;
+  let largestRow: { record: number; bytes: number } | undefined;
   let record = 0;
   for await (const row of records(file, { ...options, digest })) {
     record++;
@@ -181,9 +182,11 @@ export async function inspectCsvUpload(file: string, options: ReadOptions) {
           `CSV record ${record} exceeds the upload limit.`,
           parsed.error.issues[0]?.message,
         );
+      const bytes = Buffer.byteLength(JSON.stringify(parsed.data));
+      if (!largestRow || bytes > largestRow.bytes) largestRow = { record, bytes };
     }
   }
-  return { headers, fileHash: digest.digest('hex') };
+  return { headers, fileHash: digest.digest('hex'), largestRow };
 }
 
 /** The header row, or `null` for an empty file. */

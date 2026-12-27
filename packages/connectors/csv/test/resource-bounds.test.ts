@@ -27,6 +27,7 @@ it('validates upload rows while hashing the exact bytes across stream chunks', a
     expect(await inspectCsvUpload(file, options)).toEqual({
       headers: ['name', 'company'],
       fileHash: createHash('sha256').update(body).digest('hex'),
+      largestRow: { record: 2, bytes: Buffer.byteLength(JSON.stringify(['Zoë\nSmith', 'Acme'])) },
     });
     await writeFile(file, `${body}ok,${'x'.repeat(100001)}`);
     await expect(inspectCsvUpload(file, options)).rejects.toThrow(/record 5002/);
