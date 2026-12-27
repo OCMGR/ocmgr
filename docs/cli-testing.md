@@ -27,10 +27,9 @@ hooks, global flags and repeated parsing with both Node and user argv forms.
 
 `test/cli-startup.test.ts` spawns the **compiled** binary with an ESM load listener
 and a CommonJS require hook. Both `--help` and `members search --help` must avoid
-`@ocmgr/api`, `@ocmgr/auth`, `better-auth`, `@polar-sh/sdk`,
-`@modelcontextprotocol/sdk` and `@hookdeck/outpost-sdk`, as well as the engine,
-database, MCP, events, pieces host and command implementations. A read-action
-check also proves the members handler runs without loading the HTTP/auth graph.
+`@ocmgr/api`, `@ocmgr/auth`, `better-auth`, `@modelcontextprotocol/sdk` and
+`@hookdeck/outpost-sdk`, as well as the engine, database, MCP, events, pieces
+host and command implementations. A read-action check also proves the members handler runs without loading the HTTP/auth graph.
 
 The startup budget is **600 ms median of five fresh processes** for `--help`,
 with instrumentation and compile caching disabled. This is a generous regression

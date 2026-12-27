@@ -1,6 +1,5 @@
-/** Database-free webhook boundary shared by the cells and the control plane. */
+/** The signature on every message from the control plane to a cell. */
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { validateEvent, WebhookVerificationError } from '@polar-sh/sdk/webhooks';
 
 export class PolarSignatureError extends Error {
   constructor(message: string) {
@@ -42,56 +41,4 @@ export function verifyForward(
   ) {
     throw new PolarSignatureError('Invalid forward signature');
   }
-}
-
-/** The SDK verifies first, then parses. Keep its signature failure distinct. */
-export function validatePolarEvent(
-  body: string | Buffer,
-  headers: Record<string, string>,
-  secret: string,
-) {
-  try {
-    return validateEvent(body, headers, secret);
-  } catch (error) {
-    if (error instanceof WebhookVerificationError)
-      throw new PolarSignatureError('Invalid Polar signature');
-    throw error;
-  }
-}
-
-export function verifyPolar(
-  body: string | Buffer,
-  headers: Record<string, string>,
-  secret: string,
-): void {
-  try {
-    validatePolarEvent(body, headers, secret);
-  } catch (error) {
-    if (error instanceof PolarSignatureError) throw error;
-    // A signed payload unknown to the SDK is still a delivery to forward.
-  }
-}
-
-/**
- * The SDK exposes no standalone parser. After authenticating the forward,
- * supply a locally signed Standard Webhooks envelope to its unchanged parser.
- * These generated headers never leave the process.
- */
-export function validateForwardedEvent(
-  body: string | Buffer,
-  headers: Record<string, string>,
-  secret: string,
-) {
-  verifyForward(body, headers, secret);
-  const id = headers['webhook-id'] ?? '';
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = createHmac('sha256', secret)
-    .update(`${id}.${timestamp}.`)
-    .update(body)
-    .digest('base64');
-  return validatePolarEvent(
-    body,
-    { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': `v1,${signature}` },
-    secret,
-  );
 }

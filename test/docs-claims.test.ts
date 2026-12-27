@@ -692,7 +692,6 @@ describe('the CLI startup page', () => {
       ['`@ocmgr/api`', "'/apps/api/'"],
       ['`@ocmgr/auth`', "'/packages/auth/'"],
       ['`better-auth`', "'/node_modules/better-auth/'"],
-      ['`@polar-sh/sdk`', "'/node_modules/@polar-sh/sdk/'"],
       ['`@modelcontextprotocol/sdk`', "'/node_modules/@modelcontextprotocol/sdk/'"],
       ['`@hookdeck/outpost-sdk`', "'/node_modules/@hookdeck/outpost-sdk/'"],
     ]) {

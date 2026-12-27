@@ -996,8 +996,8 @@ that routing is broken.
 This repository takes no money. Signup, checkout, invoices and subscription state
 belong to the hosted control plane in the internal repository, and there is no
 Polar client, plan, tier, allowance or price here. `packages/auth/src/polar-webhook.ts`
-is the one Polar file left: the control plane imports its signature functions, and
-`signForward` signs every control-to-cell message.
+keeps its old name but has nothing to do with Polar: `signForward` signs every
+control-to-cell message and `verifyForward` checks it.
 
 **One row, sent by the control plane.** On an instance with `OCMGR_HOSTED=1` and
 `OCMGR_POLAR_FORWARD_SECRET`, `POST /webhooks/control/hosting` takes a signed
