@@ -150,6 +150,13 @@ describe('the name-derived handle gate sees through handleStem', () => {
     expect(r.signals.find((s) => s.signal === 'handle')?.variant).not.toBe('equal');
   });
 
+  it('says that a handle is too long to compare, not that it is the name', () => {
+    const [line] = namesakes('Theodore Smith', 'quietfox'.repeat(100)).gate;
+    expect(line).toMatch(/^handle_derived_from_name: the handle is too long to compare/);
+    expect(line).not.toContain('quietfox');
+    expect(line).toContain('may restate the name');
+  });
+
   it('still lets an independent handle through without the gate', () => {
     const r = namesakes('Theodore Smith', 'quietfox');
     expect(handleNameRelation('quietfox', ['Theodore Smith']).dependence).toBe('independent');

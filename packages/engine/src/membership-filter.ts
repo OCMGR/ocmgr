@@ -28,12 +28,11 @@ export async function underestimatedMembership(
 /** Shared by legacy search and native member list/export. Names and IDs are
  * alternatives, blank-only input fails closed, and deleted tags never match. */
 export function memberTagFilter(namesIn: readonly string[], bounded = false): SQL {
-  const names = namesIn.map((name) => name.trim().toLowerCase()).filter(Boolean);
+  const names = namesIn.map((name) => name.trim()).filter(Boolean);
   if (names.length === 0) return sql`false`;
-  const wanted = sql.join(
-    names.map((name) => sql`${name}`),
-    sql`, `,
-  );
+  const list = (each: (name: string) => SQL): SQL => sql.join(names.map(each), sql`, `);
+  const wantedNames = list((name) => sql`lower(${name}::text)`);
+  const wantedIds = list((name) => sql`${name.toLowerCase()}`);
   // Resolve the live vocabulary once in the same statement. Repeating even
   // small tag-table lookups for every member would amplify stale statistics.
   if (bounded)
@@ -41,12 +40,12 @@ export function memberTagFilter(namesIn: readonly string[], bounded = false): SQ
     where mt.workspace_id = m.workspace_id and mt.member_id = m.id
       and mt.tag_id = any(array(
         select tg.id from ${schema.tags} tg where tg.deleted_at is null
-          and (lower(tg.name) in (${wanted}) or tg.id::text in (${wanted}))
+          and (lower(tg.name) in (${wantedNames}) or tg.id::text in (${wantedIds}))
       )) offset 0)`;
   return sql`exists (select 1 from ${schema.memberTags} mt
     join ${schema.tags} tg on tg.id = mt.tag_id
     where mt.member_id = m.id and tg.deleted_at is null
-      and (lower(tg.name) in (${wanted}) or tg.id::text in (${wanted})))`;
+      and (lower(tg.name) in (${wantedNames}) or tg.id::text in (${wantedIds})))`;
 }
 
 export interface MemberFilterRecovery {

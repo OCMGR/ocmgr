@@ -529,3 +529,50 @@ it('round-trips shipped and compiled responsiveness, including nested bindings',
 it('refuses a NUL character, which Postgres would answer by ending the connection', () => {
   expect(() => validateQuery('select 1 \0')).toThrow(/NUL character/);
 });
+
+/*
+ * The parser reads each of these as something else than PostgreSQL does and says
+ * nothing: `1e2` as a 1 named `e2`, `interval '1' day` as one second named `day`.
+ */
+it.each([
+  ['select 1e2', /1e2 in plain digits/],
+  ['select -  1_000', /1_000 in plain digits/],
+  ['select 0x1F', /0x1F in plain digits/],
+  ['select 1.5e3 as n', /1.5e3 in plain digits/],
+  ['select 9007199254740993 as n', /'9007199254740993'::numeric/],
+  ['select 1.00000000000000001 = 1 as n', /more than 15 digits/],
+  ['select 0.1234567890123456789 as n', /more than 15 digits/],
+  ["select now() - interval '1' day", /interval '1 day'/],
+  ["select now() - INTERVAL /* one */ '1' Month", /interval '1 Month'/],
+  ["select interval E'1' day", /interval '1 day'/],
+  ["select interval e'1' /* one */ hour", /interval '1 hour'/],
+  ["select interval N'1' year", /interval '1 year'/],
+  ['select interval $$1$$ day', /interval '1 day'/],
+  ["select 'it''s' as a, 1e2", /1e2 in plain digits/],
+  ["select E'it\\'s' as a, 1e2", /1e2 in plain digits/],
+  ['select 1 /* the rest', /must end with/],
+])('refuses %s, which would run as a different query', (source, reason) => {
+  expect(() => validateQuery(source)).toThrow(AnalyticsQueryError);
+  expect(() => validateQuery(source)).toThrow(reason);
+});
+
+it('ends a comment where Postgres does, at a carriage return', () => {
+  expect(validateQuery('select 1 as n -- scope\rwhere false').sql).toMatch(/where/i);
+});
+
+it('still allows the same characters where they are not numbers or units', () => {
+  for (const source of [
+    'select 9007199254740991 as big, 999999999999999 as n, 0.000000000000001 as tiny, 1.50 as m',
+    'select \'1e2\' as a, "1e2" from (select 1 as "1e2") t /* 1e2 /* 0x1F */ it\'s */ -- 1_000',
+    "select interval '1' as day, interval '1 day' as month",
+    'select t1.n1e2 from (select 1 as n1e2) t1',
+  ])
+    expect(() => validateQuery(source)).not.toThrow();
+});
+
+it.each([
+  ['a deep sum', `select ${'1+'.repeat(2_400)}1 as n`],
+  ['too many symbols', `select ${'('.repeat(16_000)}`],
+])('refuses %s as a query, not as a fault of the server', (_, source) =>
+  expect(() => validateQuery(source)).toThrow(AnalyticsQueryError),
+);

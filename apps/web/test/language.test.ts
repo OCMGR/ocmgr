@@ -126,6 +126,15 @@ describe('heldBecause, over the gate lines the scorer really writes', () => {
     );
   });
 
+  it('says that a handle is too long to compare, not that it is the name', () => {
+    const line =
+      'handle_derived_from_name: the handle is too long to compare with the name, so the only ' +
+      'agreeing anchor may restate the name; no independent signal agrees, so the pair needs a human';
+    expect(heldBecause(item({ gate: [line] }))).toBe(
+      'The handle is too long to compare with the name, so this may rest on one fact rather than two.',
+    );
+  });
+
   it('names the two handles a trailing number tells apart', () => {
     expect(heldBecause(item({ gate: [GATE.numberedSibling] }))).toBe(
       'Jsmith and jsmith2 differ only by a number on one source, which is how the second ' +

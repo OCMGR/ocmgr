@@ -22,7 +22,7 @@ function refuseBlankExportFilter(
     if ((TAG_PARAMS as readonly string[]).includes(name) && value.some((v) => v.includes(','))) {
       // A tag can be named ",". The router looks the names up, then reads again.
       const whole = c.get('wholeTagNames');
-      if (whole === undefined || value.some((v) => whole.has(v.trim().toLowerCase()))) return;
+      if (whole === undefined || value.some((v) => whole.has(v.trim()))) return;
     }
   } else if (value.trim() !== '') return;
   throw badRequest(

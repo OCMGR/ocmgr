@@ -35,6 +35,7 @@ import {
   TWO_FACTOR_FRESH_MS,
   writeScimAudit,
 } from '@ocmgr/auth';
+import { stripTrailingCharacters } from '@ocmgr/core';
 import { needsWorkspaceFactor, type TenantDb } from '@ocmgr/db';
 import { GrantTargets as GrantTargetsBody, ResetTwoFactorInput } from '@ocmgr/mcp';
 import type { Context, Hono } from 'hono';
@@ -338,7 +339,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     // Protocol callbacks carry their own state, or authenticate independently
     // of the browser. All other cookie mutations share the API's origin check,
     // including new endpoints mounted by Better Auth plugins.
-    const path = c.req.path.replace(/\/+$/, '');
+    const path = stripTrailingCharacters(c.req.path, '/');
     const protocol =
       path === '/auth/scim/v2' ||
       path.startsWith('/auth/scim/v2/') ||
@@ -378,7 +379,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       c.res.status >= 300 &&
       c.res.status < 400 &&
       /^\/auth\/(?:magic-link\/verify|verify-email|(?:sso\/)?callback\/[^/]+|sso\/saml2\/sp\/acs\/[^/]+)$/.test(
-        c.req.path.replace(/\/+$/, ''),
+        stripTrailingCharacters(c.req.path, '/'),
       )
     ) {
       const target = c.res.headers.get('location');
@@ -596,7 +597,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
 
   app.all('/auth/*', async (c) => {
     // Keep protocol endpoints; session client administration uses our scoped services.
-    const path = c.req.path.replace(/\/+$/, '');
+    const path = stripTrailingCharacters(c.req.path, '/');
     if (
       (path.startsWith('/auth/oauth2/') &&
         ![

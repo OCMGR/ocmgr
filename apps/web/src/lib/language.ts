@@ -335,7 +335,9 @@ function gateClause(code: string, detail: string): string {
     case 'no_anchor':
       return 'the evidence is all name-like, and nothing strong enough to anchor a link agrees';
     case 'handle_derived_from_name':
-      return 'the handle is just the name again, so this rests on one fact rather than two';
+      return /^the handle is too long/.test(detail)
+        ? 'the handle is too long to compare with the name, so this may rest on one fact rather than two'
+        : 'the handle is just the name again, so this rests on one fact rather than two';
     case 'hard_disagree': {
       const which = detail.match(/^([a-z_, ]+?) disagree/)?.[1];
       return which === undefined

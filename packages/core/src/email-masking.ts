@@ -1,4 +1,5 @@
 import { asciiDnsSeparators, IDNA_IGNORED_PATTERN, stripIdnaIgnored } from './normalise/domain.js';
+import { boundMarkRuns } from './normalise/suffix.js';
 
 /** Preserve the first Unicode code point and the domain, never the mailbox. */
 export function maskEmail(value: string): string {
@@ -158,7 +159,7 @@ export function replacePhonesIn(text: string, replace: (phone: string) => string
  */
 function domainToAscii(domain: string): string {
   try {
-    return new URL(`http://${domain}`).hostname;
+    return new URL(`http://${boundMarkRuns(domain)}`).hostname;
   } catch {
     return /^[\x21-\x7e]+$/.test(domain) ? domain.toLowerCase() : '';
   }

@@ -325,11 +325,14 @@ function linkEnds(text: string): (index: number) => number | undefined {
     let title = titles.get(mark);
     if (title === undefined || title.close <= start) {
       let close = start + 1;
-      while (close < text.length && text[close] !== mark) close += text[close] === '\\' ? 2 : 1;
-      title =
-        close < text.length
-          ? { close, end: closing(close + 1) }
-          : { close: Number.POSITIVE_INFINITY, end: undefined };
+      let end: number | undefined;
+      while (close < text.length && text[close] !== mark) {
+        // A backslash does not escape a line break: the title stays unclosed.
+        if (text[close] === '\\' && /[\n\r\u2028\u2029]/.test(text[close + 1] ?? '')) break;
+        close += text[close] === '\\' ? 2 : 1;
+      }
+      if (text[close] === mark) end = closing(close + 1);
+      title = { close: close < text.length ? close : Number.POSITIVE_INFINITY, end };
       titles.set(mark, title);
     }
     return title.end;

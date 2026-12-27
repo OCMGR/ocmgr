@@ -75,8 +75,11 @@ export function Detail({
   const conflicts = item.signals.filter((signal) => signal.outcome === 'disagree');
   const held = heldBecause(item);
   const caution = item.gate.some((line) => /no_anchor|handle_derived_from_name/.test(line));
+  const longHandle = item.gate.some((line) => line.includes('the handle is too long to compare'));
   const scoreTip = caution
-    ? 'The handle is just the name again, so this rests on one fact, not two. Check the conflict before merging.'
+    ? longHandle
+      ? held
+      : 'The handle is just the name again, so this rests on one fact, not two. Check the conflict before merging.'
     : held ||
       `Most likely first. Based on ${signals.length} agreeing signals; see the breakdown (E) for each one's weight.`;
   const settled = isSettled(item);

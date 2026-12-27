@@ -306,11 +306,7 @@ const castColumnNames: Record<string, string> = {
 const callColumnNames: Record<string, string> = { trim: 'btrim' };
 /** Internal execution policy, never part of QueryInput or a caller-supplied schema. */
 type GuardOptions = { allowArraySelect?: boolean };
-/** Unknown AST node types fail closed, including writable CTEs and SELECT INTO. */
-export function validateQuery(
-  source: string,
-  options: GuardOptions = {},
-): {
+type ValidatedQuery = {
   statement: Statement;
   sql: string;
   parameters: string[];
@@ -318,12 +314,93 @@ export function validateQuery(
   dateParameters: ReadonlySet<string>;
   /** The result's column names as the guard derives them; null is `?column?`. */
   columns: AnalyticsColumns;
-} {
+};
+
+/** The parser's time grows faster than the token count, and it holds the process. */
+const MAX_TOKENS = 5_000;
+const TOKEN =
+  /--[^\n\r]*|\/\*|[eE]'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|\$\$.*?\$\$|\$\d+|\d[\d.]*|\.\d+|[\p{L}_][\p{L}\p{N}_$]*|\S/gsu;
+const STRING_PART = /^(?:[eE]?'|\$\$|[nNbBxXuU]$|&$)/;
+const INTERVAL_FIELD = /^(?:year|month|day|hour|minute|second)$/i;
+
+/** The tokens, and the SQL with a space for each comment, whose end the parser can miss. */
+function readTokens(source: string): { tokens: RegExpExecArray[]; code: string } {
+  let code = '';
+  let last = 0;
+  const tokens: RegExpExecArray[] = [];
+  const token = new RegExp(TOKEN);
+  for (let found = token.exec(source); found; found = token.exec(source)) {
+    if (found[0] === '/*') {
+      const edge = /\/\*|\*\//g;
+      edge.lastIndex = token.lastIndex;
+      for (let depth = 1; depth > 0; ) {
+        const mark = edge.exec(source);
+        if (!mark) return refuse('A comment that starts with /* must end with */');
+        depth += mark[0] === '/*' ? 1 : -1;
+      }
+      token.lastIndex = edge.lastIndex;
+    }
+    if (found[0] === '/*' || found[0].startsWith('--')) {
+      code += `${source.slice(last, found.index)} `;
+      last = token.lastIndex;
+    } else tokens.push(found);
+    if (tokens.length > MAX_TOKENS) refuse(`SQL is limited to ${MAX_TOKENS} words and symbols`);
+  }
+  return { tokens, code: code + source.slice(last) };
+}
+
+/** A whole number that JavaScript keeps exactly. */
+const isWhole = (text: string): boolean => /^\d+$/.test(text) && Number.isSafeInteger(+text);
+
+/**
+ * Refuse the spellings that the parser reads as something else than Postgres
+ * does. It takes a word straight after a value for the column's name, so
+ * `1e2` is a 1 named `e2` and `interval '1' day` is one second named `day`,
+ * and it rounds a number to the 15 or so digits that a JavaScript number keeps.
+ * Returns the SQL without its comments.
+ */
+function checkedCode(source: string): string {
+  const { tokens, code } = readTokens(source);
+  tokens.forEach((token, i) => {
+    const text = token[0];
+    const next = tokens[i + 1];
+    if (/^[\d.]*\d[\d.]*$/.test(text)) {
+      if (next?.index === token.index + text.length && /^[\p{L}_]/u.test(next[0]))
+        refuse(
+          `Write the number ${text}${next[0]} in plain digits, with a space before the next word`,
+        );
+      if (text.replace('.', '').replace(/^0+/, '').length > 15 && !isWhole(text))
+        refuse(`The number ${text} has more than 15 digits; write '${text}'::numeric`);
+    }
+    if (/^interval$/i.test(text)) {
+      // The literal can have a prefix (`E'1'`) or go on in a second string.
+      let end = i + 1;
+      while (STRING_PART.test(tokens[end]?.[0] ?? '')) end += 1;
+      const unit = tokens[end]?.[0] ?? '';
+      if (end > i + 1 && INTERVAL_FIELD.test(unit))
+        refuse(`Write the unit inside the quotes: interval '1 ${unit}'`);
+    }
+  });
+  return code;
+}
+
+/** Unknown AST node types fail closed, including writable CTEs and SELECT INTO. */
+export function validateQuery(source: string, options: GuardOptions = {}): ValidatedQuery {
+  try {
+    return readQuery(source, options);
+  } catch (error) {
+    if (error instanceof RangeError) return refuse('SQL is nested too deeply');
+    throw error;
+  }
+}
+
+function readQuery(source: string, options: GuardOptions): ValidatedQuery {
   // Postgres reads a NUL as the end of the message, which looks like a lost connection.
   if (source.includes('\0')) refuse('SQL contains a NUL character (U+0000); remove it');
+  const code = checkedCode(source);
   let statements: Statement[];
   try {
-    statements = parse(source);
+    statements = parse(code);
   } catch {
     return refuse('SQL is outside the supported SELECT grammar');
   }

@@ -1,9 +1,10 @@
 /** Saved filter references are ids; names are an input and display vocabulary. */
 import { SegmentFilterError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { lowerNames } from './lower-names.js';
 
-type Ref = { id: string; name: string; deletedAt: Date | null };
+type Ref = { id: string; name: string; lowered: string; deletedAt: Date | null };
 type Mode = 'save' | 'read' | 'legacy';
 
 /** A mapper is shared across a page; it queries each vocabulary only if used. */
@@ -19,7 +20,12 @@ export function filterReferences(tx: TenantTx, mode: Mode, labels?: Record<strin
     let refs: Ref[];
     if (kind === 'tag') {
       tags ??= await tx
-        .select({ id: schema.tags.id, name: schema.tags.name, deletedAt: schema.tags.deletedAt })
+        .select({
+          id: schema.tags.id,
+          name: schema.tags.name,
+          lowered: sql<string>`lower(${schema.tags.name})`,
+          deletedAt: schema.tags.deletedAt,
+        })
         .from(schema.tags);
       refs = tags;
     } else {
@@ -27,18 +33,22 @@ export function filterReferences(tx: TenantTx, mode: Mode, labels?: Record<strin
         .select({
           id: schema.segments.id,
           name: schema.segments.name,
+          lowered: sql<string>`lower(${schema.segments.name})`,
           deletedAt: schema.segments.deletedAt,
         })
         .from(schema.segments);
       refs = segments;
     }
+    const nameOf = await lowerNames(
+      tx,
+      raw.filter((value) => typeof value === 'string').map((value) => value.trim()),
+    );
     return raw.map((value, index) => {
       if (typeof value !== 'string') return value;
-      const needle = value.trim().toLowerCase();
+      const needle = nameOf(value.trim());
       // An id wins even when another label happens to be named like that id.
       const ref =
-        refs.find((r) => r.id === needle) ??
-        refs.find((r) => !r.deletedAt && r.name.toLowerCase() === needle);
+        refs.find((r) => r.id === needle) ?? refs.find((r) => !r.deletedAt && r.lowered === needle);
       if (!ref || (mode === 'save' && ref.deletedAt)) {
         if (mode === 'save')
           throw new SegmentFilterError([

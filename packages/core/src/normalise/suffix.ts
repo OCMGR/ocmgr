@@ -19,3 +19,18 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
 export function wellFormed(value: string): string {
   return value.replace(LONE_SURROGATE, '\ufffd');
 }
+
+/**
+ * A run of combining marks longer than any script writes. The two half-width
+ * katakana voicing signs are letters that decompose to marks.
+ */
+const LONG_MARK_RUN = /([\p{M}\uff9e\uff9f]{256})[\p{M}\uff9e\uff9f]+/gu;
+
+/**
+ * The text with each run of combining marks cut to its first 256. Unicode
+ * normalisation sorts a run of marks in time that grows with the square of its
+ * length, so call this before it on text of any length.
+ */
+export function boundMarkRuns(value: string): string {
+  return value.replace(LONG_MARK_RUN, '$1');
+}

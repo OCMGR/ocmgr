@@ -321,7 +321,8 @@ export const StreamMapping = z.strictObject({
    * Exports repeat people — one row per segment membership is a common shape —
    * and re-emitting the row is not harmful (observations dedupe) but it does
    * inflate every count in the run report and hides the duplicates a customer
-   * should know about. Empty means "every row is distinct".
+   * should know about. Empty means "every row is distinct". In a CSV mapping the
+   * other cells must agree as well: a row that carries anything new is kept.
    */
   dedupe_key: ColumnIds.default([]),
   /** Column id of the activity's own id (`activity` streams). */

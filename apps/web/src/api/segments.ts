@@ -322,11 +322,16 @@ export function useSaveSegment() {
           same = page.segments.find((s) => s.name.trim().toLowerCase() === name);
           cursor = page.nextCursor;
         } while (same === undefined && cursor !== undefined);
-        if (same !== undefined)
-          throw new Error(
-            `A segment called “${same.name}” already exists. Choose another name, or open that one and change its filter.`,
+        const taken = (existing: string) =>
+          new Error(
+            `A segment called “${existing}” already exists. Choose another name, or open that one and change its filter.`,
           );
-        return unwrap(await api.POST('/v1/segments', { body }));
+        if (same !== undefined) throw taken(same.name);
+        const created = unwrap(await api.POST('/v1/segments', { body }));
+        // The server also finds a segment created since that check, and reads as
+        // the same some letters that the check does not, such as “İ” and “i”.
+        if (created.created === false) throw taken(created.name);
+        return created;
       }
       return unwrap(
         await api.PATCH('/v1/segments/{id}', { params: { path: { id: input.id } }, body }),
