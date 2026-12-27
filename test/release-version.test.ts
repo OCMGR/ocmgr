@@ -8,6 +8,7 @@ import { contextFor, RELEASE_TARGETS, TARGETS } from '../scripts/ci-local.mjs';
 import {
   breakingNotes,
   compareVersions,
+  createDraft,
   type Entry,
   entryFor,
   hasLiveSuites,
@@ -221,6 +222,25 @@ describe('publication gate', () => {
       contextFor('live'),
     ]);
   });
+
+  it('keeps the new draft from the answer that made it, as the list can miss it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ocmgr-release-draft-'));
+    const path = process.env.PATH;
+    // Every read fails, so only the answer to the POST can name the draft.
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh\ncase " $* " in *" POST "*) echo '{"id":7,"draft":true}' ;; *) exit 1 ;; esac\n`,
+      { mode: 0o755 },
+    );
+    try {
+      process.env.PATH = `${dir}:${path}`;
+      expect(createDraft('v0.0.1', 'Notes.', dir)).toEqual({ id: 7, draft: true });
+    } finally {
+      process.env.PATH = path;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('does not ask for live of a commit that predates the live suites', async () => {
     // v0.3.3 (c0cb2f2) was tagged before #95: no scripts/ci-live.mjs, so it
     // can never carry `local / live`, and finishing its publication must not stall.

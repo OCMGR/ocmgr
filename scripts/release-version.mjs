@@ -257,6 +257,43 @@ function githubRelease(version, cwd) {
 }
 
 /**
+ * Create the draft Release and return GitHub's own answer. Reading it back can
+ * miss it: the list leaves out a new draft for a while.
+ */
+export function createDraft(tag, notes, cwd = ROOT) {
+  const dir = mkdtempSync(join(tmpdir(), 'ocmgr-release-notes-'));
+  try {
+    const file = join(dir, 'notes.md');
+    writeFileSync(file, `${notes}\n`);
+    const created = must(
+      'gh',
+      [
+        'api',
+        '-X',
+        'POST',
+        `repos/${REPO}/releases`,
+        '-f',
+        `tag_name=${tag}`,
+        '-f',
+        `name=${tag}`,
+        '-F',
+        `body=@${file}`,
+        '-F',
+        'draft=true',
+        '-F',
+        'prerelease=false',
+        '-f',
+        'make_latest=false',
+      ],
+      { cwd },
+    );
+    return JSON.parse(created);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * Untagged versions select the latest first-parent change to their notes.
  * Tagged but unfinished publications retain the tag's immutable commit.
  */
@@ -458,39 +495,7 @@ async function publish(options) {
 
   let release = githubRelease(version, cwd);
   if (release) console.log(`release:publish: the GitHub Release for ${tag} already exists`);
-  else {
-    const dir = mkdtempSync(join(tmpdir(), 'ocmgr-release-notes-'));
-    try {
-      const file = join(dir, 'notes.md');
-      writeFileSync(file, `${notes}\n`);
-      must(
-        'gh',
-        [
-          'api',
-          '-X',
-          'POST',
-          `repos/${REPO}/releases`,
-          '-f',
-          `tag_name=${tag}`,
-          '-f',
-          `name=${tag}`,
-          '-F',
-          `body=@${file}`,
-          '-F',
-          'draft=true',
-          '-F',
-          'prerelease=false',
-          '-f',
-          'make_latest=false',
-        ],
-        { cwd },
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-    release = githubRelease(version, cwd);
-    if (!release) throw new Error(`cannot read newly created Release ${tag}`);
-  }
+  else release = createDraft(tag, notes, cwd);
 
   if (options.image) pushImage(options.image, version, commit, cwd);
   if (release.draft)
