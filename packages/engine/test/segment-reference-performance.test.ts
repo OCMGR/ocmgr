@@ -8,6 +8,9 @@ import { databaseUrl, freshDatabase, seedWorkspace } from '../../db/test/harness
 import { listSegments } from '../src/segment-store.js';
 import { measurePool } from './measure-pool.js';
 
+const VOCABULARY_READ =
+  /^select "id", "name", lower\([^)]*\), "deleted_at" from "(?:tags|segments)"$/;
+
 it.skipIf(databaseUrl() === null)(
   'shares vocabulary reads while keeping each segment labels separate',
   async () => {
@@ -73,9 +76,7 @@ it.skipIf(databaseUrl() === null)(
         measured.statements.length = 0;
         const started = performance.now();
         const page = await db.tenant(ws, (tx) => listSegments(tx, { query: 'Page', limit: 25 }));
-        const vocabularies = measured.statements.filter((s) =>
-          /^select "id", "name", "deleted_at" from "(?:tags|segments)"$/.test(s.text),
-        );
+        const vocabularies = measured.statements.filter((s) => VOCABULARY_READ.test(s.text));
         reports.push({
           label,
           ms: performance.now() - started,
@@ -106,9 +107,7 @@ it.skipIf(databaseUrl() === null)(
       const plain = await db.tenant(ws, (tx) => listSegments(tx, { query: 'Source' }));
       expect(plain.segments).toHaveLength(1);
       expect(plain.segments[0]?.referenceLabels).toEqual({});
-      expect(
-        measured.statements.some((s) => /^select "id", "name", "deleted_at" from/.test(s.text)),
-      ).toBe(false);
+      expect(measured.statements.some((s) => VOCABULARY_READ.test(s.text))).toBe(false);
       writeFileSync(
         join(tmpdir(), 'ocmgr-segment-reference-performance.json'),
         JSON.stringify(reports, null, 2),

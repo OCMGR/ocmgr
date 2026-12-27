@@ -698,24 +698,24 @@ function applyRows(
     if (record.fragments.length > 0) bump('identities');
     // Where a person's rows disagree on a field that holds one value, the first
     // row counts. Two values would each look new to every later import.
-    let kept = record.fragments;
+    let { fragments, custom } = record;
     if (record.repeatKey !== null) {
       const row = `${record.repeatKey}:${record.externalId}`;
       const told = single.get(row) ?? new Set();
-      kept = kept.filter((f) => !told.has(f.field));
-      for (const f of kept) if (!MULTI_VALUED_FIELDS.has(f.field)) told.add(f.field);
+      const isTold = (c: CustomValue) => c.kind === 'custom' && told.has(`custom:${c.key}`);
+      fragments = fragments.filter((f) => !told.has(f.field));
+      custom = custom.filter((c) => !isTold(c));
+      for (const f of fragments) if (!MULTI_VALUED_FIELDS.has(f.field)) told.add(f.field);
+      for (const c of custom) if (c.kind === 'custom') told.add(`custom:${c.key}`);
       single.set(row, told);
     }
-    out.fragments.push(...kept);
+    out.fragments.push(...fragments);
     out.activities.push(...record.activities);
     // On an activity stream the custom values are the event's payload,
     // which *is* stored, so they are not labels on a person.
     if (stream.kind === 'identity' && record.externalId !== null) {
-      mappingBudget.charge(
-        Buffer.byteLength(record.externalId) * record.custom.length,
-        record.custom.length,
-      );
-      out.labels.push(...labelsFor(record.externalId, record.custom, bump));
+      mappingBudget.charge(Buffer.byteLength(record.externalId) * custom.length, custom.length);
+      out.labels.push(...labelsFor(record.externalId, custom, bump));
     }
     bump('rejectedValues', record.rejected.length);
   }

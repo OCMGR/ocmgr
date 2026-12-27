@@ -217,15 +217,38 @@ describe('the contacts stream', () => {
     // One value per person for a field that holds one, as a second import would
     // otherwise find both of them new.
     const titles = map(
-      ['contact_token', 'full_name', 'job_title', 'emails'],
+      ['contact_token', 'full_name', 'job_title', 'Plan', 'tags'],
       [
-        ['ct_1', 'Ada', 'Engineer', 'ada@one.example'],
-        ['ct_1', 'Ada', 'Manager', 'ada@one.example,ada@two.example'],
+        ['ct_1', 'Ada', 'Engineer', 'Basic', 'One'],
+        ['ct_1', 'Ada', 'Manager', 'Pro', 'Two'],
       ],
     );
+    expect(titles.labels.map((label) => label.value ?? label.key).sort()).toEqual([
+      'Basic',
+      'One',
+      'Two',
+    ]);
     expect(titles.fragments.filter((f) => f.field === 'title').map((f) => f.value)).toEqual([
       'Engineer',
     ]);
+  });
+
+  it('maps a wide file of mostly empty cells within its budget', () => {
+    const headers = [
+      'contact_token',
+      'full_name',
+      ...Array.from({ length: 300 }, (_, n) => `C${n}`),
+    ];
+    const person = (n: number) => [`ct_${n}`, `Person ${n}`];
+    const rows = Array.from({ length: 200 }, (_, n) => person(n));
+    const mapped = mapCsvRows(
+      CsvConfig.parse({ browserUpload: true, mapping: 'commonroom-export' }),
+      // The last row pads the first one with empty cells, and says nothing new.
+      { file: 'contacts.csv', headers, rows: [...rows, [...person(0), ...Array(300).fill('')]] },
+      { connectionId: 'conn-1', ingestRunId: 'run-1', observedAt: '2026-09-07T00:00:00.000Z' },
+    );
+    expect(new Set(mapped.fragments.map((f) => f.externalId)).size).toBe(200);
+    expect(mapped.stats.duplicateRows).toBe(1);
   });
 
   it('refuses a value its column cannot be, and keeps the rest of the row', async () => {

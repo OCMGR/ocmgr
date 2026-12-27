@@ -540,6 +540,7 @@ it.each([
   ['select 0x1F', /0x1F in plain digits/],
   ['select 1.5e3 as n', /1.5e3 in plain digits/],
   ['select 9007199254740993 as n', /'9007199254740993'::numeric/],
+  ['select 1.00000000000000001 = 1 as n', /more than 15 digits/],
   ['select 0.1234567890123456789 as n', /more than 15 digits/],
   ["select now() - interval '1' day", /interval '1 day'/],
   ["select now() - INTERVAL /* one */ '1' Month", /interval '1 Month'/],

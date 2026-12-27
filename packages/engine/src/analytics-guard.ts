@@ -349,6 +349,9 @@ function readTokens(source: string): { tokens: RegExpExecArray[]; code: string }
   return { tokens, code: code + source.slice(last) };
 }
 
+/** A whole number that JavaScript keeps exactly. */
+const isWhole = (text: string): boolean => /^\d+$/.test(text) && Number.isSafeInteger(+text);
+
 /**
  * Refuse the spellings that the parser reads as something else than Postgres
  * does. It takes a word straight after a value for the column's name, so
@@ -366,7 +369,7 @@ function checkedCode(source: string): string {
         refuse(
           `Write the number ${text}${next[0]} in plain digits, with a space before the next word`,
         );
-      if (text.replace('.', '').replace(/^0+/, '').length > 15 && !Number.isSafeInteger(+text))
+      if (text.replace('.', '').replace(/^0+/, '').length > 15 && !isWhole(text))
         refuse(`The number ${text} has more than 15 digits; write '${text}'::numeric`);
     }
     if (/^interval$/i.test(text)) {

@@ -226,7 +226,7 @@ describe('the filter builder', () => {
     server.use(
       http.get('/v1/segments', () => HttpResponse.json({ segments: [], total: 0, limit: 100 })),
       http.post('/v1/segments', () =>
-        HttpResponse.json({ ...SEGMENTS[0], name: 'istanbul' }, { status: 201 }),
+        HttpResponse.json({ ...SEGMENTS[0], name: 'istanbul', created: false }, { status: 201 }),
       ),
     );
     const { user } = mountAt('/segments?open=new');

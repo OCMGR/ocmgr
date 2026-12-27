@@ -57,6 +57,7 @@ export interface MappedRecord {
   /**
    * The value the stream's `dedupe_key` produced, or `null` when the stream
    * declares none. Two records with the same non-null key are the same record.
+   * For a CSV row it hashes every cell, and compares rows of one file only.
    */
   dedupeKey: string | null;
   /**
@@ -92,6 +93,19 @@ function sha256(parts: readonly string[], budget: MappingBudget): string {
     budget.text(p, 1);
     budget.text(SEP);
     h.update(p).update(SEP);
+  }
+  return h.digest('hex').slice(0, 32);
+}
+
+/**
+ * A CSV row's cells under the headers, empty ones left out, so a short row and
+ * a padded one agree. It reads bytes that the record's budget already counts.
+ */
+function cellsHash(row: readonly string[], plan: HeaderPlan): string {
+  const h = createHash('sha256');
+  for (const { index } of plan.matches) {
+    const cell = row[index];
+    if (cell) h.update(`${index}${SEP}${cell}${SEP}`);
   }
   return h.digest('hex').slice(0, 32);
 }
@@ -489,10 +503,7 @@ export function applyRecord(
     const key = dedupeHash(keys, stream.dedupe_key, budget);
     if (mapping.format === 'json') dedupeKey = key;
     else {
-      const cells = plan.matches
-        .map((m) => [m.header, row[m.index] ?? ''] as const)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      dedupeKey = sha256(cells.flat(), budget);
+      dedupeKey = cellsHash(row, plan);
       // Several people can write from one shared mailbox.
       const shared = stream.dedupe_key.some((id) =>
         (mappedByColumn.get(id) ?? []).some((v) => v.includes('@') && isRoleAddress(v)),

@@ -328,9 +328,9 @@ export function useSaveSegment() {
           );
         if (same !== undefined) throw taken(same.name);
         const created = unwrap(await api.POST('/v1/segments', { body }));
-        // The server reads some letters as the same that this check does not,
-        // such as “İ” and “i”, and then answers with the existing segment.
-        if (created.name !== input.name.trim()) throw taken(created.name);
+        // The server also finds a segment created since that check, and reads as
+        // the same some letters that the check does not, such as “İ” and “i”.
+        if (created.created === false) throw taken(created.name);
         return created;
       }
       return unwrap(
