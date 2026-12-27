@@ -191,7 +191,7 @@ export async function listRoutingRules(
 export async function findRuleRow(tx: TenantTx, rule: string): Promise<RuleRow | undefined> {
   const match = UUID.test(rule)
     ? sql`r.id = ${rule}::uuid`
-    : sql`lower(r.name) = ${rule.toLowerCase()}`;
+    : sql`lower(r.name) = lower(${rule}::text)`;
   // Names are not unique, and a deleted rule keeps its name: deleting
   // "Champions → me" and making it again leaves two rows called that. A name
   // means the live one — `rule update "…" --disable` that landed on the

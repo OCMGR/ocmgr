@@ -300,13 +300,14 @@ export async function getTag(tx: TenantTx, tag: string): Promise<TagView> {
  * leaves a value that names a tag whole.
  */
 export async function liveTagNames(tx: TenantTx, values: readonly string[]): Promise<Set<string>> {
-  const wanted = [...new Set(values.map((v) => v.trim().toLowerCase()).filter((v) => v !== ''))];
+  const wanted = [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
   if (wanted.length === 0) return new Set();
-  const rows = await tx
-    .select({ name: sql<string>`lower(${tags.name})` })
-    .from(tags)
-    .where(and(isNull(tags.deletedAt), inArray(sql`lower(${tags.name})`, wanted)));
-  return new Set(rows.map((r) => r.name));
+  const { rows } = await tx.execute<{ name: string }>(sql`
+    select wanted.name from unnest(${sql.param(wanted)}::text[]) as wanted(name)
+    where exists (
+      select 1 from ${tags} t where t.deleted_at is null and lower(t.name) = lower(wanted.name)
+    )`);
+  return new Set(rows.map((r) => r.name.toLowerCase()));
 }
 
 /** The ID-first lookup is shared by full views and internal references. */
@@ -314,12 +315,16 @@ function tagLookupSql(tag: string) {
   /*
    * A uuid-shaped string is an id first and a name second. Trying only the
    * id would make an existing tag named like a uuid impossible to find.
+   *
+   * Postgres lower-cases both sides. JavaScript answers differently for some
+   * letters ("İ", or a capital sigma that ends a word), and a name the unique
+   * index refuses but this lookup misses can be neither found nor created.
    */
   const byId = UUID.test(tag);
   return {
     match: byId
-      ? sql`(t.id = ${tag}::uuid or lower(t.name) = ${tag.toLowerCase()})`
-      : sql`lower(t.name) = ${tag.toLowerCase()}`,
+      ? sql`(t.id = ${tag}::uuid or lower(t.name) = lower(${tag}::text))`
+      : sql`lower(t.name) = lower(${tag}::text)`,
     order: byId ? sql`order by (t.id = ${tag}::uuid) desc` : sql``,
   };
 }
@@ -456,6 +461,7 @@ async function ensureTag(
   tx: TenantTx,
   input: CreateTagInput,
   deferRecovery = false,
+  retried = false,
 ): Promise<{ row: typeof tags.$inferSelect; created: boolean; restored?: boolean }> {
   await assertTeamTagAdmin(tx, input.name, input.admin);
   const name = input.name.trim();
@@ -467,7 +473,7 @@ async function ensureTag(
   const [existing] = await tx
     .select()
     .from(tags)
-    .where(eq(sql`lower(${tags.name})`, name.toLowerCase()))
+    .where(sql`lower(${tags.name}) = lower(${name}::text)`)
     .limit(1);
   if (existing !== undefined) {
     if (existing.deletedAt === null) return { row: existing, created: false };
@@ -505,7 +511,12 @@ async function ensureTag(
     })
     .onConflictDoNothing()
     .returning();
-  if (row === undefined) return ensureTag(tx, input, deferRecovery);
+  if (row === undefined) {
+    // Look once more, never in a loop: this transaction holds the workspace's
+    // exclusive fence, so a name that is taken but cannot be found stays so.
+    if (retried) throw new Error('a tag name is taken but cannot be found');
+    return ensureTag(tx, input, deferRecovery, true);
+  }
   await auditDecision(
     tx,
     'tag.created',

@@ -2008,7 +2008,7 @@ async function applyOrganisationTag(
     .from(tagsTable)
     .where(
       or(
-        sql`lower(${tagsTable.name}) = ${name.toLowerCase()}`,
+        sql`lower(${tagsTable.name}) = lower(${name}::text)`,
         sql`${tagsTable.id}::text = ${name.toLowerCase()}`,
       ),
     )
@@ -2090,7 +2090,7 @@ export async function untagOrganisation(
     .from(tagsTable)
     .where(
       or(
-        sql`lower(${tagsTable.name}) = ${name.toLowerCase()}`,
+        sql`lower(${tagsTable.name}) = lower(${name}::text)`,
         sql`${tagsTable.id}::text = ${name.toLowerCase()}`,
       ),
     )

@@ -442,13 +442,14 @@ async function resolveSegments(
     wanted = (
       await filterReferences(tx, 'save')({ field: 'contact.segments', value: [...wanted] }, path)
     ).value;
-  const needles = [...new Set(wanted.map((w) => w.trim().toLowerCase()).filter((w) => w !== ''))];
+  const needles = [...new Set(wanted.map((w) => w.trim()).filter((w) => w !== ''))];
   if (needles.length === 0) return [];
-  const list = sql`${sql.param(needles)}::text[]`;
+  const ids = sql`${sql.param(needles.map((w) => w.toLowerCase()))}::text[]`;
+  const names = sql`array(select lower(w) from unnest(${sql.param(needles)}::text[]) w)`;
   const rows = (
     await tx.execute<SegmentRef>(sql`
       select s.id, s.name, s.definition, s.statuses from ${segments} s
-      where s.deleted_at is null and (s.id::text = any(${list}) or (lower(s.name) = any(${list})
+      where s.deleted_at is null and (s.id::text = any(${ids}) or (lower(s.name) = any(${names})
         and not exists (select 1 from ${segments} known_id where known_id.id::text = lower(s.name))))
     `)
   ).rows;
@@ -466,7 +467,7 @@ async function resolveCustomField(
   needle: string,
 ): Promise<CustomFieldRef | undefined> {
   const exact = needle.trim();
-  const lowered = exact.toLowerCase();
+  const lowered = sql`lower(${exact}::text)`;
   /*
    * Neither a name nor a key is unique case-insensitively — keys are unique
    * as written, so a CSV header `Plan` and a push's `plan` are two fields —
@@ -900,8 +901,8 @@ async function compileCustomField(
   const custom = await resolveCustomField(ctx.tx, name);
   if (custom === undefined) {
     const organisationOnly = await ctx.tx.execute(sql`select id from ${customFields}
-      where subject = 'organisation' and (lower(name) = ${name.toLowerCase()}
-        or lower(key) = ${name.toLowerCase()} or id::text = ${name}) limit 1`);
+      where subject = 'organisation' and (lower(name) = lower(${name}::text)
+        or lower(key) = lower(${name}::text) or id::text = ${name}) limit 1`);
     if (organisationOnly.rows.length)
       throw usage(
         `${path}.field`,

@@ -244,8 +244,8 @@ export async function findSegmentRow(
    */
   const byId = UUID.test(segment);
   const match = byId
-    ? sql`(s.id = ${segment}::uuid or lower(s.name) = ${segment.toLowerCase()})`
-    : sql`lower(s.name) = ${segment.toLowerCase()}`;
+    ? sql`(s.id = ${segment}::uuid or lower(s.name) = lower(${segment}::text))`
+    : sql`lower(s.name) = lower(${segment}::text)`;
   const [row] = (
     await tx.execute<SegmentRow>(sql`
       select s.id, s.name, s.description, s.entity_type, s.definition, s.statuses, s.pinned, s.created_by, s.created_at, s.evaluated_at, s.refresh_queued_at, s.refresh_pages_done,
