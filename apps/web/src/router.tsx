@@ -435,11 +435,11 @@ const membersRoute = createRoute({
   path: '/members',
   component: screen(() => import('./screens/Members.js').then((m) => m.Members)),
   validateSearch: discarding(MEMBERS_KEYS, (search: Record<string, unknown>) => {
-    const q = text(search.q);
+    const q = filterText(search.q);
     const source = text(search.source);
     const connection = text(search.connection);
     const organisation = text(search.organisation);
-    const tag = text(search.tag);
+    const tag = filterText(search.tag);
     const segment = text(search.segment);
     const filter = filterParam(search.filter);
     // Whole days back from today, capped at a century so `daysAgo` stays within
@@ -498,8 +498,8 @@ const organisationsSearch = discarding(
   ['filter', 'q', 'min', 'corporate', 'tag', 'team', 'open', 'sort'],
   (search: Record<string, unknown>) => {
     const filter = filterParam(search.filter);
-    const q = text(search.q);
-    const tag = text(search.tag);
+    const q = filterText(search.q);
+    const tag = filterText(search.tag);
     const open = text(search.open);
     // A finite whole number of people, as `min_members` requires.
     const min = decimal(search.min);
@@ -705,6 +705,12 @@ function text(value: unknown): string | undefined {
   return undefined;
 }
 
+// In free-text filters, ?q=null names the literal word. Keep null out of
+// navigation IDs and leave structured filters to their own parser.
+function filterText(value: unknown) {
+  return value === null ? 'null' : text(value);
+}
+
 // The router parses JSON before validation. Keep an object-shaped filter for
 // the screen's own language parser, and let it warn about other supplied values
 // (including duplicate parameters) instead of treating them as absent.
@@ -772,11 +778,12 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
   // the tag 2024, though the router read both as numbers.
   const organisation = text(search.organisation);
   const segment = text(search.segment);
-  const actorTag = text(search.actor_tag);
-  const tag = text(search.tag);
+  const actorTag = filterText(search.actor_tag);
+  const tag = filterText(search.tag);
+  const excludedTag = filterText(search.exclude_activity_tag);
   const source = text(search.source);
-  const type = text(search.type);
-  const title = text(search.title);
+  const type = filterText(search.type);
+  const title = filterText(search.title);
   return {
     ...(isChoice(search.tone, ['positive', 'neutral', 'negative', 'mixed', 'unclear'])
       ? { tone: search.tone as ShownTone }
@@ -796,9 +803,7 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
     ...(search.team === 'only' ? { team: 'only' as const } : {}),
     ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
     ...(search.first === true ? { first: true as const } : {}),
-    ...(text(search.exclude_activity_tag) !== undefined
-      ? { exclude_activity_tag: text(search.exclude_activity_tag) }
-      : {}),
+    ...(excludedTag !== undefined ? { exclude_activity_tag: excludedTag } : {}),
     ...(search.sort === 'oldest' || search.sort === 'newest'
       ? { sort: search.sort as 'oldest' | 'newest' }
       : {}),

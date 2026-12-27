@@ -94,11 +94,26 @@ describe('/settings', () => {
   });
 });
 
-/*
- * Numeric-looking title text must remain searchable, just as it is on
- * Members: `?title=404` means the text "404".
- */
-describe('numeric text on the routes that read text', () => {
+describe('literal text on the routes that read text', () => {
+  it.each([
+    ['/members?q=null', '/v1/members', 'query'],
+    ['/organisations?q=null', '/v1/organisations', 'query'],
+    ['/activity?view=all&tag=null', '/v1/activity', 'tags'],
+    ['/activity?view=all&title=null', '/v1/activity', 'title'],
+    ['/activity?view=all&actor_tag=null', '/v1/activity', 'actor_tags'],
+  ])('keeps the literal word null in %s', async (url, path, key) => {
+    mountAt(url);
+    await waitFor(() => expect(sent(path)).toBeDefined());
+    expect(sent(path)?.get(key)).toBe('null');
+  });
+
+  it('does not turn a null selection into an organization detail link', async () => {
+    const { router } = mountAt('/organisations?open=null&tag=null');
+    await waitFor(() => expect(sent('/v1/organisations')).toBeDefined());
+    expect(router.state.location.pathname).toBe('/organisations');
+    expect(sent('/v1/organisations')?.get('tag')).toBe('null');
+  });
+
   it('/activity?title=404 searches the title "404" and keeps a numeric tag', async () => {
     mountAt('/activity?title=404&tag=2024');
     await waitFor(() => expect(sent('/v1/activity')?.get('title')).toBe('404'));
