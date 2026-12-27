@@ -1,21 +1,20 @@
 import { extractUrls } from '@ocmgr/core';
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { referenceSpans } from './long-markdown.js';
 
 /**
  * The Markdown parser's time grows with the square of some short repeated
  * patterns (`1. 1. 1. …`), and a forum post can hold 32,000 characters: one post
- * held a worker for ten seconds. Longer text is scanned without the parser.
+ * held a worker for ten seconds. Longer text goes to a simpler reader.
  */
 const MAX_PARSED_LENGTH = 8_000;
-/** A reference definition's first line: its destination alone is never a claim or a mention. */
-const DEFINITION_LINE = /^[ \t>]*\[[^\]\n]*\]:.*$/gm;
 
 /** Resolve CommonMark reference links before giving a profile's claims or a
  * post's mentions to the URL scanner. Reference definitions are never claims
  * in their own right, and an unused definition must not leak its destination. */
 export function markdownUrls(text: string): string[] {
   if (!text.includes(']:') && !text.includes('](')) return extractUrls(text);
-  if (text.length > MAX_PARSED_LENGTH) return extractUrls(text.replace(DEFINITION_LINE, ''));
+  if (text.length > MAX_PARSED_LENGTH) return extractUrls(text, referenceSpans(text));
   const nodes = fromMarkdown(text).children.slice().reverse();
   const definitions = new Map<string, string>();
   const references: { start: number; end: number; id: string }[] = [];

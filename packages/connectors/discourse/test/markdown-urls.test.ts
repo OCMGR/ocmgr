@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { expectLinearTime } from '../../../core/test/linear-time.js';
 import { markdownUrls } from '../src/markdown-urls.js';
 
 it('resolves linked reference definitions and skips unused URLs and titles', () => {
@@ -39,10 +40,32 @@ it('uses the source positions of nested or quoted references', () => {
   expect(markdownUrls(bio)).toEqual(['https://github.com/ada']);
 });
 
-it.each(['1. ', '*a_', '\n=', '[a](b ('])('reads a long post of repeated %j quickly', (chunk) => {
-  const started = performance.now();
-  markdownUrls(`[home]: /x\n\n${chunk.repeat(32_000 / chunk.length)}`);
-  expect(performance.now() - started).toBeLessThan(1_000);
+it.each(['1. ', '*a_', '\n=', '[a](b (', '[\r', '[a]: b (\n\n', '[a]: b "\n', '[[a][]['])(
+  'reads a long post of repeated %j in linear time',
+  (chunk) =>
+    expectLinearTime((n) => markdownUrls(`[home]: /x\n\n${chunk.repeat(n / chunk.length)}](x)`)),
+);
+
+/** Text after the reference, so that it is too long for the Markdown parser. */
+const PADDING = `\n\n${'word '.repeat(2_000)}`;
+
+it.each([
+  ['a used definition', '[my github.com/editor profile][home]\n\n[home]: https://github.com/ada'],
+  ['an unused definition on two lines', '[unused]:\n  <https://github.com/other>'],
+  [
+    'a quoted one with its title below',
+    '> [a github.com/x][q]\n>\n> [q]:\n>  <x.com/q>\n>  "x.com/t"',
+  ],
+  [
+    'collapsed and shortcut references',
+    '[w][] and [W]\n\n[w]: github.com/w&amp;1\n[w]: github.com/z',
+  ],
+  ['a link inside a label', '[a [b](x.com/in) x.com/out][home]\n\n[home]: x.com/home'],
+  ['a line that only looks like a definition', 'text\n[home]: x.com/prose'],
+  ['a reference that nothing defines', '[my x.com/editor][nope]\n\n[home]: x.com/home'],
+  ['old line endings', '[my x.com/editor][home]\r\r[home]: x.com/home'],
+])('reads %s in a long post as in a short one', (_, text) => {
+  expect(markdownUrls(text + PADDING)).toEqual(markdownUrls(text));
 });
 
 it('still finds links in a long post, and still ignores definitions nothing uses', () => {

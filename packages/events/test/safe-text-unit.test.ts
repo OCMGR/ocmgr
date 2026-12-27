@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { expectLinearTime } from '../../core/test/linear-time.js';
 import { safeText } from '../src/safe-text.js';
 
 it('omits the whole token that holds an address, wherever it stands', () => {
@@ -7,8 +8,7 @@ it('omits the whole token that holds an address, wherever it stands', () => {
   );
 });
 
-it('reads a long token with no address once', () => {
-  const started = performance.now();
+it('reads a long token with no address in linear time', () => {
   expect(safeText('a'.repeat(128_000))).toHaveLength(128_000);
-  expect(performance.now() - started).toBeLessThan(1_000);
+  expectLinearTime((n) => safeText('a'.repeat(n)));
 });

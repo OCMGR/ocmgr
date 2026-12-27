@@ -294,6 +294,35 @@ function markdownDestinations(text: string): Map<number, number> {
   return destinations;
 }
 
+const TITLE_CLOSE: Readonly<Record<string, string>> = { '"': '"', "'": "'", '(': ')' };
+
+/**
+ * Reads the Markdown title after `index`, past any spaces, and gives the index
+ * after it, or `index` itself when no title is there.
+ *
+ * Give it rising indexes: it looks for each closing mark once, so links with
+ * unclosed titles cannot each read the rest of the text again.
+ */
+export function markdownTitles(text: string): (index: number) => number {
+  const spaces = /\s*/y;
+  const closes = new Map<string, number>();
+  return (index) => {
+    spaces.lastIndex = index;
+    spaces.test(text);
+    const start = spaces.lastIndex;
+    const mark = TITLE_CLOSE[text[start] ?? ''];
+    if (mark === undefined) return index;
+    const known = closes.get(mark);
+    if (known === undefined || known <= start) {
+      let at = start + 1;
+      while (at < text.length && text[at] !== mark) at += text[at] === '\\' ? 2 : 1;
+      closes.set(mark, at < text.length ? at : Number.POSITIVE_INFINITY);
+    }
+    const at = closes.get(mark) as number;
+    return at === Number.POSITIVE_INFINITY ? index : at + 1;
+  };
+}
+
 /** URLs and bare profile paths mentioned in free text. A Markdown connector can
  * supply reference ranges by opening bracket, with a URL only for a used link. */
 export function extractUrls(
@@ -308,9 +337,8 @@ export function extractUrls(
   const starts = /\[|(?<![^\s<(["'`])[^\s<>"'`()[\]/?#]*[/?#]/g;
   const urlPrefix =
     /^(?:https?:\/\/|(?:www\.)?(?:github\.com|twitter\.com|x\.com|linkedin\.com\/in)\/)./i;
-  // Bound the title, so that links with unclosed titles cannot each rescan the rest of the text.
-  const linkTail =
-    /(?:\s+(?:"(?:\\.|[^"\\]){0,1000}"|'(?:\\.|[^'\\]){0,1000}'|\((?:\\.|[^)\\]){0,1000}\)))?\s*\)/y;
+  const linkTail = markdownTitles(text);
+  const closing = /\s*\)/y;
   for (let m = starts.exec(text); m !== null; m = starts.exec(text)) {
     let start = m.index;
     let end = starts.lastIndex;
@@ -358,8 +386,10 @@ export function extractUrls(
     if (urlPrefix.test(url)) out.add(url);
     if (markdown) {
       // A title describes the destination and may itself mention another profile.
-      linkTail.lastIndex = angled && text[end] === '>' ? end + 1 : end;
-      if (linkTail.test(text)) end = linkTail.lastIndex;
+      const from = angled && text[end] === '>' ? end + 1 : end;
+      const afterTitle = /\s/.test(text[from] ?? '') ? linkTail(from) : from;
+      closing.lastIndex = afterTitle;
+      if (closing.test(text)) end = closing.lastIndex;
     }
     starts.lastIndex = end;
   }

@@ -23,6 +23,8 @@
  * must survive the round trip.
  */
 
+import { stripTrailingCharacters } from './normalise/suffix.js';
+
 const ISO_DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})Z?$/i;
 const ISO_DATE_TIME =
   /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
@@ -53,18 +55,21 @@ const MONTHS = [
 ] as const;
 
 /**
- * No date is written in more characters than this: `Date.toString()` with its
- * zone name takes about 90. The patterns above look back and forth over runs of
+ * No date is written in more characters than this, apart from an ISO date's
+ * fraction and repeated spaces: `Date.toString()` with its zone name takes
+ * about 90. The patterns for the other forms look back and forth over runs of
  * spaces and digits, so their time grows with the square of the text, and one
  * long value from a request would hold the process for minutes.
  */
 const MAX_DATE_LENGTH = 256;
 
-/** The text of a value short enough to be a date, trimmed. */
+/** The text of a value that can be a date, trimmed. */
 function dateText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
-  return text.length <= MAX_DATE_LENGTH ? text : undefined;
+  if (text.length <= MAX_DATE_LENGTH || ISO_DATE_TIME.test(text)) return text;
+  const spaced = text.replace(/\s+/g, ' ');
+  return spaced.length <= MAX_DATE_LENGTH ? spaced : undefined;
 }
 
 /** Keep an ISO source's fractional seconds without changing how the caller parsed legacy dates. */
@@ -75,7 +80,7 @@ export function preciseIsoTimestamp(source: string, parsedIso?: string): string 
   // Zeros past the millisecond add no precision. Dropping them keeps a source
   // that pads to microseconds (Calendly's `.000000Z`) on the familiar spelling.
   const iso = instant.at.toISOString();
-  const extra = instant.text.slice(iso.length - 1, -1).replace(/0+$/, '');
+  const extra = stripTrailingCharacters(instant.text.slice(iso.length - 1, -1), '0');
   // Legacy input can use the caller's local timezone. Keep its interpretation
   // of the date and second. Take all fractional digits from the source,
   // including milliseconds that Date may have shifted on long fractions.

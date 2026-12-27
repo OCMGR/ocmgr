@@ -49,7 +49,12 @@ export const LEADING_THE = 'the';
 
 export const HANDLE_MIN_LENGTH = 4;
 
-const MAX_HANDLE_FORMS_LENGTH = 512;
+/**
+ * No name is longer than this, so a longer form cannot be one. The forms of a
+ * handle are together as long as its square, and a pushed record or a file
+ * chooses the handle.
+ */
+const MAX_HANDLE_FORM_LENGTH = 512;
 
 /** A lower-case letter then a capital: the boundary `handleWords` splits a camelCase handle at. */
 const CAMEL_BOUNDARY = /(\p{Ll})(\p{Lu})/gu;
@@ -86,30 +91,39 @@ export function normaliseHandle(raw: string): string {
 }
 
 /**
- * Run the stemming loop, reporting every form it passes through to `onForm`:
- * the normalised handle first, then each strip in turn. `null` as the result
- * when the handle is nothing but a suffix.
+ * Run the stemming loop, reporting the forms it passes through to `onForm`:
+ * the normalised handle first, then each strip in turn that is short enough
+ * to be a name. `null` as the result when the handle is nothing but a suffix.
  */
 function stemLoop(raw: string, onForm?: (form: string) => void): string | null {
   const words = handleWords(raw);
   if (words.length === 0) return null;
-  const strip = (): void => onForm?.(words.join(''));
-  strip();
+  // Where the words still in the handle begin, and how many characters they
+  // have: moving or joining them on every strip would read them all again.
+  let start = 0;
+  let length = words.reduce((sum, word) => sum + word.length, 0);
+  const text = (): string => words.slice(start).join('');
+  onForm?.(text());
+  const strip = (count: number): void => {
+    length -= count;
+    if (length <= MAX_HANDLE_FORM_LENGTH) onForm?.(text());
+  };
   let changed = true;
   while (changed) {
     changed = false;
+    const several = words.length - start > 1;
     const last = words[words.length - 1] as string;
     const noDigits = stripTrailingCharacters(last, '0123456789');
-    if (noDigits !== last && (noDigits.length > 0 || words.length > 1)) {
+    if (noDigits !== last && (noDigits.length > 0 || several)) {
       if (noDigits.length > 0) words[words.length - 1] = noDigits;
       else words.pop();
-      strip();
+      strip(last.length - noDigits.length);
       changed = true;
       continue;
     }
     for (const suffix of HANDLE_SUFFIXES) {
       // A handle that *is* a suffix carries no identity at all.
-      if (words.length === 1 && last === suffix) return null;
+      if (!several && last === suffix) return null;
       if (last === suffix) {
         words.pop();
       } else if (
@@ -122,24 +136,24 @@ function stemLoop(raw: string, onForm?: (form: string) => void): string | null {
       } else {
         continue;
       }
-      strip();
+      strip(suffix.length);
       changed = true;
       break;
     }
     if (changed) continue;
-    if (words.length > 1 && SEPARATED_HANDLE_SUFFIXES.includes(last)) {
+    if (several && SEPARATED_HANDLE_SUFFIXES.includes(last)) {
       words.pop();
-      strip();
+      strip(last.length);
       changed = true;
       continue;
     }
-    if (words.length > 1 && words[0] === LEADING_THE) {
-      words.shift();
-      strip();
+    if (several && words[start] === LEADING_THE) {
+      start += 1;
+      strip(LEADING_THE.length);
       changed = true;
     }
   }
-  return words.join('');
+  return text();
 }
 
 /**
@@ -158,15 +172,9 @@ export function handleStem(raw: string, minLength = HANDLE_MIN_LENGTH): string |
  * `theodore`. Whoever asks "is this handle the name?" has to ask it of each:
  * a strip can land on a string that is no longer the name.
  *
- * A handle longer than any platform allows reports only its two ends. Its forms
- * together are as long as the square of the handle, so a long one from a pushed
- * record or a file would hold the matcher.
+ * After the first, a form too long to be a name is left out.
  */
 export function handleForms(raw: string): string[] {
-  if (raw.length > MAX_HANDLE_FORMS_LENGTH) {
-    const stem = stemLoop(raw);
-    return [...new Set([normaliseHandle(raw), ...(stem === null ? [] : [stem])])];
-  }
   const forms = new Set<string>();
   stemLoop(raw, (form) => forms.add(form));
   return [...forms];
