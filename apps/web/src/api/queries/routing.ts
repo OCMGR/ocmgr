@@ -260,13 +260,9 @@ export function useDeliveriesFor(activityIds: readonly string[]) {
         do {
           const page: DeliveryList = unwrap(
             await api.GET('/v1/routing-deliveries', {
-              // Comma-joined, as `include` and `fields` are: the route reads
-              // the parameter with `list()`, which splits on commas *and*
-              // accepts repeats, and one long value is one query string
-              // rather than twenty-five.
               params: {
                 query: {
-                  activity_ids: ids.join(','),
+                  activity_ids: ids,
                   limit: 200,
                   ...(cursor !== undefined ? { cursor } : {}),
                 },

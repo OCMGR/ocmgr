@@ -304,6 +304,35 @@ describe('Sources connect links', () => {
 
 describe('Sources webhook menu', () => {
   it.each([
+    ['commonroom-compat', 'active', null],
+    ['commonroom-compat', 'paused', 'Resume'],
+    ['generic', 'active', 'Pause'],
+  ] as const)(
+    'shows only effective pause controls for %s (%s)',
+    async (connector, status, action) => {
+      const source = {
+        ...CONNECTIONS[0],
+        kind: 'generic',
+        connector,
+        status,
+        name: 'Product events',
+      };
+      server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [source] })));
+      for (const path of ['/sources', '/sources/c1']) {
+        const { user, unmount } = mountAt(path);
+        await user.click(await screen.findByRole('button', { name: 'Actions for Product events' }));
+        const toggle = screen.queryByRole('menuitem', { name: /^(Pause|Resume)$/ });
+        if (action) expect(toggle).toHaveTextContent(action);
+        else expect(toggle).toBeNull();
+        if (status === 'paused' && path === '/sources/c1') {
+          expect(screen.getByText(/Common Room API pushes still arrive/)).toBeVisible();
+        }
+        unmount();
+      }
+    },
+  );
+
+  it.each([
     'enrichment',
     'csv',
     'slack-export',

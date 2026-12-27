@@ -16,6 +16,23 @@ it('keeps a typed numeric tag as the text it was typed as', () => {
   });
   expect(routingDraftSearch({ tag: Number.NaN })).not.toHaveProperty('tag');
 });
+it('keeps literal null filters when saving a shared routing draft', async () => {
+  const { user } = mountAt(
+    '/settings?section=routing&rule=new&source=github&type=null&tag=null&actor_tag=null',
+  );
+  expect(await screen.findByLabelText('Activity tag')).toHaveValue('null');
+  expect(screen.getByLabelText('Person tag')).toHaveValue('null');
+  await pickSlackTarget(user, 'C0WINS');
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({
+      event_types: ['null'],
+      filter: { activity_tags: ['null'], tags: ['null'] },
+    }),
+  );
+});
 it('carries each supported field and names every unsupported filter', () => {
   const draft = activityRoutingDraft({
     source: 'github',
@@ -46,6 +63,9 @@ it('carries each supported field and names every unsupported filter', () => {
   expect(
     routingDraftSearch({
       source: [],
+      segment: null,
+      tag: 't'.repeat(257),
+      actor_tag: ['tag'],
       type: {},
       tone: 'unknown',
       member: 'invalid',

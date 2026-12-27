@@ -89,21 +89,20 @@ export interface QueryParam {
  *
  * `filters` / `filter` are flattened: a REST client writes `?source=github`,
  * not `?filters[source]=github`, and the binding reads it back the same way.
- * Numbers arrive as strings, so their schemas are coerced for the document's
- * sake — the actual parse is the tool's own schema, after the binding has done
- * the conversion.
+ * The bindings convert numbers and lists before validation. Keep their
+ * original schemas so clients see integer bounds, defaults and list items.
  */
 export function queryParams(
   input: ZodType,
   provides: readonly string[],
   options: { treesAsStrings?: boolean } = {},
 ): QueryParam[] {
-  const tree = (name: string, field: ZodType): ZodType =>
-    options.treesAsStrings === true && name === 'filter'
-      ? treeParam(field)
-      : name === 'sections'
-        ? field
-        : queryable(field);
+  const parameter = (name: string, field: ZodType): ZodType => {
+    if (options.treesAsStrings && name === 'filter') return treeParam(field);
+    // Tone evaluation reads JSON objects, not a list of scalar values.
+    if (name === 'labels') return z.string();
+    return field;
+  };
   const out: QueryParam[] = [];
   /*
    * Recursive, because an export wraps the screen's whole input in `filter`
@@ -122,7 +121,7 @@ export function queryParams(
       }
       out.push({
         name,
-        schema: tree(name, field),
+        schema: parameter(name, field),
         required: !nested && !isOptional(field),
       });
     }
@@ -142,23 +141,6 @@ function treeParam(field: ZodType): ZodType {
   return description === undefined
     ? s
     : s.describe(`${description} In a query string: the tree as JSON, or base64url-encoded JSON.`);
-}
-
-/** Everything in a query string is a string; say so where it matters. */
-function queryable(field: ZodType): ZodType {
-  const unwrapped = inner(field);
-  const type = (unwrapped as { def?: { type?: string } }).def?.type;
-  const description = (field as { description?: string }).description;
-  const describe = <T extends ZodType>(s: T): ZodType =>
-    description === undefined ? s : s.describe(description);
-  if (type === 'number' || type === 'int') {
-    return describe(z.coerce.number().optional());
-  }
-  if (type === 'array') {
-    // `?fields=emails,urls` and `?fields=emails&fields=urls` both work.
-    return describe(z.string().optional());
-  }
-  return isOptional(field) ? field : field.optional();
 }
 
 /** The request body for a write route: one named field, or the input minus the path's. */

@@ -1,12 +1,12 @@
 import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
 
-import { bindTool, bool, decideId, int, object, only, str, unmask } from './shared.js';
+import { bindTool, bool, decideId, int, numeric, object, only, str, unmask } from './shared.js';
 
 export const binding35 = bindTool(TOOL_DEFINITIONS.get_review_queue, {
   method: 'GET',
   path: '/review',
-  input: (c) => ({
-    ...only({
+  input: (c) =>
+    only({
       status: str(c, 'status'),
       connection: str(c, 'connection'),
       connectionId: str(c, 'connectionId'),
@@ -14,11 +14,10 @@ export const binding35 = bindTool(TOOL_DEFINITIONS.get_review_queue, {
       cursor: str(c, 'cursor'),
       sort: str(c, 'sort'),
       unmask: unmask(c),
+      max_score: numeric(c, 'max_score'),
+      min_score: numeric(c, 'min_score'),
+      limit: int(c, 'limit'),
     }),
-    ...(int(c, 'limit') !== undefined ? { limit: int(c, 'limit') } : {}),
-    ...(str(c, 'max_score') !== undefined ? { max_score: Number(str(c, 'max_score')) } : {}),
-    ...(str(c, 'min_score') !== undefined ? { min_score: Number(str(c, 'min_score')) } : {}),
-  }),
 });
 
 export const binding36 = bindTool(TOOL_DEFINITIONS.explain_link, {
@@ -74,8 +73,8 @@ export const binding57 = bindTool(
   {
     method: 'GET',
     path: '/links',
-    input: (c) => ({
-      ...only({
+    input: (c) =>
+      only({
         connection_id: str(c, 'connection_id'),
         until: str(c, 'until'),
         member_id: str(c, 'member_id'),
@@ -84,17 +83,10 @@ export const binding57 = bindTool(
         since: str(c, 'since'),
         order: str(c, 'order'),
         cursor: str(c, 'cursor'),
+        max_confidence: numeric(c, 'max_confidence'),
+        limit: int(c, 'limit'),
+        include_removed: bool(c, 'include_removed'),
       }),
-      ...(int(c, 'limit') !== undefined ? { limit: int(c, 'limit') } : {}),
-      ...(str(c, 'max_confidence') !== undefined
-        ? { max_confidence: Number(str(c, 'max_confidence')) }
-        : {}),
-      // `bool` refuses `?include_removed=1`, matching the tool instead of
-      // silently treating an invalid boolean as false.
-      ...(bool(c, 'include_removed') !== undefined
-        ? { include_removed: bool(c, 'include_removed') }
-        : {}),
-    }),
   },
 );
 

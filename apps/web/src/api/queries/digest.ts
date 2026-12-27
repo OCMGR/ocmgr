@@ -38,7 +38,6 @@ export function useNeedsYou(period: DigestPeriod = 'week') {
         await api.GET('/v1/digest', {
           signal,
           params: { query: { period, sections: ['needs_you'] } },
-          querySerializer: { array: { style: 'form', explode: false } },
         }),
       ),
   });
@@ -62,7 +61,6 @@ export function useDigest(period: DigestPeriod) {
         await api.GET('/v1/digest', {
           signal,
           params: { query: { period, sections: ['kpis'] } },
-          querySerializer: { array: { style: 'form', explode: false } },
         }),
       ),
   });

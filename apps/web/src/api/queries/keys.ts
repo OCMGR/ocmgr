@@ -1,3 +1,4 @@
+import type { operations } from '../schema.js';
 import type { FeedFilter } from './activity.js';
 import type { LinkFilter } from './identity.js';
 import type { MembersFilter } from './members.js';
@@ -26,9 +27,19 @@ export const linkKey = (filter: LinkFilter) =>
   ] as const;
 
 /** Every column the table can draw. The screen narrows it to the ones on. */
-export const MEMBER_INCLUDE = 'activity,accounts,organisation,tags,review,title';
+export type MemberInclude = NonNullable<
+  NonNullable<operations['search_members']['parameters']['query']>['include']
+>[number];
+export const MEMBER_INCLUDE: MemberInclude[] = [
+  'activity',
+  'accounts',
+  'organisation',
+  'tags',
+  'review',
+  'title',
+];
 
-export const membersKey = (filter: MembersFilter, include: string = MEMBER_INCLUDE) =>
+export const membersKey = (filter: MembersFilter, include: MemberInclude[] = MEMBER_INCLUDE) =>
   [
     'members-table',
     filter.query ?? null,

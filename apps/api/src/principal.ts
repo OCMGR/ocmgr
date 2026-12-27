@@ -418,9 +418,7 @@ export function authenticate(options: AuthOptions): MiddlewareHandler<ApiEnv> {
       requireExpectedSession(
         c.req.raw.headers,
         session,
-        c.req.method === 'GET' || c.req.method === 'HEAD'
-          ? { workspace: c.req.query('expected_workspace'), user: c.req.query('expected_user') }
-          : undefined,
+        c.req.method === 'GET' || c.req.method === 'HEAD' ? c.req.queries() : undefined,
       );
       if (crossSite) {
         throw forbidden(

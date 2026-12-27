@@ -236,6 +236,9 @@ describe.skipIf(databaseUrl() === null)('finding a contact', () => {
   it('insists on exactly one lookup key', async () => {
     expect((await h.request('/community/v1/members')).status).toBe(400);
     expect((await h.request('/community/v1/members?email=a@b.com&github=x')).status).toBe(400);
+    expect(
+      (await h.request('/community/v1/members?email=ada@example.com&email=b@example.com')).status,
+    ).toBe(400);
   });
 
   it('returns every member carrying the address, which is why the response is an array', async () => {
