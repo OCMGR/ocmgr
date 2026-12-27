@@ -25,13 +25,26 @@ const STATUS_WORDS = {
 const action =
   'pressable shrink-0 rounded-control border border-rule px-2.5 py-[5px] text-fine text-ink hover:bg-panel';
 
-/** What stops, and when. */
-function consequence(hosting: HostingState): string {
-  if (!hosting.writes)
-    return 'This workspace is read-only. You can still read, search and export data. Normal retention periods still apply.';
-  return hosting.readOnlyAt === null
+/** One line for the banner: what happened, and what to do about it. */
+function notice({ status, state, readOnlyAt }: HostingState, owner: boolean): string {
+  const [reason, fix] =
+    status === 'past_due'
+      ? ['The last payment failed.', 'update the payment method']
+      : ['The subscription has ended.', 'renew'];
+  const ask = owner ? `${fix.charAt(0).toUpperCase()}${fix.slice(1)}` : `Ask an owner to ${fix}`;
+  if (state === 'read_only') return `${reason} ${ask} to make changes again.`;
+  const by = readOnlyAt === null ? '' : ` before ${dayMonthYear(readOnlyAt)}`;
+  return `${reason} ${ask}${by} to keep using Datum.`;
+}
+
+/** What works now, and what stops. Under the status, so it does not repeat it. */
+function details({ state, message, readOnlyAt }: HostingState): string {
+  if (state === 'open') return 'Payment details and invoices are on the billing page.';
+  if (state === 'read_only')
+    return `${message} You can still read, search and export, but not make changes.`;
+  return readOnlyAt === null
     ? 'Everything still works.'
-    : `Everything works until ${dayMonthYear(hosting.readOnlyAt)}. After that, this workspace is read-only.`;
+    : `Everything works until ${dayMonthYear(readOnlyAt)}. After that, you can read, search and export, but not make changes.`;
 }
 
 function ManageBilling({ hosting }: { hosting: HostingState }) {
@@ -66,11 +79,7 @@ export function HostingPlan() {
           <Dot state={hosting.state} />
           <span className="flex min-w-0 flex-col gap-px">
             <span className="text-cell text-ink">Subscription: {STATUS_WORDS[hosting.status]}</span>
-            <span className="text-fine text-muted">
-              {hosting.message === null
-                ? 'Payment details and invoices are on the billing page.'
-                : `${hosting.message} ${consequence(hosting)}`}
-            </span>
+            <span className="text-fine text-muted">{details(hosting)}</span>
           </span>
         </span>
         <ManageBilling hosting={hosting} />
@@ -82,6 +91,7 @@ export function HostingPlan() {
 /** Never on a healthy subscription: a paying customer is not reminded of it on every screen. */
 export function HostingBanner() {
   const hosting = useStats().data?.hosting;
+  const owner = activeWorkspace(useSession().data)?.role === 'owner';
   if (!hosting?.hosted || hosting.state === 'open') return null;
   return (
     <div
@@ -90,9 +100,7 @@ export function HostingBanner() {
       role="status"
     >
       <Dot state={hosting.state} />
-      <p className="min-w-0 grow text-fine text-ink">
-        {hosting.message} {consequence(hosting)}
-      </p>
+      <p className="min-w-0 grow text-fine text-ink">{notice(hosting, owner)}</p>
       <Link to="/settings" search={{ section: 'usage' }} className={action}>
         See subscription
       </Link>

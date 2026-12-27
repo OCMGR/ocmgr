@@ -62,12 +62,12 @@ it('reports hosted restrictions without refusing the command and only adds a lin
     writes: false,
     readOnlyAt: state.readOnlyAt.toISOString(),
     manageUrl: state.manageUrl,
-    message: expect.stringContaining('subscription ended'),
+    message: expect.stringContaining('subscription has ended'),
   });
   const text = await stats();
   select.mockReturnValue({ from: () => ({ limit: () => [] }) });
   const open = await stats();
   expect(open).not.toContain('hosting');
-  expect(text).toMatch(/^hosting: read-only.*subscription ended.*$/m);
+  expect(text).toMatch(/^hosting: read-only.*subscription has ended.*$/m);
   expect(text.split('\n')).toHaveLength(open.split('\n').length + 1);
 });

@@ -77,28 +77,33 @@ describe('on a hosted instance', () => {
       state: 'read_only',
       writes: false,
       readOnlyAt: '2026-08-01T00:00:00.000Z',
-      message: 'The subscription ended and the grace period has run out.',
+      message: 'The subscription has ended. Imports and deliveries are paused.',
     });
     mountAt('/settings?section=usage');
     const plan = await screen.findByTestId('hosting-plan');
     expect(plan).toHaveTextContent('Subscription: Cancelled');
-    expect(plan).toHaveTextContent('grace period has run out');
+    expect(plan).toHaveTextContent(
+      'Imports and deliveries are paused. You can still read, search and export, but not make changes.',
+    );
     const banner = await screen.findByTestId('hosting-banner');
-    expect(banner).toHaveTextContent('read-only');
-    expect(banner).toHaveTextContent(/read, search and export data/i);
+    // One line: the details are on the page that it links to.
+    expect(banner.querySelector('p')).toHaveTextContent(
+      /^The subscription has ended\. Renew to make changes again\.$/,
+    );
   });
 
-  it('names the day writing stops, on every screen, while a payment is owed', async () => {
+  it('names the day changes stop, on every screen, while a payment is owed', async () => {
     setHosting({
       status: 'past_due',
       state: 'grace',
       readOnlyAt: '2026-08-15T00:00:00.000Z',
-      message: 'The last payment did not go through. Update the payment method.',
+      message: 'The last payment failed. Update the payment method to keep using Datum.',
     });
     mountAt('/');
     const banner = await screen.findByTestId('hosting-banner');
-    expect(banner).toHaveTextContent('Update the payment method');
-    expect(banner).toHaveTextContent('15 Aug 2026');
+    expect(banner.querySelector('p')).toHaveTextContent(
+      /^The last payment failed\. Update the payment method before 15 Aug 2026 to keep using Datum\.$/,
+    );
     expect(screen.getByRole('link', { name: 'See subscription' })).toHaveAttribute(
       'href',
       '/settings?section=usage',
@@ -111,6 +116,9 @@ describe('on a hosted instance', () => {
     mountAt('/settings?section=usage');
     expect(await screen.findByTestId('hosting-plan')).toHaveTextContent('Payment failed');
     expect(await screen.findByText('Ask an owner to manage billing.')).toBeVisible();
+    expect(await screen.findByTestId('hosting-banner')).toHaveTextContent(
+      'Ask an owner to update the payment method to keep using Datum.',
+    );
     expect(screen.queryByRole('link', { name: /Manage billing/ })).toBeNull();
   });
 

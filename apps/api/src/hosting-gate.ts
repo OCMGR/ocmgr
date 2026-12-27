@@ -207,7 +207,7 @@ export function refuseLapsedWrites(gate: HostingGate): MiddlewareHandler<ApiEnv>
 export function paymentRequired(access: HostingAccess): ApiError {
   return new ApiError(
     'PAYMENT_REQUIRED',
-    `${access.message ?? 'This instance has no active subscription.'} Writing is paused; reading, search and export are not.`,
+    `${access.message ?? 'This instance has no active subscription.'} You can still read, search and export, but you can’t make changes.`,
     HOSTING_HINT,
     {
       status: access.status,

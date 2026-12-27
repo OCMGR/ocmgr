@@ -33,7 +33,7 @@ describe('hostingAccess', () => {
     const ended = state({ status: 'canceled', readOnlyAt, pausedAt });
     expect(hostingAccess(ended, now).message).toContain('subscription has ended');
     expect(hostingAccess(ended, readOnlyAt).message).not.toContain('Imports');
-    expect(hostingAccess(ended, pausedAt).message).toContain('Webhooks expire after 14 days');
+    expect(hostingAccess(ended, pausedAt).message).toContain('webhooks are kept for 14 days');
   });
 
   it.each(['past_due', 'canceled'] as const)(
