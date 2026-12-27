@@ -274,7 +274,7 @@ describe('scope-aware discovery', () => {
   );
   it('keeps the measured read-scope response within its byte budget', async () => {
     const { json } = await toolListFixture(false, false, { hostedScopes: ['read'] });
-    // Measured 25,012 bytes with mcp-tool-list-size.ts.
+    // Measured 25,054 bytes with mcp-tool-list-size.ts.
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(25_160);
   });
 

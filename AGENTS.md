@@ -737,7 +737,7 @@ Use `?tools=full` on the hosted URL or `OCMGR_MCP_TOOLS=full` for all allowed
 schemas. Initialization points to `ocmgr.help` or full mode for output schemas.
 Other explicit values, including empty or `compact`, are refused on connection.
 Measure all three modes with `node --import tsx scripts/mcp-tool-list-size.ts`
-after a workspace build. The compact hosted read list measures 25,012 bytes
+after a workspace build. The compact hosted read list measures 25,054 bytes
 against a budget of 25,160.
 
 Six things about it that are not obvious from the outside:

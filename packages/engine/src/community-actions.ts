@@ -412,7 +412,7 @@ async function pageStart(tx: TenantTx, where: SQL | undefined, id: string) {
 
 async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof actionQuery>) {
   const access = actionHistoryAccess(a, q);
-  const start = q.cursor ? await pageStart(tx, access.where, q.cursor) : undefined;
+  const start = q.cursor ? await pageStart(tx, access.from, q.cursor) : undefined;
   if (q.cursor && !start) return { actions: [], nextCursor: null };
   const filter = q.member_id
     ? await subjectHeldBy(

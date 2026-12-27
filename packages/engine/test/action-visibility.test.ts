@@ -156,4 +156,18 @@ describe.skipIf(databaseUrl() === null)('workspace outreach history', () => {
       }
     });
   });
+
+  it('carries on after a shared contact that failed between two pages', async () => {
+    const { ws, input, contact } = await fixture();
+    await t.db.tenant(ws, async (tx) => {
+      const later = { ...input, state: 'attempted', operation_key: 'later' } as const;
+      const first = await reportAction(tx, reporter, later);
+      const page = await listActions(tx, reader, { limit: 1 });
+      expect(page).toMatchObject({ actions: [{ id: first.id }], nextCursor: first.id });
+      await reportAction(tx, reporter, { ...later, state: 'failed', update_id: 'refused' });
+      expect((await listActions(tx, reader, { limit: 1, cursor: first.id })).actions).toMatchObject(
+        [{ id: contact.id, limited: true }],
+      );
+    });
+  });
 });

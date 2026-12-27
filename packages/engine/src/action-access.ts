@@ -25,6 +25,8 @@ const contactStates = ['attempted', 'succeeded', 'unknown'];
  * Only history reads may show outreach without disclosing its reporter. A
  * filter on the reporter must not reveal one. A filter that no shared row can
  * pass keeps the strict rule too, which can use the reporter's index.
+ * `from` finds the last row of the previous page. A reporter can change a
+ * shared row to failed between two pages, and that must not end the list.
  */
 export function actionHistoryAccess(
   a: OperationsAccess,
@@ -40,10 +42,11 @@ export function actionHistoryAccess(
     (q.kind && !contactKinds.includes(q.kind)) ||
     (q.state && !contactStates.includes(q.state))
   )
-    return { where: strict, limited: sql<boolean>`false` };
+    return { where: strict, from: strict, limited: sql<boolean>`false` };
+  const shared = sql`${subjects.memberId} is not null and ${actions.principal}<>'workspace' and ${inArray(actions.kind, contactKinds)}`;
   return {
-    where: sql`(${strict} or (${subjects.memberId} is not null and ${actions.principal}<>'workspace'
-      and ${inArray(actions.kind, contactKinds)} and ${inArray(actions.state, contactStates)}))`,
+    where: sql`(${strict} or (${shared} and ${inArray(actions.state, contactStates)}))`,
+    from: sql`(${strict} or (${shared}))`,
     limited: sql<boolean>`not coalesce(${strict}, false)`,
   };
 }

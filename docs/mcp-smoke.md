@@ -637,7 +637,7 @@ list_event_subscriptions and permitted send_member_card/add_note/tag tools.
 
 Run `node --import tsx scripts/mcp-tool-list-size.ts` after building to measure all
 three modes for all callers. The compact hosted read budget is 25,160 bytes
-(25,012 measured without output schemas).
+(25,054 measured without output schemas).
 
 In a client that supports MCP Apps (Claude, ChatGPT, VS Code), call `run_report` on a
 report with a chart. The chart appears under the call as Datum renders it, in the
