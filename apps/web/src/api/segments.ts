@@ -227,10 +227,16 @@ export function useSegmentPreview(filter: SegmentFilter | null, enabled = true, 
   });
 }
 
+export interface SegmentHistoryOptions {
+  since?: string;
+  direction?: 'entered' | 'left';
+  include?: ('title' | 'organisation')[];
+}
+
 export function useSegmentHistory(
   id: string | undefined,
   cursor?: string,
-  options: { since?: string; direction?: 'entered' | 'left'; include?: string } = {},
+  options: SegmentHistoryOptions = {},
 ) {
   return useQuery<SegmentHistory, Error>({
     queryKey: ['segment-history', id, cursor ?? null, options],

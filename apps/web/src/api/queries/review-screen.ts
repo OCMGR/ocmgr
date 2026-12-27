@@ -107,7 +107,7 @@ export async function revealReviewEmails(item: ReviewItem): Promise<[string[], s
           id,
           unwrap(
             await api.GET('/v1/members/{id}', {
-              params: { path: { id }, query: { fields: 'emails' } },
+              params: { path: { id }, query: { fields: ['emails'] } },
             }),
           ),
         ] as const,

@@ -113,7 +113,10 @@ export function Members() {
   const customFields = useCustomFields();
   const customColumns = useOptInColumns('ocmgr.columns.members.custom');
   const customShown = (customFields.data?.fields ?? []).filter((f) => customColumns.shown(f.key));
-  const include = `${membersInclude(columns)}${customShown.length > 0 ? ',custom' : ''}`;
+  const include = [
+    ...membersInclude(columns),
+    ...(customShown.length > 0 ? (['custom'] as const) : []),
+  ];
 
   const segmentList = useSegments();
   const tags = useAllTags('champion');

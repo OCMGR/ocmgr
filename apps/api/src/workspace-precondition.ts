@@ -24,9 +24,12 @@ export const sessionQueryFields = {
 export function requireExpectedSession(
   headers: Headers,
   session: { workspaceId: string | null; userId: string },
-  query?: { workspace: string | undefined; user: string | undefined },
+  query?: Partial<Record<keyof typeof sessionQueryFields, readonly string[]>>,
 ): void {
-  for (const value of [headers.get('x-ocmgr-workspace') ?? undefined, query?.workspace]) {
+  for (const value of [
+    headers.get('x-ocmgr-workspace') ?? undefined,
+    ...(query?.expected_workspace ?? []),
+  ]) {
     const expected = ExpectedWorkspace.parse(value);
     if (expected !== undefined && expected.toLowerCase() !== session.workspaceId?.toLowerCase()) {
       throw new ApiError(
@@ -37,7 +40,7 @@ export function requireExpectedSession(
       );
     }
   }
-  for (const value of [headers.get('x-ocmgr-user') ?? undefined, query?.user]) {
+  for (const value of [headers.get('x-ocmgr-user') ?? undefined, ...(query?.expected_user ?? [])]) {
     const expected = ExpectedUser.parse(value);
     if (expected !== undefined && expected !== session.userId)
       throw new ApiError(

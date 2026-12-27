@@ -22,9 +22,15 @@ import {
   type MemberTablePage,
   unwrap,
 } from '../client.js';
-import type { paths } from '../schema.js';
+import type { operations, paths } from '../schema.js';
 import { tagQuery } from '../tag-query.js';
-import { MEMBER_INCLUDE, membersKey, SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
+import {
+  MEMBER_INCLUDE,
+  type MemberInclude,
+  membersKey,
+  SEGMENT_DERIVED_TOUCHES,
+  TAG_TOUCHES,
+} from './keys.js';
 import { invalidate, PAGE, PEOPLE_CHANGED, type SourceKind } from './shared.js';
 
 export interface MemberFilter {
@@ -69,20 +75,18 @@ export function useMembers(query: string, filters: MemberFilter, { enabled = tru
   });
 }
 
-/**
- * `fields` is one comma-separated string on the wire, not a repeated parameter:
- * the route reads it with the binding's `list()` helper, which accepts both,
- * and the OpenAPI document describes the comma form. Sending the array would
- * type-check against neither.
- */
-export function useMember(id: string | undefined, fields: string[] = ['profile', 'urls']) {
+type MemberField = NonNullable<
+  NonNullable<operations['get_member']['parameters']['query']>['fields']
+>[number];
+
+export function useMember(id: string | undefined, fields: MemberField[] = ['profile', 'urls']) {
   return useQuery<Member, Error>({
     queryKey: ['member', id, fields.join(',')],
     enabled: id !== undefined,
     queryFn: async () =>
       unwrap(
         await api.GET('/v1/members/{id}', {
-          params: { path: { id: id ?? '' }, query: { fields: fields.join(',') } },
+          params: { path: { id: id ?? '' }, query: { fields } },
         }),
       ),
   });
@@ -421,7 +425,7 @@ export function selectedExportHref(memberIds: readonly string[]): string {
  * grouped scan over twelve weeks and `review` is a join — a column somebody
  * turned off should stop being computed, not just stop being drawn.
  */
-export function useMembersTable(filter: MembersFilter, include: string = MEMBER_INCLUDE) {
+export function useMembersTable(filter: MembersFilter, include: MemberInclude[] = MEMBER_INCLUDE) {
   return useInfiniteQuery<
     MemberTablePage,
     Error,

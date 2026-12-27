@@ -32,6 +32,7 @@ import type { HostingGate } from '../hosting-gate.js';
 import { imageResponse } from '../image-response.js';
 import type { ApiEnv } from '../principal.js';
 import { actorFor, crossSiteWrite, requireScope } from '../principal.js';
+import { type QueryValues, singleQueryValue } from '../query-value.js';
 import type { RateLimiter } from '../rate-limit.js';
 import { restGuidance } from '../rest-text.js';
 import type { ServerDeps } from '../types.js';
@@ -55,8 +56,8 @@ export { actorFor } from '../principal.js';
  * `download=1` works for `format=json` too, because an export past the
  * inline cap has no envelope at all: it is refused.
  */
-function wantsFile(c: Context<ApiEnv>, parsed: unknown): boolean {
-  const values = c.req.queries('download') ?? [];
+function wantsFile(c: Context<ApiEnv>, parsed: unknown, query: QueryValues): boolean {
+  const values = query.download ?? [];
   const [download] = values;
   if (
     values.length > 1 ||
@@ -91,10 +92,11 @@ export function v1Router(
     return principal.kind === 'api_key' && principal.purpose === 'agent';
   };
   app.get('/members/:id/avatar', requireScope('read'), async (c) => {
-    rejectUnknownQuery(c, ['identity', ...Object.keys(sessionQueryFields)]);
+    const query = c.req.queries();
+    rejectUnknownQuery(query, ['identity', ...Object.keys(sessionQueryFields)]);
     const { id, identity } = MemberAvatarInput.parse({
       id: c.req.param('id'),
-      identity: c.req.query('identity'),
+      identity: singleQueryValue('identity', query.identity),
     });
     const image = await deps.db.tenant(c.get('principal').workspaceId, async (tx) => {
       if (agentKey(c) && (await agentPrivacyMode(tx)) === 'pseudonymous')
@@ -107,7 +109,7 @@ export function v1Router(
     return imageResponse(c, image);
   });
   app.get('/organisations/:id/logo', requireScope('read'), async (c) => {
-    rejectUnknownQuery(c, Object.keys(sessionQueryFields));
+    rejectUnknownQuery(c.req.queries(), Object.keys(sessionQueryFields));
     const { id } = EntityImageInput.parse({ id: c.req.param('id') });
     const image = await deps.db.tenant(c.get('principal').workspaceId, async (tx) => {
       if (
@@ -130,7 +132,7 @@ export function v1Router(
    */
   app.get('/tracked-links/:id/icon', requireScope('read'), async (c) => {
     requireLinks(linkSettingsFrom(process.env));
-    rejectUnknownQuery(c, Object.keys(sessionQueryFields));
+    rejectUnknownQuery(c.req.queries(), Object.keys(sessionQueryFields));
     const { id } = EntityImageInput.parse({ id: c.req.param('id') });
     const image = await deps.db.tenant(c.get('principal').workspaceId, (tx) =>
       trackedLinkIcon(tx, id),
@@ -194,17 +196,19 @@ export function v1Router(
       // A tag filter's comma is a list separator unless the whole value is a
       // tag's name; only that question needs the database, and only when a
       // value has a comma in it to ask about.
-      let raw = queryInput(c, route, body);
+      // Hono decodes the whole query on each queries(name) call.
+      const query = c.req.queries();
+      let raw = queryInput(c, route, body, query);
       const commaTagValues =
         route.method === 'GET'
-          ? TAG_PARAMS.flatMap((name) => c.req.queries(name) ?? []).filter((v) => v.includes(','))
+          ? TAG_PARAMS.flatMap((name) => query[name] ?? []).filter((v) => v.includes(','))
           : [];
       if (commaTagValues.length > 0) {
         c.set(
           'wholeTagNames',
           await deps.db.tenant(principal.workspaceId, (tx) => liveTagNames(tx, commaTagValues)),
         );
-        raw = queryInput(c, route, body);
+        raw = queryInput(c, route, body, query);
       }
       if (deps.gate) {
         const error = await deps.gate.variantError(principal.workspaceId, route.tool, raw);
@@ -231,7 +235,7 @@ export function v1Router(
       }
       c.set('dryRun', isDryRunArgs(parsed));
       const exportFileRequested = Boolean(
-        route.csvFile || (route.csvAttachment && wantsFile(c, parsed)),
+        route.csvFile || (route.csvAttachment && wantsFile(c, parsed, query)),
       );
       const createWorkspace = deps.createWorkspace;
       const workflowReportOnly =
