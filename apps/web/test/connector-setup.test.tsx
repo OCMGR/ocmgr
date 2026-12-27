@@ -906,6 +906,30 @@ it.each(['succeeded', 'failed'])(
   },
 );
 
+it('shows Common Room push settings without requesting an installable connector', async () => {
+  const kind = 'commonroom-compat';
+  const source = { ...SOURCE_FIXTURES.find((c) => c.id === 'c-generic'), connector: kind };
+  const lookup = vi.fn(() => HttpResponse.json({}, { status: 400 }));
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [source] })),
+    http.get('/v1/connectors/:kind', lookup),
+    http.get('/v1/setup', () =>
+      HttpResponse.json({
+        connections: [{ id: source.id, kind, auth: { configured: true }, missing: [] }],
+      }),
+    ),
+  );
+  mountAt('/sources/c-generic?tab=settings');
+  const checks = within(await screen.findByRole('region', { name: 'Setup progress' }));
+  expect(lookup).not.toHaveBeenCalled();
+  expect(checks.getByRole('button', { name: 'Check push settings' })).toBeVisible();
+  expect(checks.queryByRole('button', { name: 'Configure live delivery' })).toBeNull();
+  expect(screen.getByRole('link', { name: /Common Room API setup guide/ })).toHaveAttribute(
+    'href',
+    'https://ocmgr.com/docs/agents/common-room-api',
+  );
+});
+
 it.each(['generic', 'commonroom-compat'])(
   'opens the intake log for a failed %s push',
   async (kind) => {

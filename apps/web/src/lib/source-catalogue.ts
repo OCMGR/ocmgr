@@ -2,6 +2,7 @@ import { connectionStartHref } from '../api/browser-session.js';
 import type { Connection } from '../api/client.js';
 import type { Connector } from '../api/sources.js';
 export const kindOf = (c: Connection) => c.connector ?? c.kind;
+export const isPushSource = (kind: string) => kind === 'generic' || kind === 'commonroom-compat';
 
 /** Where a reconnect starts: OAuth sources and GitHub (whose App install is a redirect). */
 export function reconnectHref(c: Connection): string | undefined {
