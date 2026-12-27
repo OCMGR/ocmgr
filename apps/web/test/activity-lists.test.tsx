@@ -100,6 +100,46 @@ it('puts a member’s actions in two lanes when the page leaves little room', as
   expect(within(row).getByText('Community agent · Reported')).toBeInTheDocument();
 });
 
+it.each([
+  ['/automations?view=actions', 1000],
+  ['/automations?view=actions', 328],
+  ['/members/mem-1', 1000],
+] as const)('shows limited outreach as plain text on %s at %i px', async (path, width) => {
+  boxes(width);
+  const limited = {
+    id: 'a1',
+    kind: 'thanks',
+    state: 'succeeded',
+    evidence: 'reported',
+    record_type: 'intervention',
+    limited: true,
+    actor: 'another_reporter',
+    parent_id: null,
+    run_id: null,
+  };
+  server.use(
+    http.get('/v1/community-actions', () =>
+      HttpResponse.json({
+        actions: [{ ...limited, member_id: 'mem-1', occurred_at: at }],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/members/:id/timeline', () =>
+      HttpResponse.json({
+        items: [{ ...limited, type: 'action', at }],
+        nextCursor: null,
+      }),
+    ),
+  );
+  mountAt(path);
+  const row = await screen.findByRole('row', { name: /Another teammate or agent/ });
+  expect(row).toHaveTextContent(/thanks/i);
+  expect(row).not.toHaveClass('cursor-pointer');
+  expect(row.querySelector('button, [data-row-link]')).toBeNull();
+  if (path.startsWith('/automations'))
+    expect(within(screen.getByLabelText('Reported by')).getAllByRole('option')).toHaveLength(1);
+});
+
 it('keeps loaded actions when the next page or a refresh fails', async () => {
   let failing = true;
   server.use(

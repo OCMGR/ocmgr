@@ -152,6 +152,7 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     return {
       ws,
       key,
+      sub,
       report,
       survivor,
       absorbed,
@@ -166,6 +167,56 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       run: run.id,
     };
   }
+
+  it('hides reporter, parent and run on both reads, also after the subscription expires', async () => {
+    const { ws, actor, report, key, sub, parent, run, survivor } = await merged();
+    const contact = await report(survivor, 'linked', {
+      run_id: run,
+      parent_id: parent,
+      kind: 'contact',
+    });
+    const other = operationsAccess({ type: 'api', id: randomUUID() }, false, false);
+    const check = async (reader: typeof actor) =>
+      t.db.tenant(ws, async (tx) => {
+        const { actions } = await listActions(tx, reader, {
+          member_id: survivor,
+          kind: 'contact',
+          state: 'succeeded',
+          limit: 10,
+        });
+        const { items } = await memberTimeline(tx, reader, { id: survivor, limit: 10 });
+        const item = items.find((r) => r.id === contact.id);
+        const fields = {
+          id: contact.id,
+          record_type: 'intervention',
+          kind: 'contact',
+          state: 'succeeded',
+          evidence: 'reported',
+          limited: true,
+          actor: 'another_reporter',
+          parent_id: null,
+          run_id: null,
+        };
+        expect(actions).toEqual([
+          { ...fields, member_id: survivor, occurred_at: contact.occurred_at },
+        ]);
+        expect(item).toEqual({ ...fields, type: 'action', at: expect.any(String) });
+        for (const secret of [key, parent, run, sub])
+          expect(JSON.stringify([actions, item])).not.toContain(secret);
+        await expect(getAction(tx, reader, contact.id)).rejects.toMatchObject({
+          code: 'NOT_FOUND',
+        });
+      });
+    await check(other);
+    await t.db.tenant(ws, async (tx) => {
+      expect(await getAction(tx, actor, contact.id)).toMatchObject({
+        run_id: run,
+        parent_id: parent,
+      });
+      await tx.execute(sql`update mcp_subscriptions set expires_at=now() where id=${sub}`);
+    });
+    await check(actor);
+  });
 
   it('accepts an action on a run or parent whose member was merged into another', async () => {
     const { report, survivor, absorbed, stranger, parent, run } = await merged();
@@ -379,6 +430,18 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
   it('shows an action under the member whose account it named after a split', async () => {
     const { ws, actor, report, survivor, absorbed, parent } = await merged();
     const after = (await report(survivor, 'after_merge')).id;
+    const other = operationsAccess({ type: 'user', id: 'teammate' }, false, true);
+    const limited = (id: string) =>
+      t.db.tenant(ws, async (tx) => {
+        const { actions } = await listActions(tx, other, { member_id: id, limit: 50 });
+        const { items } = await memberTimeline(tx, other, { id, limit: 50 });
+        expect(actions.find((r) => r.id === parent)).toMatchObject({
+          member_id: id,
+          limited: true,
+        });
+        expect(items.find((r) => r.id === parent)).toMatchObject({ limited: true });
+      });
+    await limited(survivor);
     const listed = (member_id: string) =>
       t.db.tenant(ws, async (tx) => {
         const page = await listActions(tx, actor, { member_id, limit: 50 });
@@ -426,6 +489,13 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     });
     expect(await timeline(split)).toContain(parent);
     expect(await timeline(survivor)).not.toContain(parent);
+    await limited(split);
+    await redactMember(t.db, ws, { memberId: split, reason: 'erasure request' });
+    await t.db.tenant(ws, async (tx) => {
+      const { actions } = await listActions(tx, other, { limit: 50 });
+      expect(actions.map((r) => r.id)).not.toContain(parent);
+      await expect(memberTimeline(tx, other, { id: split, limit: 50 })).rejects.toThrow('erased');
+    });
   });
 
   async function handedOver(

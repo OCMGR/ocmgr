@@ -332,10 +332,10 @@ and browser cache copies remain subject to their owner's retention controls.
 
 From [MCP server](https://ocmgr.com/docs/agents/mcp).
 
-Both transports default to compact discovery: `explore`, eleven essential reads,
-`submit_feedback`, and discrete write/admin tools. The eleven reads are `search_members`, `get_member`,
+Both transports default to compact discovery: `explore`, thirteen essential reads,
+`submit_feedback`, and discrete write/admin tools. The thirteen reads are `search_members`, `get_member`,
 `get_event_context`, `list_event_subscriptions`, `get_setup_status`,
-`list_connections`, `list_connectors`, `workspace_stats`, `get_metric`, `run_report` and
+`list_connections`, `list_connectors`, `workspace_stats`, `get_metric`, `run_report`, `list_member_timeline`, `list_outcomes` and
 `list_my_workspaces`. Hosted connections show tools available to your role and authorized scopes.
 
 Compact and act listings omit output schemas. Explore's `ocmgr.help(name)` and
@@ -343,7 +343,7 @@ full listings retain them. The registered schemas still validate outputs on the
 server. Results retain both `structuredContent` and a JSON text block.
 
 For multi-vendor workflows, use `?tools=act` or `OCMGR_MCP_TOOLS=act`.
-This profile lists `explore`, the eleven essential reads, `submit_feedback`, and `act` with write access.
+This profile lists `explore`, the thirteen essential reads, `submit_feedback`, and `act` with write access.
 For local writes, set `OCMGR_MCP_WRITE=1`. Use `explore` for reads and `act` for gateway
 calls with `dry_run` and `plan_hash`. Use a normal connection, REST
 or the CLI for administration.

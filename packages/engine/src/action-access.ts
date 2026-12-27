@@ -1,5 +1,5 @@
 import { schema } from '@ocmgr/db';
-import { and, sql } from 'drizzle-orm';
+import { and, inArray, sql } from 'drizzle-orm';
 import type { OperationsAccess } from './operations-access.js';
 
 const actions = schema.communityActions,
@@ -16,4 +16,34 @@ export function visibleAction(a: OperationsAccess) {
         select 1 from mcp_subscriptions s
         where s.id=${actions.sourceSubscriptionId} and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))))`,
   );
+}
+
+const contactKinds = ['invitation', 'thanks', 'welcome', 'resource', 'contact'];
+const contactStates = ['attempted', 'succeeded', 'unknown'];
+
+/**
+ * Only history reads may show outreach without disclosing its reporter. A
+ * filter on the reporter must not reveal one. A filter that no shared row can
+ * pass keeps the strict rule too, which can use the reporter's index.
+ */
+export function actionHistoryAccess(
+  a: OperationsAccess,
+  q: { actor?: string | undefined; kind?: string | undefined; state?: string | undefined } = {},
+) {
+  const strict = visibleAction(a);
+  if (
+    a.owner ||
+    a.operator ||
+    a.demo ||
+    a.demoVisitor ||
+    q.actor ||
+    (q.kind && !contactKinds.includes(q.kind)) ||
+    (q.state && !contactStates.includes(q.state))
+  )
+    return { where: strict, limited: sql<boolean>`false` };
+  return {
+    where: sql`(${strict} or (${subjects.memberId} is not null and ${actions.principal}<>'workspace'
+      and ${inArray(actions.kind, contactKinds)} and ${inArray(actions.state, contactStates)}))`,
+    limited: sql<boolean>`not coalesce(${strict}, false)`,
+  };
 }

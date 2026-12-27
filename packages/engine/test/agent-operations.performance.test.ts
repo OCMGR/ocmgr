@@ -819,7 +819,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await summariseAttention(tx, owner)).issues).toBe(1);
     });
   });
-  it('preserves one private reported action across retries without creating contributions', async () => {
+  it('preserves one reported action across retries without creating contributions', async () => {
     const ws = await seedWorkspace(t.system),
       member = randomUUID();
     await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
@@ -836,9 +836,13 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await memberTimeline(tx, owner, { id: member, limit: 5 })).items).toMatchObject([
         { id: first.id, type: 'action' },
       ]);
-      expect((await memberTimeline(tx, other, { id: member, limit: 5 })).items).toEqual([]);
+      expect((await memberTimeline(tx, other, { id: member, limit: 5 })).items).toMatchObject([
+        { id: first.id, limited: true, kind: 'welcome', state: 'succeeded' },
+      ]);
       expect(first.evidence).toBe('reported');
-      expect((await listActions(tx, other, { limit: 10 })).actions).toHaveLength(0);
+      expect((await listActions(tx, other, { limit: 10 })).actions).toMatchObject([
+        { id: first.id, limited: true, actor: 'another_reporter' },
+      ]);
       expect((await listActions(tx, owner, { member_id: member, limit: 10 })).actions).toHaveLength(
         1,
       );
