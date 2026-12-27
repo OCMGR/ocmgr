@@ -23,7 +23,7 @@
  */
 import { normaliseEmail } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
-import { memberLabels } from '@ocmgr/engine';
+import { memberLabels, RECORDED_MILESTONE_SQL } from '@ocmgr/engine';
 import { sql } from 'drizzle-orm';
 import { canonicalXref } from './map.js';
 import { contactProfileRefs } from './profile-refs.js';
@@ -234,7 +234,7 @@ export async function renderContacts(
       cross join lateral (
         select max(a.occurred_at) as last_activity, count(*)::int as activities
         from ${activityEvents} a
-        where a.workspace_id = i.workspace_id and a.identity_id = i.id
+        where a.workspace_id = i.workspace_id and a.identity_id = i.id and a.type not in ${RECORDED_MILESTONE_SQL}
       ) a
       where i.member_id in (${ids})
       group by i.member_id

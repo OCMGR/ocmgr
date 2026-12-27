@@ -52,7 +52,7 @@ import {
 import { EnrichmentDomain } from '@ocmgr/enrichment-core';
 import type { RecordEventInput } from '@ocmgr/events';
 import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
-import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
+import { NON_CONTRIBUTION_SQL, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { csvCell } from './csv.js';
@@ -646,7 +646,7 @@ export async function rebuildOrganisations(
     memberId: sql`i.member_id`,
     identityId: sql`i.id`,
   });
-  const recentActivity = sql`a.occurred_at >= now() - interval '90 days'
+  const recentActivity = sql`a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
         ${activityErasure ? sql`and ${activityErasure}` : sql``}`;
   // A slice's companies, their memberships, accounts and each account's
   // ninety days, are read one probe at a time. Recovery turns nested loops
@@ -1465,7 +1465,7 @@ function organisationsRelation(
           ? sql`cross join lateral (
         select a.id from activity_events a
         where a.workspace_id = i.workspace_id and a.identity_id = i.id
-          and a.occurred_at >= now() - interval '90 days'
+          and a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
           ${activityErasure ? sql`and ${activityErasure}` : sql``}
         offset 0
       ) a`
@@ -1473,11 +1473,11 @@ function organisationsRelation(
             ? sql`cross join lateral (
         select count(*)::int as n from activity_events ae
         where ae.workspace_id = i.workspace_id and ae.identity_id = i.id
-          and ae.occurred_at >= now() - interval '90 days'
+          and ae.type not in ${RECORDED_MILESTONE_SQL} and ae.occurred_at >= now() - interval '90 days'
           ${activityErasure ? sql`and ${activityErasure}` : sql``}
       ) a`
             : sql`join activity_events a on a.identity_id = i.id
-      where a.occurred_at >= now() - interval '90 days'
+      where a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
         ${activityErasure ? sql`and ${activityErasure}` : sql``}`
       }
       group by om_c.organisation_id

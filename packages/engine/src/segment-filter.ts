@@ -67,7 +67,12 @@ import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql } from './activity-types.js';
-import { isContributionSql, NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
+import {
+  isContributionSql,
+  liveActivitySql,
+  NON_CONTRIBUTION_SQL,
+  RECORDED_MILESTONE_SQL,
+} from './analytics-contribution.js';
 import { carrierConnectionSql } from './carriers.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
@@ -543,7 +548,19 @@ async function activityWhereSql(
   settings: () => Promise<WorkspaceSettingsView>,
 ): Promise<SQL> {
   const parts: SQL[] = [];
-  if (where === undefined) return TRUE;
+  // Broad activity filters should not change on upgrade. Explicit type and
+  // non-contribution searches can still select these events.
+  const ordinary = sql`a.type not in ${RECORDED_MILESTONE_SQL}`;
+  if (where === undefined) return ordinary;
+  if (
+    !where.types?.length &&
+    where.is_contribution === undefined &&
+    where.initiated_by_member === undefined
+  )
+    parts.push(ordinary);
+  // A search for a named type also finds what was stored before the upgrade.
+  else if (!where.types?.length && !where.is_contribution && !where.initiated_by_member)
+    parts.push(liveActivitySql);
   if (where.is_contribution !== undefined)
     parts.push(
       where.is_contribution

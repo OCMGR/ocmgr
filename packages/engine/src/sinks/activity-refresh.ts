@@ -1,6 +1,7 @@
 import { isWorkspaceId, schema, type TenantTx } from '@ocmgr/db';
 import { loadSinkCatalogue } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
+import { RECORDED_MILESTONE_SQL } from '../analytics-contribution.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { memberActivityFields, SINK_ACTIVITY_WINDOW_DAYS } from '../sinks-render.js';
 import type { PendingSinkDelivery } from './queue.js';
@@ -43,7 +44,7 @@ export function expiryPage(sink: SinkRow, limit: number) {
     : sql`occurred_at >= ${sink.activityRefreshFrom.toISOString()}::timestamptz - ${window}`;
   return sql`to_jsonb(array(
     select jsonb_build_object('at',occurred_at::text,'id',id) from ${schema.activityEvents}
-    where ${lower} and occurred_at < now() - ${window}
+    where type not in ${RECORDED_MILESTONE_SQL} and ${lower} and occurred_at < now() - ${window}
     order by occurred_at, id limit ${limit}))`;
 }
 export async function expiredActivities(tx: TenantTx, sink: SinkRow, rows: Expiry[]) {
@@ -83,7 +84,7 @@ export async function activityRefreshes(
     select a.id, i.member_id from ${schema.activityEvents} a
     join ${schema.identities} i on i.id = a.identity_id
     join ${schema.members} m on m.id = i.member_id and m.status = 'active'
-    where a.id = any(${sql.param(ids)}::uuid[]) and ${guard ?? sql`true`}`);
+    where a.type not in ${RECORDED_MILESTONE_SQL} and a.id = any(${sql.param(ids)}::uuid[]) and ${guard ?? sql`true`}`);
   const candidates = new Map<string, string>();
   for (const owner of owners.rows) {
     const live = triggers.get(owner.id);

@@ -11,6 +11,7 @@
  */
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { organisationReadySql } from './organisation-erasure.js';
 import { excludedOrganisationSql } from './organisation-exclusion-state.js';
@@ -102,7 +103,7 @@ export async function communityOrganisationsRelation(
       from community c
       join ${schema.identities} i on i.member_id = c.member_id
       join ${schema.activityEvents} a on a.identity_id = i.id
-      where a.occurred_at >= now() - interval '90 days'
+      where a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
         and ${activityErasure ?? sql`true`}
       group by c.organisation_id
     )

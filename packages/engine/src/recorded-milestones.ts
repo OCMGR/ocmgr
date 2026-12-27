@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ActivityEvent, BackfillPage, RecordedMilestoneType } from '@ocmgr/core';
 import { inSet, schema, type TenantTx } from '@ocmgr/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { IngestInput } from './ingest.js';
 
 /**
@@ -41,6 +41,7 @@ export function tightknitMilestones(
   connectionId: string,
   page: Pick<BackfillPage, 'outcomes' | 'journeys' | 'journeyProgress'>,
 ): ActivityEvent[] {
+  workspaceId = workspaceId.toLowerCase();
   const journeys = new Map((page.journeys ?? []).map((journey) => [journey.id, journey]));
   return [
     ...(page.outcomes ?? []).flatMap((row) =>
@@ -154,10 +155,44 @@ export async function circleMilestones(
         connectionId,
         row.externalId,
         row.result ? `circle.quiz_${row.result}` : 'circle.quiz_taken',
-        `quiz:${row.attemptId}:${row.result ?? 'taken'}`,
+        `quiz:${digest(row.externalId)}:${row.attemptId}:${row.result ?? 'taken'}`,
         row.attemptCreatedAt,
         { quizId: row.quizId, courseId: row.courseId },
       ),
     ),
   ].filter((row) => known.has(row.identityExternalId));
+}
+
+/** An older replica can still write the original alone during rollout. Check
+ * under the page's member locks, before changing any of those records. */
+export async function previousMilestones(tx: TenantTx, connection: string, rows: ActivityEvent[]) {
+  const keys = new Set<string>();
+  if (!rows.length) return keys;
+  const page = rows.map((row) => ({
+    key: row.externalId,
+    account: row.identityExternalId,
+    event: row.payload.eventId,
+    operation: row.source === 'generic' ? row.externalId.split(':')[1] : undefined,
+    step: row.payload.milestoneId,
+  }));
+  const found = await tx.execute<{ key: string }>(sql`
+    with page as (select * from jsonb_to_recordset(${JSON.stringify(page)}::jsonb)
+      as p(key text,account text,event text,operation text,step text))
+    select p.key from page p join identities i on i.connection_id=${connection} and i.external_id=p.account
+    join attendance_observations o on o.workspace_id=i.workspace_id and o.connection_id=i.connection_id
+      and o.identity_id=i.id and o.event_id=p.event and o.redacted_at is null
+    union all
+    select p.key from page p join identities i on i.connection_id=${connection} and i.external_id=p.account
+    join identity_quiz_results q on q.workspace_id=i.workspace_id and q.connection_id=i.connection_id
+      and q.identity_id=i.id and q.redacted_at is null and starts_with(p.key,'quiz:')
+      and p.key='quiz:'||encode(sha256(convert_to(i.external_id,'UTF8')),'hex')||':'||q.attempt_id||':'||coalesce(q.result,'taken')
+    union all
+    select p.key from page p join community_actions a on a.workspace_id=${tx.workspaceId}
+      and a.principal='workspace' and a.client_id=${connection} and a.operation_key=p.operation
+    where starts_with(p.key,'outcome:') or exists (
+      select from community_action_evidence e where e.workspace_id=a.workspace_id and e.action_id=a.id
+        and case when p.step is null then e.source='journey_completed'
+          else e.source='milestone_completed' and e.evidence_key=p.step end)`);
+  for (const row of found.rows) keys.add(row.key);
+  return keys;
 }
