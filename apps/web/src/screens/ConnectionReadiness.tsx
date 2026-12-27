@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
 import { safeVerification } from '../api/verification.js';
+import { isPushSource } from '../lib/source-catalogue.js';
 import { Control } from '../ui/primitives.js';
 
 export function useSetupStatus(enabled = true) {
@@ -60,6 +61,7 @@ export function ConnectionReadiness({
       ? 'Connection checks'
       : 'Setup progress';
   const fileUpload = connection.kind === 'slack-export';
+  const push = isPushSource(connection.kind);
   const { lastImport, lastDelivery } = connection;
   const failedIntake =
     (lastImport?.kind === 'push' && lastImport.status === 'failed') ||
@@ -87,7 +89,9 @@ export function ConnectionReadiness({
         {/* A ZIP upload has no API to check; a CSV's check reads its files. */}
         {!fileUpload && (
           <div className="flex justify-between gap-3">
-            <dt>{connection.kind === 'csv' ? 'File check' : 'API access'}</dt>
+            <dt>
+              {push ? 'Push settings' : connection.kind === 'csv' ? 'File check' : 'API access'}
+            </dt>
             <dd>
               {!connection.lastVerify
                 ? 'Not checked yet'
@@ -113,7 +117,9 @@ export function ConnectionReadiness({
       <p className="mt-3 text-fine text-muted">
         {sink
           ? 'Verify and send a test record from Destinations to check writing.'
-          : 'An access check does not import data. A successful run can contain no new records; check the imported accounts and activity after sending test data.'}
+          : push
+            ? 'Verification checks the saved settings. Send a test event and look for it in the intake log to confirm delivery.'
+            : 'An access check does not import data. A successful run can contain no new records; check the imported accounts and activity after sending test data.'}
       </p>
       {connection.warnings?.map((warning) => (
         <p key={warning} className="mt-2 text-fine text-ink">
@@ -143,7 +149,11 @@ export function ConnectionReadiness({
               </a>
             ) : (
               <Control type="button" disabled={actions.busy} onClick={actions.verify}>
-                {connection.kind === 'csv' ? 'Check the files' : 'Check API access'}
+                {push
+                  ? 'Check push settings'
+                  : connection.kind === 'csv'
+                    ? 'Check the files'
+                    : 'Check API access'}
               </Control>
             ))}
           {!sink &&

@@ -39,8 +39,16 @@ import {
 import { verifyConnection } from '../api/verification.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
+import { sourceName as kindName } from '../lib/language.js';
 import { ago, dayKey, localDayMonth, localHourMinute } from '../lib/since.js';
-import { kindOf, reconnectHref } from '../lib/source-catalogue.js';
+import {
+  COMMON_ROOM_PAUSE_NOTICE,
+  COMMON_ROOM_PUSH,
+  canTogglePause,
+  isPushSource,
+  kindOf,
+  reconnectHref,
+} from '../lib/source-catalogue.js';
 import {
   isCompletedCsv,
   isDestinationConnection,
@@ -227,8 +235,12 @@ function ConnectionScreen({
   const c = all.find((connection) => connection.id === id);
   const kind = c ? kindOf(c) : '';
   const archivedJudgment = kind === 'judgment';
-  const setup = useConnector(archivedJudgment ? '' : kind);
+  // The first compatibility push creates a source outside the installable catalogue.
+  const compat = kind === COMMON_ROOM_PUSH;
+  const setup = useConnector(archivedJudgment || compat ? '' : kind);
   const connector = connectors.data?.connectors.find((k) => k.kind === kind);
+  const kindLabel = compat ? kindName(kind) : kind;
+  const connectorName = connector?.name ?? kindLabel;
   const webhook = connector?.webhook ?? false;
   const verify = useVerifyConnection(kind);
   const prepare = usePrepareConnectionWebhook(id);
@@ -340,7 +352,7 @@ function ConnectionScreen({
         }),
       ),
   });
-  const push = kind === 'generic' || kind === 'commonroom-compat';
+  const push = isPushSource(kind);
   const slackUpload = kind === 'slack-export' && c?.browserUpload === true;
   const tabs: SourceTab[] = [
     'overview',
@@ -457,7 +469,11 @@ function ConnectionScreen({
       ? checked.details.team
       : undefined;
   const metadata = [
-    archivedJudgment ? 'Legacy enrichment source' : workspace ? `${workspace} workspace` : kind,
+    archivedJudgment
+      ? 'Legacy enrichment source'
+      : workspace
+        ? `${workspace} workspace`
+        : kindLabel,
     sink
       ? 'writes only'
       : `${grouped(c.identityCount)} ${c.identityCount === 1 ? 'account' : 'accounts'}`,
@@ -526,10 +542,7 @@ function ConnectionScreen({
                 Webhook URL
               </MenuItem>
             )}
-            {/* Only a reconnect makes a connection that cannot
-                        authenticate active again; the API refuses Pause and
-                        Resume on it. */}
-            {!stopped && (
+            {canTogglePause(c) && (
               <MenuItem
                 disabled={pause.isPending}
                 onClick={() => {
@@ -557,7 +570,7 @@ function ConnectionScreen({
             <>
               {runnable && !stopped && kind !== 'slack-export' && (
                 <Tooltip
-                  content={`Reads new pages from ${connector?.name ?? kind} now, resuming where the last run stopped.`}
+                  content={`Reads new pages from ${connectorName} now, resuming where the last run stopped.`}
                 >
                   <Control
                     disabled={
@@ -656,7 +669,11 @@ function ConnectionScreen({
                 )}
                 {!archivedJudgment && canCheck && kind !== 'slack-export' && isOwner && (
                   <Tooltip
-                    content={`Re-checks the token and its scopes with ${connector?.name ?? kind} and updates this list.`}
+                    content={
+                      push
+                        ? 'Checks the saved push settings. Send a test event to check delivery.'
+                        : `Re-checks the token and its scopes with ${connectorName} and updates this list.`
+                    }
                   >
                     <Control disabled={lastVerify?.status === 'pending'} onClick={checkAgain}>
                       {lastVerify?.status === 'pending' ? 'Checking…' : 'Verify now'}
@@ -764,6 +781,11 @@ function ConnectionScreen({
           </p>
         )}
 
+        {compat && c.status === 'paused' && (
+          <p className="border-b border-rule px-4 md:px-6 py-3 text-base">
+            {COMMON_ROOM_PAUSE_NOTICE}
+          </p>
+        )}
         {inHistoryTab && (
           <div className="px-4 pt-6 md:px-7">
             {(stopped || archivedJudgment || (phone && health.state === 'attention')) && (
@@ -1100,7 +1122,7 @@ function ConnectionScreen({
                     rel="noreferrer"
                     className="text-base text-accent-text hover:underline"
                   >
-                    {connector?.name ?? kind} setup guide ↗
+                    {connectorName} setup guide ↗
                   </a>
                 </aside>
               </div>
@@ -1117,7 +1139,9 @@ function ConnectionScreen({
                       <span className="truncate text-row font-medium text-ink">{name}</span>
                       <span className="text-fine text-muted">
                         Added {new Date(c.createdAt).toLocaleDateString('en-GB')}
-                        {kind !== 'slack-export' &&
+                        {compat && ' · Uses a Datum API key'}
+                        {!compat &&
+                          kind !== 'slack-export' &&
                           (c.hasCredentials ? ' · credential stored' : ' · no stored credential')}
                       </span>
                     </div>
@@ -1340,7 +1364,7 @@ function ConnectionScreen({
                       rel="noreferrer"
                       className="text-accent-text hover:underline"
                     >
-                      {connector?.name ?? kind} setup guide ↗
+                      {connectorName} setup guide ↗
                     </a>
                   )}
                 </footer>

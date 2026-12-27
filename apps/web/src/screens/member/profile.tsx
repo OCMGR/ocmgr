@@ -78,7 +78,7 @@ export function Profile({
             signal,
             params: {
               path: { id: maskedMember?.memberId ?? '' },
-              query: { fields: 'profile,urls,emails,provenance,custom' },
+              query: { fields: ['profile', 'urls', 'emails', 'provenance', 'custom'] },
             },
           }),
         ),

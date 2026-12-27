@@ -110,6 +110,23 @@ describe.skipIf(databaseUrl() === null)('REST contract regressions', () => {
     expect(await res.text()).toContain('dry_run');
   });
 
+  it.each([
+    ['/v1/members?team=true&team=false', 'team'],
+    ['/v1/events?limit=100&limit=200', 'limit'],
+    ['/v1/review?max_score=%20', 'max_score'],
+    ['/v1/sink-deliveries?offset=%20', 'offset'],
+    [
+      '/v1/notes?targetType=member&targetId=00000000-0000-4000-8000-000000000001&limit=0x10',
+      'limit',
+    ],
+  ])('names the invalid parameter on %s', async (path, name) => {
+    const response = await h.request(path, { token: h.adminToken });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'USAGE', message: expect.stringContaining(name) },
+    });
+  });
+
   it('rejects nested source enum values before PostgreSQL evaluates a saved filter', async () => {
     for (const source of ['foo', 'pushapi']) {
       for (const filter of [

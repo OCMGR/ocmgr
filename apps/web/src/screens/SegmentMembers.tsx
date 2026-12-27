@@ -152,7 +152,7 @@ export function SegmentMembers({
     [segmentList.data],
   );
   // The status column is always on here: it is what this tab has that Members does not.
-  const query = useMembersTable(filter, `${memberInclude(columns)},status`);
+  const query = useMembersTable(filter, [...memberInclude(columns), 'status']);
   const selection = useMemberSelection();
   const clearSelection = selection.clear;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new scope is a new list.

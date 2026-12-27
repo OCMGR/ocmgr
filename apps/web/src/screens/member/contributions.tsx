@@ -104,7 +104,7 @@ export function Contributions({
                 member_id: member.memberId,
                 source,
                 is_contribution: true,
-                include: 'totals',
+                include: ['totals'],
                 limit: 1,
               },
             },

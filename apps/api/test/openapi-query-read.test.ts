@@ -9,6 +9,7 @@
  * records which names it asks the query string for.
  */
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { openApiDocument, queryParams } from '../src/openapi.js';
 import { boundRoutes, openApiPath } from '../src/v1/bindings.js';
 
@@ -54,6 +55,61 @@ it('marks a POST body optional when the path alone supplies a valid input', () =
 });
 
 describe('documented query parameters', () => {
+  it('preserves numeric bounds and list items for generated clients', () => {
+    const { paths } = openApiDocument() as {
+      paths: Record<string, { get: { parameters: { name: string; schema: unknown }[] } }>;
+    };
+    const schema = (path: string, name: string) =>
+      paths[path]?.get.parameters.find((p) => p.name === name)?.schema;
+    expect(schema('/v1/members', 'limit')).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 200,
+    });
+    expect(schema('/v1/events', 'limit')).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 500,
+    });
+    expect(schema('/v1/review', 'max_score')).toMatchObject({
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
+    });
+    expect(schema('/v1/export', 'member_ids')).toMatchObject({
+      type: 'array',
+      items: { type: 'string', format: 'uuid' },
+      minItems: 1,
+      maxItems: 500,
+    });
+    // Labels are sent as JSON, unlike the flat lists above.
+    expect(schema('/v1/activity/tone-eval', 'labels')).toMatchObject({ type: 'string' });
+  });
+
+  it('keep every value when a generated client repeats a list parameter', () => {
+    const lost: string[] = [];
+    let lists = 0;
+    for (const route of boundRoutes()) {
+      if (route.method !== 'GET' && route.method !== 'DELETE') continue;
+      for (const { name, schema } of queryParams(route.definition.input, route.provides ?? [])) {
+        if ((z.toJSONSchema(schema, { io: 'input' }) as { type?: unknown }).type !== 'array')
+          continue;
+        lists++;
+        const context = {
+          ...recordingContext(new Set()),
+          get: () => undefined,
+        };
+        context.req.queries = (asked: string) =>
+          asked === name ? (['first', 'second'] as never) : undefined;
+        const input = JSON.stringify(route.input(context as never, undefined));
+        if (!input.includes('first') || !input.includes('second'))
+          lost.push(`${route.route}?${name}=`);
+      }
+    }
+    expect(lost).toEqual([]);
+    expect(lists).toBeGreaterThan(30);
+  });
+
   it('are all read by their GET or DELETE binding', () => {
     const unread: string[] = [];
     for (const route of boundRoutes()) {

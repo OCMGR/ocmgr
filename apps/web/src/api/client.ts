@@ -33,6 +33,9 @@ export const BASE_URL = new URL(import.meta.env?.BASE_URL ?? '/', ORIGIN).toStri
 
 export const api = createClient<paths>({
   baseUrl: BASE_URL,
+  // One comma-separated parameter per list: a page of ids stays one value.
+  // Tag names can contain commas and go through `tagQuery` instead.
+  querySerializer: { array: { style: 'form', explode: false } },
   /*
    * Resolved per call, not captured at module load.
    *
