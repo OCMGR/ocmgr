@@ -211,6 +211,13 @@ describe('the contacts stream', () => {
           ['ct', 'Ada'],
         ],
       ],
+      [
+        ['contact_token', 'first_activity_source', 'full_name', 'job_title'],
+        [
+          ['ct', 'x\u00002\u0000Ada', '', 'Engineer'],
+          ['ct', 'x', 'Ada', 'Engineer'],
+        ],
+      ],
     ] as [string[], string[][]][])
       expect(map(headers, rows).stats.duplicateRows).toBeUndefined();
 

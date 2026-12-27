@@ -99,13 +99,14 @@ function sha256(parts: readonly string[], budget: MappingBudget): string {
 
 /**
  * A CSV row's cells under the headers, empty ones left out, so a short row and
- * a padded one agree. It reads bytes that the record's budget already counts.
+ * a padded one agree, and each after its length, as a cell can hold any
+ * character. It reads bytes that the record's budget already counts.
  */
 function cellsHash(row: readonly string[], plan: HeaderPlan): string {
   const h = createHash('sha256');
   for (const { index } of plan.matches) {
     const cell = row[index];
-    if (cell) h.update(`${index}${SEP}${cell}${SEP}`);
+    if (cell) h.update(`${index}:${cell.length}:${cell}`);
   }
   return h.digest('hex').slice(0, 32);
 }
