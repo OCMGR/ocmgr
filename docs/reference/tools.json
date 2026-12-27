@@ -949,6 +949,7 @@
       "type": "object",
       "properties": {
         "record_type": {
+          "description": "member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course.",
           "type": "string",
           "enum": [
             "member_event",
@@ -1852,7 +1853,7 @@
   {
     "name": "list_community_actions",
     "title": "List reported outreach and decisions separately from contributions",
-    "description": "List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts.",
+    "description": "List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts. Use record_type member_event for milestones and events: journeys, awards, event registrations and attendance, courses, certificates and onboarding, from every connected source that reports them.",
     "group": "agent-operations",
     "write": false,
     "scope": "read",
@@ -1879,6 +1880,7 @@
       "type": "object",
       "properties": {
         "record_type": {
+          "description": "member_event is milestones and events: what Tightknit reports, and the event registrations and attendance, courses, quizzes, certificates, onboarding and badges that other sources import. The imported ones are listed only when you ask for member_event.",
           "type": "string",
           "enum": [
             "intervention",
@@ -1934,7 +1936,16 @@
             "milestone_completed",
             "award_given",
             "event_registered",
-            "event_unregistered"
+            "event_unregistered",
+            "event_attended",
+            "event_checked_in",
+            "course_enrolled",
+            "course_completed",
+            "course_ended",
+            "certificate_issued",
+            "certificate_revoked",
+            "onboarding_completed",
+            "quiz_taken"
           ]
         },
         "state": {

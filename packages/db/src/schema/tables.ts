@@ -11,7 +11,7 @@
  * - pairs (`links`, `negative_assertions`, `review_items`) are stored with
  *   `a_identity_id < b_identity_id`, enforced by a check constraint.
  */
-import type { Actor } from '@ocmgr/core';
+import { type Actor, MILESTONE_ACTIVITY_TYPES } from '@ocmgr/core';
 import { sql } from 'drizzle-orm';
 import {
   bigserial,
@@ -58,6 +58,11 @@ const tsvector = customType<{ data: string }>({
 });
 
 type Json = Record<string, unknown>;
+
+/** A literal, not parameters: this is an index predicate. The values are constants. */
+const MILESTONE_TYPES = sql.raw(
+  `type in (${MILESTONE_ACTIVITY_TYPES.map((type) => `'${type}'`).join(', ')})`,
+);
 
 // ---------------------------------------------------------------------------
 // Workspaces
@@ -985,6 +990,14 @@ export const activityEvents = pgTable(
     index('activity_events_thread_idx')
       .on(t.workspaceId, t.threadRef, t.occurredAt)
       .where(sql`thread_ref is not null`),
+    /**
+     * Registrations, courses and certificates, newest first. They are a handful
+     * among a community's messages, so the feed's own index would walk past
+     * most of the workspace to fill one page of them.
+     */
+    index('activity_events_milestone_idx')
+      .on(t.workspaceId, t.occurredAt, t.id)
+      .where(MILESTONE_TYPES),
     tenantPolicy(),
   ],
 );

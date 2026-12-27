@@ -19957,9 +19957,11 @@
                 "member_event",
                 "intervention",
                 "contribution"
-              ]
+              ],
+              "description": "member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course."
             },
             "required": false,
+            "description": "member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course.",
             "name": "record_type",
             "in": "query"
           },
@@ -20056,7 +20058,16 @@
                                   "milestone_completed",
                                   "award_given",
                                   "event_registered",
-                                  "event_unregistered"
+                                  "event_unregistered",
+                                  "event_attended",
+                                  "event_checked_in",
+                                  "course_enrolled",
+                                  "course_completed",
+                                  "course_ended",
+                                  "certificate_issued",
+                                  "certificate_revoked",
+                                  "onboarding_completed",
+                                  "quiz_taken"
                                 ]
                               },
                               "state": {
@@ -20073,6 +20084,13 @@
                               },
                               "evidence": {
                                 "type": "string"
+                              },
+                              "dated_by": {
+                                "type": "string",
+                                "enum": [
+                                  "received"
+                                ],
+                                "description": "The source confirms that this happened but not when: occurred_at is when Datum received the confirmation."
                               }
                             },
                             "required": [
@@ -20572,7 +20590,7 @@
       "get": {
         "operationId": "list_community_actions",
         "summary": "List reported outreach and decisions separately from contributions",
-        "description": "List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts.\n\nNeeds the `read` scope. The same capability is `list_community_actions` over MCP and `ocmgr actions list` at a terminal.",
+        "description": "List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts. Use record_type member_event for milestones and events: journeys, awards, event registrations and attendance, courses, certificates and onboarding, from every connected source that reports them.\n\nNeeds the `read` scope. The same capability is `list_community_actions` over MCP and `ocmgr actions list` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -20589,9 +20607,11 @@
                 "intervention",
                 "member_event",
                 "provider_execution"
-              ]
+              ],
+              "description": "member_event is milestones and events: what Tightknit reports, and the event registrations and attendance, courses, quizzes, certificates, onboarding and badges that other sources import. The imported ones are listed only when you ask for member_event."
             },
             "required": false,
+            "description": "member_event is milestones and events: what Tightknit reports, and the event registrations and attendance, courses, quizzes, certificates, onboarding and badges that other sources import. The imported ones are listed only when you ask for member_event.",
             "name": "record_type",
             "in": "query"
           },
@@ -20667,7 +20687,16 @@
                 "milestone_completed",
                 "award_given",
                 "event_registered",
-                "event_unregistered"
+                "event_unregistered",
+                "event_attended",
+                "event_checked_in",
+                "course_enrolled",
+                "course_completed",
+                "course_ended",
+                "certificate_issued",
+                "certificate_revoked",
+                "onboarding_completed",
+                "quiz_taken"
               ]
             },
             "required": false,
@@ -20873,7 +20902,16 @@
                               "milestone_completed",
                               "award_given",
                               "event_registered",
-                              "event_unregistered"
+                              "event_unregistered",
+                              "event_attended",
+                              "event_checked_in",
+                              "course_enrolled",
+                              "course_completed",
+                              "course_ended",
+                              "certificate_issued",
+                              "certificate_revoked",
+                              "onboarding_completed",
+                              "quiz_taken"
                             ]
                           },
                           "state": {
@@ -20907,6 +20945,43 @@
                               "null"
                             ],
                             "format": "uuid"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "self",
+                              "github",
+                              "slack",
+                              "discourse",
+                              "vanilla",
+                              "bevy",
+                              "gainsight-cc",
+                              "gradual",
+                              "bettermode",
+                              "circle",
+                              "flarum",
+                              "verint",
+                              "dev",
+                              "stackoverflow",
+                              "meetup",
+                              "luma",
+                              "discord",
+                              "generic",
+                              "csv",
+                              "enrichment"
+                            ],
+                            "description": "The source that this was imported from."
+                          },
+                          "dated_by": {
+                            "type": "string",
+                            "enum": [
+                              "received"
+                            ],
+                            "description": "The source confirms that this happened but not when: occurred_at is when Datum received the confirmation."
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "What the event or course is called. Only for a person in the web app."
                           },
                           "memberRef": {
                             "type": "string",
@@ -21135,7 +21210,16 @@
                         "milestone_completed",
                         "award_given",
                         "event_registered",
-                        "event_unregistered"
+                        "event_unregistered",
+                        "event_attended",
+                        "event_checked_in",
+                        "course_enrolled",
+                        "course_completed",
+                        "course_ended",
+                        "certificate_issued",
+                        "certificate_revoked",
+                        "onboarding_completed",
+                        "quiz_taken"
                       ]
                     },
                     "state": {
@@ -21169,6 +21253,43 @@
                         "null"
                       ],
                       "format": "uuid"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "self",
+                        "github",
+                        "slack",
+                        "discourse",
+                        "vanilla",
+                        "bevy",
+                        "gainsight-cc",
+                        "gradual",
+                        "bettermode",
+                        "circle",
+                        "flarum",
+                        "verint",
+                        "dev",
+                        "stackoverflow",
+                        "meetup",
+                        "luma",
+                        "discord",
+                        "generic",
+                        "csv",
+                        "enrichment"
+                      ],
+                      "description": "The source that this was imported from."
+                    },
+                    "dated_by": {
+                      "type": "string",
+                      "enum": [
+                        "received"
+                      ],
+                      "description": "The source confirms that this happened but not when: occurred_at is when Datum received the confirmation."
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "What the event or course is called. Only for a person in the web app."
                     },
                     "history": {
                       "type": "array",
@@ -21416,7 +21537,16 @@
                         "milestone_completed",
                         "award_given",
                         "event_registered",
-                        "event_unregistered"
+                        "event_unregistered",
+                        "event_attended",
+                        "event_checked_in",
+                        "course_enrolled",
+                        "course_completed",
+                        "course_ended",
+                        "certificate_issued",
+                        "certificate_revoked",
+                        "onboarding_completed",
+                        "quiz_taken"
                       ]
                     },
                     "state": {
@@ -21450,6 +21580,43 @@
                         "null"
                       ],
                       "format": "uuid"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "self",
+                        "github",
+                        "slack",
+                        "discourse",
+                        "vanilla",
+                        "bevy",
+                        "gainsight-cc",
+                        "gradual",
+                        "bettermode",
+                        "circle",
+                        "flarum",
+                        "verint",
+                        "dev",
+                        "stackoverflow",
+                        "meetup",
+                        "luma",
+                        "discord",
+                        "generic",
+                        "csv",
+                        "enrichment"
+                      ],
+                      "description": "The source that this was imported from."
+                    },
+                    "dated_by": {
+                      "type": "string",
+                      "enum": [
+                        "received"
+                      ],
+                      "description": "The source confirms that this happened but not when: occurred_at is when Datum received the confirmation."
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "What the event or course is called. Only for a person in the web app."
                     },
                     "history": {
                       "type": "array",

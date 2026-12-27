@@ -53,6 +53,12 @@ export * from './link-user-agents.js';
 export * from './links.js';
 export * from './looks-like-email.js';
 export * from './messaging.js';
+export {
+  MILESTONE_ACTIVITY,
+  MILESTONE_ACTIVITY_TYPES,
+  type MilestoneActivityKind,
+  type MilestoneActivityType,
+} from './milestones.js';
 export * from './network.js';
 export * from './normalise/index.js';
 export * from './oauth-failures.js';

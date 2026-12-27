@@ -39,6 +39,9 @@ export const identityQuizResults = pgTable(
     index('identity_quiz_results_identity_idx')
       .on(t.workspaceId, t.identityId, t.observedAt.desc(), t.courseId, t.quizId)
       .where(sql`${t.redactedAt} is null`),
+    index('identity_quiz_results_recent_idx')
+      .on(t.workspaceId, t.attemptCreatedAt, t.id)
+      .where(sql`${t.redactedAt} is null`),
     tenantPolicy(),
   ],
 );
