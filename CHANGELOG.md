@@ -20,6 +20,21 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.6.1] - 2026-12-27
+
+### Added
+
+- Milestones & events follow the Activity filters ([#209](https://github.com/OCMGR/ocmgr/pull/209)). The tab now leaves out your own team until you choose Everyone.
+- Show imported event registrations, attendance, courses and certificates in Milestones & events ([#213](https://github.com/OCMGR/ocmgr/pull/213)). Analytics destinations now get ended course enrollments, revoked certificates and badges under their own names, not as "Other Activity Recorded". The upgrade builds three indexes, and Datum keeps working while it does.
+
+### Fixed
+
+- Fix tag names that could block a workspace, lost CSV rows and report SQL that changed meaning ([#215](https://github.com/OCMGR/ocmgr/pull/215)). A saved report that writes a number as `1e2`, `1_000` or `0x1F`, or an interval as `interval '1' day`, gave wrong results. It now fails with a message that says what to write. If you import a Common Room export again, rows that Datum left out before now come in.
+
+### Security
+
+- Stop long or odd text from freezing the server, and mask addresses it hid ([#211](https://github.com/OCMGR/ocmgr/pull/211)). A Discourse post of more than 8,000 characters that has a Markdown link in it no longer gives any mentions.
+
 ## [0.6.0] - 2026-12-26
 
 ### Breaking changes
@@ -422,6 +437,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.6.1]: https://github.com/OCMGR/ocmgr/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/OCMGR/ocmgr/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/OCMGR/ocmgr/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/OCMGR/ocmgr/compare/v0.3.6...v0.4.0
