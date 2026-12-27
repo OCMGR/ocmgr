@@ -60,6 +60,12 @@ export function SkippedDeliveries({ sinkId }: { sinkId: string }) {
                   <dd>{delivery.memberId}</dd>
                 </>
               )}
+              {delivery.activityId && (
+                <>
+                  <dt className="font-sans text-muted">Activity</dt>
+                  <dd>{delivery.activityId}</dd>
+                </>
+              )}
               {delivery.organisationId && (
                 <>
                   <dt className="font-sans text-muted">Organization</dt>

@@ -1,6 +1,13 @@
 /** Shared analytics configuration; safe for the browser and every API surface. */
 import { z } from 'zod';
 
+export const WorkflowEvents = z
+  .boolean()
+  .default(false)
+  .describe(
+    'Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.',
+  );
+
 export const AnalyticsSinkConfig = z.strictObject({
   user_key: z
     .union([
@@ -20,6 +27,7 @@ export const AnalyticsSinkConfig = z.strictObject({
       'New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.',
     ),
   segment_events: z.boolean().default(false),
+  workflow_events: WorkflowEvents,
   outcome_tests: z
     .boolean()
     .default(false)

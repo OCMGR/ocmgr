@@ -4,8 +4,22 @@ import { validateWarehouseSinkConfig, warehouseSinkProps } from '../src/sink-pro
 import { snowflakeStatement } from '../src/snowflake.js';
 
 const rows = [
-  { activity_id: 'a1', member_id: 'm', tags: ['a'], title: null, redacted: false },
-  { activity_id: 'a2', member_id: 'm', tags: [], title: null, redacted: false },
+  {
+    connection_id: null,
+    activity_id: 'a1',
+    member_id: 'm',
+    tags: ['a'],
+    title: null,
+    redacted: false,
+  },
+  {
+    connection_id: 'source',
+    activity_id: 'a2',
+    member_id: 'm',
+    tags: [],
+    title: null,
+    redacted: false,
+  },
 ];
 describe('warehouse activity transports', () => {
   it('sends one parameterised Postgres statement per batch', () => {
@@ -18,7 +32,20 @@ describe('warehouse activity transports', () => {
     );
     expect(props.query).toContain('"public"."ocmgr_activities"');
     expect(props.query).toContain('ON CONFLICT ("activity_id")');
-    expect(props.args).toEqual(['a1', 'm', '["a"]', null, false, 'a2', 'm', '[]', null, false]);
+    expect(props.args).toEqual([
+      null,
+      'a1',
+      'm',
+      '["a"]',
+      null,
+      false,
+      'source',
+      'a2',
+      'm',
+      '[]',
+      null,
+      false,
+    ]);
   });
   it('checks the activity columns and batches one Snowflake MERGE', () => {
     const props = warehouseSinkProps(
@@ -31,7 +58,7 @@ describe('warehouse activity transports', () => {
     expect(props.table).toBe('"DB"."PUBLIC"."OCMGR_ACTIVITIES"');
     const q = snowflakeStatement(props);
     expect(q.statement).toContain('UNION ALL');
-    expect(Object.keys(q.bindings)).toHaveLength(10);
+    expect(Object.keys(q.bindings)).toHaveLength(12);
     expect(snowflakeStatement({ ...props, ocmgr_check: true }).statement).toContain('WHERE 1 = 0');
   });
   it('S3 writes separate per-delivery tombstones with native arrays', () => {
@@ -55,7 +82,13 @@ describe('warehouse activity transports', () => {
           Buffer.from((tomb.file as { ocmgr_base64: string }).ocmgr_base64, 'base64'),
         ).toString(),
       ),
-    ).toMatchObject({ activity_id: 'a1', tags: [], redacted: true, delivery_sequence: 2 });
+    ).toMatchObject({
+      connection_id: null,
+      activity_id: 'a1',
+      tags: [],
+      redacted: true,
+      delivery_sequence: 2,
+    });
   });
   it('refuses an activities table shared with member or organisation rows', () => {
     expect(() =>
@@ -96,7 +129,7 @@ it('a page waits for every claim or skip, then sends exactly one statement', asy
       runtime: {
         invoke: async (_mapping, input) => {
           calls++;
-          expect(input.propsValue.args).toHaveLength(10);
+          expect(input.propsValue.args).toHaveLength(12);
           return { ok: true, result: { status: 200 }, store: {} };
         },
       },

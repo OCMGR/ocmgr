@@ -25,6 +25,7 @@ const credentials = {
   }),
 };
 const row = {
+  connection_id: null,
   activity_id: 'a1',
   member_id: 'm1',
   occurred_at: '2026-11-09T12:00:00Z',
@@ -246,6 +247,7 @@ describe('BigQuery reviewed transport', () => {
     const values = q.queryParameters[0]?.parameterValue.arrayValues;
     expect(values).toHaveLength(1);
     expect(values?.[0]?.structValues).toMatchObject({
+      connection_id_is_null: { value: 'true' },
       title_is_null: { value: 'true' },
       title: { value: '' },
       tags: { value: '["latest"]' },

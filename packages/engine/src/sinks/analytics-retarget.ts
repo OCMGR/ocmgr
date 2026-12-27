@@ -23,26 +23,32 @@ export async function retargetAnalyticsActivity(
   row: DeliveryRow,
   ownerId: string,
 ): Promise<boolean> {
-  if (!row.memberId || !row.activityId || row.farId !== null || row.leasedUntil !== null)
-    return false;
-  // A reservation elsewhere in the old member's history is sticky too, even
-  // when an operator refunded the event's attempt or it never had one.
-  const sticky = await tx.execute(sql`select id from sink_deliveries
-    where sink_id = ${row.sinkId}::uuid and member_id = ${row.memberId}::uuid
-    and far_id is not null limit 1`);
-  if (sticky.rows.length) return false;
   if (
-    (await erasedGuard(tx, [row.memberId], 'drop')).size ||
+    !row.memberId ||
+    (!row.activityId && !row.analyticsEvent?.workflow) ||
+    row.farId !== null ||
+    row.leasedUntil !== null
+  )
+    return false;
+  // Ordinary activities respect existing reservations. Workflow events have
+  // their own key and follow the source independently of the former holder.
+  if (!row.analyticsEvent?.workflow) {
+    const sticky = await tx.execute(sql`select id from sink_deliveries
+      where sink_id = ${row.sinkId}::uuid and member_id = ${row.memberId}::uuid
+      and far_id is not null limit 1`);
+    if (sticky.rows.length || (await erasedGuard(tx, [row.memberId], 'drop')).size) return false;
+  }
+  if (
     !(await analyticsMemberEligible(tx, ownerId)) ||
     !(await sinkSelects(tx, SinkFilter.parse(sink.filter), ownerId))
   )
     return false;
-  const eligible = (await notErasedActivitySql(tx)) ?? sql`true`;
   if (
+    row.activityId &&
     !(
       await tx.execute(sql`select a.id from activity_events a
       join identities i on i.id = a.identity_id
-      where a.id = ${row.activityId}::uuid and ${eligible}`)
+      where a.id = ${row.activityId}::uuid and ${(await notErasedActivitySql(tx)) ?? sql`true`}`)
     ).rows.length
   )
     return false;
@@ -71,12 +77,15 @@ export async function retargetAnalyticsActivity(
         usageBackfill: row.usageBackfill === true,
       },
     ]);
-  // Only ordering metadata changes: append the untouched event to its new
-  // member's queue, after the identify. Keep delivery/event/activity IDs and
-  // the vendor insertId. sync.retry discovers the durable identify normally.
+  // Append after the identify. Keep the event key and extend the workflow
+  // row's erasure window into the new holder's membership.
   await tx
     .update(sinkDeliveries)
-    .set({ memberId: ownerId, sequence: sql`default` })
+    .set({
+      memberId: ownerId,
+      sequence: sql`default`,
+      ...(row.analyticsEvent?.workflow ? { updatedAt: sql`clock_timestamp()` } : {}),
+    })
     .where(eq(sinkDeliveries.id, row.id));
   return true;
 }

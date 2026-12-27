@@ -223,7 +223,12 @@ export async function closeHeldSinkErasure(
       'CONFLICT',
       'Only an analytics erasure awaiting admin confirmation can be confirmed.',
     );
-  const subject = row.action === 'dissolve' ? 'The organisation’s' : 'The person’s';
+  const subject =
+    row.action === 'dissolve'
+      ? 'The organisation’s'
+      : sink?.mapping.endsWith('-activities')
+        ? 'The activity’s'
+        : 'The person’s';
   const closingWarning = `Closing does not erase anything. ${subject} record may remain in ${destination} and must be removed there by hand. Nothing retries it afterwards.`;
   const warning = confirmDeletion
     ? confirmationWarning
@@ -344,6 +349,7 @@ async function sinkRecordsForAliases(tx: TenantTx, aliases: string[]) {
       and(
         inSet(sinkDeliveries.memberId, aliases, 'uuid'),
         sql`${sinkDeliveries.farId} is not null`,
+        sql`(${sinks.kind} <> 'warehouse' or not coalesce(${sinkDeliveries.analyticsEvent} ? 'workflow', false))`,
       ),
     )
     .orderBy(sinkDeliveries.sinkId, desc(sinkDeliveries.sequence))

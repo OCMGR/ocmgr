@@ -161,7 +161,7 @@ const branches = {
     at: sql`d.created_at`,
     dest: sql`d.sink_id`,
     channel: sql`'sink'::text`,
-    topic: sql`('sink.'||d.subject_kind||'.'||d.action)`,
+    topic: sql`('sink.'||case when d.analytics_event ? 'workflow' then 'activity' else d.subject_kind end||'.'||d.action)`,
     event: sql`d.event_id`,
     state: sql`case when d.status='sent' then 'saved' when d.status='pending' then case
  when ${sinkHeld} then 'held' else 'waiting' end else d.status end`,

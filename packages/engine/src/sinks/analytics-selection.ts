@@ -1,4 +1,4 @@
-import { erasureSubjects, schema, type TenantTx } from '@ocmgr/db';
+import { erasureSubjects, schema, scopeOverlapsWhere, type TenantTx } from '@ocmgr/db';
 import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { sinkSelects } from './configuration.js';
@@ -10,6 +10,7 @@ import {
 } from './queue.js';
 import type { SinkEventInput } from './selection.js';
 import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
+import { strippedWorkflowEvent } from './workflow-events.js';
 
 /** Analytics shares the same receipts, leases and per-member delivery order. */
 export async function enqueueAnalyticsEvent(
@@ -74,6 +75,11 @@ export async function enqueueAnalyticsEvent(
     await tx.execute(sql`update sink_deliveries set analytics_event = analytics_event - '{caseId,result}'::text[]
       where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(scope.memberIds)}::uuid[])
         and analytics_event ?| '{caseId,result}'::text[]`);
+    await tx.execute(sql`update sink_deliveries d set analytics_event =
+        ${strippedWorkflowEvent}, sent_fields='{}'
+      where sink_id=${sink.id}::uuid and analytics_event ? 'workflow'
+        and member_id=any(${sql.param(scope.memberIds)}::uuid[])
+        and ${scopeOverlapsWhere(scope, sql`d.member_id`, sql`d.created_at`, sql`coalesce(d.sent_at,d.updated_at)`)}`);
     for (const memberId of scope.memberIds) {
       if (!(await sinkHasCopy(tx, sink.id, 'member', memberId, scope))) continue;
       await tx

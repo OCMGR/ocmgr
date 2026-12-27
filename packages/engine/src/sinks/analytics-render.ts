@@ -51,6 +51,27 @@ export function analyticsEventName(type: string): string {
   return `Community: ${label} ${verb.join(' ').replace(/[_-]/g, ' ')}`.trim().slice(0, 1024);
 }
 
+export function workflowAnalyticsEvent(
+  adapter: string,
+  event: NonNullable<DeliveryRow['analyticsEvent']>,
+) {
+  const [family, verb, outcome] = event.type.split('.');
+  const kind = outcome ? verb : family;
+  const state = outcome ?? verb ?? '';
+  return event.format === 'descriptive'
+    ? descriptiveEvent(
+        adapter,
+        outcome
+          ? 'Outreach Recorded'
+          : `Workflow ${state.charAt(0).toUpperCase() + state.slice(1)}`,
+        { Kind: kind, State: state, Workflow: event.workflowName, Service: event.service },
+      )
+    : {
+        name: analyticsEventName(event.type),
+        properties: { kind, state, workflow: event.workflowName, service: event.service },
+      };
+}
+
 export function analyticsUserKey(
   config: AnalyticsSinkConfig,
   subject: Pick<SinkSubject, 'member_id' | 'primary_email' | 'email_verified'>,
@@ -274,7 +295,18 @@ export async function analyticsProperties(
   const isTest = row.analyticsEvent?.type.startsWith('Community: Test ');
   if (isTest && !config.outcome_tests)
     return { properties: {}, reason: 'Analytics test events are off' };
-  if (row.analyticsEvent && !row.activityId && !isTest && !config.segment_events)
+  if (
+    row.analyticsEvent?.workflow &&
+    (!config.workflow_events || (!row.analyticsEvent.runId && !row.analyticsEvent.actionId))
+  )
+    return { properties: {}, reason: 'Workflow events are off or erased' };
+  if (
+    row.analyticsEvent &&
+    !row.activityId &&
+    !isTest &&
+    !row.analyticsEvent.workflow &&
+    !config.segment_events
+  )
     return { properties: {}, reason: 'Analytics segment events are off' };
   const memberId = row.memberId;
   if (!memberId) return { properties: {}, reason: 'analytics requires a member' };
@@ -451,6 +483,21 @@ export async function analyticsProperties(
           personal,
           groups,
         }),
+        backfill: row.usageBackfill === true,
+      },
+    };
+  }
+  if (row.analyticsEvent?.workflow) {
+    const event = workflowAnalyticsEvent(adapter.id, row.analyticsEvent);
+    return {
+      properties: {
+        event: {
+          userId,
+          name: event.name,
+          time: row.analyticsEvent.time,
+          insertId: deterministicId('analytics-workflow', row.sinkId, row.eventId),
+          properties: { ocmgr_member_id: memberId, ...event.properties },
+        },
         backfill: row.usageBackfill === true,
       },
     };

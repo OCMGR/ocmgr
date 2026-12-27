@@ -406,17 +406,24 @@ export function deliveryView(
   organisationName?: string | null,
   vendor = 'the analytics vendor',
 ): SinkDeliveryView {
+  // Warehouse run and outreach rows use the far key in place of the
+  // activity FK. Analytics far IDs are vendor user keys.
+  const activityId =
+    row.activityId ??
+    (row.analyticsEvent?.workflow && (row.farId === row.eventId || row.action === 'redact')
+      ? row.farId
+      : null);
   return {
     id: row.id,
     sinkId: row.sinkId,
     eventId: row.eventId,
     subjectKind:
-      row.subjectKind === 'activity'
+      activityId || row.subjectKind === 'activity'
         ? 'activity'
         : row.subjectKind === 'organisation'
           ? 'organisation'
           : 'member',
-    ...(row.activityId ? { activityId: row.activityId } : {}),
+    ...(activityId ? { activityId } : {}),
     ...(row.deletion ? { deletion: row.deletion } : {}),
     ...(row.lastError === SINK_ERASURE_AWAITING_ADMIN && row.status === 'pending'
       ? { hint: analyticsErasureWarning(vendor) }

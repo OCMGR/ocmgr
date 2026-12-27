@@ -32,6 +32,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ConnectorSetup } from '@ocmgr/core';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
+import { WorkflowEvents } from './analytics-sink.js';
 import { builtinCatalogueDir, isBuiltin, MappingError } from './load.js';
 import {
   JsonPointer,
@@ -183,6 +184,7 @@ export function supportsWarehouseMergeMarker(mapping: SinkMapping): boolean {
 }
 
 export const WarehouseActivityConfig = z.strictObject({
+  workflow_events: WorkflowEvents,
   include_titles: z.boolean().default(false),
 });
 export const SINK_ACTIVITY_SUBJECT_FIELDS = Object.fromEntries(

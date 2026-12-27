@@ -1,6 +1,9 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
+import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
+import { sinkPredicate } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
+import { SinkFilter, type SinkRow } from './shared.js';
 
 /*
  * One delivery row per (sink, activity), so an activity whose upsert ended
@@ -68,4 +71,11 @@ export async function rearmDeliveries(
       })),
     );
   return rearmed.map(({ id, ref }) => ({ id, ref }));
+}
+
+export async function audience(tx: TenantTx, sink: SinkRow) {
+  const filter = await sinkPredicate(tx, SinkFilter.parse(sink.filter));
+  const outside = isOutsideCommunitySql(await getWorkspaceSettings(tx));
+  return sql`m.status = 'active' and not ${outside} and ${filter ?? sql`true`}
+    and not exists (select 1 from audit_events e where e.action = 'member.redacted' and e.subjects->>'memberId' = m.id::text)`;
 }

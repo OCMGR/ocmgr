@@ -1367,6 +1367,8 @@ function vendorLabel(id: SinkMappingId): string {
   );
 }
 
+const WORKFLOW_BACKFILL = 'A backfill includes all past outreach, and runs from the last 14 days.';
+
 export function SinkForm({
   sink,
   family = 'crm',
@@ -1751,6 +1753,15 @@ export function SinkForm({
 
       {mapping.endsWith('-activities') && (
         <Checkbox
+          label="Send workflow runs and outreach"
+          description={WORKFLOW_BACKFILL}
+          checked={analytics.workflow_events}
+          disabled={busy}
+          onChange={(e) => setAnalytics((a) => ({ ...a, workflow_events: e.target.checked }))}
+        />
+      )}
+      {mapping.endsWith('-activities') && (
+        <Checkbox
           label="Include activity titles"
           description="Titles travel only when this option and Include personal data in events are on. Message text never travels."
           checked={analytics.include_titles}
@@ -1940,11 +1951,13 @@ export function SinkForm({
               ['groups', 'Send organization groups'],
               ['segment_events', 'Track segment entries and departures'],
               ['outcome_tests', 'Send Outcomes test groups and results'],
+              ['workflow_events', 'Send workflow runs and outreach', WORKFLOW_BACKFILL],
             ] as const
-          ).map(([key, label]) => (
+          ).map(([key, label, description]) => (
             <Checkbox
               key={key}
               label={label}
+              description={description}
               checked={analytics[key]}
               disabled={busy || (key === 'include_titles' && !personal)}
               onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
@@ -2053,7 +2066,10 @@ export function SinkForm({
                 ? {
                     config:
                       MAPPINGS[mapping].family === 'warehouse'
-                        ? { include_titles: analytics.include_titles }
+                        ? {
+                            include_titles: analytics.include_titles,
+                            workflow_events: analytics.workflow_events,
+                          }
                         : analytics,
                   }
                 : {}),

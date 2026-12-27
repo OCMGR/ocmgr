@@ -33410,6 +33410,11 @@ export interface operations {
                 mark_merges?: boolean;
               }
             | {
+                /**
+                 * @description Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+                 * @default false
+                 */
+                workflow_events?: boolean;
                 /** @default false */
                 include_titles?: boolean;
               }
@@ -33436,6 +33441,11 @@ export interface operations {
                 event_format?: 'descriptive' | 'classic';
                 /** @default false */
                 segment_events?: boolean;
+                /**
+                 * @description Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+                 * @default false
+                 */
+                workflow_events?: boolean;
                 /**
                  * @description Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.
                  * @default false
@@ -33754,6 +33764,11 @@ export interface operations {
                 mark_merges?: boolean;
               }
             | {
+                /**
+                 * @description Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+                 * @default false
+                 */
+                workflow_events?: boolean;
                 /** @default false */
                 include_titles?: boolean;
               }
@@ -33780,6 +33795,11 @@ export interface operations {
                 event_format?: 'descriptive' | 'classic';
                 /** @default false */
                 segment_events?: boolean;
+                /**
+                 * @description Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+                 * @default false
+                 */
+                workflow_events?: boolean;
                 /**
                  * @description Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.
                  * @default false
@@ -34315,7 +34335,7 @@ export interface operations {
               /** @description The event it is about. Unique with the sink, which is what makes a replayed event, a re-enqueued job and two workers racing converge on one upsert. */
               eventId: string;
               /**
-               * @description Which of the two things this delivery is about.
+               * @description The member, organisation or activity this delivery writes.
                * @enum {string}
                */
               subjectKind: 'member' | 'organisation' | 'activity';
@@ -34557,7 +34577,7 @@ export interface operations {
             /** @description The event it is about. Unique with the sink, which is what makes a replayed event, a re-enqueued job and two workers racing converge on one upsert. */
             eventId: string;
             /**
-             * @description Which of the two things this delivery is about.
+             * @description The member, organisation or activity this delivery writes.
              * @enum {string}
              */
             subjectKind: 'member' | 'organisation' | 'activity';
@@ -34685,7 +34705,7 @@ export interface operations {
               /** @description The event it is about. Unique with the sink, which is what makes a replayed event, a re-enqueued job and two workers racing converge on one upsert. */
               eventId: string;
               /**
-               * @description Which of the two things this delivery is about.
+               * @description The member, organisation or activity this delivery writes.
                * @enum {string}
                */
               subjectKind: 'member' | 'organisation' | 'activity';

@@ -19434,7 +19434,7 @@
     "cliOptions": [
       {
         "flags": "--config <json>",
-        "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, outcome_tests, event_format [descriptive or classic])"
+        "description": "Warehouse settings (mark_merges for members, include_titles and workflow_events for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, outcome_tests, workflow_events, event_format [descriptive or classic])"
       },
       {
         "flags": "--mapping <id>",
@@ -19572,6 +19572,11 @@
             {
               "type": "object",
               "properties": {
+                "workflow_events": {
+                  "default": false,
+                  "description": "Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.",
+                  "type": "boolean"
+                },
                 "include_titles": {
                   "default": false,
                   "type": "boolean"
@@ -19634,6 +19639,11 @@
                 },
                 "segment_events": {
                   "default": false,
+                  "type": "boolean"
+                },
+                "workflow_events": {
+                  "default": false,
+                  "description": "Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.",
                   "type": "boolean"
                 },
                 "outcome_tests": {
@@ -19788,6 +19798,11 @@
             {
               "type": "object",
               "properties": {
+                "workflow_events": {
+                  "default": false,
+                  "description": "Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.",
+                  "type": "boolean"
+                },
                 "include_titles": {
                   "default": false,
                   "type": "boolean"
@@ -19850,6 +19865,11 @@
                 },
                 "segment_events": {
                   "default": false,
+                  "type": "boolean"
+                },
+                "workflow_events": {
+                  "default": false,
+                  "description": "Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.",
                   "type": "boolean"
                 },
                 "outcome_tests": {

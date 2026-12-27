@@ -25,6 +25,7 @@ sink:
     for the other shared activity fields. tags and organisation_ids are JSON
     text. Set activities_table on the connection to override the name, then run
     sink verify.
+    Workflow runs and outreach have a null connection_id.
   actions:
     upsert:
       action: run-query

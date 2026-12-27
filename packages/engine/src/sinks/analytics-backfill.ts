@@ -5,8 +5,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 import { renderSinkSubjects } from '../sinks-render.js';
-import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
-import { rearmableActivityDelivery, rearmDeliveries } from './activity-backfill.js';
+import { audience, rearmableActivityDelivery, rearmDeliveries } from './activity-backfill.js';
 import { analyticsUserKey } from './analytics-render.js';
 import { testEntries, testEvents } from './analytics-tests.js';
 import type { BackfillSinkPageResult } from './backfill.js';
@@ -19,13 +18,7 @@ import {
 import { memberBackfillPredicate } from './copy-evidence.js';
 import { insertSinkDeliveries, type PendingSinkDelivery } from './queue.js';
 import { backfillEventId, deterministicId, SinkFilter, type SinkRow } from './shared.js';
-
-export async function audience(tx: TenantTx, sink: SinkRow) {
-  const filter = await sinkPredicate(tx, SinkFilter.parse(sink.filter));
-  const outside = isOutsideCommunitySql(await getWorkspaceSettings(tx));
-  return sql`m.status = 'active' and not ${outside} and ${filter ?? sql`true`}
-    and not exists (select 1 from audit_events e where e.action = 'member.redacted' and e.subjects->>'memberId' = m.id::text)`;
-}
+import { previewWorkflowEvents, workflowPage } from './workflow-events.js';
 
 export interface SinkBackfillPreview {
   users: number;
@@ -57,6 +50,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
         )
       ).rows[0]?.n ?? 0,
     );
+    result.events += await previewWorkflowEvents(tx, sink, predicate);
     return result;
   }
   if (sink.kind !== 'analytics') {
@@ -165,7 +159,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
         groups.add(org.id);
     }
     result.users += selected.length;
-    if (config.outcome_tests) for (const id of selected) sending.add(id);
+    if (config.outcome_tests || config.workflow_events) for (const id of selected) sending.add(id);
     if (selected.length) {
       const ids = sql.join(
         selected.map((id) => sql`${id}::uuid`),
@@ -184,7 +178,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
     if (page.length < 500) break;
   }
   let after: string | undefined;
-  while (sending.size) {
+  while (config.outcome_tests && sending.size) {
     const { page, last } = await testEntries(tx, after, 500);
     const { rows, rearm } = await testEvents(
       tx,
@@ -196,12 +190,14 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
     after = last;
     if (!after) break;
   }
+  result.events += await previewWorkflowEvents(tx, sink, predicate, sending);
   result.groups = groups.size;
   return result;
 }
 
 type Position = {
-  phase: 'users' | 'groups' | 'events' | 'tests' | 'reconcile';
+  action?: string;
+  phase: 'users' | 'groups' | 'events' | 'tests' | 'runs' | 'outreach' | 'reconcile';
   id?: string;
   time?: string;
   through?: { id: string; time: string };
@@ -314,6 +310,13 @@ export async function analyticsBackfillPage(
         });
         last = { phase: 'groups', id: org.id };
       }
+  } else if (pos.phase === 'runs' || pos.phase === 'outreach') {
+    if (config.workflow_events) {
+      const page = await workflowPage(tx, sink, { ...pos, phase: pos.phase }, size, predicate, run);
+      rows.push(...page.rows);
+      rearm = page.rearm;
+      last = page.next;
+    }
   } else if (pos.phase === 'tests') {
     if (config.outcome_tests) {
       const { page, last: id } = await testEntries(tx, pos.id, size, predicate);
@@ -389,9 +392,10 @@ export async function analyticsBackfillPage(
     }
   }
 
-  const tests = pos.phase === 'tests';
+  const workflows = pos.phase === 'runs' || pos.phase === 'outreach';
+  const byEvent = pos.phase === 'tests' || workflows;
   const members = rearm.map((r) => r.member_id);
-  if (tests) members.push(...rows.map((r) => r.subjectId));
+  if (byEvent) members.push(...rows.map((r) => r.subjectId));
   const identifies = await lateIdentifies(tx, sink.id, run, pos, members);
   // If prerequisites would exceed the reconcile budget, drain them first
   // and revisit the same window with its original upper bound.
@@ -411,7 +415,7 @@ export async function analyticsBackfillPage(
     }
   }
   const rearmed = new Map(
-    (await rearmDeliveries(tx, sink.id, rearm, now, tests ? 'event_id' : 'activity_id')).map(
+    (await rearmDeliveries(tx, sink.id, rearm, now, byEvent ? 'event_id' : 'activity_id')).map(
       (r) => [r.ref, r.id],
     ),
   );
@@ -449,7 +453,8 @@ export async function analyticsBackfillPage(
     'users',
     'groups',
     'events',
-    ...(config.outcome_tests || tests ? ['tests'] : []),
+    ...(config.outcome_tests || pos.phase === 'tests' ? ['tests'] : []),
+    ...(config.workflow_events || workflows ? ['runs', 'outreach'] : []),
     'reconcile',
   ];
   const following = phases[phases.indexOf(pos.phase) + 1];
@@ -462,7 +467,7 @@ export async function analyticsBackfillPage(
     .where(eq(schema.sinks.id, sink.id));
   return {
     ...base,
-    subjects: tests ? deliveries.length : rows.length + identifies.length,
+    subjects: byEvent ? deliveries.length : rows.length + identifies.length,
     enqueued: deliveries.length,
     deliveries,
     cursor,

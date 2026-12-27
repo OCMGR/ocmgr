@@ -14,6 +14,7 @@ export async function coalesceSinkUpserts(
   if (
     head.action !== 'upsert' ||
     head.subjectKind === 'activity' ||
+    head.analyticsEvent != null ||
     head.status !== 'pending' ||
     head.attempts !== 0 ||
     head.leasedUntil !== null ||
@@ -58,6 +59,7 @@ export async function coalesceSinkUpserts(
       row.status !== 'pending' ||
       row.action !== 'upsert' ||
       row.subjectKind !== head.subjectKind ||
+      row.analyticsEvent != null ||
       row.attempts !== 0 ||
       row.leasedUntil !== null ||
       (row.nextAttemptAt !== null && row.nextAttemptAt > now) ||

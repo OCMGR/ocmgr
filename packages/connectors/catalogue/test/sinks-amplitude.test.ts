@@ -1,10 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AnalyticsSinkConfig, builtinSinkDir, parseSinkMapping } from '../src/sinks.js';
+import {
+  AnalyticsSinkConfig,
+  builtinSinkDir,
+  parseSinkMapping,
+  WarehouseActivityConfig,
+  WarehouseMemberConfig,
+} from '../src/sinks.js';
 
 const source = readFileSync(join(builtinSinkDir(), 'amplitude.yaml'), 'utf8');
 describe('analytics sink catalogue', () => {
+  it('limits workflow events to activity destinations and documents nullable connection IDs', () => {
+    expect(WarehouseActivityConfig.parse({}).workflow_events).toBe(false);
+    expect(WarehouseMemberConfig.safeParse({ workflow_events: true }).success).toBe(false);
+    for (const name of ['postgres', 'snowflake', 's3', 'bigquery']) {
+      const file = `${name}-activities.yaml`;
+      const mapping = parseSinkMapping(readFileSync(join(builtinSinkDir(), file), 'utf8'), file);
+      expect(mapping.sink.key_property_hint).toContain('null connection_id');
+    }
+  });
   it.each(['segment', 'mixpanel', 'posthog'])(
     'loads reviewed %s with samples and no piece',
     (id) => {
@@ -33,6 +48,7 @@ describe('analytics sink catalogue', () => {
       include_titles: false,
       groups: false,
       segment_events: false,
+      workflow_events: false,
       outcome_tests: false,
     });
   });
