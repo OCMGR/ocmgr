@@ -64,6 +64,21 @@ function fixture(policy: Record<string, unknown> = {}) {
   return { services, run, forwarded, journal };
 }
 describe('act parent bridge', { timeout: 20000 }, () => {
+  it('stops before forwarding if the preview catches the shared message limit', async () => {
+    const f = fixture();
+    const result = await f.run(`
+      await ocmgr.gateway('one', 'send', {});
+      try { for (let i = 1; i <= 100; i++) ocmgr.checkpoint({i}); } catch {}
+      return 'finished';
+    `);
+    expect(result).toMatchObject({
+      partial: true,
+      reason: 'LIMIT',
+      error: { code: 'LIMIT', message: 'Act message limit exceeded' },
+      value: { i: 99 },
+    });
+    expect(f.forwarded).not.toHaveBeenCalled();
+  });
   it('keeps gateway capabilities out of explore and supplies all three only to act', async () => {
     expect(
       (
