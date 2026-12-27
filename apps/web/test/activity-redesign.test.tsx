@@ -257,7 +257,44 @@ it('names an imported event, a quiz result and an attendance Circle put no time 
   expect(screen.getAllByRole('button', { name: 'Course quiz' })).toHaveLength(2);
   expect(screen.getByText('Passed')).toBeVisible();
   await user.click(anchor);
-  expect(await screen.findByText(/Circle doesn’t say when they attended/)).toBeVisible();
+  expect(await screen.findByText(/Circle doesn’t say when this happened/)).toBeVisible();
+});
+
+it('opens a course completion only under a member’s milestones and events', async () => {
+  setAuth({ workflows: true });
+  const course = {
+    id: '018f0000-0000-7000-8000-000000000024',
+    type: 'contribution',
+    record_type: 'contribution',
+    kind: 'gradual.course_completed',
+    source: 'gradual',
+    title: 'Basics',
+    at: now.toISOString(),
+  };
+  server.use(
+    http.get('/v1/members/:id/timeline', () =>
+      HttpResponse.json({ items: [course], nextCursor: null }),
+    ),
+    http.get(`/v1/community-actions/${course.id}`, () =>
+      HttpResponse.json({
+        kind: 'course_completed',
+        actor: 'Gradual',
+        state: 'succeeded',
+        evidence: 'confirmed',
+        occurred_at: course.at,
+        history: [],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const entry = await screen.findByRole('row', { name: /Basics/ });
+  expect(entry).not.toHaveClass('cursor-pointer');
+  expect(within(entry).queryByRole('button')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Milestones & events' }));
+  const button = await screen.findByRole('button', { name: 'Basics' });
+  expect(button.closest('tr')).toHaveClass('cursor-pointer');
+  await user.click(button);
+  expect(await screen.findByText('Recorded by Gradual')).toBeVisible();
 });
 
 it('searches for a milestone member within the selected scope', async () => {

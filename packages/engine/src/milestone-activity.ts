@@ -1,10 +1,12 @@
 import {
+  compareInstants,
   MILESTONE_ACTIVITY,
   MILESTONE_ACTIVITY_TYPES,
   type MilestoneActivityKind,
   type SourceKind,
 } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
+import { pieceMappings } from '@ocmgr/pieces-host';
 import { type SQL, sql } from 'drizzle-orm';
 import { activityWhere, type ListActivityOptions } from './query.js';
 import { getWorkspaceSettings } from './team-state.js';
@@ -45,6 +47,25 @@ export const milestoneTitleSql = sql<
   string | null
 >`left(coalesce(a.payload->>'title', a.payload->>'eventName', a.payload->>'courseName'), 256)`;
 
+/** Only the action list and detail fill in the name missing from a Circle RSVP. */
+const actionTitleSql = sql`coalesce(${milestoneTitleSql},
+  case when a.type = 'event_rsvp' and i.source_kind = 'circle' then
+    (select left(ce.title, 256) from community_events ce
+      where ce.connection_id = a.connection_id and ce.thread_ref = a.thread_ref limit 1)
+  end)`;
+
+/** Native connections can predate the selector. Only reviewed pieces confirm generic activity. */
+let pieces: string[] | undefined;
+function activityEvidenceSql() {
+  pieces ??= pieceMappings().map((m) => `piece:${m.id}`);
+  return sql`case
+    when c.config->>'manual' = 'true' then 'reported'
+    when c.kind = 'generic' and c.config->>'connector' in ${pieces} then 'confirmed'
+    when c.kind not in ('generic', 'csv', 'self')
+      and coalesce(c.config->>'connector', c.kind::text) = c.kind::text then 'confirmed'
+    else 'reported' end`;
+}
+
 /** Circle's confirmations, dated by when Datum received them. */
 export const attendanceSql = sql`(select o.id, o.connection_id, o.identity_id, 'attendance' as type,
     o.observed_at as occurred_at, o.created_at, 'succeeded' as state,
@@ -68,6 +89,7 @@ export interface ImportedMilestone {
   member: string;
   kind: ImportedMilestoneKind;
   state: 'succeeded' | 'failed' | 'unknown';
+  evidence: 'reported' | 'confirmed';
   source: SourceKind;
   connection: string | null;
   title: string | null;
@@ -83,6 +105,7 @@ interface Row extends Record<string, unknown> {
   member_id: string;
   type: keyof typeof MILESTONE_ACTIVITY | 'attendance' | 'quiz';
   state: ImportedMilestone['state'];
+  evidence: ImportedMilestone['evidence'];
   source: SourceKind;
   connection: string | null;
   title: string | null;
@@ -106,20 +129,31 @@ export async function importedMilestones(
     ids?: readonly string[];
     kind?: string | undefined;
     state?: string | undefined;
+    evidence?: ImportedMilestone['evidence'] | undefined;
     before?: { at: string; id: string } | undefined;
     limit: number;
   },
 ): Promise<ImportedMilestone[]> {
-  const { kind, state, before, limit, ...filters } = options;
+  const { kind, state, evidence, before, limit, ...filters } = options;
+  if (filters.since && filters.until && compareInstants(filters.since, filters.until) >= 0)
+    return [];
   const where = await activityWhere(tx, filters, await getWorkspaceSettings(tx));
-  const read = async (from: SQL, stateOf: SQL, title: SQL, only: SQL) =>
+  const read = async (
+    from: SQL,
+    stateOf: SQL,
+    title: SQL,
+    only: SQL,
+    evidenceOf = sql`'confirmed'::text`,
+  ) =>
     (
       await tx.execute<Row>(sql`
         select a.id, i.member_id, a.type, ${stateOf} as state, i.source_kind as source, ${title} as title,
-          (select left(c.name, 128) from connections c where c.id = a.connection_id) as connection,
+          ${evidenceOf} as evidence, left(c.name, 128) as connection,
           ${instantKey(sql`a.occurred_at`)} as at, ${instantKey(sql`a.created_at`)} as imported_at
         from ${from} join identities i on i.id = a.identity_id
+        left join connections c on c.id = a.connection_id
         where ${where} and ${only}
+          ${evidence ? sql`and ${evidenceOf} = ${evidence}` : sql.empty()}
           ${before ? sql`and (a.occurred_at, a.id) < (${before.at}::timestamptz, ${before.id}::uuid)` : sql.empty()}
         order by a.occurred_at desc, a.id desc
         limit ${limit}`)
@@ -131,8 +165,9 @@ export async function importedMilestones(
       ...(await read(
         sql`activity_events a`,
         sql`'succeeded'`,
-        milestoneTitleSql,
+        actionTitleSql,
         milestoneActivitySql(kind),
+        activityEvidenceSql(),
       )),
     );
   if (happened && (!kind || kind === 'event_attended'))
@@ -158,11 +193,14 @@ export async function importedMilestones(
             ? 'quiz_taken'
             : MILESTONE_ACTIVITY[row.type],
       state: row.state,
+      evidence: row.evidence,
       source: row.source,
       connection: row.connection,
       title: row.title,
       at: row.at,
       importedAt: row.imported_at,
-      received: row.type === 'attendance',
+      received:
+        row.type === 'attendance' ||
+        (row.source === 'luma' && row.type === 'event_registration_cancelled'),
     }));
 }

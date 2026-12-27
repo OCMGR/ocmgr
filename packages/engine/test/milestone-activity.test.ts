@@ -90,6 +90,7 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
             identityId,
             externalId: name,
             type,
+            threadRef: type === 'event_rsvp' ? 'circle:event:9' : null,
             occurredAt: new Date(Date.UTC(2026, 10, day, 12)),
             payload,
           })
@@ -134,6 +135,40 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
     );
   const list = async (input: Record<string, unknown> = {}) =>
     (await read(input)).actions.map((a) => names.get(a.id));
+  const open = (name: string, access = owner) =>
+    t.db.tenant(ws, (tx) => getAction(tx, access, ids.get(name) as string));
+
+  async function add(
+    name: string,
+    sourceKind: 'generic' | 'csv' | 'luma' | 'bevy' | 'gradual',
+    day: number,
+    type: string,
+    connector: string = sourceKind,
+  ) {
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, sourceKind);
+      const config = { connector, ...(name === 'manual' ? { manual: true } : {}) };
+      await tx.execute(
+        sql`update connections set config = ${JSON.stringify(config)}::jsonb where id = ${connectionId}::uuid`,
+      );
+      const [identity] = await tx
+        .insert(schema.identities)
+        .values({ connectionId, sourceKind, memberId: ada, externalId: name })
+        .returning();
+      const [row] = await tx
+        .insert(schema.activityEvents)
+        .values({
+          connectionId,
+          identityId: identity?.id as string,
+          externalId: name,
+          type,
+          occurredAt: new Date(Date.UTC(2026, 10, day, 12)),
+        })
+        .returning();
+      ids.set(name, row?.id as string);
+      names.set(row?.id as string, name);
+    });
+  }
 
   it('lists them with what Tightknit reports, newest first', async () => {
     expect(await list()).toEqual(['yes', 'certificate', 'award', 'course', 'registered']);
@@ -212,6 +247,54 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
     expect(await list({ actor_tags: ['team'] })).toEqual(['certificate', 'course']);
   });
 
+  it('filters by the evidence of the connection before taking a page', async () => {
+    await add('manual', 'generic', 11, 'event_attended');
+    await add('push', 'generic', 10, 'event_registered');
+    await add('zoom', 'generic', 9, 'event_attended', 'piece:zoom');
+    await add('csv', 'csv', 2, 'badge_granted');
+    await add('unknown', 'generic', 1, 'badge_granted', 'piece:unknown');
+    const reported = ['manual', 'push', 'csv', 'unknown'];
+    const confirmed = ['zoom', 'yes', 'certificate', 'award', 'course', 'registered'];
+    const all = (await read({})).actions;
+    for (const [evidence, expected] of Object.entries({ reported, confirmed })) {
+      expect(all.filter((a) => a.evidence === evidence).map((a) => names.get(a.id))).toEqual(
+        expected,
+      );
+      const seen: unknown[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await read({ evidence, limit: 1, ...(cursor ? { cursor } : {}) });
+        seen.push(...page.actions.map((a) => names.get(a.id)));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(seen).toEqual(expected);
+    }
+    expect((await open('manual')).evidence).toBe('reported');
+    expect((await open('zoom')).evidence).toBe('confirmed');
+  });
+
+  it('dates only Luma cancellations by receipt', async () => {
+    await add('luma', 'luma', 12, 'event_registration_cancelled');
+    await add('bevy', 'bevy', 11, 'event_registration_cancelled');
+    await add('gradual', 'gradual', 10, 'gradual.event_registration_cancelled');
+    const rows = (await read({ kind: 'event_unregistered' })).actions;
+    expect(rows.map((r) => [r.source, r.dated_by])).toEqual([
+      ['luma', 'received'],
+      ['bevy', undefined],
+      ['gradual', undefined],
+    ]);
+    expect((await open('luma')).dated_by).toBe('received');
+    expect(await open('bevy')).not.toHaveProperty('dated_by');
+    expect(await open('gradual')).not.toHaveProperty('dated_by');
+  });
+
+  it('returns an empty page for an empty or reversed range, down to the microsecond', async () => {
+    const since = '2026-11-03T13:00:00+01:00';
+    for (const until of ['2026-11-03T12:00:00Z', '2026-11-03T11:59:59.999999Z'])
+      expect(await read({ since, until })).toEqual({ actions: [], nextCursor: null });
+    expect(await list({ since, until: '2026-11-03T12:00:00.000001Z' })).toEqual(['course']);
+  });
+
   it('names the event or course to a person, and not to an agent', async () => {
     const shown = async (access: typeof owner) =>
       (await read({ until: '2026-11-04T00:00:00Z' }, access)).actions.map((a) => [
@@ -229,8 +312,6 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
   });
 
   it('opens one, and refuses to open or act on what is not one', async () => {
-    const open = (name: string) =>
-      t.db.tenant(ws, (tx) => getAction(tx, owner, ids.get(name) as string));
     expect(await open('course')).toMatchObject({
       kind: 'course_completed',
       member_id: grace,
@@ -363,6 +444,8 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
         'registered',
       ];
       expect(await list()).toEqual(all);
+      expect(await list({ evidence: 'confirmed' })).toEqual(all);
+      expect(await list({ evidence: 'reported' })).toEqual([]);
       const seen: unknown[] = [];
       let cursor: string | null = null;
       do {
@@ -373,9 +456,16 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
       expect(seen).toEqual(all);
     });
 
+    it('names the Circle RSVP only for a person on the list and detail', async () => {
+      const rsvp = async (access: typeof owner) =>
+        (await read({ source: 'circle', kind: 'event_registered' }, access)).actions[0];
+      expect(await rsvp(owner)).toMatchObject({ title: 'Town hall' });
+      expect(await open('yes')).toMatchObject({ title: 'Town hall' });
+      expect(await rsvp(agent)).not.toHaveProperty('title');
+      expect(await open('yes', agent)).not.toHaveProperty('title');
+    });
+
     it('says what a quiz came to, and that attendance is dated by its confirmation', async () => {
-      const open = (name: string) =>
-        t.db.tenant(ws, (tx) => getAction(tx, owner, ids.get(name) as string));
       expect(await open('attended')).toMatchObject({
         kind: 'event_attended',
         title: 'Town hall',
@@ -405,6 +495,7 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
           )
         ).items;
       const events = await timeline('member_event');
+      expect(events.find((i) => names.get(i.id) === 'yes')).toMatchObject({ title: null });
       expect(events.map((i) => names.get(i.id))).toEqual([
         'yes',
         'no result',

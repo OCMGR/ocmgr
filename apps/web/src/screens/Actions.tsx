@@ -514,7 +514,7 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
               {detail.data.dated_by === 'received' && (
                 <p>
                   {received(detail.data, detail.data.occurred_at)}.{' '}
-                  {sourceName(detail.data.source ?? '')} doesn’t say when they attended.
+                  {sourceName(detail.data.source ?? '')} doesn’t say when this happened.
                 </p>
               )}
               <p className="text-muted">Recorded by {detail.data.actor}</p>
@@ -562,6 +562,11 @@ export function MemberHistory({
   const session = useSession().data;
   const rowLinks = useRowLinks();
   const [id, setId] = useState('');
+  const drawerLink = (id: string, label: string) => (
+    <button type="button" data-row-link className="cursor-pointer" onClick={() => setId(id)}>
+      {label}
+    </button>
+  );
   const history = useInfiniteQuery({
     queryKey: ['community-actions', session?.activeWorkspaceId, 'timeline', member, record],
     initialPageParam: '',
@@ -623,7 +628,7 @@ export function MemberHistory({
               {group.map((r) => (
                 <TableRow
                   key={r.type + r.id}
-                  className={cx(r.type === 'action' && 'cursor-pointer')}
+                  className={cx((r.type === 'action' || record) && 'cursor-pointer')}
                 >
                   <Td kind="anchor">
                     {r.type === 'action' ? (
@@ -634,18 +639,13 @@ export function MemberHistory({
                           received(r, r.at) ?? wording(r.evidence),
                         ].join(' · ')}
                       >
-                        <button
-                          type="button"
-                          data-row-link
-                          className="cursor-pointer"
-                          onClick={() => setId(r.id)}
-                        >
-                          {wording(r.kind)}
-                        </button>
+                        {drawerLink(r.id, wording(r.kind))}
                       </CellAnchor>
                     ) : (
                       <CellAnchor secondary={`${evidenceSource(r.source)} · ${eventVerb(r.kind)}`}>
-                        {r.title || eventVerb(r.kind)}
+                        {record
+                          ? drawerLink(r.id, r.title || eventVerb(r.kind))
+                          : r.title || eventVerb(r.kind)}
                       </CellAnchor>
                     )}
                   </Td>

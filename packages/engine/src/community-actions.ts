@@ -216,7 +216,6 @@ function project(row: {
     run_id: row.liveRun,
   });
 }
-/** Seen by its own source, so confirmed. */
 function projectImported(a: OperationsAccess, row: ImportedMilestone) {
   return view.parse({
     id: row.id,
@@ -225,7 +224,7 @@ function projectImported(a: OperationsAccess, row: ImportedMilestone) {
     actor: (a.human && row.connection) || row.source,
     kind: row.kind,
     state: row.state,
-    evidence: 'confirmed',
+    evidence: row.evidence,
     occurred_at: new Date(row.at).toISOString(),
     parent_id: null,
     run_id: null,
@@ -378,10 +377,7 @@ async function memberFilters(
 
 /** Only a question about members' milestones, whoever reported them, takes in the imported ones. */
 const wantsImported = (q: z.infer<typeof actionQuery>) =>
-  q.record_type === 'member_event' &&
-  !q.provider &&
-  !q.actor &&
-  (q.evidence ?? 'confirmed') === 'confirmed';
+  q.record_type === 'member_event' && !q.provider && !q.actor;
 
 /** Where the last row of the previous page sits. It can be of either sort. */
 async function pageStart(tx: TenantTx, a: OperationsAccess, id: string) {
@@ -456,6 +452,7 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
         ...(q.until ? { until: q.until } : {}),
         kind: q.kind,
         state: q.state,
+        evidence: q.evidence,
         before: start,
         limit: q.limit + 1,
       })
