@@ -60,6 +60,54 @@ describe.skipIf(databaseUrl() === null)('complete member activity summaries', ()
     await h?.close();
   });
 
+  it('filters the same rows in REST and MCP lists, totals and summaries', async () => {
+    const member_id = await h.t.db.tenant(h.workspaceId, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const person = await seedIdentity(tx, connectionId);
+      await tx.insert(schema.activityEvents).values(
+        ['join', 'reaction', 'badge_granted'].map((type) => ({
+          connectionId,
+          identityId: person.id,
+          externalId: type,
+          type,
+          occurredAt: new Date(until),
+        })),
+      );
+      return person.memberId;
+    });
+    const ctx = directContext({ db: h.t.db, workspaceId: h.workspaceId });
+    expect(await h.json(`/v1/members/${member_id}`)).toMatchObject({
+      activityCount: 3,
+      contributionCount: 1,
+    });
+    for (const is_contribution of [true, false]) {
+      const query = new URLSearchParams({ member_id, is_contribution: String(is_contribution) });
+      const page = await h.json(`/v1/activity?${query}&include=totals`);
+      const total = is_contribution ? 1 : 2;
+      expect(page).toMatchObject({ total });
+      expect(
+        await h.json(`/v1/export/activity?${query}&format=json`, { token: h.adminToken }),
+      ).toMatchObject({ events: total });
+      expect(
+        await TOOL_DEFINITIONS.list_activity.handler(ctx, {
+          member_id,
+          filters: { is_contribution },
+          include: ['totals'],
+        }),
+      ).toEqual(page);
+      const summary = await h.json(`/v1/activity/summary?${query}&until=${until}`);
+      expect(summary).toMatchObject({ sources: [{ total }] });
+      expect(
+        await TOOL_DEFINITIONS.get_activity_summary.handler(ctx, {
+          member_id,
+          is_contribution,
+          until,
+          days: 90,
+        }),
+      ).toEqual(summary);
+    }
+  });
+
   it('counts all rows and sources in REST and MCP, follows merged ids and preserves old weeks', async () => {
     const query = new URLSearchParams({ member_id: alias, days: '90', until });
     const summary = ActivitySummaryOutput.parse(

@@ -249,6 +249,7 @@ it('shares one daily read with key facts and shows exact counts independently of
   await user.click(calendar.getByLabelText('Previous period'));
   expect(await calendar.findByText('0 contributions')).toBeVisible();
   expect(requests[1]?.get('until')).toBe('2025-10-20T23:59:59.999999Z');
+  expect(requests.map((q) => q.get('is_contribution'))).toEqual(['true', 'true']);
   expect(screen.getByText('6,008')).toBeVisible();
   await user.click(calendar.getByLabelText('Next period'));
   expect(await calendar.findByText('7 contributions')).toBeVisible();

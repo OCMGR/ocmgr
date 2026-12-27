@@ -14,7 +14,10 @@ import { Fact, FactStrip } from '../../ui/Facts.js';
  * this costs no extra request.
  */
 export function KeyFacts({ member, pending }: { member: Member; pending: number }) {
-  const summary = useActivitySummary(member.memberId, 365, { granularity: 'day' });
+  const summary = useActivitySummary(member.memberId, 365, {
+    granularity: 'day',
+    is_contribution: true,
+  });
   const twelveWeeks = (start: number, end?: number) =>
     (summary.data?.sources ?? []).reduce(
       (sum, s) => sum + s.buckets.slice(start, end).reduce((a, b) => a + b, 0),

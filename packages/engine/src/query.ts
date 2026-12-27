@@ -43,6 +43,7 @@ import {
   PASSIVE_EVENT_TYPES,
 } from './activity-types.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
+import { isContributionSql } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
 import {
   accountCountSql,
@@ -449,6 +450,7 @@ export interface MemberView extends MemberSummary {
   erasedAt?: string;
   identities: MemberIdentityView[];
   activityCount: number;
+  contributionCount: number;
   /** Only with `fields: ['emails']` (whole) or `['masked_emails']`. */
   emails?: string[];
   /** Only with `fields: ['emails_masked']`; always masked, even alongside emails. */
@@ -586,8 +588,9 @@ export async function getMember(
     .limit(1);
   const activityErasure = await notErasedActivitySql(tx);
   const [activity] = (
-    await tx.execute<{ n: number }>(sql`
-    select count(*)::int as n
+    await tx.execute<{ n: number; contributions: number }>(sql`
+    select count(*)::int as n,
+           count(*) filter (where ${isContributionSql(sql`a.type`)})::int as contributions
     ${activityFrom(await underestimatedActivityRelations(tx), true)}
     where i.member_id = ${resolved}::uuid
       and ${activityErasure ?? sql`true`}
@@ -643,6 +646,7 @@ export async function getMember(
       .filter((i) => !isCarrier(i))
       .map((i) => identityView(i, masking || erased.has(i.id))),
     activityCount: activity?.n ?? 0,
+    contributionCount: activity?.contributions ?? 0,
   };
   if (wanted.has('gamification')) {
     const snapshots = await readGamification(
@@ -757,6 +761,7 @@ export interface ListActivityOptions {
   actorTags?: readonly string[];
   tags?: readonly string[];
   excludeActivityTags?: readonly string[];
+  isContribution?: boolean;
   firstContribution?: boolean;
   until?: string;
   sort?: 'newest' | 'oldest';
@@ -1229,6 +1234,8 @@ export async function activityWhere(
         : sql`exists (select 1 from ${members} m where m.id = i.member_id and m.status = 'active')`,
     );
   }
+  if (options.isContribution !== undefined)
+    parts.push(isContributionSql(sql`a.type`, options.isContribution));
   if (options.initiatedByMember === true) {
     parts.push(initiatedByMemberSql());
   }

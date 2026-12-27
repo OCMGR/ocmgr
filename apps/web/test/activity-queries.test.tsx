@@ -549,6 +549,7 @@ it('carries B2 filters through feed, busy threads and exports without splitting 
   const filter = {
     excludeActivityTags: ['Handled', 'Sales, EMEA'],
     firstContribution: true,
+    isContribution: false,
     until: '2026-10-20T00:00:00Z',
     sort: 'oldest' as const,
   };
@@ -571,6 +572,7 @@ it('carries B2 filters through feed, busy threads and exports without splitting 
   for (const url of seen) {
     expect(url.searchParams.getAll('exclude_activity_tags')).toEqual(filter.excludeActivityTags);
     expect(url.searchParams.get('first_contribution')).toBe('true');
+    expect(url.searchParams.get('is_contribution')).toBe('false');
     expect(url.searchParams.get('until')).toBe(filter.until);
     expect(url.searchParams.get('sort')).toBe(url.pathname === '/v1/activity' ? 'oldest' : null);
   }

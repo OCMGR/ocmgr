@@ -1,6 +1,8 @@
+import { ActivityWhere } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { isContributionSql } from './analytics-contribution.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { parseInstantBound } from './instant.js';
 import { resolveMemberId } from './member-resolution.js';
@@ -11,6 +13,7 @@ const daysBack = (days: number, granularity?: string) => (granularity === 'day' 
 
 export const ActivitySummaryInput = z
   .strictObject({
+    is_contribution: ActivityWhere.unwrap().shape.is_contribution,
     member_id: z.uuid().describe('Member to count, following merged ids to the survivor.'),
     days: z.int().min(1).max(366).default(90).describe('Complete window in days, ending at until.'),
     granularity: z
@@ -43,7 +46,10 @@ export const ActivitySummaryOutput = z.object({
         source: z
           .string()
           .describe('Source kind, combining this member’s accounts on that source.'),
-        total: z.int().nonnegative().describe('Every event in the window, without a row cap.'),
+        total: z
+          .int()
+          .nonnegative()
+          .describe('Every matching event in the window, without a row cap.'),
         buckets: z
           .array(z.int().nonnegative())
           .describe(
@@ -88,6 +94,7 @@ export async function activitySummary(
   const where = sql`i.member_id = ${memberId}::uuid
     and a.occurred_at >= ${parseInstantBound('since', since)}::timestamptz
     and a.occurred_at <= ${bucketEnd}::timestamptz
+    ${input.is_contribution === undefined ? sql.empty() : sql`and ${isContributionSql(sql`a.type`, input.is_contribution)}`}
     ${erased ? sql`and ${erased}` : sql``}`;
   const rows = (
     await tx.execute<{ source: string; bucket: number; count: number }>(sql`

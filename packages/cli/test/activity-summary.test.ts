@@ -28,6 +28,8 @@ it('advertises each Activity child’s complete inherited filter contract', () =
     '--actor-tag',
     '--tag',
     '--exclude-activity-tag',
+    '--is-contribution',
+    '--no-is-contribution',
     '--first-contribution',
     '--no-first-contribution',
     '--until',
@@ -49,7 +51,7 @@ it('advertises each Activity child’s complete inherited filter contract', () =
     untag: [],
     export: shared,
     threads: [...shared, '--limit', '--cursor'],
-    summary: ['--member', '--days', '--until'],
+    summary: ['--member', '--days', '--until', '--is-contribution', '--no-is-contribution'],
   };
   const activity = help();
   const commands = activity.split('Commands:')[1] ?? '';
@@ -96,6 +98,35 @@ describe.skipIf(databaseUrl() === null)('activity summary CLI', () => {
   });
   afterAll(async () => {
     await t?.close();
+  });
+  it('returns both member counts and filters activity, summaries and exports', () => {
+    const read = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [bin, ...args, '--json'], {
+        encoding: 'utf8',
+        env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: workspace },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    expect(read('members', 'show', member)).toMatchObject({
+      activityCount: 1,
+      contributionCount: 1,
+    });
+    expect(read('activity', '--is-contribution', '--totals').total).toBe(1);
+    expect(read('activity', 'export', '--format', 'json', '--no-is-contribution').events).toEqual(
+      [],
+    );
+    expect(
+      read(
+        'activity',
+        'summary',
+        '--member',
+        member,
+        '--until',
+        '2026-10-01T12:00:00Z',
+        '--no-is-contribution',
+      ).sources,
+    ).toEqual([]);
   });
   it.each(['week', 'day'])('routes the lazy subcommand and returns %s buckets', (unit) => {
     const result = spawnSync(

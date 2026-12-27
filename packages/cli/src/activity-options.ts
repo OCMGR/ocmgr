@@ -4,6 +4,7 @@ const activityFilters = new Set([
   'actorTag',
   'tag',
   'excludeActivityTag',
+  'isContribution',
   'firstContribution',
   'until',
   'member',
@@ -27,7 +28,7 @@ export function acceptsActivityOption(action: string, key: string): boolean {
     case 'threads':
       return activityFilters.has(key) || key === 'limit' || key === 'cursor';
     case 'summary':
-      return key === 'member' || key === 'days' || key === 'until';
+      return key === 'member' || key === 'days' || key === 'until' || key === 'isContribution';
     default:
       // Tag and untag take explicit event IDs. Neither acts on a feed selection.
       return false;

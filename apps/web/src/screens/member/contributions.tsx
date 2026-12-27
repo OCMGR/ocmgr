@@ -81,7 +81,7 @@ export function Contributions({
   useEffect(() => {
     if (source) setTab('contributions');
   }, [source]);
-  const query = useActivityFeed({ memberId: member.memberId, source });
+  const query = useActivityFeed({ memberId: member.memberId, source, isContribution: true });
   const [visible, setVisible] = useState(HISTORY_PAGE);
   const events = query.data?.pages.flatMap((p) => p.events) ?? [];
   const shown = events.slice(0, visible);
@@ -94,13 +94,19 @@ export function Contributions({
   const sourceKinds = [...new Set(member.identities.map((i) => i.source))];
   const counts = useQueries({
     queries: sourceKinds.map((source) => ({
-      queryKey: ['activity-feed', 'member-source-total', member.memberId, source],
+      queryKey: ['activity-feed', 'member-source-contributions', member.memberId, source],
       queryFn: async ({ signal }: { signal: AbortSignal }) =>
         unwrap(
           await api.GET('/v1/activity', {
             signal,
             params: {
-              query: { member_id: member.memberId, source, include: ['totals'], limit: 1 },
+              query: {
+                member_id: member.memberId,
+                source,
+                is_contribution: true,
+                include: ['totals'],
+                limit: 1,
+              },
             },
           }),
         ),
@@ -126,10 +132,10 @@ export function Contributions({
             </Tooltip>
           </h2>
           <span className="text-fine text-muted">
-            {counted(member.activityCount, 'contribution')}
+            {counted(member.contributionCount, 'contribution')}
           </span>
         </div>
-        {member.activityCount > 0 && (
+        {member.contributionCount > 0 && (
           <fieldset
             className="m-0 hidden flex-wrap gap-0.5 rounded-panel border-0 bg-wash p-0.5 md:flex"
             aria-label="History sources"
@@ -336,7 +342,7 @@ export function Contributions({
                 ? 'Loading…'
                 : query.isFetchNextPageError
                   ? "Couldn't load. Retry"
-                  : `Show ${Math.min(HISTORY_PAGE, Math.max(1, (query.data?.pages[0]?.total ?? member.activityCount) - shown.length))} earlier${member.firstSeen ? `, back to ${monthYear(member.firstSeen)}` : ''} →`}
+                  : `Show ${Math.min(HISTORY_PAGE, Math.max(1, (query.data?.pages[0]?.total ?? member.contributionCount) - shown.length))} earlier${member.firstSeen ? `, back to ${monthYear(member.firstSeen)}` : ''} →`}
             </button>
           )}
           <Link
@@ -345,7 +351,7 @@ export function Contributions({
             search={(old) => ({ ...old, tab: 'activity' })}
             className="text-base text-accent-text md:hidden"
           >
-            All {counted(member.activityCount, 'contribution')}
+            View activity
           </Link>
           <LinkClicks memberId={member.memberId} />
         </>

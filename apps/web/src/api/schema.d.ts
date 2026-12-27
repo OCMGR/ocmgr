@@ -2905,7 +2905,7 @@ export interface paths {
     };
     /**
      * Summarise member activity
-     * @description Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.
+     * @description Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes staff and all event types by default. Use is_contribution to filter events.
      *
      *     Needs the `read` scope. The same capability is `get_activity_summary` over MCP and `ocmgr activity summary` at a terminal.
      */
@@ -12550,7 +12550,7 @@ export interface operations {
   list_member_timeline: {
     parameters: {
       query?: {
-        /** @description member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course. */
+        /** @description contribution excludes badges, membership and account events. member_event includes milestones such as registrations and completed courses. Omit for all history. */
         record_type?: 'member_event' | 'intervention' | 'contribution';
         limit?: number;
         cursor?: string;
@@ -18956,6 +18956,8 @@ export interface operations {
             }[];
             /** @description Activity events recorded across all of the member’s accounts. */
             activityCount: number;
+            /** @description Activity excluding badges, membership and account lifecycle events. Reactions count. */
+            contributionCount: number;
             /** @description Whole addresses require fields:["emails"] and write scope; fields:["masked_emails"] returns masked addresses. */
             emails?: string[];
             /** @description Only with fields:["emails_masked"]. Always masked (j***@domain), never a reveal. */
@@ -19080,6 +19082,8 @@ export interface operations {
         tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string[];
+        /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
+        is_contribution?: boolean;
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -19209,6 +19213,8 @@ export interface operations {
   get_activity_summary: {
     parameters: {
       query: {
+        /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
+        is_contribution?: boolean;
         /** @description Member to count, following merged ids to the survivor. */
         member_id: string;
         /** @description Complete window in days, ending at until. */
@@ -19254,7 +19260,7 @@ export interface operations {
             sources: {
               /** @description Source kind, combining this member’s accounts on that source. */
               source: string;
-              /** @description Every event in the window, without a row cap. */
+              /** @description Every matching event in the window, without a row cap. */
               total: number;
               /** @description Oldest first, zero-filled. By default ceil(days / 7) rolling weeks ending at until, oldest possibly shorter. With granularity day, one bucket per UTC date. */
               buckets: number[];
@@ -19293,6 +19299,8 @@ export interface operations {
         tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string[];
+        /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
+        is_contribution?: boolean;
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -19573,6 +19581,8 @@ export interface operations {
         tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string[];
+        /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
+        is_contribution?: boolean;
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
@@ -24989,6 +24999,8 @@ export interface operations {
         tags?: string[];
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string[];
+        /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
+        is_contribution?: boolean;
         /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */

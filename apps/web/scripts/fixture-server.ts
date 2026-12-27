@@ -1881,6 +1881,7 @@ const memberFor = (id: string) => ({
   identityCount: 3,
   linkCount: 2,
   activityCount: 1_284,
+  contributionCount: 1_284,
   firstSeen: '2019-11-12T09:00:00.000Z',
   lastSeen: iso(1),
   identities: explainFor(id).identities,

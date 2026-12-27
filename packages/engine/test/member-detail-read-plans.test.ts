@@ -152,6 +152,7 @@ describe.skipIf(databaseUrl() === null)('member detail read plans', () => {
       const member = await getMember(tx, f.member, { fields: ['enrichment', 'provenance'] });
       expect(member.identityCount).toBe(3);
       expect(member.activityCount).toBe(4);
+      expect(member.contributionCount).toBe(4);
       expect(member.linkCount).toBe(0);
       expect(member.enrichment).toHaveLength(1);
       expect(member.provenance?.find((row) => row.field === 'title')).toEqual({
@@ -166,7 +167,7 @@ describe.skipIf(databaseUrl() === null)('member detail read plans', () => {
       expect(summary.sources.reduce((n, s) => n + s.total, 0)).toBe(3);
     });
     const reads = statements.filter((q) =>
-      /select count\(\*\)::int as n\s+from "(?:identities|activity_events)"|select i.source_kind as source|select o.id, o.observed_at|select "observations"\."id", "observations"\."observed_at"/.test(
+      /select count\(\*\)::int as n,\s+count\(\*\) filter|select i.source_kind as source|select o.id, o.observed_at|select "observations"\."id", "observations"\."observed_at"/.test(
         q.text,
       ),
     );

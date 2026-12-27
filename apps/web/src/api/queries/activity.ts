@@ -20,6 +20,7 @@ export interface FeedFilter {
   actorTags?: string[] | undefined;
   tags?: string[] | undefined;
   excludeActivityTags?: string[] | undefined;
+  isContribution?: boolean | undefined;
   firstContribution?: boolean | undefined;
   until?: string | undefined;
   sort?: 'newest' | 'oldest' | undefined;
@@ -69,8 +70,8 @@ export function activityExportHref(filter: FeedFilter): string {
             ? 'initiated_by_member'
             : key === 'needsReply'
               ? 'needs_reply'
-              : key === 'actorTags'
-                ? 'actor_tags'
+              : key === 'isContribution'
+                ? 'is_contribution'
                 : key,
       String(value),
     );
@@ -150,6 +151,9 @@ export function useBusyThreads(filter: FeedFilter) {
               ...(filter.excludeActivityTags === undefined
                 ? {}
                 : { exclude_activity_tags: filter.excludeActivityTags }),
+              ...(filter.isContribution === undefined
+                ? {}
+                : { is_contribution: filter.isContribution }),
               ...(filter.firstContribution === undefined
                 ? {}
                 : { first_contribution: filter.firstContribution }),
@@ -216,6 +220,7 @@ export function activityParams(filter: FeedFilter) {
     ...(filter.excludeActivityTags === undefined
       ? {}
       : { exclude_activity_tags: filter.excludeActivityTags }),
+    ...(filter.isContribution === undefined ? {} : { is_contribution: filter.isContribution }),
     ...(filter.firstContribution === undefined
       ? {}
       : { first_contribution: filter.firstContribution }),

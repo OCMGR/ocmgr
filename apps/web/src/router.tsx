@@ -715,6 +715,7 @@ const ACTIVITY_KEYS = [
   'tag',
   'team',
   'started',
+  'is_contribution',
   'first',
   'exclude_activity_tag',
   'sort',
@@ -782,6 +783,9 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
      * is the team alone.
      */
     ...(search.team === 'only' ? { team: 'only' as const } : {}),
+    ...(typeof search.is_contribution === 'boolean'
+      ? { is_contribution: search.is_contribution }
+      : {}),
     ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
     ...(search.first === true ? { first: true as const } : {}),
     ...(excludedTag !== undefined ? { exclude_activity_tag: excludedTag } : {}),

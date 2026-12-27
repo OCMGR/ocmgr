@@ -19977,10 +19977,10 @@
                 "intervention",
                 "contribution"
               ],
-              "description": "member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course."
+              "description": "contribution excludes badges, membership and account events. member_event includes milestones such as registrations and completed courses. Omit for all history."
             },
             "required": false,
-            "description": "member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course.",
+            "description": "contribution excludes badges, membership and account events. member_event includes milestones such as registrations and completed courses. Omit for all history.",
             "name": "record_type",
             "in": "query"
           },
@@ -37886,6 +37886,10 @@
                       "type": "integer",
                       "description": "Activity events recorded across all of the member’s accounts."
                     },
+                    "contributionCount": {
+                      "type": "integer",
+                      "description": "Activity excluding badges, membership and account lifecycle events. Reactions count."
+                    },
                     "emails": {
                       "type": "array",
                       "items": {
@@ -38189,6 +38193,7 @@
                     "linkCount",
                     "identities",
                     "activityCount",
+                    "contributionCount",
                     "tags",
                     "segments",
                     "tagAssignments",
@@ -38335,6 +38340,16 @@
             "required": false,
             "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing.",
             "name": "exclude_activity_tags",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
+            },
+            "required": false,
+            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest.",
+            "name": "is_contribution",
             "in": "query"
           },
           {
@@ -38659,7 +38674,7 @@
       "get": {
         "operationId": "get_activity_summary",
         "summary": "Summarise member activity",
-        "description": "Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.\n\nNeeds the `read` scope. The same capability is `get_activity_summary` over MCP and `ocmgr activity summary` at a terminal.",
+        "description": "Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes staff and all event types by default. Use is_contribution to filter events.\n\nNeeds the `read` scope. The same capability is `get_activity_summary` over MCP and `ocmgr activity summary` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -38669,6 +38684,16 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
+            },
+            "required": false,
+            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest.",
+            "name": "is_contribution",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -38768,7 +38793,7 @@
                           "total": {
                             "type": "integer",
                             "minimum": 0,
-                            "description": "Every event in the window, without a row cap."
+                            "description": "Every matching event in the window, without a row cap."
                           },
                           "buckets": {
                             "type": "array",
@@ -38946,6 +38971,16 @@
             "required": false,
             "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing.",
             "name": "exclude_activity_tags",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
+            },
+            "required": false,
+            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest.",
+            "name": "is_contribution",
             "in": "query"
           },
           {
@@ -39766,6 +39801,16 @@
             "required": false,
             "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing.",
             "name": "exclude_activity_tags",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
+            },
+            "required": false,
+            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest.",
+            "name": "is_contribution",
             "in": "query"
           },
           {
@@ -53498,6 +53543,16 @@
             "required": false,
             "description": "Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing.",
             "name": "exclude_activity_tags",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
+            },
+            "required": false,
+            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest.",
+            "name": "is_contribution",
             "in": "query"
           },
           {

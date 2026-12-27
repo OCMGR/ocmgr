@@ -729,6 +729,7 @@ export const MEMBER = {
   identityCount: 2,
   linkCount: 1,
   activityCount: 128,
+  contributionCount: 100,
   emails: ['priya.raghunathan@lattice.com', 'p.raghunathan@lattice.com'],
   tags: ['champion'],
   /*

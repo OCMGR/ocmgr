@@ -11,7 +11,9 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import {
+  activitySummary,
   activityTotals,
+  getMember,
   listActivity,
   listBusyThreads,
   tagActivity,
@@ -27,6 +29,57 @@ describe.skipIf(databaseUrl() === null)('B2 activity filters', () => {
   });
   afterAll(async () => {
     await t?.close();
+  });
+
+  it('separates contributions from other activity across pages and counts', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const { id, memberId } = await seedIdentity(tx, connectionId);
+      const staff = await seedIdentity(tx, connectionId, { activity: 1 });
+      await tagMember(tx, { memberId: staff.memberId, tag: 'team' });
+      const until = '2026-10-03T12:00:00Z';
+      await tx.insert(schema.activityEvents).values(
+        ['join', 'post', 'badge_granted'].map((type, i) => ({
+          connectionId,
+          identityId: id,
+          externalId: type,
+          type,
+          occurredAt: new Date(Date.parse(until) - (2 - i) * 86400000),
+        })),
+      );
+      expect(await getMember(tx, memberId)).toMatchObject({
+        activityCount: 3,
+        contributionCount: 1,
+      });
+      for (const isContribution of [true, false]) {
+        const filter = { isContribution, team: false };
+        const expected = isContribution ? ['post'] : ['badge_granted', 'join'];
+        expect((await listActivity(tx, filter)).events.map((e) => e.type)).toEqual(expected);
+        expect((await activityTotals(tx, filter)).total).toBe(expected.length);
+        const summary = await activitySummary(tx, {
+          member_id: memberId,
+          until,
+          days: 3,
+          granularity: 'day',
+          is_contribution: isContribution,
+        });
+        expect(summary.sources).toEqual([
+          {
+            source: 'github',
+            total: expected.length,
+            buckets: isContribution ? [0, 1, 0] : [1, 0, 1],
+          },
+        ]);
+      }
+      const filter = { memberId, isContribution: false, limit: 1 };
+      const { nextCursor: cursor } = await listActivity(tx, filter);
+      if (!cursor) throw new Error('Missing cursor');
+      expect((await listActivity(tx, { ...filter, cursor })).events.map((e) => e.type)).toEqual([
+        'join',
+      ]);
+      await expect(listActivity(tx, { ...filter, cursor, isContribution: true })).rejects.toThrow();
+    });
   });
 
   async function fixture() {

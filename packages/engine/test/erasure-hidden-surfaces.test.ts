@@ -201,6 +201,7 @@ describe.skipIf(databaseUrl() === null)('erased members are hidden from lists an
       expect(joined?.n).toBe(1);
       const view = await getMember(tx, f.ada.memberId);
       expect(view.memberId).toBe(f.ada.memberId);
+      expect(view).toMatchObject({ activityCount: 0, contributionCount: 0 });
       // The erasure marker lets the page explain the record.
       expect(Date.parse(view.erasedAt as string)).not.toBeNaN();
       expect((await getMember(tx, f.bea.memberId)).erasedAt).toBeUndefined();

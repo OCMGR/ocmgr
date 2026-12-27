@@ -1,3 +1,4 @@
+import { ActivityWhere } from '@ocmgr/core';
 import { z } from 'zod';
 import { SourceFilterValidation } from './query-enums.js';
 
@@ -59,6 +60,7 @@ export const ACTIVITY_RANGE_ERROR = { message: 'until must be later than since',
 export const ActivityReadValidation = ActivityReadControls.omit({ since: true, until: true })
   .extend({
     ...SourceFilterValidation.shape,
+    isContribution: ActivityWhere.unwrap().shape.is_contribution,
     since: z.string().optional(),
     until: z.string().optional(),
   })

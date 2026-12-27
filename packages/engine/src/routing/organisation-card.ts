@@ -3,6 +3,7 @@ import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
+import { isContributionSql } from '../analytics-contribution.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { memberNotErasedSql, notErasedActivitySql, notErasedIdentitySql } from '../erasedGuard.js';
 import {
@@ -170,7 +171,7 @@ async function snapshotOrganisationCard(
         join ${activityEvents} a on a.identity_id = i.id
         where om.organisation_id = ${org.id}::uuid and ${notTeam}
           and a.occurred_at >= ${since}
-          and a.type <> 'badge_granted'
+          and ${isContributionSql(sql`a.type`)}
           and ${memberNotErasedSql(sql`om.member_id`)}
           and ${notErasedIdentitySql(sql`i.id`)}
           and ${activityErasure}

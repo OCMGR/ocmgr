@@ -103,6 +103,7 @@ export const bindingActivitySummary = bindTool(TOOL_DEFINITIONS.get_activity_sum
       days: int(c, 'days'),
       until: str(c, 'until'),
       granularity: str(c, 'granularity'),
+      is_contribution: bool(c, 'is_contribution'),
     }),
 });
 

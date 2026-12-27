@@ -1,4 +1,4 @@
-import { LinkVia } from '@ocmgr/core';
+import { ActivityWhere, LinkVia } from '@ocmgr/core';
 import {
   ACTIVITY_RANGE_ERROR,
   ActivityReadControls,
@@ -246,6 +246,11 @@ export const GetMemberOutput = MemberSummary.extend({
     ),
   identities: z.array(IdentityView).describe('The source accounts joined into this member.'),
   activityCount: z.int().describe('Activity events recorded across all of the member’s accounts.'),
+  contributionCount: z
+    .int()
+    .describe(
+      'Activity excluding badges, membership and account lifecycle events. Reactions count.',
+    ),
   emails: z
     .array(z.string())
     .optional()
@@ -425,6 +430,7 @@ const ActivityReadInput = z.strictObject({
         .describe(
           'Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing.',
         ),
+      is_contribution: ActivityWhere.unwrap().shape.is_contribution,
       first_contribution: z
         .boolean()
         .optional()

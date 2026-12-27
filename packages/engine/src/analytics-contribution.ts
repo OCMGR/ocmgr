@@ -75,4 +75,5 @@ export const NON_CONTRIBUTION_SQL = sql.raw(
 );
 
 /** `type` is a contribution: the one test every contribution count shares. */
-export const isContributionSql = (type: SQL): SQL => sql`${type} not in ${NON_CONTRIBUTION_SQL}`;
+export const isContributionSql = (type: SQL, expected = true): SQL =>
+  expected ? sql`${type} not in ${NON_CONTRIBUTION_SQL}` : sql`${type} in ${NON_CONTRIBUTION_SQL}`;
