@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { readHeader, scanRows } from '@ocmgr/connector-csv';
+import { inspectCsvUpload, readHeader, scanRows } from '@ocmgr/connector-csv';
 import { mapCsvUpload, proposeCsvMapping } from '@ocmgr/connectors';
 import { sendCsvUploadBatch } from '@ocmgr/core';
 import { CSV_UPLOAD_ROWS, importCsvBatch } from '@ocmgr/engine';
@@ -45,12 +44,20 @@ export function registerCsvUpload(program: Command) {
     .requiredOption('--file <path>', 'Local CSV file; a name only when --headers is supplied')
     .option('--delimiter <char>', 'Field separator; \\t for a TSV', ',')
     .option('--headers <json>', 'JSON array of headers instead of reading the file')
-    .option('--rows <json>', 'JSON array of sample rows', '[]')
+    .option(
+      '--rows <json>',
+      'Sample rows as JSON (defaults to the first 20 file rows, or none with --headers)',
+    )
     .action(
       withOutput(
         async (
           out,
-          opts: GlobalOptions & { file: string; headers?: string; rows: string; delimiter: string },
+          opts: GlobalOptions & {
+            file: string;
+            headers?: string;
+            rows?: string;
+            delimiter: string;
+          },
         ) => {
           const options = {
             delimiter: opts.delimiter === '\\t' ? '\t' : opts.delimiter,
@@ -60,8 +67,8 @@ export function registerCsvUpload(program: Command) {
             ? parseStringArray(opts.headers, '--headers')
             : await readHeader(opts.file, options);
           if (!headers) throw new CliError('USAGE', 'The CSV has no header row.');
-          const rows = opts.headers ? parseRows(opts.rows) : [];
-          if (!opts.headers)
+          const rows = opts.rows === undefined ? [] : parseRows(opts.rows);
+          if (!opts.headers && opts.rows === undefined)
             for await (const row of scanRows(opts.file, options)) {
               rows.push(row);
               if (rows.length === 20) break;
@@ -92,11 +99,8 @@ export function registerCsvUpload(program: Command) {
         ) => {
           const delimiter = opts.delimiter === '\\t' ? '\t' : opts.delimiter;
           const options = { delimiter, relaxColumnCount: true };
-          const headers = await readHeader(opts.file, options);
+          const { headers, fileHash } = await inspectCsvUpload(opts.file, options);
           if (!headers) throw new CliError('USAGE', `${basename(opts.file)} has no header row.`);
-          const fileHash = createHash('sha256')
-            .update(await readFile(opts.file))
-            .digest('hex');
           const observedAt = new Date().toISOString();
           const workspace = requireWorkspace(opts.workspace);
           const h = openHandles();

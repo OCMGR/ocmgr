@@ -105,6 +105,52 @@ describe.skipIf(databaseUrl() === null)('file import CLI', () => {
       cli(['connection', 'show', accepted.id]).config.columns[0].assignments[1].field,
     ).toBeNull();
   });
+  it('validates explicit sample rows even when reading headers from disk', () => {
+    const result = spawnSync(
+      process.execPath,
+      [CLI_BIN, 'csv', 'propose', '--file', path, '--rows', '[42]', '--json'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+      },
+    );
+    expect(result.status, result.stderr).toBe(2);
+    expect(JSON.parse(result.stderr).error.message).toContain('--rows');
+  });
+
+  it('finds a malformed final record before queueing earlier CSV batches', async () => {
+    const file = join(dir, 'truncated.csv');
+    const rows = Array.from(
+      { length: 2500 },
+      (_, i) => `member${i}@example.test,${'a'.repeat(64)}`,
+    );
+    await writeFile(file, ['mail,Full Nme', ...rows, 'broken@example.test,"unfinished'].join('\n'));
+    const { columns } = cli(['csv', 'propose', '--file', file]);
+    const { id } = cli([
+      'connection',
+      'create',
+      '--kind',
+      'csv',
+      '--config',
+      JSON.stringify({ browserUpload: true, columns }),
+    ]);
+    const result = spawnSync(
+      process.execPath,
+      [CLI_BIN, 'csv', 'import', id, '--file', file, '--json'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+      },
+    );
+    expect(cli(['inbound', 'list', '--connection', id]).events).toEqual([]);
+    expect(result.status, result.stderr).toBe(2);
+    expect(JSON.parse(result.stderr).error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('2502'),
+      hint: expect.stringContaining('closing quotes'),
+    });
+  });
+
   it('reads a local proposal and labels rolled-back upload receipts', () => {
     const proposed = cli(['csv', 'propose', '--file', path]);
     expect(proposed.columns).toHaveLength(1);
