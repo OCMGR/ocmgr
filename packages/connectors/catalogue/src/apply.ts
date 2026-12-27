@@ -474,21 +474,16 @@ export function applyRecord(
     f.externalId = externalId ?? '';
   }
 
-  const roleDedupe =
-    mapping.source_kind === 'csv' &&
-    stream.dedupe_key.some((id) => {
-      budget.text(id, 1);
-      return (mappedByColumn.get(id) ?? []).some((value) => {
-        budget.text(value, 1);
-        return value.includes('@') && isRoleAddress(value);
-      });
-    });
+  // A CSV repeats a person once per segment, and two people can share a name
+  // with no address between them. So a row repeats another only when all of it
+  // does: dropping one that agrees on the key columns alone would lose the
+  // second segment, or the second person. A JSON stream's key is its own.
   const dedupeKey =
     stream.dedupe_key.length === 0
       ? null
-      : roleDedupe
-        ? sha256([...hashParts, ...customParts], budget)
-        : dedupeHash(keys, stream.dedupe_key, budget);
+      : mapping.format === 'json'
+        ? dedupeHash(keys, stream.dedupe_key, budget)
+        : sha256([...hashParts, ...customParts], budget);
 
   const activities: ActivityEvent[] = [];
   if (externalId !== null && (stream.kind === 'activity' || stream.occurred_at !== undefined)) {
