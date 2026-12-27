@@ -16582,9 +16582,9 @@ export interface operations {
                       channel?: string;
                       within_last_days?: number;
                       needs_reply?: boolean;
-                      /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
+                      /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
                       initiated_by_member?: boolean;
                     };
                   }[];
@@ -16665,9 +16665,9 @@ export interface operations {
                       channel?: string;
                       within_last_days?: number;
                       needs_reply?: boolean;
-                      /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
+                      /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
                       initiated_by_member?: boolean;
                     };
                   }[];
@@ -16748,9 +16748,9 @@ export interface operations {
                       channel?: string;
                       within_last_days?: number;
                       needs_reply?: boolean;
-                      /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
+                      /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
                       initiated_by_member?: boolean;
                     };
                   }[];
@@ -22259,7 +22259,7 @@ export interface operations {
             activityTypes: {
               source: string;
               types: string[];
-              /** @description Observed membership and account lifecycle types, excluded by is_contribution:true. */
+              /** @description Observed badge, membership and account lifecycle types, excluded by is_contribution:true. */
               lifecycleTypes: string[];
             }[];
             /** @description The closed vocabulary a filter may name, plus one entry per custom field this workspace has defined. It is the whole of it: revenue, funding, tech stack and the rest of the enrichment class are deliberately absent, because none of them is a thing this graph holds and a field that compiled to a column nobody fills would be a filter that silently matched nobody. */

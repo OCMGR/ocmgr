@@ -47,7 +47,14 @@ import {
   verificationFailure,
   verificationGuidance,
 } from '@ocmgr/core';
-import { DiscourseApiError, DiscourseClient, normaliseBaseUrl, type Sleeper } from './client.js';
+import {
+  DiscourseApiError,
+  DiscourseClient,
+  type DiscourseResponse,
+  FORBIDDEN_STATUSES,
+  normaliseBaseUrl,
+  type Sleeper,
+} from './client.js';
 import {
   advance,
   categorySelected,
@@ -218,7 +225,7 @@ export const discourseSetup: ConnectorSetup = {
       kind: 'boolean',
       required: false,
       description:
-        'On by default. Reads who was granted each badge the forum lists and shows it in Milestones & events. Badges are not counted as contributions.',
+        'On by default. Reads who was granted each badge the forum lists and shows it in Milestones & events. Requires Global scope. Webhooks skip unlisted badges and grants when the forum refuses the list. Temporary failures are retried. Badges are not counted as contributions.',
     },
   ],
   humanSteps: [
@@ -286,19 +293,15 @@ class PerRun<T> {
 
 const LISTING_TTL_MS = 15 * 60_000;
 const LISTING_MISS_MS = 60_000;
+const BADGE_RETRY_MS = 24 * 60 * 60_000;
 
-/**
- * A forum listing that names what a webhook only numbers, remembered per
- * connection for a while. An id it has not heard of is asked about again at
- * most once a minute.
- */
-class WebhookListing<T> {
+class ForumListing<T> {
   private readonly byConnection = new Map<string, { at: number; rows: ReadonlyMap<number, T> }>();
   constructor(private readonly clock: () => number = Date.now) {}
 
   async get(
     ctx: ConnectorContext<DiscourseConfig>,
-    id: number,
+    lookup: { category: number } | { badge: number } | 'start' | 'resume',
     load: () => Promise<ReadonlyMap<number, T> | null>,
   ): Promise<ReadonlyMap<number, T> | undefined> {
     const now = this.clock();
@@ -314,23 +317,31 @@ class WebhookListing<T> {
       )
       .digest('hex');
     const cached = this.byConnection.get(key);
-    if (
-      cached !== undefined &&
-      now - cached.at < LISTING_TTL_MS &&
-      (cached.rows.has(id) || now - cached.at < LISTING_MISS_MS)
-    )
-      return cached.rows;
+    if (cached && now - cached.at < LISTING_TTL_MS && lookup !== 'start') {
+      if (lookup === 'resume') return cached.rows;
+      // A missing badge may have been created since the last read.
+      if ('badge' in lookup) {
+        if (cached.rows.has(lookup.badge) || cached.at >= Date.parse(ctx.now())) return cached.rows;
+      } else if (cached.rows.has(lookup.category) || now - cached.at < LISTING_MISS_MS) {
+        return cached.rows;
+      }
+    }
     try {
       const rows = await load();
-      if (rows === null) return undefined;
+      if (rows === null) {
+        this.byConnection.delete(key);
+        return undefined;
+      }
       if (this.byConnection.size >= 256 && !cached) this.byConnection.clear();
       this.byConnection.set(key, { at: now, rows });
       return rows;
     } catch (err) {
-      // A limit defers the delivery, which will be retried; anything else
-      // leaves the id without its name rather than losing the event.
-      if (err instanceof ConnectorRateLimitError) throw err;
-      return cached?.rows;
+      if (err instanceof ConnectorRateLimitError || typeof lookup === 'string') throw err;
+      if ('category' in lookup) return cached?.rows;
+      // The inbound worker retries errors with retryAfterSeconds, with no limit
+      // of its own. After a day the delivery fails where somebody can see it.
+      if (now - Date.parse(ctx.now()) >= BADGE_RETRY_MS) throw err;
+      throw new ConnectorRateLimitError(60);
     }
   }
 }
@@ -407,7 +418,6 @@ export function createDiscourseConnector(
   const warnings = new RunWarnings();
   /** Custom user field id → label. */
   const fieldLabels = new PerRun<Record<string, string>>();
-  const runBadges = new PerRun<DiscourseBadge[]>();
   // Shared by every client this connector makes, so the one-request-a-second
   // pacing survives the page boundary. A fresh client per page would forget it
   // every time, which is exactly when a paged walk spends its budget fastest.
@@ -424,9 +434,9 @@ export function createDiscourseConnector(
    * remembered for a while; a category it has not heard of is asked about again
    * at most once a minute.
    */
-  const webhookCategories = new WebhookListing<string>(options.now);
-  /** Connection → the badges the forum lists: a badge delivery carries only ids. */
-  const webhookBadges = new WebhookListing<DiscourseBadge>(options.now);
+  const webhookCategories = new ForumListing<string>(options.now);
+  /** Shared by webhook deliveries and queued walk pages. */
+  const badgeListing = new ForumListing<DiscourseBadge>(options.now);
 
   const clientFor = (ctx: ConnectorContext<DiscourseConfig>): DiscourseClient =>
     new DiscourseClient({
@@ -472,19 +482,20 @@ export function createDiscourseConnector(
       return undefined; // parseEvent says what is wrong with the body
     }
     if (typeof categoryId !== 'number') return undefined;
-    return webhookCategories.get(ctx, categoryId, async () => {
+    return webhookCategories.get(ctx, { category: categoryId }, async () => {
       const categories = await listCategories(clientFor(ctx));
       return new Map(categories.map((c) => [c.id, c.slug]));
     });
   };
 
   /** The badges the forum lists, in id order; `null` when it refuses. */
-  const listBadges = async (client: DiscourseClient): Promise<DiscourseBadge[] | null> => {
+  const listBadges = async (client: DiscourseClient) => {
     const res = await client.getAllowing<{ badges?: DiscourseBadge[] }>('/badges.json', {});
     if (res === null) return null;
-    return listedRows(res.data.badges, 'badge')
+    const badges = listedRows(res.data.badges, 'badge')
       .filter((badge) => typeof badge.name === 'string')
       .sort((a, b) => a.id - b.id);
+    return new Map(badges.map((badge) => [badge.id, badge]));
   };
 
   /** The forum's badges, for a badge delivery; `undefined` for anything else. */
@@ -502,10 +513,7 @@ export function createDiscourseConnector(
       return undefined; // parseEvent says what is wrong with the body
     }
     if (typeof badgeId !== 'number') return undefined;
-    return webhookBadges.get(ctx, badgeId, async () => {
-      const badges = await listBadges(clientFor(ctx));
-      return badges === null ? null : new Map(badges.map((badge) => [badge.id, badge]));
-    });
+    return badgeListing.get(ctx, { badge: badgeId }, () => listBadges(clientFor(ctx)));
   };
 
   const selectedCategories = (
@@ -813,24 +821,36 @@ export function createDiscourseConnector(
     unavailable: boolean;
   }> => {
     const refused = { fragments: [], activities: [], stats: {}, next: null, unavailable: true };
-    let badges = runBadges.get(ctx.ingestRunId);
-    if (badges === undefined) {
-      const listed = await listBadges(client);
-      if (listed === null) return refused;
-      badges = listed.filter((badge) => badge.grant_count !== 0);
-      runBadges.set(ctx.ingestRunId, badges);
-    }
+    const listed = await badgeListing.get(ctx, cur.badge === undefined ? 'start' : 'resume', () =>
+      listBadges(client),
+    );
+    if (!listed) return refused;
+    const badges = [...listed.values()].filter((badge) => badge.grant_count !== 0);
     const from = cur.badge ?? 0;
     const badge = badges.find((row) => row.id >= from);
     if (badge === undefined)
       return { fragments: [], activities: [], stats: {}, next: null, unavailable: false };
     // The badge a resumed cursor names can be gone: start the next one afresh.
     const page = badge.id === cur.badge ? cur.page : 0;
-    const res = await client.getAllowing<{
+    const following = badges.find((row) => row.id > badge.id);
+    const next = following === undefined ? null : { badge: following.id, page: 0 };
+    let res: DiscourseResponse<{
       user_badge_info?: { user_badges?: Array<DiscourseUserBadge & { id: number }> };
       users?: DiscourseAdminUser[];
-    }>('/user_badges.json', { badge_id: badge.id, offset: page * BADGES_PAGE_SIZE });
-    if (res === null) return refused;
+    }>;
+    try {
+      res = await client.get('/user_badges.json', {
+        badge_id: badge.id,
+        offset: page * BADGES_PAGE_SIZE,
+      });
+    } catch (err) {
+      if (!(err instanceof DiscourseApiError) || !FORBIDDEN_STATUSES.includes(err.status))
+        throw err;
+      // A badge can disappear between the list and its grants.
+      if (err.status === 404)
+        return { fragments: [], activities: [], stats: {}, next, unavailable: false };
+      return refused;
+    }
     const grants = listedRows(res.data.user_badge_info?.user_badges, 'badge grant');
     const users = new Map((res.data.users ?? []).map((user) => [user.id, user]));
     const fragments: IdentityFragment[] = [];
@@ -844,17 +864,11 @@ export function createDiscourseConnector(
       if (typeof user?.username === 'string')
         fragments.push(...userFragments(ctx, user, { baseUrl: client.baseUrl }));
     }
-    const following = badges.find((row) => row.id > badge.id);
     return {
       fragments,
       activities,
       stats: { badges: activities.length },
-      next:
-        grants.length >= BADGES_PAGE_SIZE
-          ? { badge: badge.id, page: page + 1 }
-          : following === undefined
-            ? null
-            : { badge: following.id, page: 0 },
+      next: grants.length >= BADGES_PAGE_SIZE ? { badge: badge.id, page: page + 1 } : next,
       unavailable: false,
     };
   };

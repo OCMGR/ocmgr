@@ -140,10 +140,11 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
 
   async function add(
     name: string,
-    sourceKind: 'generic' | 'csv' | 'luma' | 'bevy' | 'gradual',
+    sourceKind: 'generic' | 'csv' | 'luma' | 'bevy' | 'gradual' | 'gainsight-cc',
     day: number,
     type: string,
     connector: string = sourceKind,
+    payload = {},
   ) {
     await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx, sourceKind);
@@ -161,6 +162,7 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
           connectionId,
           identityId: identity?.id as string,
           externalId: name,
+          payload,
           type,
           occurredAt: new Date(Date.UTC(2026, 10, day, 12)),
         })
@@ -314,6 +316,15 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
       ['event_registered', 'luma', 'Community call', 'succeeded', 'confirmed'],
     ]);
     expect((await shown(agent)).map((row) => row[2])).toEqual([undefined, undefined]);
+  });
+
+  it.each([
+    ['csv', 'badge_granted'],
+    ['generic', 'badge_granted'],
+    ['gainsight-cc', 'event_registered'],
+  ] as const)('ignores datedBy on %s %s', async (source, type) => {
+    await add('other', source, 20, type, source, { datedBy: 'received' });
+    expect(await open('other')).not.toHaveProperty('dated_by');
   });
 
   it('says when a badge is dated by its receipt, because its source gave no date', async () => {

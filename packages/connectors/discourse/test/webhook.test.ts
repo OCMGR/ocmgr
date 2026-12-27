@@ -450,8 +450,8 @@ describe('events', () => {
         walked.activities.find((row) => row.externalId === 'badge:31'),
       ]);
       await source.handleWebhook?.(ctxFor(), badge({ id: 40, user_id: 13 }));
-      // Once for the two deliveries, once for the walk.
-      expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(2);
+      // The resumed walk shares the list with both deliveries.
+      expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(1);
     });
 
     it('is left out when the forum hides it, a bot holds it or badges are off', async () => {
@@ -464,14 +464,56 @@ describe('events', () => {
         expect((await source.handleWebhook?.(ctx, request))?.activities).toEqual([]);
     });
 
-    it('is kept without its name when the forum refuses its list', async () => {
-      const fake = fakeDiscourse({ forbid: ['/badges.json'] });
-      const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
-      const result = await source.handleWebhook?.(ctxFor(), badge({}));
-      expect(result?.activities).toMatchObject([
-        { externalId: 'badge:31', payload: { badge_id: 5 }, ref: `${BASE_URL}/badges/5/-` },
-      ]);
+    it.each([403, 404])('drops a grant when the list returns %i', async (status) => {
+      const source = createDiscourseConnector({
+        fetch: async () => new Response(null, { status }),
+      });
+      expect((await source.handleWebhook?.(ctxFor(), badge({})))?.activities).toEqual([]);
     });
+
+    it('checks a missing badge again for a newer receipt, even within a minute', async () => {
+      let reads = 0;
+      let now = Date.parse(NOW) + 10;
+      const source = createDiscourseConnector({
+        now: () => now,
+        fetch: async () => Response.json({ badges: ++reads === 1 ? [] : [{ id: 5, name: 'New' }] }),
+      });
+      const grant = (ms: number) =>
+        source.handleWebhook?.(
+          { ...ctxFor(), now: () => new Date(Date.parse(NOW) + ms).toISOString() },
+          badge({}),
+        );
+      expect((await grant(0))?.activities).toEqual([]);
+      expect((await grant(10))?.activities).toEqual([]);
+      now += 1;
+      expect((await grant(11))?.activities).toMatchObject([{ payload: { title: 'New' } }]);
+      expect(reads).toBe(2);
+    });
+
+    it.each(['network', '503'])(
+      'retries a failed list read (%s) even with an expired name',
+      async (failure) => {
+        let now = Date.parse(NOW);
+        const source = createDiscourseConnector({
+          now: () => now,
+          maxRetries: 0,
+          fetch: async () => {
+            if (now === Date.parse(NOW)) return Response.json({ badges: [{ id: 5, name: 'Old' }] });
+            if (failure === 'network') throw new Error('offline');
+            return new Response(null, { status: 503 });
+          },
+        });
+        await source.handleWebhook?.(ctxFor(), badge({}));
+        now += 15 * 60_000;
+        await expect(source.handleWebhook?.(ctxFor(), badge({}))).rejects.toMatchObject({
+          retryAfterSeconds: expect.any(Number),
+        });
+        now += 24 * 60 * 60_000;
+        await expect(source.handleWebhook?.(ctxFor(), badge({}))).rejects.not.toHaveProperty(
+          'retryAfterSeconds',
+        );
+      },
+    );
   });
 
   it('records neither a staff whisper nor a like on it', async () => {

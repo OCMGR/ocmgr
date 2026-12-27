@@ -691,6 +691,7 @@ describe('Gainsight CC Basic Auth event callbacks', () => {
           ...body,
         }),
       );
+    expect(await earned({ userId: '0' })).toEqual({ fragments: [], activities: [] });
     const first = await earned();
     expect(first.activities).toEqual([
       {

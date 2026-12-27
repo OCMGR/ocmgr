@@ -70,7 +70,8 @@ function activityEvidenceSql() {
  * Whether the row is dated by when Datum was told, because its source gave no
  * time: a Gainsight badge, whose payload says so, and a Luma cancellation.
  */
-export const receivedSql = sql<boolean>`(coalesce(a.payload->>'datedBy' = 'received', false)
+export const receivedSql = sql<boolean>`((i.source_kind = 'gainsight-cc' and a.type = 'badge_granted'
+    and coalesce(a.payload->>'datedBy' = 'received', false))
   or (i.source_kind = 'luma' and a.type = 'event_registration_cancelled'))`;
 
 /** Circle's confirmations, dated by when Datum received them. */

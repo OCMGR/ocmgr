@@ -115,7 +115,7 @@ describe.skipIf(databaseUrl() === null)('analytics role boundaries', () => {
   afterAll(async () => t?.close());
   it('refreshes exactly the three live rollups, retaining the legacy views', async () => {
     const live = ['daily_activity', 'member_months', 'contribution_weeks_v4'];
-    const legacy = ['contribution_weeks', 'contribution_weeks_v2', 'contribution_weeks_v3'];
+    const legacy = ['contribution_weeks', 'contribution_weeks_v2'];
     const definition = await t.superuser.query<{ body: string }>(
       "select prosrc as body from pg_proc where oid = 'analytics_private.refresh()'::regprocedure",
     );

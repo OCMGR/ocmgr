@@ -149,6 +149,7 @@ function actionName(type: string, source: string): string {
 }
 
 function category(type: string, action: string): string {
+  if (type === 'badge_granted') return 'Learning';
   if (lifecycle.has(type)) return 'Membership and Account';
   if (PASSIVE_EVENT_TYPES.has(type) && type !== 'deleted') return 'Reaction';
   if (/^(Event|Session) /.test(action)) return 'Event';

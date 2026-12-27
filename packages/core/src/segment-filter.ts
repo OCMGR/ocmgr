@@ -181,13 +181,13 @@ export const ActivityWhere = z
       .boolean()
       .optional()
       .describe(
-        'Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest.',
+        'Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest.',
       ),
     initiated_by_member: z
       .boolean()
       .optional()
       .describe(
-        'Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it.',
+        'Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it.',
       ),
   })
   .optional();

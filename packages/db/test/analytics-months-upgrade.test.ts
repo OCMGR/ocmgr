@@ -20,6 +20,7 @@ import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from './harness.js';
@@ -113,3 +114,67 @@ describe.skipIf(databaseUrl() === null)('0129 over an unpopulated daily rollup',
     expect(await populated()).toBe(true);
   });
 });
+
+it.skipIf(databaseUrl() === null)(
+  '0396 keeps badge days dirty when an old refresh is waiting for the migration',
+  async () => {
+    const folder = await migrationsUpTo(395);
+    let fixture: TestDatabase | undefined;
+    try {
+      const t = await freshDatabase({ migrationsFolder: folder });
+      fixture = t;
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const connectionId = await seedConnection(tx);
+        const account = await seedIdentity(tx, connectionId);
+        await tx.execute(sql`insert into activity_events(connection_id, external_id, identity_id, type, occurred_at)
+          values (${connectionId}, 'badge', ${account.id}, 'badge_granted', now())`);
+      });
+      const refresh = () =>
+        t.db.tenant(ws, (tx) => tx.execute(sql`select analytics_private.refresh()`));
+      const counts = async () =>
+        (
+          await t.superuser.query(`select
+        (select count(*)::int from analytics_private.contribution_days) as days,
+        (select count(*)::int from analytics_private.contribution_days_dirty) as dirty`)
+        ).rows[0];
+      await refresh();
+      expect(await counts()).toEqual({ days: 1, dirty: 0 });
+
+      const body = await readFile(join(folder, '0396_badges_not_contributions.sql'), 'utf8');
+      const statements = body.split('--> statement-breakpoint');
+      const migrator = await t.pool.connect();
+      try {
+        await migrator.query('begin');
+        await migrator.query(statements.shift() as string); // Take the refresh lock.
+        const waiting = refresh().catch((err) => err.cause ?? err);
+        await expect
+          .poll(
+            async () =>
+              (
+                await migrator.query(`select 1 from pg_locks
+          where locktype = 'advisory' and not granted
+          and pg_backend_pid() = any(pg_blocking_pids(pid))`)
+              ).rowCount,
+            { timeout: 5000 },
+          )
+          .toBe(1);
+        for (const statement of statements) await migrator.query(statement);
+        await migrator.query('commit');
+        expect(await waiting).toMatchObject({
+          code: '42P01',
+          message: expect.stringContaining('contribution_weeks_v3'),
+        });
+      } finally {
+        migrator.release(true);
+      }
+      expect(await counts()).toEqual({ days: 1, dirty: 1 });
+      await refresh();
+      expect(await counts()).toEqual({ days: 0, dirty: 0 });
+    } finally {
+      await fixture?.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);

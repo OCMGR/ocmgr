@@ -405,9 +405,7 @@ export function parseEvent(
       if (options.badges === false || typeof grant !== 'object' || grant === null) break;
       const row = grant as DiscourseUserBadge;
       const badge = options.badgeNames?.get(row.badge_id ?? 0);
-      // The forum's list was read and this badge is not on it: the forum hides
-      // it, and the backfill would not read it either.
-      if (options.badgeNames !== undefined && badge === undefined) break;
+      if (badge === undefined) break;
       const activity = badgeActivity(ctx, row, badge, options);
       if (activity !== null) activities.push(activity);
       break;

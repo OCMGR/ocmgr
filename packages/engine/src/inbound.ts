@@ -528,18 +528,31 @@ function selectedBettermodeBody(
   const selected = bettermodeReceipt(config, payload);
   return selected === payload ? stored : storage(Buffer.from(JSON.stringify(selected)));
 }
+function receiptPayload(stored: { payload: unknown; rawPayload: Buffer | null }): unknown {
+  if (!stored.rawPayload) return stored.payload;
+  try {
+    return JSON.parse(stored.rawPayload.toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+const DiscourseBadgeReceipt = z.object({
+  user_badge: z.object({
+    id: z.int().optional().catch(undefined),
+    badge_id: z.int().optional().catch(undefined),
+    user_id: z.int().optional().catch(undefined),
+    granted_at: z
+      .string()
+      .refine((value) => !unstorableText(value))
+      .optional()
+      .catch(undefined),
+  }),
+});
 function gainsightReceiptBody(
   stored: { payload: unknown; rawPayload: Buffer | null },
   event: string | undefined,
 ) {
-  let payload = stored.payload;
-  if (stored.rawPayload) {
-    try {
-      payload = JSON.parse(stored.rawPayload.toString('utf8'));
-    } catch {
-      payload = null;
-    }
-  }
+  const payload = receiptPayload(stored);
   const references = gainsightWebhookReferences(event, payload);
   return references === undefined ? stored : { payload: references, rawPayload: null };
 }
@@ -608,6 +621,14 @@ export async function recordInbound(
     .where(eq(schema.connections.id, input.connectionId));
   if (!connection) throw new ConnectionNotFoundError(input.connectionId);
   const adapter = input.adapter ?? 'connector';
+  const headers = inboundHeaders(input.headers ?? {});
+  if (connection.kind === 'discourse' && adapter === 'connector') {
+    const event = headers['x-discourse-event'];
+    if (event === 'user_badge_granted' || event === 'user_badge_revoked') {
+      const badge = DiscourseBadgeReceipt.safeParse(receiptPayload(stored));
+      stored = { payload: badge.success ? badge.data : {}, rawPayload: null };
+    }
+  }
   if (connection.config.connector === 'piece:hubspot') {
     const references = HubSpotWebhookEvents.safeParse(stored.payload);
     if (!references.success || stored.rawPayload)
@@ -703,7 +724,7 @@ export async function recordInbound(
       connectionId: input.connectionId,
       providerEventId,
       ...stored,
-      headers: discard ? {} : inboundHeaders(input.headers ?? {}),
+      headers: discard ? {} : headers,
       contentType: discard
         ? 'application/octet-stream'
         : (input.headers?.['content-type']?.slice(0, 200) ?? 'application/json'),

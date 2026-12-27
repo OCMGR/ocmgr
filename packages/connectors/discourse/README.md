@@ -409,8 +409,11 @@ otherwise fail every delivery, four of which deactivate the webhook.
 
 Handled: `user_created`, `user_updated`, `topic_created`, `post_created`,
 `post_liked` (also accepting `like_created` for compatibility) and
-`user_badge_granted`, plus the "Ping" button. A badge delivery carries only ids,
-so its name is read from `/badges.json` and remembered for 15 minutes. Anything else acks and does nothing —
+`user_badge_granted`, plus the "Ping" button. Badge names come from
+`/badges.json`. The list is cached for 15 minutes and refreshed on a miss if
+the delivery arrived after the last read. Unlisted badges and grants for which
+the forum refuses the list are skipped. Temporary failures are retried
+for a day. Anything else acks and does nothing —
 Discourse deactivates a webhook after four consecutive 404s or 410s, so an
 unrecognised event must never look like a failure.
 

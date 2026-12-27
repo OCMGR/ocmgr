@@ -965,8 +965,9 @@ export function createGainsightCcConnector(
       if (eventName === GAINSIGHT_BADGE_EVENT) {
         const userId = Id.parse(data.userId);
         const badgeId = Id.parse(data.newBadgeId);
+        if (userId === '0') return { fragments: [], activities: [] };
         const raw = await visibleWebhookRecord(() => request(ctx, `/user/${userId}`));
-        if (!raw || userId === '0') return { fragments: [], activities: [] };
+        if (!raw) return { fragments: [], activities: [] };
         const user = User.parse(raw);
         if (user.userid !== userId)
           throw new Error('Gainsight user hydration returned a different ID');

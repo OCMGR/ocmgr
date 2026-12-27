@@ -586,6 +586,38 @@ describe('backfill', () => {
     expect(values(flat<IdentityFragment>(pages, 'fragments'), '12', 'handle')).toContain('ada');
   });
 
+  it('reads the badge list once per walk across queued runs', async () => {
+    const { connector, fake } = harness();
+    const first = DiscourseCursor.parse({ stream: 'badges', categories: [] });
+    const page = await connector.backfill(ctxFor(), first);
+    expect(page.nextCursor).toMatchObject({ badge: 5 });
+    await connector.backfill(ctxFor({}, CREDENTIALS, 'run-2'), page.nextCursor);
+    expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(1);
+    await connector.backfill(ctxFor({}, CREDENTIALS, 'run-3'), first);
+    expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(2);
+  });
+
+  it.each([false, true])(
+    'skips a deleted badge and finishes even if all badges are off (%s)',
+    async (off) => {
+      const fake = fakeDiscourse();
+      const connector = createDiscourseConnector({
+        fetch: (input, init) => {
+          const id = new URL(String(input)).searchParams.get('badge_id');
+          if (id === '3' || (off && id === '5'))
+            return Promise.resolve(new Response(null, { status: 404 }));
+          return fake.fetch(input, init);
+        },
+      });
+      const first = DiscourseCursor.parse({ stream: 'badges', categories: [] });
+      const page = await connector.backfill(ctxFor(), first);
+      expect(page.nextCursor).toMatchObject({ badge: 5, page: 0 });
+      const last = await connector.backfill(ctxFor(), page.nextCursor);
+      expect(last.activities.map((a) => a.externalId)).toEqual(off ? [] : ['badge:33', 'badge:31']);
+      expect(last.nextCursor).toBeNull();
+    },
+  );
+
   it('resumes badges at the next one when the saved badge is gone', async () => {
     const { connector } = harness();
     const saved = DiscourseCursor.parse({ stream: 'badges', page: 4, badge: 4, categories: [] });

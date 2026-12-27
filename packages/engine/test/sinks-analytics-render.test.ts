@@ -326,6 +326,12 @@ describe('descriptive analytics events', () => {
       }).properties,
     ).not.toHaveProperty('Community Title');
   });
+  it('exports a badge as learning without counting a contribution', () => {
+    expect(analyticsActivityEvent({ ...input, type: 'badge_granted' }).properties).toMatchObject({
+      'Community Activity Category': 'Learning',
+      'Community Is Contribution': false,
+    });
+  });
   it('uses channel labels across sources without disclosing Discord thread titles', () => {
     const discord = {
       ...input,

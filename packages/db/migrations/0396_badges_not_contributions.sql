@@ -1,9 +1,7 @@
--- A badge is given by the forum, usually by itself and for posts that already
--- count, so `badge_granted` joins NON_CONTRIBUTION_TYPES. This replaces every
--- copy of that list with its latest definition and one more type; nothing else
--- in them changes. Until now only a push or a CSV could have written the type.
--- As 0258 did, a corrected twelve-week rollup is populated before the view that
--- reads it switches. refresh() then empties v3, as 0321 did for v1 and v2.
+-- Exclude badge grants from contributions and recount affected days.
+-- Switch the organisation view to v4 before dropping v3. A waiting 0321
+-- refresh then fails at v3::regclass before it can claim the dirty days.
+-- ocmgr:contract-after v0.6.0 only the view and refresh replaced here read v3
 -- ocmgr:lock-ok CONCURRENTLY occurs only in the stored refresh body; the index is on a new rollup.
 SELECT pg_advisory_xact_lock(20260916, 0);--> statement-breakpoint
 GRANT CREATE ON SCHEMA analytics_private TO ocmgr_sweeper;--> statement-breakpoint
@@ -32,7 +30,7 @@ BEGIN
  -- A database upgraded or restored with populated legacy views otherwise
  -- retains identity/week rows indefinitely. WITH NO DATA discards their
  -- storage without reading activity_events. Subsequent refreshes skip them.
- FOREACH rollup IN ARRAY ARRAY['contribution_weeks','contribution_weeks_v2','contribution_weeks_v3'] LOOP
+ FOREACH rollup IN ARRAY ARRAY['contribution_weeks','contribution_weeks_v2'] LOOP
    IF EXISTS (SELECT 1 FROM pg_catalog.pg_class
               WHERE oid = to_regclass(format('analytics_private.%I', rollup)) AND relispopulated) THEN
      EXECUTE format('REFRESH MATERIALIZED VIEW analytics_private.%I WITH NO DATA', rollup);
@@ -186,4 +184,7 @@ CREATE OR REPLACE VIEW analytics.contribution_days WITH (security_barrier=true) 
    WHERE e.action='member.redacted' AND twin.identity_id = i.id::text);--> statement-breakpoint
 RESET ROLE;--> statement-breakpoint
 REVOKE CREATE ON SCHEMA analytics_private FROM ocmgr_analytics;--> statement-breakpoint
-REVOKE CREATE ON SCHEMA analytics FROM ocmgr_analytics;
+REVOKE CREATE ON SCHEMA analytics FROM ocmgr_analytics;--> statement-breakpoint
+SET LOCAL ROLE ocmgr_sweeper;--> statement-breakpoint
+DROP MATERIALIZED VIEW analytics_private.contribution_weeks_v3;--> statement-breakpoint
+RESET ROLE;
