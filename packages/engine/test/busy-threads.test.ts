@@ -12,7 +12,7 @@ import {
 } from '../../db/test/harness.js';
 import { tagMember } from '../src/labels.js';
 import { listActivity, listBusyThreads } from '../src/query.js';
-import { encodeCursor } from '../src/query-helpers.js';
+import { decodeThreadCursor, encodeCursor } from '../src/query-helpers.js';
 import { routingCandidate } from '../src/routing/evaluation.js';
 import { matchesRule, type RoutingCandidate } from '../src/routing-match.js';
 import { addToSegment, createSegment } from '../src/segments.js';
@@ -398,6 +398,50 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
     const fresh = await run((tx) => listBusyThreads(tx, { limit: 10 }));
     expect(fresh.threads.map((x) => x.threadRef)).toEqual(['d', 'c', 'a', 'b']);
   });
+
+  it.each([
+    ['ordinary multibyte', '界'.repeat(1024), true],
+    ['long', 'a'.repeat(2200), false],
+    ['heavily escaped', '\u001f'.repeat(2000), false],
+  ] as const)(
+    'uses a compatible cursor or a matching event for %s references',
+    async (_, ref, inline) => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const connectionId = await seedConnection(tx);
+        const root = await seedIdentity(tx, connectionId);
+        const reader = await seedIdentity(tx, connectionId);
+        const replyId = randomUUID();
+        const common = { connectionId, threadRef: ref, occurredAt: new Date('2026-09-02') };
+        await tx.insert(schema.activityEvents).values([
+          {
+            ...common,
+            identityId: root.id,
+            externalId: 'root',
+            type: 'issue',
+            occurredAt: new Date('2026-09-01'),
+          },
+          { ...common, identityId: reader.id, externalId: 'reply', type: 'comment', id: replyId },
+          {
+            ...common,
+            identityId: reader.id,
+            externalId: 'other',
+            type: 'issue',
+            threadRef: 'other',
+          },
+        ]);
+        const options = { memberId: reader.memberId, limit: 1 };
+        const first = await listBusyThreads(tx, options);
+        if (!first.nextCursor) throw new Error('Missing cursor');
+        const { p } = JSON.parse(Buffer.from(first.nextCursor, 'base64url').toString());
+        expect(decodeThreadCursor(p)).toMatchObject({
+          keyset: { threadRef: inline ? ref : { eventId: replyId } },
+        });
+        const next = await listBusyThreads(tx, { ...options, cursor: first.nextCursor });
+        expect(next.threads.map((thread) => thread.threadRef)).toEqual(['other']);
+      });
+    },
+  );
 
   it('refuses unbound offsets, changed filters and forged keys', async () => {
     const ws = await seedWorkspace(t.system);

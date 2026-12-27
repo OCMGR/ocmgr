@@ -81,6 +81,7 @@ import {
   encodeThreadCursor,
   likeEscape,
   memberSearchSql,
+  threadPosition,
 } from './query-helpers.js';
 import { readQuizResults } from './quiz-results.js';
 import { accountLabel, maskEmail, maskEmailsIn, shownExternalId } from './review-export.js';
@@ -1992,28 +1993,6 @@ export interface BusyThread {
   needsReply: boolean;
 }
 
-// Keep short references inline for the usual walk. A long or heavily escaped
-// provider key can exceed the cursor envelope after two JSON/base64 encodings.
-async function threadPosition(
-  tx: TenantTx,
-  {
-    connection_id,
-    thread_ref: ref,
-    root_id,
-  }: { connection_id: string; thread_ref: string; root_id: string | null },
-) {
-  if (Buffer.byteLength(JSON.stringify(ref)) <= 2048) return ref;
-  if (root_id) return { eventId: root_id };
-  // Passive-only threads have no root. Any event in this thread can anchor it.
-  const [event] = await tx
-    .select({ eventId: activityEvents.id })
-    .from(activityEvents)
-    .where(and(eq(activityEvents.connectionId, connection_id), eq(activityEvents.threadRef, ref)))
-    .limit(1);
-  if (!event) throw new InvalidCursorError('', 'Thread changed. Restart pagination.');
-  return event;
-}
-
 /**
  * Replies after the first observed contribution, never inferred message contents.
  * Discord's thread-created metadata and same-id starter message describe one
@@ -2110,6 +2089,7 @@ async function listBusyThreadsPage(
   const rows = (
     await tx.execute<{
       connection_id: string;
+      cursor_event_id: string;
       thread_ref: string;
       source: SourceKind;
       ref: string | null;
@@ -2145,6 +2125,9 @@ async function listBusyThreadsPage(
     ),
     ranked as (
       select m.connection_id, m.thread_ref, m.source_kind as source,
+        -- Any matched event identifies this exact thread. Its root can be
+        -- outside the filters or absent altogether on passive-only threads.
+        any_value(m.id) as cursor_event_id,
         (array_agg(m.ref order by m.occurred_at, m.id) filter (where m.ref is not null))[1] as ref,
         count(*) filter (where m.type not in (${passive}) and m.reply_contribution
           and ${boundedRoots ? sql`m.id not in (select id from roots where id is not null)` : sql`(m.occurred_at, m.id) > (r.occurred_at, r.id)`})::int as replies,
@@ -2160,7 +2143,7 @@ async function listBusyThreadsPage(
     select page.*,
            (select r.id from roots r where r.connection_id = page.connection_id and r.thread_ref = page.thread_ref) as root_id
     from (
-    select connection_id, thread_ref, source, ref, replies, participants, last_at, tone, negative,
+    select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
            -- The root's own title, else the thread fact's.
            coalesce(
@@ -2231,7 +2214,7 @@ async function listBusyThreadsPage(
             participants: last.participants,
             lastAt: last.last_at_text,
             connectionId: last.connection_id,
-            threadRef: await threadPosition(tx, last),
+            threadRef: threadPosition(last.thread_ref, last.cursor_event_id),
           }),
         }
       : {}),

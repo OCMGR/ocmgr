@@ -132,6 +132,17 @@ export interface ThreadCursor {
   threadRef: string | { eventId: string };
 }
 
+const MAX_THREAD_REF_LENGTH = 2048;
+
+export function threadPosition(ref: string, eventId: string): ThreadCursor['threadRef'] {
+  // Older readers accept 2,048 UTF-16 units. Most fit as-is, even multibyte
+  // text. Leave room in the 16 KiB bound cursor for both base64 encodings
+  // when JSON escaping expands a control character to six bytes.
+  return ref.length <= MAX_THREAD_REF_LENGTH && Buffer.byteLength(JSON.stringify(ref)) <= 8192
+    ? ref
+    : { eventId };
+}
+
 export function encodeThreadCursor(cursor: ThreadCursor): string {
   return Buffer.from(
     JSON.stringify({
@@ -164,7 +175,7 @@ export function decodeThreadCursor(
       typeof value.c !== 'string' ||
       !isWorkspaceId(value.c) ||
       !(typeof value.th === 'string'
-        ? value.th !== '' && value.th.length <= 2048
+        ? value.th !== '' && value.th.length <= MAX_THREAD_REF_LENGTH
         : typeof value.th?.eventId === 'string' && isWorkspaceId(value.th.eventId))
     )
       throw new Error('invalid thread cursor');
