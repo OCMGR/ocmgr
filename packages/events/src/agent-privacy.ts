@@ -1,11 +1,16 @@
 /** Graph facts shared by tool projection and agent destinations; never used by sinks/Outpost. */
-import { type AgentMember, MEMBER_REFERENCE_RE, maskEmail } from '@ocmgr/core';
+import {
+  type AgentMember,
+  MEMBER_REFERENCE_RE,
+  maskEmail,
+  stripTrailingCharacters,
+} from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 
 /** `https://github.com/ada` also appears in evidence as `github.com/ada`. */
 function urlForms(url: string): string[] {
-  const bare = url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+  const bare = stripTrailingCharacters(url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, ''), '/');
   return [url, bare, bare.replace(/^www\./i, '')];
 }
 

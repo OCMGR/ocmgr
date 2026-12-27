@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ConnectorContext } from '@ocmgr/core';
 import { afterAll, describe, expect, it } from 'vitest';
-import { type CsvConfig, type CsvCursor, createCsvConnector } from '../src/index.js';
+import { CsvConfig, type CsvCursor, createCsvConnector, mapCsvRows } from '../src/index.js';
 
 const tempDirs: string[] = [];
 afterAll(async () => {
@@ -162,6 +162,100 @@ describe('the contacts stream', () => {
     const { fragments, stats } = await page(fixture('commonroom-export/contacts.csv'));
     expect(stats.duplicateRows).toBe(1);
     expect(valuesOf(fragments, 'contact_token:ct_0001', 'name')).toEqual(['Rowan Ashdown']);
+  });
+
+  it('keeps a second person who shares a name, and a second segment for one person', () => {
+    const map = (headers: string[], rows: string[][]) =>
+      mapCsvRows(
+        CsvConfig.parse({ browserUpload: true, mapping: 'commonroom-export' }),
+        { file: 'contacts.csv', headers, rows },
+        { connectionId: 'conn-1', ingestRunId: 'run-1', observedAt: '2026-09-07T00:00:00.000Z' },
+      );
+    const people = map(
+      ['id', 'full_name', 'github'],
+      [
+        ['1', 'John Smith', 'jsmith'],
+        ['2', 'John Smith', 'johnny'],
+        ['2', 'John Smith', 'johnny'],
+      ],
+    );
+    expect([...new Set(people.fragments.map((f) => f.externalId))]).toEqual([
+      'api_contact_id:1',
+      'api_contact_id:2',
+    ]);
+    expect(people.stats.duplicateRows).toBe(1);
+
+    const segments = map(
+      ['contact_token', 'full_name', 'segment_names'],
+      [
+        ['ct_1', 'Ada', 'Champions'],
+        ['ct_1', 'Ada', 'Speakers'],
+      ],
+    );
+    expect(segments.labels.map((label) => label.key)).toEqual(['Champions', 'Speakers']);
+    expect(segments.stats.duplicateRows).toBeUndefined();
+
+    // Cells decide, not what a column reads from them or how it splits them.
+    for (const [headers, rows] of [
+      [
+        ['contact_token', 'full_name', 'location'],
+        [
+          ['ct', 'Ada', 'Paris, France'],
+          ['ct', 'Ada', 'Paris, Texas, USA'],
+        ],
+      ],
+      [
+        ['contact_token', 'full_name'],
+        [
+          ['ct,full_name,Ada', ''],
+          ['ct', 'Ada'],
+        ],
+      ],
+      [
+        ['contact_token', 'first_activity_source', 'full_name', 'job_title'],
+        [
+          ['ct', 'x\u00002\u0000Ada', '', 'Engineer'],
+          ['ct', 'x', 'Ada', 'Engineer'],
+        ],
+      ],
+    ] as [string[], string[][]][])
+      expect(map(headers, rows).stats.duplicateRows).toBeUndefined();
+
+    // One value per person for a field that holds one, as a second import would
+    // otherwise find both of them new.
+    const titles = map(
+      ['contact_token', 'full_name', 'job_title', 'Plan', 'tags'],
+      [
+        ['ct_1', 'Ada', 'Engineer', 'Basic', 'One'],
+        ['ct_1', 'Ada', 'Manager', 'Pro', 'Two'],
+      ],
+    );
+    expect(titles.labels.map((label) => label.value ?? label.key).sort()).toEqual([
+      'Basic',
+      'One',
+      'Two',
+    ]);
+    expect(titles.fragments.filter((f) => f.field === 'title').map((f) => f.value)).toEqual([
+      'Engineer',
+    ]);
+  });
+
+  it('maps a wide file of mostly empty cells within its budget', () => {
+    const headers = [
+      'contact_token',
+      'full_name',
+      ...Array.from({ length: 300 }, (_, n) => `C${n}`),
+    ];
+    const person = (n: number) => [`ct_${n}`, `Person ${n}`];
+    const rows = Array.from({ length: 200 }, (_, n) => person(n));
+    const mapped = mapCsvRows(
+      CsvConfig.parse({ browserUpload: true, mapping: 'commonroom-export' }),
+      // The last row pads the first one with empty cells, and says nothing new.
+      { file: 'contacts.csv', headers, rows: [...rows, [...person(0), ...Array(300).fill('')]] },
+      { connectionId: 'conn-1', ingestRunId: 'run-1', observedAt: '2026-09-07T00:00:00.000Z' },
+    );
+    expect(new Set(mapped.fragments.map((f) => f.externalId)).size).toBe(200);
+    expect(mapped.stats.duplicateRows).toBe(1);
   });
 
   it('refuses a value its column cannot be, and keeps the rest of the row', async () => {

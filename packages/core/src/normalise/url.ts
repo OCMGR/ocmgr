@@ -294,6 +294,51 @@ function markdownDestinations(text: string): Map<number, number> {
   return destinations;
 }
 
+const TITLE_CLOSE: Readonly<Record<string, string>> = { '"': '"', "'": "'", '(': ')' };
+
+/**
+ * Finds the end of a Markdown link from the end of its destination: past an
+ * optional title and the closing parenthesis. `undefined` when the link does
+ * not close there.
+ *
+ * Give it rising indexes. It looks for each title's closing mark once and
+ * remembers what follows it, so links with unclosed titles, or with one closing
+ * mark between them, cannot each read the same text again.
+ */
+function linkEnds(text: string): (index: number) => number | undefined {
+  const spaces = /\s*/y;
+  const skipSpaces = (index: number): number => {
+    spaces.lastIndex = index;
+    spaces.test(text);
+    return spaces.lastIndex;
+  };
+  const closing = (index: number): number | undefined => {
+    const end = skipSpaces(index);
+    return text[end] === ')' ? end + 1 : undefined;
+  };
+  const titles = new Map<string, { close: number; end: number | undefined }>();
+  return (index) => {
+    const start = skipSpaces(index);
+    if (text[start] === ')') return start + 1;
+    const mark = start > index ? TITLE_CLOSE[text[start] ?? ''] : undefined;
+    if (mark === undefined) return undefined;
+    let title = titles.get(mark);
+    if (title === undefined || title.close <= start) {
+      let close = start + 1;
+      let end: number | undefined;
+      while (close < text.length && text[close] !== mark) {
+        // A backslash does not escape a line break: the title stays unclosed.
+        if (text[close] === '\\' && /[\n\r\u2028\u2029]/.test(text[close + 1] ?? '')) break;
+        close += text[close] === '\\' ? 2 : 1;
+      }
+      if (text[close] === mark) end = closing(close + 1);
+      title = { close: close < text.length ? close : Number.POSITIVE_INFINITY, end };
+      titles.set(mark, title);
+    }
+    return title.end;
+  };
+}
+
 /** URLs and bare profile paths mentioned in free text. A Markdown connector can
  * supply reference ranges by opening bracket, with a URL only for a used link. */
 export function extractUrls(
@@ -308,7 +353,7 @@ export function extractUrls(
   const starts = /\[|(?<![^\s<(["'`])[^\s<>"'`()[\]/?#]*[/?#]/g;
   const urlPrefix =
     /^(?:https?:\/\/|(?:www\.)?(?:github\.com|twitter\.com|x\.com|linkedin\.com\/in)\/)./i;
-  const linkTail = /(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)/y;
+  const linkEnd = linkEnds(text);
   for (let m = starts.exec(text); m !== null; m = starts.exec(text)) {
     let start = m.index;
     let end = starts.lastIndex;
@@ -356,8 +401,7 @@ export function extractUrls(
     if (urlPrefix.test(url)) out.add(url);
     if (markdown) {
       // A title describes the destination and may itself mention another profile.
-      linkTail.lastIndex = angled && text[end] === '>' ? end + 1 : end;
-      if (linkTail.test(text)) end = linkTail.lastIndex;
+      end = linkEnd(angled && text[end] === '>' ? end + 1 : end) ?? end;
     }
     starts.lastIndex = end;
   }

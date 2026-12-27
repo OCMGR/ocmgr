@@ -9,7 +9,7 @@
  * than `minLength` (default 4) are too common to block on and return `null`.
  */
 
-import { stripTrailingCharacters } from './suffix.js';
+import { boundMarkRuns, stripTrailingCharacters } from './suffix.js';
 import { NON_WORD, stripCombiningDiacritics } from './transliterate.js';
 
 /**
@@ -49,6 +49,13 @@ export const LEADING_THE = 'the';
 
 export const HANDLE_MIN_LENGTH = 4;
 
+/**
+ * The longest handle whose forms can all be compared with a name. The forms of
+ * a handle are together as long as its square, and a pushed record or a file
+ * chooses the handle.
+ */
+export const MAX_HANDLE_FORM_LENGTH = 512;
+
 /** A lower-case letter then a capital: the boundary `handleWords` splits a camelCase handle at. */
 const CAMEL_BOUNDARY = /(\p{Ll})(\p{Lu})/gu;
 
@@ -69,7 +76,7 @@ function handleWords(raw: string): string[] {
   // raw handle after the compatibility fold (styled letters have case only
   // then) and before the casefold erases it; `thejsmith`, all lower-case,
   // carries no boundary and stays whole.
-  const folded = raw.trim().replace(/^@+/, '').normalize('NFKC');
+  const folded = boundMarkRuns(raw.trim().replace(/^@+/, '')).normalize('NFKC');
   const lowered = folded.replace(CAMEL_BOUNDARY, '$1 $2').toLowerCase().normalize('NFKC');
   // Marks are part of the handle (`अमित`), bar the generic diacritics a
   // casefold leaves loose (`İ` → `i` + U+0307).
@@ -84,32 +91,39 @@ export function normaliseHandle(raw: string): string {
 }
 
 /**
- * Run the stemming loop, reporting every form it passes through: the
- * normalised handle first, then each strip in turn. `null` as the result when
- * the handle is nothing but a suffix.
+ * Run the stemming loop, reporting the forms it passes through to `onForm`:
+ * the normalised handle first, then each strip in turn that is short enough
+ * to compare. `null` as the result when the handle is nothing but a suffix.
  */
-function stemLoop(raw: string): { stem: string | null; forms: string[] } {
+function stemLoop(raw: string, onForm?: (form: string) => void): string | null {
   const words = handleWords(raw);
-  if (words.length === 0) return { stem: null, forms: [] };
-  const forms = [words.join('')];
-  const strip = (): void => {
-    forms.push(words.join(''));
+  if (words.length === 0) return null;
+  // Where the words still in the handle begin, and how many characters they
+  // have: moving or joining them on every strip would read them all again.
+  let start = 0;
+  let length = words.reduce((sum, word) => sum + word.length, 0);
+  const text = (): string => words.slice(start).join('');
+  onForm?.(text());
+  const strip = (count: number): void => {
+    length -= count;
+    if (length <= MAX_HANDLE_FORM_LENGTH) onForm?.(text());
   };
   let changed = true;
   while (changed) {
     changed = false;
+    const several = words.length - start > 1;
     const last = words[words.length - 1] as string;
     const noDigits = stripTrailingCharacters(last, '0123456789');
-    if (noDigits !== last && (noDigits.length > 0 || words.length > 1)) {
+    if (noDigits !== last && (noDigits.length > 0 || several)) {
       if (noDigits.length > 0) words[words.length - 1] = noDigits;
       else words.pop();
-      strip();
+      strip(last.length - noDigits.length);
       changed = true;
       continue;
     }
     for (const suffix of HANDLE_SUFFIXES) {
       // A handle that *is* a suffix carries no identity at all.
-      if (words.length === 1 && last === suffix) return { stem: null, forms };
+      if (!several && last === suffix) return null;
       if (last === suffix) {
         words.pop();
       } else if (
@@ -122,24 +136,24 @@ function stemLoop(raw: string): { stem: string | null; forms: string[] } {
       } else {
         continue;
       }
-      strip();
+      strip(suffix.length);
       changed = true;
       break;
     }
     if (changed) continue;
-    if (words.length > 1 && SEPARATED_HANDLE_SUFFIXES.includes(last)) {
+    if (several && SEPARATED_HANDLE_SUFFIXES.includes(last)) {
       words.pop();
-      strip();
+      strip(last.length);
       changed = true;
       continue;
     }
-    if (words.length > 1 && words[0] === LEADING_THE) {
-      words.shift();
-      strip();
+    if (several && words[start] === LEADING_THE) {
+      start += 1;
+      strip(LEADING_THE.length);
       changed = true;
     }
   }
-  return { stem: words.join(''), forms };
+  return text();
 }
 
 /**
@@ -148,7 +162,7 @@ function stemLoop(raw: string): { stem: string | null; forms: string[] } {
  * it carries no identity to block on.
  */
 export function handleStem(raw: string, minLength = HANDLE_MIN_LENGTH): string | null {
-  const { stem } = stemLoop(raw);
+  const stem = stemLoop(raw);
   return stem !== null && stem.length >= minLength ? stem : null;
 }
 
@@ -157,7 +171,12 @@ export function handleStem(raw: string, minLength = HANDLE_MIN_LENGTH): string |
  * normalised handle first: `theodore42dev` → `theodore42dev`, `theodore42`,
  * `theodore`. Whoever asks "is this handle the name?" has to ask it of each:
  * a strip can land on a string that is no longer the name.
+ *
+ * After the first, a form over {@link MAX_HANDLE_FORM_LENGTH} is left out, so
+ * the forms of a longer handle cannot show that it is *not* the name.
  */
 export function handleForms(raw: string): string[] {
-  return [...new Set(stemLoop(raw).forms)];
+  const forms = new Set<string>();
+  stemLoop(raw, (form) => forms.add(form));
+  return [...forms];
 }

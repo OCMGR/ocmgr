@@ -1574,7 +1574,7 @@ export interface paths {
     };
     /**
      * List reported outreach and decisions separately from contributions
-     * @description List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts.
+     * @description List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts. Use record_type member_event for milestones and events: journeys, awards, event registrations and attendance, courses, certificates and onboarding, from every connected source that reports them.
      *
      *     Needs the `read` scope. The same capability is `list_community_actions` over MCP and `ocmgr actions list` at a terminal.
      */
@@ -12550,6 +12550,7 @@ export interface operations {
   list_member_timeline: {
     parameters: {
       query?: {
+        /** @description member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course. */
         record_type?: 'member_event' | 'intervention' | 'contribution';
         limit?: number | null;
         cursor?: string;
@@ -12601,7 +12602,16 @@ export interface operations {
                     | 'milestone_completed'
                     | 'award_given'
                     | 'event_registered'
-                    | 'event_unregistered';
+                    | 'event_unregistered'
+                    | 'event_attended'
+                    | 'event_checked_in'
+                    | 'course_enrolled'
+                    | 'course_completed'
+                    | 'course_ended'
+                    | 'certificate_issued'
+                    | 'certificate_revoked'
+                    | 'onboarding_completed'
+                    | 'quiz_taken';
                   /** @enum {string} */
                   state:
                     | 'proposed'
@@ -12612,6 +12622,11 @@ export interface operations {
                     | 'failed'
                     | 'unknown';
                   evidence: string;
+                  /**
+                   * @description The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.
+                   * @enum {string}
+                   */
+                  dated_by?: 'received';
                 }
               | {
                   /** Format: uuid */
@@ -12748,6 +12763,7 @@ export interface operations {
   list_community_actions: {
     parameters: {
       query?: {
+        /** @description member_event is milestones and events: what Tightknit reports, and the event registrations and attendance, courses, quizzes, certificates, onboarding and badges that other sources import. The imported ones are listed only when you ask for member_event. */
         record_type?: 'intervention' | 'member_event' | 'provider_execution';
         until?: string;
         cursor?: string;
@@ -12771,7 +12787,16 @@ export interface operations {
           | 'milestone_completed'
           | 'award_given'
           | 'event_registered'
-          | 'event_unregistered';
+          | 'event_unregistered'
+          | 'event_attended'
+          | 'event_checked_in'
+          | 'course_enrolled'
+          | 'course_completed'
+          | 'course_ended'
+          | 'certificate_issued'
+          | 'certificate_revoked'
+          | 'onboarding_completed'
+          | 'quiz_taken';
         state?:
           | 'proposed'
           | 'approved'
@@ -12859,7 +12884,16 @@ export interface operations {
                 | 'milestone_completed'
                 | 'award_given'
                 | 'event_registered'
-                | 'event_unregistered';
+                | 'event_unregistered'
+                | 'event_attended'
+                | 'event_checked_in'
+                | 'course_enrolled'
+                | 'course_completed'
+                | 'course_ended'
+                | 'certificate_issued'
+                | 'certificate_revoked'
+                | 'onboarding_completed'
+                | 'quiz_taken';
               /** @enum {string} */
               state:
                 | 'proposed'
@@ -12875,6 +12909,38 @@ export interface operations {
               parent_id: string | null;
               /** Format: uuid */
               run_id: string | null;
+              /**
+               * @description The source that this was imported from.
+               * @enum {string}
+               */
+              source?:
+                | 'self'
+                | 'github'
+                | 'slack'
+                | 'discourse'
+                | 'vanilla'
+                | 'bevy'
+                | 'gainsight-cc'
+                | 'gradual'
+                | 'bettermode'
+                | 'circle'
+                | 'flarum'
+                | 'verint'
+                | 'dev'
+                | 'stackoverflow'
+                | 'meetup'
+                | 'luma'
+                | 'discord'
+                | 'generic'
+                | 'csv'
+                | 'enrichment';
+              /**
+               * @description The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.
+               * @enum {string}
+               */
+              dated_by?: 'received';
+              /** @description What the event or course is called. Only for a person in the web app. */
+              title?: string;
               memberRef?: string;
               memberLabel?: string;
               memberResolvable?: string[];
@@ -12977,7 +13043,16 @@ export interface operations {
               | 'milestone_completed'
               | 'award_given'
               | 'event_registered'
-              | 'event_unregistered';
+              | 'event_unregistered'
+              | 'event_attended'
+              | 'event_checked_in'
+              | 'course_enrolled'
+              | 'course_completed'
+              | 'course_ended'
+              | 'certificate_issued'
+              | 'certificate_revoked'
+              | 'onboarding_completed'
+              | 'quiz_taken';
             /** @enum {string} */
             state:
               | 'proposed'
@@ -12993,6 +13068,38 @@ export interface operations {
             parent_id: string | null;
             /** Format: uuid */
             run_id: string | null;
+            /**
+             * @description The source that this was imported from.
+             * @enum {string}
+             */
+            source?:
+              | 'self'
+              | 'github'
+              | 'slack'
+              | 'discourse'
+              | 'vanilla'
+              | 'bevy'
+              | 'gainsight-cc'
+              | 'gradual'
+              | 'bettermode'
+              | 'circle'
+              | 'flarum'
+              | 'verint'
+              | 'dev'
+              | 'stackoverflow'
+              | 'meetup'
+              | 'luma'
+              | 'discord'
+              | 'generic'
+              | 'csv'
+              | 'enrichment';
+            /**
+             * @description The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.
+             * @enum {string}
+             */
+            dated_by?: 'received';
+            /** @description What the event or course is called. Only for a person in the web app. */
+            title?: string;
             history: {
               source: string;
               /** @enum {string} */
@@ -13087,7 +13194,16 @@ export interface operations {
               | 'milestone_completed'
               | 'award_given'
               | 'event_registered'
-              | 'event_unregistered';
+              | 'event_unregistered'
+              | 'event_attended'
+              | 'event_checked_in'
+              | 'course_enrolled'
+              | 'course_completed'
+              | 'course_ended'
+              | 'certificate_issued'
+              | 'certificate_revoked'
+              | 'onboarding_completed'
+              | 'quiz_taken';
             /** @enum {string} */
             state:
               | 'proposed'
@@ -13103,6 +13219,38 @@ export interface operations {
             parent_id: string | null;
             /** Format: uuid */
             run_id: string | null;
+            /**
+             * @description The source that this was imported from.
+             * @enum {string}
+             */
+            source?:
+              | 'self'
+              | 'github'
+              | 'slack'
+              | 'discourse'
+              | 'vanilla'
+              | 'bevy'
+              | 'gainsight-cc'
+              | 'gradual'
+              | 'bettermode'
+              | 'circle'
+              | 'flarum'
+              | 'verint'
+              | 'dev'
+              | 'stackoverflow'
+              | 'meetup'
+              | 'luma'
+              | 'discord'
+              | 'generic'
+              | 'csv'
+              | 'enrichment';
+            /**
+             * @description The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.
+             * @enum {string}
+             */
+            dated_by?: 'received';
+            /** @description What the event or course is called. Only for a person in the web app. */
+            title?: string;
             history: {
               source: string;
               /** @enum {string} */

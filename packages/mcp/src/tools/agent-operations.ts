@@ -377,7 +377,7 @@ export const list_community_actions = defineTool({
   name: 'list_community_actions',
   title: 'List reported outreach and decisions separately from contributions',
   description:
-    'List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts.',
+    'List reported outreach and decisions separately from contributions. A reported outcome is a claim from the caller, independent of contribution counts. Use record_type member_event for milestones and events: journeys, awards, event registrations and attendance, courses, certificates and onboarding, from every connected source that reports them.',
   input: actionQuery,
   output: actionPage,
   annotations: READ('List reported outreach and decisions separately from contributions'),

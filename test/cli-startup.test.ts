@@ -35,7 +35,6 @@ const SERVER_MODULES = [
   '/apps/api/',
   '/packages/auth/',
   '/node_modules/better-auth/',
-  '/node_modules/@polar-sh/sdk/',
 ];
 const HELP_MODULES = [
   ...SERVER_MODULES,

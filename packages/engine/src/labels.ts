@@ -50,6 +50,7 @@ import { recordMembersUpdated, recordMembersUpdatedByKind } from './events-hooks
 import { lockIdentityMembers } from './ingest-member-locks.js';
 import { SegmentDefinitionWrite } from './ingest-transaction.js';
 import { actorColumns, iso, UUID } from './label-helpers.js';
+import { isAscii, lowerNames } from './lower-names.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { dissolveOrphanedOrganisations } from './organisation-dissolution.js';
 import { organisationTagsChanged } from './organisation-tags-changed.js';
@@ -99,8 +100,10 @@ export async function assertTeamTagAdmin(tx: TenantTx, tag: string, admin = true
   throw new RequestRefusedError('FORBIDDEN', 'The reserved team tag needs the admin scope.');
 }
 
+/** Whether a rename changes case only. Postgres decides that for other than ASCII letters. */
 const sameName = (a: string, b: string): boolean =>
-  a.trim().toLowerCase() === b.trim().toLowerCase();
+  a.trim() === b.trim() ||
+  (isAscii(a) && isAscii(b) && a.trim().toLowerCase() === b.trim().toLowerCase());
 
 /** Value types a custom field may declare — Common Room's vocabulary, plus `enum`. */
 export const CUSTOM_FIELD_VALUE_TYPES = [
@@ -300,12 +303,13 @@ export async function getTag(tx: TenantTx, tag: string): Promise<TagView> {
  * leaves a value that names a tag whole.
  */
 export async function liveTagNames(tx: TenantTx, values: readonly string[]): Promise<Set<string>> {
-  const wanted = [...new Set(values.map((v) => v.trim().toLowerCase()).filter((v) => v !== ''))];
+  const wanted = [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
   if (wanted.length === 0) return new Set();
-  const rows = await tx
-    .select({ name: sql<string>`lower(${tags.name})` })
-    .from(tags)
-    .where(and(isNull(tags.deletedAt), inArray(sql`lower(${tags.name})`, wanted)));
+  const { rows } = await tx.execute<{ name: string }>(sql`
+    select wanted.name from unnest(${sql.param(wanted)}::text[]) as wanted(name)
+    where exists (
+      select 1 from ${tags} t where t.deleted_at is null and lower(t.name) = lower(wanted.name)
+    )`);
   return new Set(rows.map((r) => r.name));
 }
 
@@ -314,12 +318,16 @@ function tagLookupSql(tag: string) {
   /*
    * A uuid-shaped string is an id first and a name second. Trying only the
    * id would make an existing tag named like a uuid impossible to find.
+   *
+   * Postgres lower-cases both sides. JavaScript answers differently for some
+   * letters ("İ", or a capital sigma that ends a word), and a name the unique
+   * index refuses but this lookup misses can be neither found nor created.
    */
   const byId = UUID.test(tag);
   return {
     match: byId
-      ? sql`(t.id = ${tag}::uuid or lower(t.name) = ${tag.toLowerCase()})`
-      : sql`lower(t.name) = ${tag.toLowerCase()}`,
+      ? sql`(t.id = ${tag}::uuid or lower(t.name) = lower(${tag}::text))`
+      : sql`lower(t.name) = lower(${tag}::text)`,
     order: byId ? sql`order by (t.id = ${tag}::uuid) desc` : sql``,
   };
 }
@@ -456,6 +464,7 @@ async function ensureTag(
   tx: TenantTx,
   input: CreateTagInput,
   deferRecovery = false,
+  retried = false,
 ): Promise<{ row: typeof tags.$inferSelect; created: boolean; restored?: boolean }> {
   await assertTeamTagAdmin(tx, input.name, input.admin);
   const name = input.name.trim();
@@ -467,7 +476,7 @@ async function ensureTag(
   const [existing] = await tx
     .select()
     .from(tags)
-    .where(eq(sql`lower(${tags.name})`, name.toLowerCase()))
+    .where(sql`lower(${tags.name}) = lower(${name}::text)`)
     .limit(1);
   if (existing !== undefined) {
     if (existing.deletedAt === null) return { row: existing, created: false };
@@ -505,7 +514,12 @@ async function ensureTag(
     })
     .onConflictDoNothing()
     .returning();
-  if (row === undefined) return ensureTag(tx, input, deferRecovery);
+  if (row === undefined) {
+    // Look once more, never in a loop: this transaction holds the workspace's
+    // exclusive fence, so a name that is taken but cannot be found stays so.
+    if (retried) throw new Error('a tag name is taken but cannot be found');
+    return ensureTag(tx, input, deferRecovery, true);
+  }
   await auditDecision(
     tx,
     'tag.created',
@@ -1609,6 +1623,10 @@ export async function applyLabelAssertions(
   const tagNames = new Map<string, string>();
   const segmentByName = new Map<string, SegmentView>();
   const fieldByKey = new Map<string, CustomFieldView>();
+  const nameOf = await lowerNames(
+    tx,
+    assertions.filter((a) => a.kind !== 'custom').map((a) => a.key.trim()),
+  );
   /** Members this page actually changed, and what changed, for one `member.updated` each. */
   const changed = new Map<string, Set<string>>();
   const deltas = new Map<string, MemberUpdateDeltas>();
@@ -1688,7 +1706,7 @@ export async function applyLabelAssertions(
     const key = a.key.trim();
     if (key.length === 0) continue;
     if (a.kind === 'tag') {
-      const seen = tagByName.get(key.toLowerCase());
+      const seen = tagByName.get(nameOf(key));
       // A push may name a tag by the id the API gave it, as every other write can.
       const tag =
         seen ??
@@ -1708,13 +1726,13 @@ export async function applyLabelAssertions(
         continue;
       }
       const tagId = tag.id;
-      tagByName.set(key.toLowerCase(), tag);
+      tagByName.set(nameOf(key), tag);
       tagNames.set(tag.id, tag.name);
       tagWrites.push({ memberId, tagId, ...actorColumns(options.actor) });
       continue;
     }
     if (a.kind === 'segment') {
-      const seen = segmentByName.get(key.toLowerCase());
+      const seen = segmentByName.get(nameOf(key));
       // Creating a segment materialises it. Keep that read after preceding
       // assertions, including tags and custom values.
       if (seen === undefined) await flush();
@@ -1724,7 +1742,7 @@ export async function applyLabelAssertions(
           name: key,
           ...(options.actor !== undefined ? { actor: options.actor } : {}),
         }));
-      segmentByName.set(key.toLowerCase(), segment);
+      segmentByName.set(nameOf(key), segment);
       segmentWrites.push({ segmentId: segment.id, memberId, ...actorColumns(options.actor) });
       continue;
     }

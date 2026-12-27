@@ -11,6 +11,7 @@
 
 import { metaphone } from './phonetic.js';
 import { jaroWinkler } from './similarity.js';
+import { boundMarkRuns } from './suffix.js';
 import { NON_WORD, transliterate } from './transliterate.js';
 
 /** Leading titles `nameTokens` drops. Exported for the key-forms golden test. */
@@ -296,7 +297,7 @@ export function sameGivenName(a: string, b: string): boolean {
 
 /** Tokens of a normalised name, honorifics and generational suffixes removed. */
 export function nameTokens(raw: string): string[] {
-  const s = transliterate(raw.normalize('NFKC'))
+  const s = transliterate(boundMarkRuns(raw).normalize('NFKC'))
     .toLowerCase()
     // Join apostrophes so O'Brien → obrien, D'Angelo → dangelo.
     .replace(/['`]/g, '')

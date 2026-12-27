@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { stripTrailingCharacters } from './normalise/suffix.js';
 
 /** Registry metadata lives in the contract so ingest need not load connector implementations. */
 export const ConnectorIdScope = z.enum(['global', 'instance']);
@@ -181,8 +182,8 @@ export function instanceKeysOf(selector: string): readonly string[] {
 export function canonicalInstanceValue(value: string): string {
   const trimmed = value.trim();
   const url = httpUrl(trimmed);
-  if (url) return `${hostPort(url)}${url.pathname.replace(/\/+$/, '')}${url.search}`;
-  return trimmed.toLowerCase().replace(/\/+$/, '');
+  if (url) return `${hostPort(url)}${stripTrailingCharacters(url.pathname, '/')}${url.search}`;
+  return stripTrailingCharacters(trimmed.toLowerCase(), '/');
 }
 
 function httpUrl(value: string): URL | null {

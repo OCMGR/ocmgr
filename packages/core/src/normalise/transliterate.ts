@@ -7,6 +7,8 @@
  * passes is left in place so callers can decide whether to keep or strip it.
  */
 
+import { boundMarkRuns } from './suffix.js';
+
 /** Exported for the key-forms golden test. */
 export const TRANSLITERATION: Readonly<Record<string, string>> = {
   ß: 'ss',
@@ -128,7 +130,7 @@ export function stripCombiningDiacritics(input: string): string {
  */
 export function transliterate(input: string): string {
   let out = '';
-  for (const ch of input
+  for (const ch of boundMarkRuns(input)
     .normalize('NFKD')
     .replace(COMBINING_MARKS, '')
     .replace(OPTIONAL_POINTS, '')) {

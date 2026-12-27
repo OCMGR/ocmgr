@@ -57,8 +57,14 @@ export interface MappedRecord {
   /**
    * The value the stream's `dedupe_key` produced, or `null` when the stream
    * declares none. Two records with the same non-null key are the same record.
+   * For a CSV row it hashes every cell, and compares rows of one file only.
    */
   dedupeKey: string | null;
+  /**
+   * For a CSV row, the hash of its `dedupe_key` columns: rows that share it are
+   * about one person, though each can carry something new.
+   */
+  repeatKey: string | null;
   /** Non-empty cells the transform refused, by column id — a data-quality report. */
   rejected: Array<{ columnId: string; value: string }>;
 }
@@ -87,6 +93,20 @@ function sha256(parts: readonly string[], budget: MappingBudget): string {
     budget.text(p, 1);
     budget.text(SEP);
     h.update(p).update(SEP);
+  }
+  return h.digest('hex').slice(0, 32);
+}
+
+/**
+ * A CSV row's cells under the headers, empty ones left out, so a short row and
+ * a padded one agree, and each after its length, as a cell can hold any
+ * character. It reads bytes that the record's budget already counts.
+ */
+function cellsHash(row: readonly string[], plan: HeaderPlan): string {
+  const h = createHash('sha256');
+  for (const { index } of plan.matches) {
+    const cell = row[index];
+    if (cell) h.update(`${index}:${cell.length}:${cell}`);
   }
   return h.digest('hex').slice(0, 32);
 }
@@ -474,21 +494,24 @@ export function applyRecord(
     f.externalId = externalId ?? '';
   }
 
-  const roleDedupe =
-    mapping.source_kind === 'csv' &&
-    stream.dedupe_key.some((id) => {
-      budget.text(id, 1);
-      return (mappedByColumn.get(id) ?? []).some((value) => {
-        budget.text(value, 1);
-        return value.includes('@') && isRoleAddress(value);
-      });
-    });
-  const dedupeKey =
-    stream.dedupe_key.length === 0
-      ? null
-      : roleDedupe
-        ? sha256([...hashParts, ...customParts], budget)
-        : dedupeHash(keys, stream.dedupe_key, budget);
+  // A CSV repeats a person once per segment, and two people can share a name
+  // with no address between them. So a row repeats another only when every cell
+  // does: dropping one that agrees on the key columns alone would lose the
+  // second segment, or the second person. A JSON stream's key is its own.
+  let dedupeKey: string | null = null;
+  let repeatKey: string | null = null;
+  if (stream.dedupe_key.length > 0) {
+    const key = dedupeHash(keys, stream.dedupe_key, budget);
+    if (mapping.format === 'json') dedupeKey = key;
+    else {
+      dedupeKey = cellsHash(row, plan);
+      // Several people can write from one shared mailbox.
+      const shared = stream.dedupe_key.some((id) =>
+        (mappedByColumn.get(id) ?? []).some((v) => v.includes('@') && isRoleAddress(v)),
+      );
+      if (!shared) repeatKey = key;
+    }
+  }
 
   const activities: ActivityEvent[] = [];
   if (externalId !== null && (stream.kind === 'activity' || stream.occurred_at !== undefined)) {
@@ -525,6 +548,7 @@ export function applyRecord(
     activities,
     custom,
     dedupeKey,
+    repeatKey,
     // A cell another reading of the same column accepted was not lost, so it is
     // not a rejection: an upload keyed on identifiers rather than addresses
     // would otherwise report every one of its rows as a refused email.

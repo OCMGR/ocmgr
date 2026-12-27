@@ -3,6 +3,7 @@
  * so they are excluded from the `domain_name` blocking key and the domain signal.
  */
 
+import { boundMarkRuns } from './suffix.js';
 import { NON_WORD, stripCombiningDiacritics } from './transliterate.js';
 
 export const FREEMAIL_DOMAINS: ReadonlySet<string> = new Set([
@@ -308,7 +309,7 @@ const NON_EMPLOYERS: ReadonlySet<string> = new Set([
  * rather than trusted.
  */
 export function companyNameKey(value: string): string | null {
-  const cleaned = stripCombiningDiacritics(value.normalize('NFKC').toLowerCase())
+  const cleaned = stripCombiningDiacritics(boundMarkRuns(value).normalize('NFKC').toLowerCase())
     .replace(/^@+/, '')
     // Marks are part of a word.
     .replace(NON_WORD, ' ')
