@@ -67,6 +67,19 @@ describe.skipIf(databaseUrl() === null)('members terminal parity', () => {
     expect((await call('export')).members).toHaveLength(1);
     expect((await call('export', '--team')).members).toHaveLength(2);
   });
+  it('starts paging reads with an empty shell cursor, including inherited feed flags', async () => {
+    expect((await call('members', 'search', '--cursor', '')).members).toMatchObject([
+      { memberId: member },
+    ]);
+    expect((await call('activity', '--cursor', '', 'threads')).threads).toEqual([]);
+    // Tagging the staff member above records an outbound event.
+    expect((await call('events', 'list', '--cursor', '')).events).toEqual(
+      (await call('events', 'list')).events,
+    );
+    expect(
+      (await call('organisations', 'list', '--cursor', '', '--min-members', '1')).organisations,
+    ).toMatchObject([{ key: 'domain:example.com' }]);
+  });
   it('creates a retry id for a note and edits/deletes it as its terminal author', async () => {
     const note = await call('notes', 'add', 'member', member, '--body', 'Original');
     expect(note.createdBy).toEqual({ type: 'operator', id: 'Sam' });
