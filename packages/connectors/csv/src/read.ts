@@ -173,15 +173,15 @@ export async function inspectCsvUpload(file: string, options: ReadOptions) {
   let record = 0;
   for await (const row of records(file, { ...options, digest })) {
     record++;
-    if (!headers) headers = CsvUploadHeaders.parse(row);
+    const parsed = (headers ? CsvUploadRow : CsvUploadHeaders).safeParse(row);
+    if (!parsed.success)
+      throw new RequestRefusedError(
+        'USAGE',
+        `CSV ${headers ? `record ${record}` : 'header'} exceeds the upload limit.`,
+        parsed.error.issues[0]?.message,
+      );
+    if (!headers) headers = parsed.data;
     else {
-      const parsed = CsvUploadRow.safeParse(row);
-      if (!parsed.success)
-        throw new RequestRefusedError(
-          'USAGE',
-          `CSV record ${record} exceeds the upload limit.`,
-          parsed.error.issues[0]?.message,
-        );
       const bytes = Buffer.byteLength(JSON.stringify(parsed.data));
       if (!largestRow || bytes > largestRow.bytes) largestRow = { record, bytes };
     }

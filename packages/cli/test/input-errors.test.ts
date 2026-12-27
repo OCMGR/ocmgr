@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { registerAdmin } from '../src/commands/admin.js';
 import { analyticsParams, registerAnalytics } from '../src/commands/analytics.js';
 import { registerDoctor } from '../src/commands/doctor.js';
 import { registerExplore } from '../src/commands/explore.js';
+import { scriptCode } from '../src/commands/input-file.js';
 import { registerLabels } from '../src/commands/labels.js';
 import { registerMembers } from '../src/commands/members.js';
 import { registerMerge } from '../src/commands/merge.js';
@@ -170,6 +172,14 @@ describe('JSON flags and files outside the first sweep', () => {
       code: 'USAGE',
       message: expect.stringContaining('UTF-8'),
     });
+  });
+
+  it.skipIf(process.platform === 'win32')('reads a script from a pipe', async () => {
+    const pipe = join(dir, 'script.pipe');
+    execFileSync('mkfifo', [pipe]);
+    const [code] = await Promise.all([scriptCode({ file: pipe }), writeFile(pipe, 'return 1')]);
+    expect(code).toBe('return 1');
+    await expect(scriptCode({ file: dir })).rejects.toMatchObject({ code: 'USAGE' });
   });
 
   it('checks the script file byte limit before decoding', async () => {

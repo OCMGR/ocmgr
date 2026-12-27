@@ -31,6 +31,8 @@ it('validates upload rows while hashing the exact bytes across stream chunks', a
     });
     await writeFile(file, `${body}ok,${'x'.repeat(100001)}`);
     await expect(inspectCsvUpload(file, options)).rejects.toThrow(/record 5002/);
+    await writeFile(file, `name,${'x'.repeat(1001)}\nAda,1\n`);
+    await expect(inspectCsvUpload(file, options)).rejects.toThrow(/header exceeds/);
   });
 });
 

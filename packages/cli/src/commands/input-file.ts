@@ -11,11 +11,14 @@ async function readUtf8File(
   max: number,
   tooLarge: string,
 ): Promise<string> {
-  // A FIFO opened for reading can otherwise wait forever before we can stat it.
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  // Scripts may come from a pipe: `--file /dev/stdin`, `--file <(...)`. A JSON
+  // upload may not, and opening a FIFO for one could wait forever before the stat.
+  const piped = kind === 'JavaScript';
+  const file = await open(path, constants.O_RDONLY | (piped ? 0 : constants.O_NONBLOCK));
   try {
     const stat = await file.stat();
-    if (!stat.isFile()) throw new CliError('USAGE', `${flag} must be a regular ${kind} file.`);
+    if (piped ? stat.isDirectory() : !stat.isFile())
+      throw new CliError('USAGE', `${flag} must be a ${piped ? '' : 'regular '}${kind} file.`);
     if (stat.size > max) throw new CliError('USAGE', tooLarge);
     // The file can grow after stat. Read one extra byte to detect overflow.
     const bytes = Buffer.alloc(max + 1);
