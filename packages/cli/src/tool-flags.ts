@@ -109,16 +109,15 @@ export async function validateToolFlags(command: Command, options: object): Prom
       'USAGE',
       '--cursor is for --page-file. A bundle resumes from its saved position.',
     );
-  if (
-    path === 'migration inspect' &&
-    flags.bundle !== undefined &&
-    explicit('transport') &&
-    flags.transport !== 'bundle'
-  )
-    throw new CliError(
-      'USAGE',
-      '--bundle requires the bundle transport. Omit --transport or use --transport bundle.',
-    );
+  if (path === 'migration inspect') {
+    if (flags.transport === 'bundle' && flags.bundle === undefined)
+      throw new CliError('USAGE', '--transport bundle requires --bundle <directory>.');
+    if (flags.bundle !== undefined && explicit('transport') && flags.transport !== 'bundle')
+      throw new CliError(
+        'USAGE',
+        '--bundle requires the bundle transport. Omit --transport or use --transport bundle.',
+      );
+  }
   if (path === 'members search' && command.args[0]?.trim() === '')
     throw new CliError('USAGE', 'The search query cannot be empty. Omit it to list all members.');
   if (path === 'pieces install' && command.args[0]?.trim() === '')

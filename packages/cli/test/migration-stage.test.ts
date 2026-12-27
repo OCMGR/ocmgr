@@ -62,6 +62,22 @@ it.skipIf(databaseUrl() === null)(
             })
           ).stdout,
         );
+      await expect(
+        migration('inspect', connectionId, '--transport', 'bundle'),
+      ).rejects.toMatchObject({
+        code: 2,
+        stderr: expect.stringContaining('--bundle'),
+      });
+      expect(await migration('inspect', connectionId, '--bundle', dir)).toMatchObject({
+        sourceWorkspace: 'room',
+        datasets: expect.arrayContaining([
+          expect.objectContaining({
+            dataset: 'contacts',
+            transport: 'bundle',
+            sampled: contacts.length,
+          }),
+        ]),
+      });
       const input = JSON.stringify({
         connectionId,
         sourceWorkspace: 'room',
