@@ -20,6 +20,34 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.7.0] - 2026-12-27
+
+### Breaking changes
+
+- **Keep repeated API selections, reject conflicting filters and correct OpenAPI query types** ([#219](https://github.com/OCMGR/ocmgr/pull/219))
+
+  - Send one value for each single-value parameter. `GET /v1/export?query=ada&query=grace` used to answer for the first value and now gets a 400. This covers `/v1`, `/community/v1/members` and `/api/v2`. List parameters, such as `tags` and `include`, still take several values.
+  - Write numeric parameters as decimals. Values such as `limit=0x10` and a blank space now get a 400.
+  - If you generate a client from `/openapi.json`, list parameters are now typed as arrays. When you regenerate it, pass an array where you passed a comma-separated string. Existing URLs still work.
+
+### Added
+
+- Show Discourse and Gainsight badges in Milestones & events ([#217](https://github.com/OCMGR/ocmgr/pull/217)). Discourse needs a global API key to read badges, and Gainsight needs a subscription to its badge event. The setup steps say how.
+- Send Tightknit and Circle milestones to webhooks, workflows, routing rules and sinks ([#223](https://github.com/OCMGR/ocmgr/pull/223)). The upgrade copies the milestones you already have, without announcing them, and rebuilds the activity summaries. That took 48 seconds with 4 million activities, and Datum keeps taking in new activity while it runs.
+- Start or complete an outcome when a member reaches a milestone ([#224](https://github.com/OCMGR/ocmgr/pull/224)). For example: of the people who complete onboarding, how many earn an award within 30 days?
+- Send workflow runs and outreach to analytics and warehouse sinks ([#225](https://github.com/OCMGR/ocmgr/pull/225)). This is off until you turn on **Send workflow runs and outreach** for a sink.
+
+### Changed
+
+- Count only real contributions on member pages, the Activity chart and top contributors ([#222](https://github.com/OCMGR/ocmgr/pull/222)). Joins, account changes and badges no longer count there, so some numbers go down. `get_member` returns the new `contributionCount` beside `activityCount`, which doesn't change. Badges also stop counting as contributions in Home and the reports ([#217](https://github.com/OCMGR/ocmgr/pull/217)).
+
+### Fixed
+
+- Keep busy threads pageable and preserve MCP progress when scripts hit the message limit ([#214](https://github.com/OCMGR/ocmgr/pull/214))
+- Catch malformed CSVs before import and fix CLI pagination, conflicting flags and script loading ([#218](https://github.com/OCMGR/ocmgr/pull/218))
+- **Breaking:** Keep repeated API selections, reject conflicting filters and correct OpenAPI query types ([#219](https://github.com/OCMGR/ocmgr/pull/219))
+- Fix Common Room source settings and keep literal “null” filters in shared web links ([#221](https://github.com/OCMGR/ocmgr/pull/221))
+
 ## [0.6.1] - 2026-12-27
 
 ### Added
@@ -437,6 +465,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.7.0]: https://github.com/OCMGR/ocmgr/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/OCMGR/ocmgr/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/OCMGR/ocmgr/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/OCMGR/ocmgr/compare/v0.4.0...v0.5.0
