@@ -222,6 +222,20 @@ describe('the filter builder', () => {
     expect(screen.queryByText('Segment created.')).toBeNull();
   });
 
+  it('says a name is taken when only the server knows that it is', async () => {
+    server.use(
+      http.get('/v1/segments', () => HttpResponse.json({ segments: [], total: 0, limit: 100 })),
+      http.post('/v1/segments', () =>
+        HttpResponse.json({ ...SEGMENTS[0], name: 'istanbul' }, { status: 201 }),
+      ),
+    );
+    const { user } = mountAt('/segments?open=new');
+    await user.type(await screen.findByPlaceholderText('Champions'), 'İstanbul');
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/A segment called “istanbul” already exists/)).toBeVisible();
+    expect(screen.queryByText('Segment created.')).toBeNull();
+  });
+
   /*
    * A substring search can place an exact name behind a hundred longer
    * matches. Check every page before allowing creation, or the existing

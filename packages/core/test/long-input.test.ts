@@ -1,10 +1,15 @@
 import { expect, it } from 'vitest';
 import {
+  boundMarkRuns,
+  canonicalInstanceValue,
+  companyNameKey,
   extractUrls,
   filterInstant,
   handleForms,
   handleNameRelation,
   handleStem,
+  maskEmailsIn,
+  normaliseName,
   preciseIsoTimestamp,
   requestInstant,
 } from '../src/index.js';
@@ -31,6 +36,15 @@ it.each<[string, (length: number) => unknown]>([
   [
     'links that share the end of a title',
     (n) => extractUrls(`${long('[a](b (', n / 2)})${long(' ', n / 2)}x`),
+  ],
+  ['a handle with a long run of marks', (n) => handleStem(`a${long('\u0301\u0316', n)}`)],
+  ['a name with a long run of marks', (n) => normaliseName(`a${long('\u0301\u0316', n)}`)],
+  ['a name with a long run of voicing signs', (n) => normaliseName(`a${long('\uff9e\u0316', n)}`)],
+  ['a company with a long run of marks', (n) => companyNameKey(`a${long('\u0301\u0316', n)}`)],
+  ['a domain with a long run of marks', (n) => maskEmailsIn(`a@b${long('\u0301\u0316', n)}.com`)],
+  [
+    'an address with many slashes',
+    (n) => canonicalInstanceValue(`https://a.example/${long('/', n)}x`),
   ],
 ])('reads %s in linear time', (_, read) => expectLinearTime(read));
 
@@ -73,5 +87,18 @@ it('takes no URL from a link title, however long the title is', () => {
   expect(extractUrls(`[Ada](https://github.com/ada "${title}") and github.com/grace`)).toEqual([
     'https://github.com/ada',
     'github.com/grace',
+  ]);
+});
+
+it('keeps an ordinary run of marks whole', () => {
+  const marks = '\u0316\u0301'.repeat(128);
+  expect(boundMarkRuns(`a${marks}b`)).toBe(`a${marks}b`);
+  expect(boundMarkRuns(`a${marks}\u0301b`)).toBe(`a${marks}b`);
+  expect(normaliseName(`Ade\u0301${'\u0301'.repeat(1_000)} Lovelace`)).toBe('ade lovelace');
+});
+
+it('reads the link after a title that a backslash and a line break leave open', () => {
+  expect(extractUrls('[a](b (draft\\\n\n[me](https://github.com/ada (bio))')).toEqual([
+    'https://github.com/ada',
   ]);
 });

@@ -17,6 +17,8 @@ function quickest(run: () => unknown): number {
  * so neither a slow machine nor a busy one fails it.
  */
 export function expectLinearTime(read: (length: number) => unknown, length = 256_000): void {
+  // The first run also compiles the code.
+  read(length / 8);
   let ratio = 0;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const short = quickest(() => read(length / 8));

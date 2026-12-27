@@ -178,7 +178,7 @@ export const tagNames = (
   const whole = c.get('wholeTagNames');
   const values = c.req.queries(name) ?? [];
   const parts = values
-    .flatMap((v) => (whole?.has(v.trim().toLowerCase()) ? [v] : v.split(',')))
+    .flatMap((v) => (whole?.has(v.trim()) ? [v] : v.split(',')))
     .map((v) => v.trim())
     .filter((v) => v !== '');
   return parts.length === 0 ? undefined : parts;

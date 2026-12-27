@@ -319,7 +319,8 @@ type ValidatedQuery = {
 /** The parser's time grows faster than the token count, and it holds the process. */
 const MAX_TOKENS = 5_000;
 const TOKEN =
-  /--[^\n]*|\/\*|[eE]'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|\$\$.*?\$\$|\$\d+|\d[\d.]*|\.\d+|[\p{L}_][\p{L}\p{N}_$]*|\S/gsu;
+  /--[^\n\r]*|\/\*|[eE]'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|\$\$.*?\$\$|\$\d+|\d[\d.]*|\.\d+|[\p{L}_][\p{L}\p{N}_$]*|\S/gsu;
+const STRING_PART = /^(?:[eE]?'|\$\$|[nNbBxXuU]$|&$)/;
 const INTERVAL_FIELD = /^(?:year|month|day|hour|minute|second)$/i;
 
 /** The tokens, and the SQL with a space for each comment, whose end the parser can miss. */
@@ -365,15 +366,17 @@ function checkedCode(source: string): string {
         refuse(
           `Write the number ${text}${next[0]} in plain digits, with a space before the next word`,
         );
-      if (text.replace('.', '').replace(/^0+/, '').length > 15)
+      if (text.replace('.', '').replace(/^0+/, '').length > 15 && !Number.isSafeInteger(+text))
         refuse(`The number ${text} has more than 15 digits; write '${text}'::numeric`);
     }
-    if (
-      text.startsWith("'") &&
-      /^interval$/i.test(tokens[i - 1]?.[0] ?? '') &&
-      INTERVAL_FIELD.test(next?.[0] ?? '')
-    )
-      refuse(`Write the unit inside the quotes: interval '${text.slice(1, -1)} ${next?.[0]}'`);
+    if (/^interval$/i.test(text)) {
+      // The literal can have a prefix (`E'1'`) or go on in a second string.
+      let end = i + 1;
+      while (STRING_PART.test(tokens[end]?.[0] ?? '')) end += 1;
+      const unit = tokens[end]?.[0] ?? '';
+      if (end > i + 1 && INTERVAL_FIELD.test(unit))
+        refuse(`Write the unit inside the quotes: interval '1 ${unit}'`);
+    }
   });
   return code;
 }

@@ -543,6 +543,10 @@ it.each([
   ['select 0.1234567890123456789 as n', /more than 15 digits/],
   ["select now() - interval '1' day", /interval '1 day'/],
   ["select now() - INTERVAL /* one */ '1' Month", /interval '1 Month'/],
+  ["select interval E'1' day", /interval '1 day'/],
+  ["select interval e'1' /* one */ hour", /interval '1 hour'/],
+  ["select interval N'1' year", /interval '1 year'/],
+  ['select interval $$1$$ day', /interval '1 day'/],
   ["select 'it''s' as a, 1e2", /1e2 in plain digits/],
   ["select E'it\\'s' as a, 1e2", /1e2 in plain digits/],
   ['select 1 /* the rest', /must end with/],
@@ -551,9 +555,13 @@ it.each([
   expect(() => validateQuery(source)).toThrow(reason);
 });
 
+it('ends a comment where Postgres does, at a carriage return', () => {
+  expect(validateQuery('select 1 as n -- scope\rwhere false').sql).toMatch(/where/i);
+});
+
 it('still allows the same characters where they are not numbers or units', () => {
   for (const source of [
-    'select 999999999999999 as n, 0.000000000000001 as tiny, 1.50 as m',
+    'select 9007199254740991 as big, 999999999999999 as n, 0.000000000000001 as tiny, 1.50 as m',
     'select \'1e2\' as a, "1e2" from (select 1 as "1e2") t /* 1e2 /* 0x1F */ it\'s */ -- 1_000',
     "select interval '1' as day, interval '1 day' as month",
     'select t1.n1e2 from (select 1 as n1e2) t1',

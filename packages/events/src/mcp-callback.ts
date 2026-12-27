@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { stripTrailingCharacters } from '@ocmgr/core';
 import { assertPublicDestination, egressFetch, readJsonBounded } from '@ocmgr/egress';
 
 // Keep the deployed ChatGPT codes internally. The hosted MCP adapter maps
@@ -47,7 +48,7 @@ export function validWebhookSecret(value: string): boolean {
   return (
     bytes.length >= 24 &&
     bytes.length <= 64 &&
-    bytes.toString('base64').replace(/=+$/, '') === encoded.replace(/=+$/, '')
+    stripTrailingCharacters(bytes.toString('base64'), '=') === stripTrailingCharacters(encoded, '=')
   );
 }
 export type CallbackReason =

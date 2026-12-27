@@ -2298,6 +2298,8 @@ function derivedHandleAgreement(
   const rb = vb.handleRelations.get(match.hb);
   if (ra === undefined || rb === undefined) return null;
   if (!dependsOnName(ra, cfg) || !dependsOnName(rb, cfg)) return null;
+  if (ra.pattern === 'too_long' || rb.pattern === 'too_long')
+    return { a: ra, b: rb, evidence: 'the handle is too long to compare with the name' };
   const same = ra.stem === rb.stem && ra.pattern === rb.pattern;
   return {
     a: ra,
@@ -2624,10 +2626,11 @@ export function scorePair(
     ) {
       // The handle is the name restated, so this pair rests on one fact — and
       // it is the fact two people with the same name share by construction.
+      const compared = ![derivedHandle.a, derivedHandle.b].some((r) => r.pattern === 'too_long');
       forcedReview.push('handle_derived_from_name');
       gate.push(
         `handle_derived_from_name: ${derivedHandle.evidence}, so the only agreeing anchor ` +
-          'restates the name; no independent signal agrees, so the pair needs a human',
+          `${compared ? 'restates' : 'may restate'} the name; no independent signal agrees, so the pair needs a human`,
       );
     }
     if (numberedSibling.outcome === 'disagree') {

@@ -73,6 +73,7 @@ import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { SegmentCycleError } from './errors.js';
+import { lowerNames } from './lower-names.js';
 import { emailDomainSql } from './normalise.js';
 import { resolveOrganisationKeys } from './organisation-alias-resolution.js';
 import {
@@ -1220,7 +1221,6 @@ export async function validateSegmentDefinition(
   if (definition?.filter === undefined) return;
   const filter = parseSegmentFilter(definition.filter);
   if (self === undefined) return;
-  const selfName = self.name.trim().toLowerCase();
   let expanded = 0;
 
   /*
@@ -1241,7 +1241,11 @@ export async function validateSegmentDefinition(
     for (const condition of segmentFilterConditions(node)) {
       if (condition.field !== 'contact.segments') continue;
       const wanted = (condition.value ?? []) as string[];
-      if (wanted.some((w) => w.trim().toLowerCase() === selfName)) {
+      const nameOf = await lowerNames(
+        tx,
+        [self.name, ...wanted].map((w) => w.trim()),
+      );
+      if (wanted.some((w) => nameOf(w.trim()) === nameOf(self.name.trim()))) {
         throw new SegmentCycleError([...trail, self.name]);
       }
       for (const ref of await resolveSegments(tx, wanted, false)) {

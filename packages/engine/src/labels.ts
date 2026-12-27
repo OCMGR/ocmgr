@@ -50,6 +50,7 @@ import { recordMembersUpdated, recordMembersUpdatedByKind } from './events-hooks
 import { lockIdentityMembers } from './ingest-member-locks.js';
 import { SegmentDefinitionWrite } from './ingest-transaction.js';
 import { actorColumns, iso, UUID } from './label-helpers.js';
+import { isAscii, lowerNames } from './lower-names.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { dissolveOrphanedOrganisations } from './organisation-dissolution.js';
 import { organisationTagsChanged } from './organisation-tags-changed.js';
@@ -99,8 +100,10 @@ export async function assertTeamTagAdmin(tx: TenantTx, tag: string, admin = true
   throw new RequestRefusedError('FORBIDDEN', 'The reserved team tag needs the admin scope.');
 }
 
+/** Whether a rename changes case only. Postgres decides that for other than ASCII letters. */
 const sameName = (a: string, b: string): boolean =>
-  a.trim().toLowerCase() === b.trim().toLowerCase();
+  a.trim() === b.trim() ||
+  (isAscii(a) && isAscii(b) && a.trim().toLowerCase() === b.trim().toLowerCase());
 
 /** Value types a custom field may declare — Common Room's vocabulary, plus `enum`. */
 export const CUSTOM_FIELD_VALUE_TYPES = [
@@ -307,7 +310,7 @@ export async function liveTagNames(tx: TenantTx, values: readonly string[]): Pro
     where exists (
       select 1 from ${tags} t where t.deleted_at is null and lower(t.name) = lower(wanted.name)
     )`);
-  return new Set(rows.map((r) => r.name.toLowerCase()));
+  return new Set(rows.map((r) => r.name));
 }
 
 /** The ID-first lookup is shared by full views and internal references. */
@@ -1620,6 +1623,10 @@ export async function applyLabelAssertions(
   const tagNames = new Map<string, string>();
   const segmentByName = new Map<string, SegmentView>();
   const fieldByKey = new Map<string, CustomFieldView>();
+  const nameOf = await lowerNames(
+    tx,
+    assertions.filter((a) => a.kind !== 'custom').map((a) => a.key.trim()),
+  );
   /** Members this page actually changed, and what changed, for one `member.updated` each. */
   const changed = new Map<string, Set<string>>();
   const deltas = new Map<string, MemberUpdateDeltas>();
@@ -1699,7 +1706,7 @@ export async function applyLabelAssertions(
     const key = a.key.trim();
     if (key.length === 0) continue;
     if (a.kind === 'tag') {
-      const seen = tagByName.get(key.toLowerCase());
+      const seen = tagByName.get(nameOf(key));
       // A push may name a tag by the id the API gave it, as every other write can.
       const tag =
         seen ??
@@ -1719,13 +1726,13 @@ export async function applyLabelAssertions(
         continue;
       }
       const tagId = tag.id;
-      tagByName.set(key.toLowerCase(), tag);
+      tagByName.set(nameOf(key), tag);
       tagNames.set(tag.id, tag.name);
       tagWrites.push({ memberId, tagId, ...actorColumns(options.actor) });
       continue;
     }
     if (a.kind === 'segment') {
-      const seen = segmentByName.get(key.toLowerCase());
+      const seen = segmentByName.get(nameOf(key));
       // Creating a segment materialises it. Keep that read after preceding
       // assertions, including tags and custom values.
       if (seen === undefined) await flush();
@@ -1735,7 +1742,7 @@ export async function applyLabelAssertions(
           name: key,
           ...(options.actor !== undefined ? { actor: options.actor } : {}),
         }));
-      segmentByName.set(key.toLowerCase(), segment);
+      segmentByName.set(nameOf(key), segment);
       segmentWrites.push({ segmentId: segment.id, memberId, ...actorColumns(options.actor) });
       continue;
     }

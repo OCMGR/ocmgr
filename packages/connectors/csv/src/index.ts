@@ -45,7 +45,7 @@ import type {
   LabelAssertion,
   VerifyResult,
 } from '@ocmgr/core';
-import { ConnectorCheckpointError, ConnectorSetupError } from '@ocmgr/core';
+import { ConnectorCheckpointError, ConnectorSetupError, MULTI_VALUED_FIELDS } from '@ocmgr/core';
 import {
   activeProposal,
   assertAcceptedFiles,
@@ -671,6 +671,7 @@ function applyRows(
   const { mapping, streamName, stream, plan } = resolved;
   const seen = new Set<string>();
   const externalIds = new Set<string>();
+  const single = new Map<string, Set<string>>();
   for (const values of rows) {
     bump('rows');
     const record = applyRecord(mapping, streamName, values, applyCtx, {
@@ -695,7 +696,17 @@ function applyRows(
       continue;
     }
     if (record.fragments.length > 0) bump('identities');
-    out.fragments.push(...record.fragments);
+    // Where a person's rows disagree on a field that holds one value, the first
+    // row counts. Two values would each look new to every later import.
+    let kept = record.fragments;
+    if (record.repeatKey !== null) {
+      const row = `${record.repeatKey}:${record.externalId}`;
+      const told = single.get(row) ?? new Set();
+      kept = kept.filter((f) => !told.has(f.field));
+      for (const f of kept) if (!MULTI_VALUED_FIELDS.has(f.field)) told.add(f.field);
+      single.set(row, told);
+    }
+    out.fragments.push(...kept);
     out.activities.push(...record.activities);
     // On an activity stream the custom values are the event's payload,
     // which *is* stored, so they are not labels on a person.

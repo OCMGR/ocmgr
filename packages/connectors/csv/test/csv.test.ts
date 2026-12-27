@@ -194,6 +194,38 @@ describe('the contacts stream', () => {
     );
     expect(segments.labels.map((label) => label.key)).toEqual(['Champions', 'Speakers']);
     expect(segments.stats.duplicateRows).toBeUndefined();
+
+    // Cells decide, not what a column reads from them or how it splits them.
+    for (const [headers, rows] of [
+      [
+        ['contact_token', 'full_name', 'location'],
+        [
+          ['ct', 'Ada', 'Paris, France'],
+          ['ct', 'Ada', 'Paris, Texas, USA'],
+        ],
+      ],
+      [
+        ['contact_token', 'full_name'],
+        [
+          ['ct,full_name,Ada', ''],
+          ['ct', 'Ada'],
+        ],
+      ],
+    ] as [string[], string[][]][])
+      expect(map(headers, rows).stats.duplicateRows).toBeUndefined();
+
+    // One value per person for a field that holds one, as a second import would
+    // otherwise find both of them new.
+    const titles = map(
+      ['contact_token', 'full_name', 'job_title', 'emails'],
+      [
+        ['ct_1', 'Ada', 'Engineer', 'ada@one.example'],
+        ['ct_1', 'Ada', 'Manager', 'ada@one.example,ada@two.example'],
+      ],
+    );
+    expect(titles.fragments.filter((f) => f.field === 'title').map((f) => f.value)).toEqual([
+      'Engineer',
+    ]);
   });
 
   it('refuses a value its column cannot be, and keeps the rest of the row', async () => {

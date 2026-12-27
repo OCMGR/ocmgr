@@ -1,4 +1,5 @@
 import type { Logger } from '@better-auth/core/env';
+import { stripTrailingCharacters } from '@ocmgr/core';
 import type { LogFn } from './mailer.js';
 
 /** Longest first line forwarded; a diagnostic, not a payload. */
@@ -44,7 +45,9 @@ function looksLikeToken(word: string): boolean {
  * the end, which a random mixed-case token almost never manages.
  */
 function isConfigPath(run: string): boolean {
-  return /^[a-z]+(?:[A-Z][a-z]+)*(?:\.[a-z]+(?:[A-Z][a-z]+)*)+$/.test(run.replace(/\.+$/, ''));
+  return /^[a-z]+(?:[A-Z][a-z]+)*(?:\.[a-z]+(?:[A-Z][a-z]+)*)+$/.test(
+    stripTrailingCharacters(run, '.'),
+  );
 }
 
 /**

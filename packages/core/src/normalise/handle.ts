@@ -9,7 +9,7 @@
  * than `minLength` (default 4) are too common to block on and return `null`.
  */
 
-import { stripTrailingCharacters } from './suffix.js';
+import { boundMarkRuns, stripTrailingCharacters } from './suffix.js';
 import { NON_WORD, stripCombiningDiacritics } from './transliterate.js';
 
 /**
@@ -76,7 +76,7 @@ function handleWords(raw: string): string[] {
   // raw handle after the compatibility fold (styled letters have case only
   // then) and before the casefold erases it; `thejsmith`, all lower-case,
   // carries no boundary and stays whole.
-  const folded = raw.trim().replace(/^@+/, '').normalize('NFKC');
+  const folded = boundMarkRuns(raw.trim().replace(/^@+/, '')).normalize('NFKC');
   const lowered = folded.replace(CAMEL_BOUNDARY, '$1 $2').toLowerCase().normalize('NFKC');
   // Marks are part of the handle (`अमित`), bar the generic diacritics a
   // casefold leaves loose (`İ` → `i` + U+0307).

@@ -59,6 +59,11 @@ export interface MappedRecord {
    * declares none. Two records with the same non-null key are the same record.
    */
   dedupeKey: string | null;
+  /**
+   * For a CSV row, the hash of its `dedupe_key` columns: rows that share it are
+   * about one person, though each can carry something new.
+   */
+  repeatKey: string | null;
   /** Non-empty cells the transform refused, by column id — a data-quality report. */
   rejected: Array<{ columnId: string; value: string }>;
 }
@@ -475,15 +480,26 @@ export function applyRecord(
   }
 
   // A CSV repeats a person once per segment, and two people can share a name
-  // with no address between them. So a row repeats another only when all of it
+  // with no address between them. So a row repeats another only when every cell
   // does: dropping one that agrees on the key columns alone would lose the
   // second segment, or the second person. A JSON stream's key is its own.
-  const dedupeKey =
-    stream.dedupe_key.length === 0
-      ? null
-      : mapping.format === 'json'
-        ? dedupeHash(keys, stream.dedupe_key, budget)
-        : sha256([...hashParts, ...customParts], budget);
+  let dedupeKey: string | null = null;
+  let repeatKey: string | null = null;
+  if (stream.dedupe_key.length > 0) {
+    const key = dedupeHash(keys, stream.dedupe_key, budget);
+    if (mapping.format === 'json') dedupeKey = key;
+    else {
+      const cells = plan.matches
+        .map((m) => [m.header, row[m.index] ?? ''] as const)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      dedupeKey = sha256(cells.flat(), budget);
+      // Several people can write from one shared mailbox.
+      const shared = stream.dedupe_key.some((id) =>
+        (mappedByColumn.get(id) ?? []).some((v) => v.includes('@') && isRoleAddress(v)),
+      );
+      if (!shared) repeatKey = key;
+    }
+  }
 
   const activities: ActivityEvent[] = [];
   if (externalId !== null && (stream.kind === 'activity' || stream.occurred_at !== undefined)) {
@@ -520,6 +536,7 @@ export function applyRecord(
     activities,
     custom,
     dedupeKey,
+    repeatKey,
     // A cell another reading of the same column accepted was not lost, so it is
     // not a rejection: an upload keyed on identifiers rather than addresses
     // would otherwise report every one of its rows as a refused email.
