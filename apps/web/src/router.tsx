@@ -24,6 +24,7 @@ import { browserSessionChanged } from './api/browser-session.js';
 import { activeWorkspace, useSession } from './api/session.js';
 import { importRouteChunk } from './lib/chunk-reload.js';
 import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
+import { filterText, text } from './lib/search-text.js';
 import { settingsSection } from './lib/settings.js';
 import { localDate } from './lib/since.js';
 import { SOURCE_TABS } from './lib/source-tabs.js';
@@ -689,26 +690,6 @@ function dayRange({ since, until }: Record<string, unknown>): { since?: string; 
   if (calendarDay(since)) range.since = since;
   if (calendarDay(until) && until < '9999-12-31') range.until = until;
   return range.since && range.until && range.since > range.until ? {} : range;
-}
-
-/**
- * A free-text or id parameter, kept as typed text. `parseSearch` preserves
- * numeric strings; booleans such as `?q=true` still need converting back to
- * text before a screen calls `.trim()`. Arrays and objects are not text-box
- * values, and an empty or blank value says nothing.
- */
-function text(value: unknown): string | undefined {
-  if (typeof value === 'string') return value.trim() === '' ? undefined : value;
-  if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
-    return String(value);
-  }
-  return undefined;
-}
-
-// In free-text filters, ?q=null names the literal word. Keep null out of
-// navigation IDs and leave structured filters to their own parser.
-function filterText(value: unknown) {
-  return value === null ? 'null' : text(value);
 }
 
 // The router parses JSON before validation. Keep an object-shaped filter for

@@ -1,3 +1,5 @@
+import { filterText, text } from './search-text.js';
+
 const tones = ['positive', 'neutral', 'negative', 'mixed'] as const;
 export type Tone = (typeof tones)[number];
 const omitted = [
@@ -11,19 +13,10 @@ const omitted = [
   'activity-tag-exclusions',
   'team-only',
 ] as const;
-/*
- * The router reads each raw value as JSON, so a hand-typed `?tag=2024` is the
- * number 2024: still the text somebody typed, and kept as that text.
- */
-const text = (raw: unknown) => {
-  const value =
-    typeof raw === 'number' && Number.isFinite(raw)
-      ? String(raw)
-      : typeof raw === 'boolean'
-        ? String(raw)
-        : raw;
-  return typeof value === 'string' && value.trim() && value.length <= 256 ? value : undefined;
-};
+
+function isDraftField(value: string | undefined): value is string {
+  return value !== undefined && value.length <= 256;
+}
 
 /** A member id is a UUID; anything else in a URL is dropped, not sent to the API. */
 export const isUuid = (value: unknown): value is string =>
@@ -46,13 +39,18 @@ export function uuidParam<K extends string>(
 
 /** Optional URL state is untrusted: discard malformed values, never reject the page. */
 export function routingDraftSearch(search: Record<string, unknown>) {
+  const source = text(search.source);
+  const segment = text(search.segment);
+  const type = filterText(search.type);
+  const tag = filterText(search.tag);
+  const actorTag = filterText(search.actor_tag);
   return {
-    ...(text(search.source) ? { source: text(search.source) } : {}),
-    ...(text(search.type) ? { type: text(search.type) } : {}),
+    ...(isDraftField(source) ? { source } : {}),
+    ...(isDraftField(type) ? { type } : {}),
     ...(tones.includes(search.tone as Tone) ? { tone: search.tone as Tone } : {}),
-    ...(text(search.tag) ? { tag: text(search.tag) } : {}),
-    ...(text(search.actor_tag) ? { actor_tag: text(search.actor_tag) } : {}),
-    ...(text(search.segment) ? { segment: text(search.segment) } : {}),
+    ...(isDraftField(tag) ? { tag } : {}),
+    ...(isDraftField(actorTag) ? { actor_tag: actorTag } : {}),
+    ...(isDraftField(segment) ? { segment } : {}),
     ...(isUuid(search.member) ? { member: search.member.toLowerCase() } : {}),
     ...(search.team === true ? { team: true as const } : {}),
     ...(typeof search.uncarried === 'string'
