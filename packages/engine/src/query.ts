@@ -43,7 +43,7 @@ import {
   PASSIVE_EVENT_TYPES,
 } from './activity-types.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
-import { isContributionSql } from './analytics-contribution.js';
+import { isContributionSql, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
 import {
   accountCountSql,
@@ -592,7 +592,7 @@ export async function getMember(
     select count(*)::int as n,
            count(*) filter (where ${isContributionSql(sql`a.type`)})::int as contributions
     ${activityFrom(await underestimatedActivityRelations(tx), true)}
-    where i.member_id = ${resolved}::uuid
+    where i.member_id = ${resolved}::uuid and a.type not in ${RECORDED_MILESTONE_SQL}
       and ${activityErasure ?? sql`true`}
   `)
   ).rows;

@@ -3,6 +3,7 @@ import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
 import { and, desc, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
+import { liveActivitySql } from './analytics-contribution.js';
 import { carrierConnectionSql } from './carriers.js';
 import { memberNotErasedSql, notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
@@ -632,7 +633,7 @@ async function evidenceSql(
  where c.goal not in ('segment','team_reply') and i.member_id=c.member_id
  and a.occurred_at>c.started_at and a.occurred_at<=least(c.deadline,now()) and a.id is distinct from c.activity_id
  and (c.source is null or i.source_kind::text=c.source) and ${notErasedIdentitySql(sql`i.id`)}
- and case c.goal when 'activity' then a.type=c.definition->>'goalActivity'
+ and case c.goal when 'activity' then a.type=c.definition->>'goalActivity' and ${liveActivitySql}
  when 'reply' then ${reply} and exists(select 1 from lateral (
  select root.type,author.member_id from activity_events root join identities author on author.id=root.identity_id
  where root.thread_ref=a.thread_ref and ${sameThread} and root.occurred_at<a.occurred_at and ${initiatedByMemberSql(sql`root.type`)}

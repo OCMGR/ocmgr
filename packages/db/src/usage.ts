@@ -1,4 +1,5 @@
 /** ADR 0034: derived counts, never a hot-path counter. */
+import { RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { estimateDisproved, setRole } from './plan-recovery.js';
@@ -77,6 +78,8 @@ export async function countUsageDay(tx: TenantTx, day: string): Promise<UsageCou
       from activity_events a
       ${activityRuns}
       where a.workspace_id = ${ws}::uuid and a.created_at >= ${start}::timestamptz and a.created_at < ${end}::timestamptz
+        and not (a.type = any(${sql.param([...RECORDED_MILESTONE_TYPES])}::text[])
+          and coalesce(a.payload->>'historical', 'false') = 'true')
       union all
       select o.created_at, r.connection_id, o.ingest_run_id, r.kind as run_kind from observations o
       ${observationRuns}

@@ -64,6 +64,7 @@ import {
 import { tracingEnabled, withSpan } from '@ocmgr/telemetry';
 import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { carrierConnectionIds } from './carriers.js';
 import { chunk, pairKey } from './chunk.js';
 import { readEmployerDomains } from './employer-counts.js';
@@ -790,7 +791,12 @@ export async function activityShapes(
         at: sql<Date>`min(${activityEvents.occurredAt})`,
       })
       .from(activityEvents)
-      .where(inSet(activityEvents.identityId, slice, 'uuid'))
+      .where(
+        and(
+          inSet(activityEvents.identityId, slice, 'uuid'),
+          sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
+        ),
+      )
       .groupBy(activityEvents.identityId, sql`date_trunc('day', ${activityEvents.occurredAt})`);
     for (const r of days) push(r.identityId, { occurredAt: r.at, ref: null });
 
@@ -823,6 +829,7 @@ async function recentActivity(
       .where(
         and(
           inSet(activityEvents.identityId, slice, 'uuid'),
+          sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
           sql`${activityEvents.occurredAt} >= now() - make_interval(days => ${days})`,
         ),
       )

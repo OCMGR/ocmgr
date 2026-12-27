@@ -87,6 +87,10 @@ export const NON_CONTRIBUTION_SQL = literals(NON_CONTRIBUTION_TYPES);
 
 /** The activity that announces a milestone recorded elsewhere, for `type not in`. */
 export const RECORDED_MILESTONE_SQL = literals(RECORDED_MILESTONE_TYPES);
+
+/** A copy made during upgrade has no live activity to route or act on. */
+export const liveActivitySql = sql`(a.type not in ${RECORDED_MILESTONE_SQL}
+  or coalesce(a.payload->>'historical', 'false') <> 'true')`;
 /** Something a member was given or finished: never the sign that somebody new showed up. */
 export const MILESTONE_ONLY_SQL = literals(['badge_granted', ...RECORDED_MILESTONE_TYPES]);
 

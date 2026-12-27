@@ -18,6 +18,7 @@ import {
 } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { maskEmail, maskEmailsIn, maskEmailValues } from './email-masking.js';
 import { currentAvatarSql } from './entity-images.js';
@@ -340,7 +341,7 @@ async function memberActivity(
           from ${identities} i
           left join lateral (
             select a.id from ${activityEvents} a
-            where a.workspace_id = i.workspace_id and a.identity_id = i.id offset 0
+            where a.workspace_id = i.workspace_id and a.identity_id = i.id and a.type not in ${RECORDED_MILESTONE_SQL} offset 0
           ) a on true
           where i.member_id in (${sql.join(
             slice.map((id) => sql`${id}::uuid`),
@@ -355,7 +356,13 @@ async function memberActivity(
             n: sql<number>`count(${activityEvents.id})::int`,
           })
           .from(identities)
-          .leftJoin(activityEvents, eq(activityEvents.identityId, identities.id))
+          .leftJoin(
+            activityEvents,
+            and(
+              eq(activityEvents.identityId, identities.id),
+              sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
+            ),
+          )
           .where(inArray(identities.memberId, slice))
           .groupBy(identities.memberId);
     for (const r of rows) out.set(r.memberId, r.n);
@@ -378,6 +385,7 @@ async function recentActivity(
       .where(
         and(
           inArray(activityEvents.identityId, slice),
+          sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
           sql`${activityEvents.occurredAt} >= ${since.toISOString()}::timestamptz`,
         ),
       )

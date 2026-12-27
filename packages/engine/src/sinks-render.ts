@@ -25,6 +25,7 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eventProfile, eventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { readEmailTrust, verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
@@ -114,7 +115,7 @@ export async function memberActivityFields(
       where i.member_id in (${sql.join(
         slice.map((id) => sql`${id}::uuid`),
         sql`, `,
-      )}) and ${activityErasure ?? sql`true`}
+      )}) and a.type not in ${RECORDED_MILESTONE_SQL} and ${activityErasure ?? sql`true`}
       group by i.member_id
     `);
   for (const row of activity.rows) {

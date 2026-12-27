@@ -5,6 +5,7 @@ import { EnrichmentKey, linkedin, type ProviderId } from '@ocmgr/enrichment-core
 import { McpConfig, mcpCacheNamespace } from '@ocmgr/enrichment-mcp';
 import { and, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { emailTrustIsPlain, readEmailTrust, verifiedSightingSql } from './email-trust.js';
@@ -187,11 +188,11 @@ async function enrichmentActivityJoin(tx: TenantTx, now: Date) {
   return bounded
     ? sql`cross join lateral (
         select a.id, a.identity_id, a.occurred_at from activity_events a
-        where a.workspace_id=i.workspace_id and a.identity_id=i.id
+        where a.workspace_id=i.workspace_id and a.identity_id=i.id and a.type not in ${RECORDED_MILESTONE_SQL}
           and a.occurred_at >= ${new Date(now.getTime() - CACHE_MS).toISOString()}::timestamptz
           and a.occurred_at <= ${now.toISOString()}::timestamptz offset 0
       ) a`
-    : sql`join activity_events a on a.identity_id = i.id`;
+    : sql`join activity_events a on a.identity_id = i.id and a.type not in ${RECORDED_MILESTONE_SQL}`;
 }
 export async function hasEnrichmentActivity(tx: TenantTx, memberId: string, now: Date) {
   const activityErasure = await notErasedActivitySql(tx);
