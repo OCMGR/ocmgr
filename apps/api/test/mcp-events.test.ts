@@ -138,8 +138,9 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
     const draft = (await rpc('events/list', {}, h.readToken)).body.result;
     const july = (await modern('events/list')).body.result;
     expect(july.events).toEqual(draft.events);
-    // A regression budget based on the successful Work Cloud trial, not a documented client limit.
-    expect(Buffer.byteLength(JSON.stringify(july))).toBeLessThan(128 * 1024);
+    // ChatGPT Work read a 117 KB list and failed at 320 KB. Its limit is not documented, so
+    // stay under 120 KB. Live event counts add up to about 1 KB to this empty workspace's list.
+    expect(Buffer.byteLength(JSON.stringify(july))).toBeLessThan(119_000);
     expect(july.events).toHaveLength(full.length);
     for (const [i, event] of full.entries()) {
       const descriptor = july.events[i] as unknown as (typeof full)[number];
