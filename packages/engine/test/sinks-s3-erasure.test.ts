@@ -5,7 +5,7 @@ import { schema } from '@ocmgr/db';
 import { configureEgress } from '@ocmgr/egress';
 import { setEventsIncludePersonalData } from '@ocmgr/events';
 import { createPieceConnector, pieceMapping, sinkMappingById } from '@ocmgr/pieces-host';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -23,6 +23,7 @@ import {
   enqueueSinkDeliveries,
   type SinkRuntime,
   sweepSinkEvents,
+  sweepWorkflowEvents,
   verifySink,
 } from '../src/sinks.js';
 
@@ -224,6 +225,60 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
     const marker = [...f.objects.keys()].find((k) => k.endsWith(`${id}.jsonl.gz`));
     if (!marker) throw new Error('Missing tombstone');
     expect(decode(f.objects.get(marker)).redacted).toBe(true);
+  });
+
+  it('overwrites the original outreach object even after the evidence loses its member', async () => {
+    const f = await fixture('s3-activities');
+    const actionId = randomUUID();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.execute(sql`update sinks set config='{"workflow_events":true}'`);
+      await tx.insert(schema.communityActions).values({
+        id: actionId,
+        principal: 'user',
+        operationKey: 'welcome',
+        kind: 'welcome',
+        state: 'succeeded',
+        evidence: 'reported',
+        occurredAt: new Date(),
+      });
+      await tx.insert(schema.communityActionSubjects).values({
+        actionId,
+        memberId: f.person.memberId,
+        role: 'recipient',
+        occurredAt: new Date(),
+      });
+      await tx.insert(schema.communityActionEvidence).values({
+        principal: 'user',
+        actionId,
+        source: 'reported',
+        evidenceKey: 'sent',
+        state: 'succeeded',
+        memberId: f.person.memberId,
+      });
+    });
+    const {
+      created: [delivery],
+    } = await t.db.tenant(f.ws, (tx) => sweepWorkflowEvents(tx));
+    if (!delivery) throw new Error('Missing outreach');
+    expect(await f.run(delivery.deliveryId)).toMatchObject({ status: 'sent' });
+    const key = f.puts[0] as string;
+    expect(decode(f.objects.get(key))).toMatchObject({
+      activity_id: delivery.farId,
+      ref: actionId,
+      connection_id: null,
+      redacted: false,
+    });
+    await t.db.tenant(f.ws, (tx) => tx.update(schema.sinks).set({ enabled: false }));
+    expect(await f.run(await f.erase())).toMatchObject({ status: 'sent' });
+    expect(f.puts.at(-1)).toBe(key);
+    expect(f.objects.size).toBe(2);
+    for (const body of f.objects.values())
+      expect(decode(body)).toMatchObject({
+        activity_id: delivery.farId,
+        type: 'outreach.welcome.succeeded',
+        ref: null,
+        redacted: true,
+      });
   });
 
   it('overwrites an activity with the same safe structural fields as its tombstone', async () => {

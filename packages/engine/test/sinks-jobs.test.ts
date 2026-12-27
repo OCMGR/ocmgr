@@ -44,6 +44,7 @@ describe('sync.sweep retry budget', () => {
         })
         .mockResolvedValueOnce({ created: [], more: false, fullSinkIds: [] })
         .mockResolvedValueOnce({ created: [], more: false }) // test entries
+        .mockResolvedValueOnce({ created: [], more: false }) // workflow events
         .mockResolvedValueOnce([]); // incomplete backfills
       const ctx: JobContext = {
         db: { tenant } as unknown as TenantDb,
@@ -55,7 +56,7 @@ describe('sync.sweep retry budget', () => {
       };
       try {
         await jobs.sweep.run({ workspaceId: '018f0000-0000-7000-8000-000000000001' }, ctx);
-        expect(tenant).toHaveBeenCalledTimes(5);
+        expect(tenant).toHaveBeenCalledTimes(6);
         expect(ctx.log).toHaveBeenNthCalledWith(1, 'sink: retrying a contended sweep page', {
           attempt: 1,
           code,
@@ -170,6 +171,38 @@ describe('the partition', () => {
 });
 
 describe('sync.sweep', () => {
+  it.each(['test entries', 'workflow events'])(
+    'keeps the other sweep and recovery running after a failure in %s',
+    async (source) => {
+      const jobs = sinkJobs({ connectorFor: () => undefined });
+      const recovery = vi.spyOn(jobs.retry, 'run').mockResolvedValue(undefined);
+      const tenant = vi.fn().mockResolvedValueOnce({ created: [], more: false, fullSinkIds: [] });
+      for (const page of ['test entries', 'workflow events']) {
+        if (page === source) tenant.mockRejectedValueOnce(new Error('source unavailable'));
+        else tenant.mockResolvedValueOnce({ created: [], more: false });
+      }
+      tenant.mockResolvedValueOnce([]);
+      const ctx: JobContext = {
+        db: { tenant } as unknown as TenantDb,
+        now: () => new Date('2026-12-05T00:00:00Z'),
+        log: vi.fn(),
+        jobId: 'test',
+        jobName: jobs.sweep.name,
+        enqueue: vi.fn(),
+      };
+      try {
+        await jobs.sweep.run(
+          { workspaceId: '018f0000-0000-7000-8000-000000000001', prune: false },
+          ctx,
+        );
+        expect(tenant).toHaveBeenCalledTimes(4);
+        expect(ctx.log).toHaveBeenCalledWith(`sink: ${source} failed`, expect.any(Object));
+        expect(recovery).toHaveBeenCalledOnce();
+      } finally {
+        recovery.mockRestore();
+      }
+    },
+  );
   /*
    * The reader calls `enqueueSinkDeliveries`: without it an enabled,
    * verified sink would record every change and deliver none of it.
@@ -252,7 +285,8 @@ describe('sync.sweep delivery retention', () => {
       const tenant = vi
         .fn()
         .mockResolvedValueOnce({ created: [], more: false, fullSinkIds: [] })
-        .mockResolvedValueOnce({ created: [], more: false })
+        .mockResolvedValueOnce({ created: [], more: false }) // test entries
+        .mockResolvedValueOnce({ created: [], more: false }) // workflow events
         .mockResolvedValueOnce([]);
       const ctx: JobContext = {
         db: { tenant } as unknown as TenantDb,

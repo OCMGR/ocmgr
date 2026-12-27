@@ -571,6 +571,10 @@ describe('Destinations → Sinks', () => {
     const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
     const about = await screen.findByLabelText('About');
     await waitFor(() => expect(about).toHaveDisplayValue('Champions'));
+    const workflow = screen.getByRole('checkbox', { name: /Workflow runs and outreach/ });
+    expect(workflow).not.toBeChecked();
+    expect(screen.getByText(/Runs are kept for 14 days/)).toBeVisible();
+    await user.click(workflow);
     if (!warehouse) {
       const format = screen.getByLabelText('Event format');
       expect(format).toHaveValue('classic');
@@ -591,6 +595,9 @@ describe('Destinations → Sinks', () => {
         bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).filter,
       ).toEqual({ segment_id: 'seg-1' }),
     );
+    expect(
+      bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).config,
+    ).toMatchObject({ workflow_events: true });
   });
 
   it.each(['bigquery', 'snowflake', 'postgres', 's3'])(
@@ -614,6 +621,7 @@ describe('Destinations → Sinks', () => {
       expect(fields.getByLabelText('Write to')).toBeDisabled();
       const events = within(screen.getByRole('region', { name: 'Events' }));
       expect(events.getByLabelText('a merge')).toBeChecked();
+      expect(screen.queryByText('Workflow runs and outreach')).toBeNull();
       const section = within(screen.getByRole('region', { name: 'Member merges' }));
       const marker = section.getByRole('checkbox', { name: 'Mark merged member IDs' });
       expect(marker).not.toBeChecked();

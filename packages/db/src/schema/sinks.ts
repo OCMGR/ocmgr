@@ -218,6 +218,13 @@ export const sinkDeliveries = pgTable(
       type: string;
       time: number;
       segmentId?: string;
+      /** Member-scoped activity outside the outbound ledger. Erasure keeps
+       * only the marker, structural type and time for warehouse tombstones. */
+      workflow?: true;
+      runId?: string;
+      actionId?: string;
+      workflowName?: string;
+      service?: string;
       /** The entry of an Outcomes test, and for a result what was sent about it. */
       caseId?: string;
       result?: 'met' | 'missed' | 'unknown';

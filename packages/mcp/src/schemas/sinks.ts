@@ -204,7 +204,7 @@ export const SinkDeliveryView = z.object({
     ),
   subjectKind: z
     .enum(['member', 'organisation', 'activity'])
-    .describe('Which of the two things this delivery is about.'),
+    .describe('The member, organisation or activity this delivery writes.'),
   memberId: z.string().optional().describe('The person it is about, when it is about a person.'),
   activityId: z.uuid().optional(),
   hint: z

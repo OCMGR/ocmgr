@@ -108,6 +108,7 @@ import {
   warehouseActivityErasureOwed,
   warehouseActivityProperties,
 } from './warehouse-activity.js';
+import { strippedWorkflowEvent, workflowHolders } from './workflow-events.js';
 
 export async function sinkHasCopy(
   tx: TenantTx,
@@ -417,27 +418,50 @@ export async function deliverSink(
     // again rather than claiming under a lock for the previous owner.
     if (deliverySubject(row).id !== deliverySubject(target).id)
       return { wait: 1, reason: 'retarget' } as const;
-    if (row.activityId && row.action === 'upsert') {
-      const ownerQuery = () =>
-        tx
+    const workflow = row.analyticsEvent?.workflow ? row.analyticsEvent : undefined;
+    if ((workflow || row.activityId) && row.action === 'upsert') {
+      const ownerQuery = async (lock: boolean) => {
+        if (workflow) {
+          const id = workflow.runId ?? workflow.actionId;
+          if (!id) return;
+          const phase = workflow.runId ? 'runs' : 'outreach';
+          return (await workflowHolders(tx, phase, [id])).get(id);
+        }
+        const query = tx
           .select({ memberId: schema.identities.memberId })
           .from(schema.activityEvents)
           .innerJoin(schema.identities, eq(schema.identities.id, schema.activityEvents.identityId))
           .where(eq(schema.activityEvents.id, row.activityId as string));
-      const [observedOwner] = await ownerQuery();
-      // Respect member -> identity lock order, including the FK lock needed
-      // when retargeting the delivery. A membership move while waiting retries
-      // before any claim; unique activity upserts cannot rely on a later event.
-      if (observedOwner)
+        const [owner] = await (lock ? query.for('share', { of: schema.identities }) : query);
+        return owner?.memberId;
+      };
+      // Take the member FK lock before the identity lock or a delivery move.
+      // A merge can commit while we wait, so read the source again.
+      const observed = await ownerQuery(false);
+      if (observed)
         await tx
           .select({ id: members.id })
           .from(members)
-          .where(eq(members.id, observedOwner.memberId))
+          .where(eq(members.id, observed))
           .for('key share');
-      const [owner] = await ownerQuery().for('share', { of: schema.identities });
-      if (owner?.memberId !== observedOwner?.memberId)
-        return { wait: 1, reason: 'owner_changed' } as const;
-      if (owner && owner.memberId !== row.memberId && row.attempts === 0) {
+      const owner = await ownerQuery(true);
+      if (workflow && !owner) {
+        const skipped = 'Workflow subject was erased or is no longer available';
+        await tx
+          .update(sinkDeliveries)
+          .set({
+            status: 'skipped',
+            lastError: skipped,
+            leasedUntil: null,
+            updatedAt: now(),
+            analyticsEvent: strippedWorkflowEvent,
+          })
+          .where(eq(sinkDeliveries.id, row.id));
+        return { skipped };
+      }
+      if (owner !== observed) return { wait: 1, reason: 'owner_changed' } as const;
+      // Keep the original holder for erasure after any possible vendor write.
+      if (owner && owner !== row.memberId && !row.attempts && (!workflow || !row.leasedUntil)) {
         const [sink] = await tx
           .select({ sink: sinks })
           .from(sinks)
@@ -445,16 +469,22 @@ export async function deliverSink(
           .where(and(eq(sinkDeliveries.id, row.id), sql`not ${possibleSinkCopy()}`));
         if (
           sink?.sink.kind === 'analytics' &&
-          (await retargetAnalyticsActivity(tx, sink.sink, row, owner.memberId))
+          (await retargetAnalyticsActivity(tx, sink.sink, row, owner))
         )
           return { wait: 1, reason: 'retarget' } as const;
         if (sink?.sink.kind === 'warehouse') {
-          row.memberId = owner.memberId;
           await tx
             .update(sinkDeliveries)
-            .set({ memberId: owner.memberId })
+            .set({ memberId: owner, ...(workflow ? { updatedAt: sql`clock_timestamp()` } : {}) })
             .where(eq(sinkDeliveries.id, row.id));
+          if (workflow) return { wait: 1, reason: 'retarget' } as const;
+          row.memberId = owner;
         }
+      }
+      if (workflow && owner !== row.memberId) {
+        const skipped = 'Workflow subject changed before delivery';
+        await skipSinkDelivery(tx, deliveryId, skipped, now());
+        return { skipped };
       }
     }
     const subject = deliverySubject(row);
@@ -529,7 +559,9 @@ export async function deliverSink(
               : eq(sinkDeliveries.memberId, subject.id),
             eq(sinkDeliveries.status, 'pending'),
             inArray(sinkDeliveries.action, ['upsert', 'merge']),
-            warehouseActivity ? eq(sinkDeliveries.activityId, warehouseActivity) : undefined,
+            warehouseActivity
+              ? sql`(${sinkDeliveries.activityId} = ${warehouseActivity}::uuid or ${sinkDeliveries.farId} = ${warehouseActivity})`
+              : undefined,
             sql`${sinkDeliveries.sequence} < ${row.sequence}`,
             sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${at.toISOString()}::timestamptz)`,
           ),
@@ -545,7 +577,7 @@ export async function deliverSink(
           // CRM in the order they happened, exactly as two changes to one
           // person must, and two subjects have no such relationship.
           warehouseActivity
-            ? sql`(${sinkDeliveries.activityId} = ${warehouseActivity}::uuid or (${sinkDeliveries.farId} = ${warehouseActivity} and ${sinkDeliveries.action} = 'redact'))`
+            ? sql`(${sinkDeliveries.activityId} = ${warehouseActivity}::uuid or ${sinkDeliveries.farId} = ${warehouseActivity})`
             : // `=` or `is null`, never `is not distinct from`: only the first
               // two can use the (workspace, member|organisation, sink) index.
               // The null-safe form scanned every pending row of the sink
@@ -724,18 +756,20 @@ export async function deliverSink(
     }
     let departedAudience = false;
     if (row.action === 'upsert' && subject.kind === 'member' && row.memberId !== null) {
-      const [member] = await tx
-        .select({ status: members.status })
-        .from(members)
-        .where(eq(members.id, row.memberId));
-      if (member?.status !== 'active' || (await memberWasErased(tx, row.memberId))) {
-        await skipSinkDelivery(
-          tx,
-          deliveryId,
-          'the member was merged or erased before delivery',
-          now(),
-        );
-        return { done: 'member no longer eligible' as const };
+      if (!workflow) {
+        const [member] = await tx
+          .select({ status: members.status })
+          .from(members)
+          .where(eq(members.id, row.memberId));
+        if (member?.status !== 'active' || (await memberWasErased(tx, row.memberId))) {
+          await skipSinkDelivery(
+            tx,
+            deliveryId,
+            'the member was merged or erased before delivery',
+            now(),
+          );
+          return { done: 'member no longer eligible' as const };
+        }
       }
       const filter = SinkFilter.parse(loaded.sink.filter);
       if (options.test !== true && !(await sinkSelects(tx, filter, row.memberId))) {
@@ -1589,7 +1623,7 @@ export async function deliverSink(
         (row.action === 'merge' || row.action === 'redact') &&
         supportsWarehouseMergeMarker(loaded.mapping);
       const owner =
-        row.memberId === null
+        row.memberId === null || (row.action === 'upsert' && row.analyticsEvent?.workflow)
           ? null
           : blankWarehouseCopy
             ? await warehouseCopyOwner(tx, row.memberId)
@@ -1635,7 +1669,7 @@ export async function deliverSink(
               eq(sinkDeliveries.sinkId, row.sinkId),
               eq(sinkDeliveries.memberId, row.memberId),
               claim.warehouseActivity
-                ? eq(sinkDeliveries.activityId, claim.warehouseActivity)
+                ? sql`(${sinkDeliveries.activityId} = ${claim.warehouseActivity}::uuid or ${sinkDeliveries.farId} = ${claim.warehouseActivity})`
                 : undefined,
               permanentlyErased ? undefined : sql`${sinkDeliveries.sequence} < ${row.sequence}`,
             ),
@@ -1686,10 +1720,13 @@ export async function deliverSink(
                 },
               }
             : {}),
-          ...(outcome.farId !== undefined ? { farId: outcome.farId } : {}),
-          sentFields: erased
-            ? {}
-            : publicSinkFields(loaded.mapping, { ...previous, ...properties }),
+          ...(outcome.farId !== undefined && !claim.warehouseActivity
+            ? { farId: outcome.farId }
+            : {}),
+          sentFields:
+            erased || row.analyticsEvent?.workflow
+              ? {}
+              : publicSinkFields(loaded.mapping, { ...previous, ...properties }),
           lastError: null,
           leasedUntil: null,
           sentAt: now(),

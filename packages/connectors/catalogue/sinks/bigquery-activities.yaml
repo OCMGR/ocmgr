@@ -65,6 +65,7 @@ sink:
     Refuse schema differences without altering the table. Requires
     roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the
     project.
+    Workflow runs and outreach have a null connection_id.
   key_property_check:
     action: bigquery
     path: /verify

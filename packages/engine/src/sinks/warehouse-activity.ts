@@ -12,9 +12,12 @@ import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import { VOCABULARY_ACTIVITY_TYPES } from '../activity-types.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { activityOrganisationIds } from '../sinks-render.js';
-import { rearmDeliveries } from './activity-backfill.js';
-import { audience } from './analytics-backfill.js';
-import { analyticsActivityEvent, analyticsMemberEligible } from './analytics-render.js';
+import { audience, rearmDeliveries } from './activity-backfill.js';
+import {
+  analyticsActivityEvent,
+  analyticsEventName,
+  analyticsMemberEligible,
+} from './analytics-render.js';
 import type { BackfillSinkPageResult } from './backfill.js';
 import { sinkSelects } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
@@ -27,9 +30,15 @@ import type { LoadedSink } from './runtime.js';
 import type { SinkEventInput } from './selection.js';
 import { type DeliveryRow, deterministicId, SinkFilter, type SinkRow } from './shared.js';
 import { warehouseErasureScope } from './warehouse-erasure-scope.js';
+import { type WorkflowPosition, workflowPage, workflowTypes } from './workflow-events.js';
 
 // The four reviewed warehouse mappings also publish this namespaced sample.
-const structuralTypes = new Set([...VOCABULARY_ACTIVITY_TYPES, 'github.issue_opened', 'redacted']);
+const structuralTypes = new Set([
+  ...VOCABULARY_ACTIVITY_TYPES,
+  ...workflowTypes,
+  'github.issue_opened',
+  'redacted',
+]);
 const structuralType = (type: string) => (structuralTypes.has(type) ? type : 'redacted');
 
 export function warehouseActivityRow(
@@ -69,6 +78,40 @@ export async function warehouseActivityProperties(
   // S3 needs the original delivery address as well as the new tombstone key.
   const id = row.activityId ?? row.farId;
   if (!id || !row.memberId) return { properties: {}, reason: 'No activity key on delivery' };
+  if (row.analyticsEvent?.workflow) {
+    const event = row.analyticsEvent;
+    const redact = row.action === 'redact';
+    if (
+      !redact &&
+      ((!event.runId && !event.actionId) ||
+        loaded.sink.config.workflow_events !== true ||
+        !(await analyticsMemberEligible(tx, row.memberId)) ||
+        !(await sinkSelects(tx, SinkFilter.parse(loaded.sink.filter), row.memberId)))
+    )
+      return {
+        properties: {},
+        reason: 'Workflow events are off or outside the selected community',
+      };
+    const type = structuralType(event.type);
+    const properties = {
+      activity_id: id,
+      member_id: row.memberId,
+      version: row.eventId,
+      occurred_at: new Date(event.time).toISOString(),
+      type,
+      event_name: analyticsEventName(type),
+      source: 'datum',
+      connection_id: null,
+      container: event.workflowName ?? null,
+      ref: event.runId ?? event.actionId ?? null,
+      url: null,
+      title: null,
+      tags: [],
+      organisation_ids: redact ? [] : await activityOrganisationIds(tx, row.memberId),
+      redacted: false,
+    };
+    return { properties: redact ? redactWarehouseActivityFields(properties) : properties };
+  }
   const [a] = await tx
     .select({
       ...getTableColumns(schema.activityEvents),
@@ -208,30 +251,36 @@ export async function warehouseActivityErasureOwed(
   const candidates = (
     await tx.execute<{
       subjects: { memberId: string; identityIds?: string[]; twinIdentityIds?: string[] };
-      identity_id: string;
+      identity_id: string | null;
       member_id: string;
       created_at: Date | string;
       attempted_at: Date | string;
     }>(sql`
     select e.subjects, a.identity_id, d.member_id, d.created_at, coalesce(d.sent_at, d.updated_at) as attempted_at
-    from sink_deliveries d join activity_events a on a.id = d.activity_id
+    from sink_deliveries d left join activity_events a on a.id = d.activity_id
     join audit_events e on e.action = 'member.redacted' and (
       e.subjects->'identityIds' ? a.identity_id::text or e.subjects->'twinIdentityIds' ? a.identity_id::text
       or e.subjects->>'memberId' = d.member_id::text or e.after->'attribution'->'copies' ? d.member_id::text
       or not coalesce(e.after->'attribution' ? 'copies', false))
-    where d.sink_id = ${row.sinkId}::uuid and d.activity_id = ${activityId}::uuid`)
+    where d.sink_id = ${row.sinkId}::uuid and d.action='upsert' and
+      ${
+        row.analyticsEvent?.workflow
+          ? sql`d.event_id=${activityId}::uuid and d.analytics_event ? 'workflow'
+              ${row.action === 'redact' ? sql`and ${possibleSinkCopy('d')}` : sql``}`
+          : sql`d.activity_id = ${activityId}::uuid`
+      }`)
   ).rows;
   for (const candidate of candidates) {
     const { subjects, identity_id, member_id, created_at, attempted_at } = candidate;
     const accounts = [...(subjects.identityIds ?? []), ...(subjects.twinIdentityIds ?? [])];
-    if (accounts.includes(identity_id)) return true;
+    if (identity_id && accounts.includes(identity_id)) return true;
     const scope = await warehouseErasureScope(
       tx,
       subjects.memberId,
       subjects.identityIds ? accounts : undefined,
     );
     if (
-      scope.accounts.includes(identity_id) ||
+      (identity_id && scope.accounts.includes(identity_id)) ||
       scopeOverlaps(scope, member_id, new Date(created_at), new Date(attempted_at))
     )
       return true;
@@ -262,6 +311,44 @@ export async function enqueueWarehouseActivity(
       sql`coalesce(d.sent_at, d.updated_at)`,
     );
     const out: EnqueuedSinkDelivery[] = [];
+    // Synthetic activities have no activity FK. The original event UUID is
+    // the warehouse key. Scrub unattempted events too, without changing the
+    // timestamps or leases used to attribute an interrupted vendor write.
+    const copies = await tx.execute<{
+      event_id: string;
+      member_id: string;
+      analytics_event: { type: string; time: number };
+      attempted: boolean;
+    }>(sql`
+      update sink_deliveries d set sent_fields='{}', analytics_event=jsonb_build_object(
+        'workflow',true,'type',case when analytics_event->>'type'=any(${sql.param([...workflowTypes])}::text[])
+          then analytics_event->>'type' else 'redacted' end,'time',analytics_event->'time')
+      where d.sink_id=${sink.id}::uuid and d.action='upsert' and d.analytics_event ? 'workflow'
+        and d.member_id=any(${sql.param([...new Set(scope.windows.map((w) => w.memberId))])}::uuid[])
+        and ${overlap}
+      returning d.event_id,d.member_id,d.analytics_event,${possibleSinkCopy('d')} as attempted`);
+    out.push(
+      ...(await insert(
+        tx,
+        copies.rows
+          .filter((r) => r.attempted)
+          .map((r) => ({
+            sinkId: sink.id,
+            eventId: deterministicId('warehouse-activity-redact', sink.id, r.event_id),
+            subjectKind: 'member' as const,
+            subjectId: r.member_id,
+            memberId: r.member_id,
+            farId: r.event_id,
+            action: 'redact' as const,
+            analyticsEvent: {
+              workflow: true as const,
+              type: structuralType(r.analytics_event.type),
+              time: r.analytics_event.time,
+            },
+          })),
+      )),
+    );
+
     let after = 0;
     for (;;) {
       // Attempts count too: an interrupted HTTP call may already have committed.
@@ -426,9 +513,58 @@ export async function warehouseActivityBackfillPage(
   )
     return { ...base, waitSeconds: 30 };
   const pos = sink.backfillCursor
-    ? (JSON.parse(sink.backfillCursor) as { time: string; id: string })
+    ? (JSON.parse(sink.backfillCursor) as
+        | { time: string; id: string; phase?: never }
+        | WorkflowPosition)
     : null;
   const predicate = await audience(tx, sink);
+  // Legacy cursors only have time and id. Finish that walk before changing source.
+  if (pos?.phase) {
+    const page =
+      sink.config.workflow_events === true
+        ? await workflowPage(
+            tx,
+            sink,
+            pos,
+            pos.phase === 'runs' ? Math.max(1, Math.floor(size / 4)) : size,
+            predicate,
+            run,
+          )
+        : { rows: [], rearm: [], next: undefined };
+    const holders = new Map(page.rearm.map((r) => [r.id, r.member_id]));
+    // Acquire both sets of FK locks in the matcher's member order.
+    const members = [...holders.values(), ...page.rows.map((r) => r.subjectId)];
+    if (members.length)
+      await tx.execute(sql`select id from members where id = any(${sql.param(members)}::uuid[])
+        order by id for key share`);
+    const created = await insertSinkDeliveries(tx, page.rows);
+    const rearmed = await rearmDeliveries(tx, sink.id, page.rearm, now, 'event_id');
+    const deliveries = [
+      ...created.map((d) => ({ id: d.deliveryId, subjectId: d.subjectId, memberId: d.subjectId })),
+      ...rearmed.map((r) => {
+        const memberId = holders.get(r.ref) as string;
+        return { id: r.id, memberId, subjectId: memberId };
+      }),
+    ];
+    const cursor = page.next ? JSON.stringify(page.next) : null;
+    const done = !page.next;
+    await tx
+      .update(schema.sinks)
+      .set({
+        backfillCursor: cursor,
+        ...(done ? { backfillCompletedAt: now } : {}),
+        updatedAt: now,
+      })
+      .where(eq(schema.sinks.id, sink.id));
+    return {
+      ...base,
+      subjects: deliveries.length,
+      enqueued: deliveries.length,
+      deliveries,
+      cursor,
+      done,
+    };
+  }
   const guard = await notErasedActivitySql(tx);
   const page = (
     await tx.execute<{ id: string; member_id: string; occurred_at: string }>(sql`
@@ -458,8 +594,12 @@ export async function warehouseActivityBackfillPage(
     return id ? [{ id, subjectId: a.member_id, memberId: a.member_id }] : [];
   });
   const last = page.at(-1);
-  const done = page.length === 0;
-  const cursor = last ? JSON.stringify({ id: last.id, time: last.occurred_at }) : null;
+  const cursor = last
+    ? JSON.stringify({ id: last.id, time: last.occurred_at })
+    : sink.config.workflow_events === true
+      ? JSON.stringify({ phase: 'runs' })
+      : null;
+  const done = cursor === null;
   await tx
     .update(schema.sinks)
     .set({ backfillCursor: cursor, ...(done ? { backfillCompletedAt: now } : {}), updatedAt: now })

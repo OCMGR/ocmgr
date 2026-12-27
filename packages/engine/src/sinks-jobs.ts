@@ -58,6 +58,7 @@ import {
   type SweepCursor,
   sweepSinkEventsPage,
   sweepTestEntries,
+  sweepWorkflowEvents,
 } from './sinks.js';
 
 export const SyncDeliverPayload = z.object({
@@ -694,20 +695,22 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
         cursors = page.cursors;
       }
       if (ctx.signal?.aborted) return;
-      try {
-        // Outcomes tests are not in the event log: entries carry their own mark.
-        // One page always runs, so a busy event log cannot hold them back.
-        let page: Awaited<ReturnType<typeof sweepTestEntries>>;
-        do {
-          page = await ctx.db.tenant(workspaceId, (tx) =>
-            sweepTestEntries(tx, SINK_SWEEP_BATCH, ctx.log),
-          );
-          await send(page.created);
-        } while (page.more && performance.now() < deadline && !ctx.signal?.aborted);
-      } catch (error) {
-        // The marks stay for the next minute. Recovery and walks still run.
-        ctx.log('sink: test entries failed', { failure: failureSummary(error) });
-      }
+      // Each source gets its own transaction and at least one page even
+      // when the event log is busy or another source fails.
+      for (const [source, sweep] of [
+        ['test entries', sweepTestEntries],
+        ['workflow events', sweepWorkflowEvents],
+      ] as const)
+        try {
+          let page: Awaited<ReturnType<typeof sweepTestEntries>>;
+          do {
+            page = await ctx.db.tenant(workspaceId, (tx) => sweep(tx, SINK_SWEEP_BATCH, ctx.log));
+            await send(page.created);
+          } while (page.more && performance.now() < deadline && !ctx.signal?.aborted);
+        } catch (error) {
+          // The marks stay for the next minute. Recovery and walks still run.
+          ctx.log(`sink: ${source} failed`, { failure: failureSummary(error) });
+        }
       await retry.run({ workspaceId }, ctx);
       // Do not restart every unfinished walk once a minute during a pause.
       // Recovery above still picks up erasures, and retention below still runs.

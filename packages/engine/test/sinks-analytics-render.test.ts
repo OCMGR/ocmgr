@@ -5,6 +5,7 @@ import {
   analyticsEventName,
   publicActivityLocator,
   analyticsUserKey as renderUserKey,
+  workflowAnalyticsEvent,
 } from '../src/sinks/analytics-render.js';
 
 import {
@@ -27,6 +28,51 @@ const member = {
   primary_email: 'Ada@Example.com',
   email_verified: true,
 };
+describe('workflow analytics', () => {
+  const event = {
+    time: 1,
+    workflowName: 'Welcome',
+    service: 'Claude',
+    runId: 'private',
+    actionId: 'private',
+    format: 'descriptive' as const,
+  };
+  it.each(['Started', 'Completed', 'Failed', 'Skipped'])('names Workflow %s', (state) => {
+    for (const adapter of ['amplitude', 'mixpanel', 'segment', 'posthog']) {
+      const rendered = workflowAnalyticsEvent(adapter, {
+        ...event,
+        type: `workflow.${state.toLowerCase()}`,
+      });
+      expect(rendered.name).toBe(
+        adapter === 'posthog'
+          ? `community_workflow_${state.toLowerCase()}`
+          : `Community: Workflow ${state}`,
+      );
+      expect(Object.values(rendered.properties)).toEqual([
+        'workflow',
+        state.toLowerCase(),
+        'Welcome',
+        'Claude',
+      ]);
+    }
+  });
+  it('uses only structural outreach properties and follows the adapter naming convention', () => {
+    const type = 'outreach.welcome.succeeded';
+    expect(workflowAnalyticsEvent('amplitude', { ...event, type })).toEqual({
+      name: 'Community: Outreach Recorded',
+      properties: {
+        'Community Kind': 'welcome',
+        'Community State': 'succeeded',
+        'Community Workflow': 'Welcome',
+        'Community Service': 'Claude',
+      },
+    });
+    expect(workflowAnalyticsEvent('segment', { type, time: 1 })).toMatchObject({
+      name: 'Community: Outreach welcome succeeded',
+      properties: { kind: 'welcome', state: 'succeeded' },
+    });
+  });
+});
 describe('analytics renderer', () => {
   it('uses each adapter validation rule for preview and delivery keys', () => {
     const config = AnalyticsSinkConfig.parse({ user_key: 'custom_field:product_id' });

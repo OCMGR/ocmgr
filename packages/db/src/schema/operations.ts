@@ -103,6 +103,9 @@ export const workflowRuns = pgTable(
     ...base(),
     ...principal(),
     dispatchId: uuid('dispatch_id').notNull(),
+    sinkDue: boolean('sink_due').notNull().default(false),
+    // First timestamp of each final state, including corrections between sweeps.
+    sinkFinals: jsonb('sink_finals').$type<Record<string, number>>(),
     executionKey: str('execution_key'),
     state: str('state').default('running'),
     sequence: integer('sequence').notNull().default(0),
@@ -122,6 +125,7 @@ export const workflowRuns = pgTable(
       columns: [t.workspaceId, t.dispatchId],
       foreignColumns: [workflowDispatches.workspaceId, workflowDispatches.id],
     }).onDelete('cascade'),
+    index('workflow_sink_due').on(t.workspaceId, t.createdAt, t.id).where(sql`sink_due`),
     uniqueIndex('workflow_execution').on(t.workspaceId, t.dispatchId, t.executionKey),
   ],
 );
@@ -235,6 +239,7 @@ export const communityActionEvidence = pgTable(
     ...principal(),
     actionId: uuid('action_id').notNull(),
     source: str('source'),
+    sinkDue: boolean('sink_due').notNull().default(false),
     evidenceKey: str('evidence_key'),
     state: str('state'),
     // The member the action was about when this evidence was written, as the
@@ -249,6 +254,7 @@ export const communityActionEvidence = pgTable(
       .on(t.workspaceId, t.evidenceKey)
       .where(sql`source='sync_queue'`),
     index('slack_card_receipt').on(t.workspaceId, t.evidenceKey).where(sql`source='slack_receipt'`),
+    index('evidence_sink_due').on(t.workspaceId, t.createdAt, t.id).where(sql`sink_due`),
     index('action_evidence_time').on(t.workspaceId, t.actionId, t.createdAt),
     uniqueIndex('contact_receipt_binding')
       .on(t.workspaceId, t.evidenceKey)

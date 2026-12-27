@@ -136,6 +136,7 @@ const topics: Record<string, string> = {
   'sink.member.upsert': 'Contact updated',
   'sink.organisation.upsert': 'Organization updated',
   'sink.activity.upsert': 'Activity recorded',
+  'sink.activity.redact': 'Activity erased',
 };
 function eventName(topic: string | null) {
   if (!topic) return 'Direct send';

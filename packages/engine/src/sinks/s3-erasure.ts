@@ -36,7 +36,7 @@ export async function scrubS3History(
   // Match the subject validated and rendered by the delivery claim. In
   // particular the activity tombstone's own activity_id is null.
   const subject = activity
-    ? or(eq(d.activityId, activity), and(eq(d.action, 'redact'), eq(d.farId, activity)))
+    ? or(eq(d.activityId, activity), eq(d.farId, activity))
     : organisation
       ? eq(d.organisationId, organisation)
       : memberId && invocation.sink.subject !== 'activity'

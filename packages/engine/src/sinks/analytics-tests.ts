@@ -224,21 +224,7 @@ export async function sweepTestEntries(
     const selected = await selectedEntries(tx, due, predicate);
     const { rows: pending } = await testEvents(tx, sink, selected);
     if (!pending.length) continue;
-    const members = [...new Set(pending.map((row) => row.subjectId))];
-    // The vendor must know the person before their first event.
-    const identified = new Set(
-      (
-        await tx.execute<{ member_id: string }>(sql`select distinct member_id from sink_deliveries
-          where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(members)}::uuid[])
-            and status = 'sent' and action = 'upsert' and activity_id is null and analytics_event is null`)
-      ).rows.map((row) => row.member_id),
-    );
-    for (const { analyticsEvent: _event, ...row } of pending) {
-      if (identified.has(row.subjectId)) continue;
-      identified.add(row.subjectId);
-      rows.push({ ...row, eventId: deterministicId('analytics-identify', sink.id, row.eventId) });
-    }
-    rows.push(...pending);
+    rows.push(...(await identifyBeforeEvents(tx, sink, pending)));
   }
   const created = await insertSinkDeliveries(tx, rows);
   await tx
@@ -251,4 +237,28 @@ export async function sweepTestEntries(
       ),
     );
   return { created, more: marked.length === limit };
+}
+
+export async function identifyBeforeEvents(
+  tx: TenantTx,
+  sink: SinkRow,
+  pending: PendingSinkDelivery[],
+) {
+  if (!pending.length) return [];
+  const rows: PendingSinkDelivery[] = [];
+  const members = [...new Set(pending.map((row) => row.subjectId))];
+  // The vendor must know the person before their first event.
+  const identified = new Set(
+    (
+      await tx.execute<{ member_id: string }>(sql`select distinct member_id from sink_deliveries
+          where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(members)}::uuid[])
+            and status = 'sent' and action = 'upsert' and activity_id is null and analytics_event is null`)
+    ).rows.map((row) => row.member_id),
+  );
+  for (const { analyticsEvent: _event, ...row } of pending) {
+    if (identified.has(row.subjectId)) continue;
+    identified.add(row.subjectId);
+    rows.push({ ...row, eventId: deterministicId('analytics-identify', sink.id, row.eventId) });
+  }
+  return [...rows, ...pending];
 }

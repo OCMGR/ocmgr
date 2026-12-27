@@ -63,6 +63,8 @@ export async function planSinkDeliveryPrune(tx: TenantTx): Promise<SinkDeliveryP
       -- Test event numbers must stay contiguous across backfills and corrections.
       -- Erasure removes caseId. The delete rechecks this row's xmin.
       and d.analytics_event->>'caseId' is null
+      -- Every run transition and outreach change has its own destination key.
+      and not coalesce(d.analytics_event ? 'workflow', false)
       -- Each S3 write has its own object key. A later delivery never
       -- supersedes the address needed to scrub an older copy on erasure.
       and (s.mapping not in ('s3', 's3-activities', 's3-organisations') or not ${possibleSinkCopy('d')})

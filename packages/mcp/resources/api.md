@@ -2342,7 +2342,7 @@ The sink routes accept `amplitude`, `mixpanel`, `segment` and `posthog` mappings
 (`kind: analytics`, `subject: activity`). Each mapping requires a write-only connection.
 
 Use `config` to set `user_key`, `missing_key`, `lowercase_email`, `include_titles`,
-`groups`, `group_type`, `event_format`, `segment_events` and `outcome_tests`.
+`groups`, `group_type`, `event_format`, `segment_events`, `outcome_tests` and `workflow_events`.
 For `user_key`, choose `verified_email`, `member_id` or `custom_field:<key>`.
 Verified email keys and activity titles require `events_include_personal_data`.
 Datum returns `CONFIG` with a hint if permission is missing.
@@ -2382,6 +2382,28 @@ Both formats keep the same user IDs, group keys and profile properties such as `
 ### Milestones in Outcomes
 
 Use `list_outcomes` to find milestone kinds, sources, journeys and steps. In `preview_outcome` and `save_outcome`, set `start` or `goal` to `milestone` and supply `startMilestone` or `goalMilestone`. Filter by source with `startSource` or `source`. For `journey_completed` and `milestone_completed`, optionally supply `startJourney` or `goalJourney`. For a specific milestone in that journey, also supply `startStep` or `goalStep`.
+
+### Workflow runs and outreach
+
+Set `workflow_events: true` on an analytics sink or the Postgres, Snowflake, BigQuery or S3
+activity mapping to send Datum workflow runs and outreach. The default is off.
+A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+Only events with a known member in the selected community qualify. Slack workflow
+runs and Tightknit journeys are excluded. The sink sends a start and each final
+state once per run, including a later failure. For outreach, it sends changes of
+state for each action and member. It never sends notes, messages, errors or step details.
+
+Analytics identifies the member first. Descriptive names are `Community: Workflow Started`,
+`Community: Workflow Completed`, `Community: Workflow Failed`, `Community: Workflow Skipped`
+and `Community: Outreach Recorded`, with kind, state, workflow name and service when known.
+PostHog uses snake case. Classic names follow the activity type, for example
+`Community: Workflow completed` and `Community: Outreach welcome succeeded`.
+
+Warehouses use the existing activity table with a stable UUID per event, source
+`datum`, type `workflow.<state>` or `outreach.<kind>.<state>`, the run or action ID
+in `ref` and the workflow name in `container` when known. Allow nulls in
+`connection_id`. Erasure replaces each copy with a tombstone even after the run
+expires or the sink is archived. S3 also overwrites the original object.
 
 ### Outcomes tests
 

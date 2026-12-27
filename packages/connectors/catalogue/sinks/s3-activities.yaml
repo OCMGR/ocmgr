@@ -26,6 +26,7 @@ sink:
     writes a gzipped JSONL object with activity_id as its row key and
     native JSON arrays. Select the latest delivery_sequence per activity_id
     and apply redacted tombstones.
+    Workflow runs and outreach have a null connection_id.
   actions:
     upsert:
       action: upload-file

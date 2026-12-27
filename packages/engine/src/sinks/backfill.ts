@@ -97,7 +97,7 @@ export async function backfillSinkPage(
   // that mutex while waiting for our row lock, deadlocking both transactions.
   const selected = await sinkRow(tx, sinkId);
   // Keep erasure outside the sink -> case -> member lock order.
-  if (selected.kind === 'analytics') await lockWorkspace(tx, 'shared');
+  if (selected.subject === 'activity') await lockWorkspace(tx, 'shared');
   if (selected.subject === 'organisation') await lockSinkReconciliation(tx, selected.id);
   const sink = await sinkRow(tx, selected.id, false, true);
   sinkId = sink.id;

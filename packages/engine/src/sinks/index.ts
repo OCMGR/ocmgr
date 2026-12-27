@@ -111,3 +111,4 @@ export {
   type VerifySinkResult,
   verifySink,
 } from './verification.js';
+export { sweepWorkflowEvents } from './workflow-events.js';
