@@ -670,6 +670,26 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
       expect((await getInbound(tx, legacy.id)).payload).toEqual(refs);
       const replay = await replayInbound(tx, legacy.id);
       expect((await getInbound(tx, replay.inbound_event_id)).payload).toEqual(refs);
+      const badge = await recordInbound(tx, {
+        connectionId,
+        headers: { 'x-ocmgr-provider-event': 'Yip.UserBadgeEarned' },
+        raw: Buffer.from(
+          JSON.stringify({
+            userId: '2000',
+            newBadgeId: '40',
+            newBadgeName: ' Super\u0000star ',
+            newBadgeImage: 'star.png',
+            badgeList: { Superstar: 'star.png', Newcomer: 'new.png' },
+            badgeIdList: ['40', '12'],
+          }),
+        ),
+        verified: true,
+      });
+      expect((await getInbound(tx, badge.inbound_event_id)).payload).toEqual({
+        userId: '2000',
+        newBadgeId: '40',
+        newBadgeName: 'Superstar',
+      });
       const unknown = await recordInbound(tx, {
         connectionId,
         providerEventId: randomUUID(),

@@ -12637,6 +12637,11 @@ export interface operations {
                   kind: string;
                   source: string;
                   title: string | null;
+                  /**
+                   * @description The source confirms that this happened but not when: occurred_at is when Datum received the confirmation.
+                   * @enum {string}
+                   */
+                  dated_by?: 'received';
                 }
             )[];
             nextCursor: string | null;
@@ -16577,9 +16582,9 @@ export interface operations {
                       channel?: string;
                       within_last_days?: number;
                       needs_reply?: boolean;
-                      /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
+                      /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
                       initiated_by_member?: boolean;
                     };
                   }[];
@@ -16660,9 +16665,9 @@ export interface operations {
                       channel?: string;
                       within_last_days?: number;
                       needs_reply?: boolean;
-                      /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
+                      /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
                       initiated_by_member?: boolean;
                     };
                   }[];
@@ -16743,9 +16748,9 @@ export interface operations {
                       channel?: string;
                       within_last_days?: number;
                       needs_reply?: boolean;
-                      /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
+                      /** @description Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
                       initiated_by_member?: boolean;
                     };
                   }[];
@@ -19382,7 +19387,7 @@ export interface operations {
                 tags?: string[];
                 /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
                 not_team?: boolean;
-                /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+                /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
                 first_time_contributor?: boolean;
                 /**
                  * Format: uuid
@@ -19662,7 +19667,7 @@ export interface operations {
                 tags?: string[];
                 /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
                 not_team?: boolean;
-                /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+                /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
                 first_time_contributor?: boolean;
                 /**
                  * Format: uuid
@@ -22254,7 +22259,7 @@ export interface operations {
             activityTypes: {
               source: string;
               types: string[];
-              /** @description Observed membership and account lifecycle types, excluded by is_contribution:true. */
+              /** @description Observed badge, membership and account lifecycle types, excluded by is_contribution:true. */
               lifecycleTypes: string[];
             }[];
             /** @description The closed vocabulary a filter may name, plus one entry per custom field this workspace has defined. It is the whole of it: revenue, funding, tech stack and the rest of the enrichment class are deliberately absent, because none of them is a thing this graph holds and a field that compiled to a column nobody fills would be a filter that silently matched nobody. */
@@ -27311,7 +27316,7 @@ export interface operations {
                 tags?: string[];
                 /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
                 not_team?: boolean;
-                /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+                /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
                 first_time_contributor?: boolean;
                 /**
                  * Format: uuid
@@ -27483,7 +27488,7 @@ export interface operations {
             tags?: string[];
             /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
             not_team?: boolean;
-            /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+            /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
             first_time_contributor?: boolean;
             /**
              * Format: uuid
@@ -27576,7 +27581,7 @@ export interface operations {
               tags?: string[];
               /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
               not_team?: boolean;
-              /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
               first_time_contributor?: boolean;
               /**
                * Format: uuid
@@ -27726,7 +27731,7 @@ export interface operations {
               tags?: string[];
               /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
               not_team?: boolean;
-              /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
               first_time_contributor?: boolean;
               /**
                * Format: uuid
@@ -27897,7 +27902,7 @@ export interface operations {
             tags?: string[];
             /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
             not_team?: boolean;
-            /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+            /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
             first_time_contributor?: boolean;
             /**
              * Format: uuid
@@ -27988,7 +27993,7 @@ export interface operations {
               tags?: string[];
               /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
               not_team?: boolean;
-              /** @description Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
               first_time_contributor?: boolean;
               /**
                * Format: uuid

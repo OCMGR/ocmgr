@@ -98,7 +98,7 @@ const total = (pages: Page[], key: string): number =>
 const values = (fragments: IdentityFragment[], externalId: string, field: string): string[] =>
   fragments.filter((f) => f.externalId === externalId && f.field === field).map((f) => f.value);
 
-it.each(['category', 'topic', 'post'] as const)(
+it.each(['category', 'topic', 'post', 'badge', 'badge grant'] as const)(
   'retains the %s checkpoint on malformed success responses and accepts a real empty list',
   async (kind) => {
     const categories = [{ id: 1, slug: 'first', name: 'First' }];
@@ -106,7 +106,7 @@ it.each(['category', 'topic', 'post'] as const)(
       kind === 'category'
         ? null
         : DiscourseCursor.parse({
-            stream: kind === 'topic' ? 'topics' : 'posts',
+            stream: kind === 'topic' ? 'topics' : kind === 'post' ? 'posts' : 'badges',
             categories,
             page: 2,
             before: 123,
@@ -115,6 +115,8 @@ it.each(['category', 'topic', 'post'] as const)(
     const envelope = (rows: unknown[]) => {
       if (kind === 'category') return { category_list: { categories: rows } };
       if (kind === 'topic') return { topic_list: { topics: rows } };
+      if (kind === 'badge') return { badges: rows };
+      if (kind === 'badge grant') return { user_badge_info: { user_badges: rows } };
       return { latest_posts: rows };
     };
     let payload: unknown = { errors: ['unavailable'] };
@@ -123,19 +125,25 @@ it.each(['category', 'topic', 'post'] as const)(
         Response.json(
           kind === 'topic' && new URL(String(input)).pathname === '/categories.json'
             ? { category_list: { categories } }
-            : new URL(String(input)).pathname.startsWith('/admin/users/')
-              ? []
-              : payload,
+            : kind === 'badge grant' && new URL(String(input)).pathname === '/badges.json'
+              ? { badges: [{ id: 5, name: 'Welcome' }] }
+              : new URL(String(input)).pathname.startsWith('/admin/users/')
+                ? []
+                : payload,
         ),
     });
-    const ctx = ctxFor({ profiles: false, linkedAccounts: false });
+    const ctx = ctxFor({
+      profiles: false,
+      linkedAccounts: false,
+      badges: kind.startsWith('badge'),
+    });
     await expect(connector.backfill(ctx, cursor)).rejects.toThrow(`invalid ${kind} list`);
     payload = envelope([{}]);
     await expect(connector.backfill(ctx, cursor)).rejects.toThrow(`invalid ${kind} list`);
     expect(cursor).toEqual(snapshot);
     payload = envelope([]);
     const page = await connector.backfill(ctx, cursor);
-    if (kind === 'post') {
+    if (kind === 'post' || kind.startsWith('badge')) {
       expect(page.nextCursor).toBeNull();
       expect(page.pieceStore?.['discourse:lastCompletedAt']).toBe(NOW);
     } else expect(page.nextCursor?.stream).toBe('posts');
@@ -317,7 +325,7 @@ describe('verify', () => {
 });
 
 describe('backfill', () => {
-  it('walks users, then topics per category, then posts', async () => {
+  it('walks users, then topics per category, then posts, then badges', async () => {
     const { connector, fake } = harness();
     const pages = await walk(connector, ctxFor());
     expect(pages.map((p) => p.cursor?.stream ?? 'users')).toEqual([
@@ -328,6 +336,8 @@ describe('backfill', () => {
       'topics',
       'topics',
       'posts',
+      'badges',
+      'badges',
     ]);
     // The admin list is asked for on an immutable column, ascending. The
     // default order is `last_seen_at DESC`, which reshuffles while the walk
@@ -545,9 +555,88 @@ describe('backfill', () => {
     expect(total(pages, 'skippedPosts')).toBe(1);
   });
 
+  it('reads who was granted each badge the forum lists', async () => {
+    const { connector, fake } = harness();
+    const pages = await walk(connector, ctxFor({ topics: false, posts: false }));
+    const granted = flat<ActivityEvent>(pages, 'activities').filter(
+      (a) => a.type === 'badge_granted',
+    );
+    // In badge order; the bot's grant is nobody's, and an ungranted badge costs no request.
+    expect(granted.map((a) => [a.externalId, a.identityExternalId, a.payload])).toEqual([
+      ['badge:21', '12', { badge_id: 3, title: 'Regular' }],
+      ['badge:33', '13', { badge_id: 5, title: 'Welcome' }],
+      ['badge:31', '12', { badge_id: 5, title: 'Welcome' }],
+    ]);
+    expect(granted[0]).toMatchObject({
+      occurredAt: '2024-03-01T10:00:00.000Z',
+      ref: `${BASE_URL}/badges/3/regular`,
+    });
+    expect(fake.calls.filter((path) => path === '/user_badges.json')).toHaveLength(2);
+    expect(total(pages, 'badges')).toBe(3);
+  });
+
+  it('pages a badge by offset and names holders to a key that cannot list members', async () => {
+    const { connector, fake } = harness({ padGrantsTo: 130, noAdmin: true });
+    const pages = await walk(connector, ctxFor({ topics: false, posts: false }));
+    expect(fake.urls.filter((u) => u.includes('badge_id=5')).map((u) => new URL(u).search)).toEqual(
+      ['?badge_id=5&offset=0', '?badge_id=5&offset=96'],
+    );
+    const ids = flat<ActivityEvent>(pages, 'activities').map((a) => a.externalId);
+    expect(new Set(ids).size).toBe(129);
+    expect(values(flat<IdentityFragment>(pages, 'fragments'), '12', 'handle')).toContain('ada');
+  });
+
+  it('reads the badge list once per walk across queued runs', async () => {
+    const { connector, fake } = harness();
+    const first = DiscourseCursor.parse({ stream: 'badges', categories: [] });
+    const page = await connector.backfill(ctxFor(), first);
+    expect(page.nextCursor).toMatchObject({ badge: 5 });
+    await connector.backfill(ctxFor({}, CREDENTIALS, 'run-2'), page.nextCursor);
+    expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(1);
+    await connector.backfill(ctxFor({}, CREDENTIALS, 'run-3'), first);
+    expect(fake.calls.filter((path) => path === '/badges.json')).toHaveLength(2);
+  });
+
+  it.each([false, true])(
+    'skips a deleted badge and finishes even if all badges are off (%s)',
+    async (off) => {
+      const fake = fakeDiscourse();
+      const connector = createDiscourseConnector({
+        fetch: (input, init) => {
+          const id = new URL(String(input)).searchParams.get('badge_id');
+          if (id === '3' || (off && id === '5'))
+            return Promise.resolve(new Response(null, { status: 404 }));
+          return fake.fetch(input, init);
+        },
+      });
+      const first = DiscourseCursor.parse({ stream: 'badges', categories: [] });
+      const page = await connector.backfill(ctxFor(), first);
+      expect(page.nextCursor).toMatchObject({ badge: 5, page: 0 });
+      const last = await connector.backfill(ctxFor(), page.nextCursor);
+      expect(last.activities.map((a) => a.externalId)).toEqual(off ? [] : ['badge:33', 'badge:31']);
+      expect(last.nextCursor).toBeNull();
+    },
+  );
+
+  it('resumes badges at the next one when the saved badge is gone', async () => {
+    const { connector } = harness();
+    const saved = DiscourseCursor.parse({ stream: 'badges', page: 4, badge: 4, categories: [] });
+    const page = await connector.backfill(ctxFor(), saved);
+    expect(page.activities.map((a) => a.externalId)).toEqual(['badge:33', 'badge:31']);
+    expect(page.nextCursor).toBeNull();
+  });
+
+  it('reads no badges when they are turned off', async () => {
+    const { connector, fake } = harness();
+    await walk(connector, ctxFor({ badges: false }));
+    expect(fake.calls.some((path) => path.includes('badges'))).toBe(false);
+    const saved = DiscourseCursor.parse({ stream: 'badges', categories: [] });
+    expect((await connector.backfill(ctxFor({ badges: false }), saved)).nextCursor).toBeNull();
+  });
+
   it('resumes a run from a serialised cursor, mid-stream', async () => {
     const { connector } = harness({ padPostsTo: 60 });
-    const ctx = ctxFor();
+    const ctx = ctxFor({ badges: false });
     const all = await walk(connector, ctx);
     // Two post pages: 50 then 10, walked backwards by `before`.
     const postPages = all.filter((p) => p.cursor?.stream === 'posts');
@@ -557,7 +646,7 @@ describe('backfill', () => {
 
     const { connector: second } = harness({ padPostsTo: 60 });
     const page = await second.backfill(
-      ctxFor(),
+      ctxFor({ badges: false }),
       DiscourseCursor.parse(JSON.parse(JSON.stringify(resumeFrom))),
     );
     assertTransientPrivacy(page);
@@ -571,7 +660,13 @@ describe('backfill', () => {
       connector,
       // The per-member calls are what make a padded list slow; the paging under
       // test is the list itself.
-      ctxFor({ profiles: false, linkedAccounts: false, topics: false, posts: false }),
+      ctxFor({
+        profiles: false,
+        linkedAccounts: false,
+        topics: false,
+        posts: false,
+        badges: false,
+      }),
     );
     expect(pages).toHaveLength(2);
     expect(pages[1]?.cursor?.page).toBe(2);
@@ -617,7 +712,7 @@ describe('degradations', () => {
   });
 
   /**
-   * The other two streams say so when the key cannot read them; this one used
+   * The other streams say so when the key cannot read them; this one used
    * to return an empty page and end the walk, which reads exactly like a forum
    * with no posts. `/posts.json` is refused by a `login_required` forum and by
    * a granular key scoped to users but not posts, and a run that quietly
@@ -631,6 +726,14 @@ describe('degradations', () => {
     // Members and topics are unaffected, so the run is still worth having.
     expect(total(pages, 'users')).toBeGreaterThan(0);
     expect(total(pages, 'topics')).toBeGreaterThan(0);
+  });
+
+  it.each(['/badges.json', '/user_badges.json'])('warns when %s is refused', async (path) => {
+    const { connector } = harness({ forbid: [path] });
+    const pages = await walk(connector, ctxFor());
+    expect(pages.at(-1)?.warnings?.join(' ')).toContain('Global scope');
+    expect(total(pages, 'badges')).toBe(0);
+    expect(total(pages, 'posts')).toBeGreaterThan(0);
   });
 
   /**
@@ -724,7 +827,7 @@ it('resumes topic pages against the current category selection and stream switch
     { id: 5, slug: 'support', name: 'Support' },
   ];
   const cursor = DiscourseCursor.parse({ stream: 'topics', page: 0, categories });
-  const ctx = ctxFor({ categories: ['support'], posts: false });
+  const ctx = ctxFor({ categories: ['support'], posts: false, badges: false });
   const skipped = await connector.backfill(ctx, cursor);
   expect(skipped.activities).toEqual([]);
   expect(skipped.nextCursor?.categoryIndex).toBe(1);
@@ -733,7 +836,8 @@ it('resumes topic pages against the current category selection and stream switch
   const before = fake.calls.length;
   expect((await connector.backfill(ctx, { ...cursor, stream: 'posts' })).nextCursor).toBeNull();
   expect(
-    (await connector.backfill(ctxFor({ topics: false, posts: false }), cursor)).nextCursor,
+    (await connector.backfill(ctxFor({ topics: false, posts: false, badges: false }), cursor))
+      .nextCursor,
   ).toBeNull();
   expect(fake.calls.length).toBe(before);
 });

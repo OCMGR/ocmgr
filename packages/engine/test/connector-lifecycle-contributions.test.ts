@@ -13,6 +13,7 @@ import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
@@ -170,6 +171,82 @@ it.skipIf(databaseUrl() === null)(
       await t.db.tenant(ws, refreshAnalytics);
       expect(await weeklyPeople()).toHaveLength(3);
       expect((await active()).rows).toEqual([{ members: 3 }]);
+    } finally {
+      await database?.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+it.skipIf(databaseUrl() === null)(
+  'stops counting a badge as a contribution on upgrade and refresh',
+  async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'ocmgr-badge-upgrade-'));
+    let database: TestDatabase | undefined;
+    try {
+      await cp(MIGRATIONS_FOLDER, folder, { recursive: true });
+      const path = join(folder, 'meta/_journal.json');
+      const journal = JSON.parse(await readFile(path, 'utf8')) as {
+        entries: { idx: number; tag: string }[];
+      };
+      const migration = journal.entries.find((e) => e.tag.endsWith('_badges_not_contributions'));
+      if (!migration) throw new Error('Missing badges migration');
+      journal.entries = journal.entries.filter((e) => e.idx < migration.idx);
+      await writeFile(path, JSON.stringify(journal));
+
+      const t = await freshDatabase({ migrationsFolder: folder });
+      database = t;
+      const ws = await seedWorkspace(t.system);
+      const at = new Date(Date.now() - 86_400_000).toISOString();
+      // One member only holds a badge; the other was given one for a post.
+      await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx, 'generic');
+        const lurker = await seedIdentity(tx, connection);
+        const poster = await seedIdentity(tx, connection);
+        for (const [identity, type] of [
+          [lurker, 'badge_granted'],
+          [poster, 'badge_granted'],
+          [poster, 'post'],
+        ] as const)
+          await tx.execute(sql`insert into activity_events(connection_id, identity_id, external_id, type, occurred_at)
+            values (${connection}, ${identity.id}, ${`${identity.id} ${type}`}, ${type}, ${at})`);
+        await tx.execute(sql`with org as (
+            insert into organisations (key, kind, name) values ('domain:example.org', 'email_domain', 'Example') returning id
+          ) insert into organisation_members (organisation_id,member_id)
+          select org.id, m.id from org cross join members m`);
+      });
+      const counts = async () => ({
+        days: (
+          await runQuery(t.db, ws, {
+            sql: 'select contributions from analytics.contribution_days order by contributions',
+          })
+        ).rows.map((row) => row.contributions),
+        weekly: (
+          await t.db.tenant(ws, (tx) =>
+            tx.execute(
+              sql`select distinct member_id from analytics_private.organisation_activity_weeks`,
+            ),
+          )
+        ).rows.length,
+      });
+      await t.db.tenant(ws, refreshAnalytics);
+      expect(await counts()).toEqual({ days: [1, 2], weekly: 2 });
+
+      await runMigrations(t.pool);
+      expect(await counts()).toEqual({ days: [1], weekly: 1 });
+      expect(
+        (
+          await runQuery(t.db, ws, {
+            sql: 'select distinct type, is_contribution from analytics.activity order by type',
+          })
+        ).rows,
+      ).toEqual([
+        { type: 'badge_granted', is_contribution: false },
+        { type: 'post', is_contribution: true },
+      ]);
+      await t.db.tenant(ws, refreshAnalytics);
+      expect(await counts()).toEqual({ days: [1], weekly: 1 });
     } finally {
       await database?.close();
       await rm(folder, { recursive: true, force: true });

@@ -3,8 +3,8 @@
  * path: which stored `activity_events.type` it is, and the kind it is shown as
  * beside the milestones Tightknit reports.
  *
- * Each connector's own spelling is listed. `badge_granted` is what a push or a
- * CSV calls a badge.
+ * Each connector's own spelling is listed. `badge_granted` is
+ * Discourse's and Gainsight Customer Communities'.
  *
  * `activity_events_milestone_idx` is partial on exactly these types, so a type
  * added here needs a migration that rebuilds it. A test holds the two together.

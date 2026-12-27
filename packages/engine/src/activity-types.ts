@@ -155,7 +155,6 @@ export const VOCABULARY_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   'gradual.course_enrollment_terminated',
   'gradual.certificate_issued',
   'gradual.certificate_revoked',
-  'badge_granted',
 ]);
 
 /**

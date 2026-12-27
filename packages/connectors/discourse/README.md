@@ -1,7 +1,7 @@
 # @ocmgr/connector-discourse
 
-The `discourse` connector: a Discourse forum's members, categories, topics and
-posts, plus signed webhooks for live updates.
+The `discourse` connector: a Discourse forum's members, categories, topics,
+posts and badges, plus signed webhooks for live updates.
 
 A forum is where a community writes things down about itself, and Discourse's
 admin API hands over three things no other source does:
@@ -312,6 +312,7 @@ with `Retry-After` and `Discourse-Rate-Limit-Error-Code`, and
 | `users` | `/admin/users/list/active.json?show_emails=true&order=created&asc=true&page=N` | 100 rows a page. Plus `/u/{username}.json` and `/admin/users/{id}.json` per member, each switchable off. |
 | `topics` | `/c/{slug}/{id}.json?page=N` per category | Pages on `more_topics_url`, which Discourse only sends when there *is* another page. |
 | `posts` | `/posts.json?before=<post id>` | 50 a page, walking backwards by id through the whole forum. |
+| `badges` | `/badges.json`, then `/user_badges.json?badge_id=<id>&offset=N` per badge | 96 grants a page. Only badges the forum lists and has granted. Needs a key with Global scope. |
 
 `order=created&asc=true` on the member list is not cosmetic. The default order
 for that endpoint is `last_seen_at DESC`, which changes *while the walk is
@@ -344,6 +345,14 @@ the `topic_created` webhook mints. Ingest keys activity on
 `(connection_id, external_id)`, so the event is stored once however many paths
 find it.
 
+### Badges
+
+A grant becomes one `badge_granted` activity, `badge:<id of the grant>`, titled
+with the badge's name. It shows in Milestones & events and is not a contribution:
+the forum gives most badges by itself, for posts that already count. The post a
+badge was granted for is not kept, because it can be a personal message. Taking
+a badge back is not imported, so the milestone stays.
+
 ### Post text
 
 Never stored (ADR 0007, and ADR 0038 retired the old `storeText` opt-in: the
@@ -365,8 +374,8 @@ instead.
 
 Store the forum-generated secret in `DISCOURSE_WEBHOOK_SECRET`, then run Prepare
 webhook and copy its complete private URL into Admin → API → Webhooks as the
-payload URL. Use content type `application/json`, with User, Topic, Post and Like
-events ticked. The prepared URL contains a separate connection-specific secret;
+payload URL. Use content type `application/json`, with User, Topic, Post, Like
+and Badge events ticked. The prepared URL contains a separate connection-specific secret;
 without either credential the delivery is refused.
 
 Verification is `X-Discourse-Event-Signature: sha256=<hex>`, an HMAC-SHA256 of
@@ -399,8 +408,12 @@ unknown headers would
 otherwise fail every delivery, four of which deactivate the webhook.
 
 Handled: `user_created`, `user_updated`, `topic_created`, `post_created`,
-`post_liked` (also accepting `like_created` for compatibility), plus the "Ping"
-button. Anything else acks and does nothing —
+`post_liked` (also accepting `like_created` for compatibility) and
+`user_badge_granted`, plus the "Ping" button. Badge names come from
+`/badges.json`. The list is cached for 15 minutes and refreshed on a miss if
+the delivery arrived after the last read. Unlisted badges and grants for which
+the forum refuses the list are skipped. Temporary failures are retried
+for a day. Anything else acks and does nothing —
 Discourse deactivates a webhook after four consecutive 404s or 410s, so an
 unrecognised event must never look like a failure.
 
@@ -436,7 +449,7 @@ importing it would only widen the erasure surface.
 | `baseUrl` | — | The forum root. Required. |
 | `enabled` | unset (off) | Opt into daily full reconciliation; webhooks/manual ingest are independent. |
 | `categories` | every category | Restrict the topic walk (ids or slugs). |
-| `topics` / `posts` | `true` | Stream switches. |
+| `topics` / `posts` / `badges` | `true` | Stream switches. `badges` also turns off the badge webhook. |
 | `profiles` | `true` | `/u/{username}.json` per member. |
 | `linkedAccounts` | `true` | `/admin/users/{id}.json` per member. |
 | `maxProfileCalls` / `maxAccountCalls` | `100` | Per backfill page. |

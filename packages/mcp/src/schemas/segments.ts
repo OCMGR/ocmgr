@@ -325,7 +325,7 @@ export const ListSegmentFieldsOutput = z.object({
         lifecycleTypes: z
           .array(z.string())
           .describe(
-            'Observed membership and account lifecycle types, excluded by is_contribution:true.',
+            'Observed badge, membership and account lifecycle types, excluded by is_contribution:true.',
           ),
       }),
     )

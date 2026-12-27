@@ -669,6 +669,60 @@ describe('Gainsight CC Basic Auth event callbacks', () => {
     expect(result.activities[0]?.occurredAt).toBe('2018-01-02T10:00:00.000Z');
     expect(result.activities[1]?.occurredAt).toBe(now);
   });
+  it('reads an earned badge once per user and badge, dated by its receipt', async () => {
+    let user: unknown = { userid: '2000', username: 'ada', email: 'ada@example.com' };
+    const t = transport((url) => {
+      if (url.pathname === '/oauth2/token') return token;
+      expect(url.pathname).toBe('/user/2000');
+      return user ?? new Response(null, { status: 404 });
+    });
+    const connector = createGainsightCcConnector({ fetch: t.fetcher });
+    const earned = (body: Record<string, unknown> = {}) =>
+      handle(
+        connector,
+        context(),
+        webhook('Yip.UserBadgeEarned', {
+          userId: '2000',
+          newBadgeName: 'Superstar',
+          newBadgeImage: 'star.png',
+          newBadgeId: '40',
+          badgeList: { Superstar: 'star.png', Newcomer: 'new.png' },
+          badgeIdList: ['40', '12'],
+          ...body,
+        }),
+      );
+    expect(await earned({ userId: '0' })).toEqual({ fragments: [], activities: [] });
+    const first = await earned();
+    expect(first.activities).toEqual([
+      {
+        source: 'gainsight-cc',
+        connectionId: 'connection',
+        ingestRunId: 'run',
+        externalId: 'badge:2000:40',
+        identityExternalId: '2000',
+        type: 'badge_granted',
+        occurredAt: now,
+        payload: { badgeId: '40', title: 'Superstar', datedBy: 'received' },
+      },
+    ]);
+    expect(first.fragments.find((f) => f.field === 'handle')).toMatchObject({
+      externalId: '2000',
+      value: 'ada',
+    });
+    // The list of badges held changes as more are earned; the entry does not.
+    expect((await earned({ badgeIdList: ['40', '12', '9'] })).activities[0]?.externalId).toBe(
+      'badge:2000:40',
+    );
+    expect((await earned({ newBadgeName: undefined })).activities[0]?.payload).toEqual({
+      badgeId: '40',
+      datedBy: 'received',
+    });
+    await expect(earned({ newBadgeId: undefined })).rejects.toThrow();
+    user = { userid: '7' };
+    await expect(earned()).rejects.toThrow('different ID');
+    user = null;
+    expect(await earned()).toEqual({ fragments: [], activities: [] });
+  });
   it('refuses unsupported events and a missing subscription event name', async () => {
     const connector = createGainsightCcConnector({
       fetch: transport(() => {

@@ -25,6 +25,7 @@ import {
   milestoneTitleSql,
   newestFirst,
   quizSql,
+  receivedSql,
 } from './milestone-activity.js';
 import {
   checkOperations,
@@ -727,6 +728,7 @@ export const timelineOutput = z.object({
         kind: z.string(),
         source: z.string(),
         title: z.string().nullable(),
+        dated_by: view.shape.dated_by,
       }),
     ]),
   ),
@@ -768,7 +770,7 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
   const rows = (
     await tx.execute<{ type: string; id: string; at: string; dated_by: string | null }>(sql`
  with contributions as (
- select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? milestoneTitleSql : sql`null::text`} as title,null::text as state,null::text as evidence,null::text as dated_by
+ select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? milestoneTitleSql : sql`null::text`} as title,null::text as state,null::text as evidence,case when ${receivedSql} then 'received' end as dated_by
  ${activityFrom(false, true)} where ${where} and ${contributed}
  ), outreach as (
  select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence,null::text as dated_by

@@ -492,6 +492,51 @@ describe.skipIf(databaseUrl() === null)('Provider intake inspection credential b
     }
   });
 
+  it.each(['user_badge_granted', 'user_badge_revoked'])(
+    'stores only the Discourse grant fields for %s',
+    async (event) => {
+      const connectionId = await run((tx) => seedConnection(tx, 'discourse'));
+      const grant = { id: 31, badge_id: 5, user_id: 12, granted_at: '2024-03-01T10:00:00Z' };
+      const receive = (raw: string) =>
+        run((tx) =>
+          recordInbound(tx, {
+            connectionId,
+            raw: Buffer.from(raw),
+            headers: { 'x-discourse-event': event },
+            verified: true,
+            rememberDelivery: true,
+          }),
+        );
+      const stored = (id: string) =>
+        run(async (tx) => {
+          const e = schema.inboundEvents;
+          return (
+            await tx
+              .select({ payload: e.payload, rawPayload: e.rawPayload })
+              .from(e)
+              .where(eq(e.id, id))
+          )[0];
+        });
+      for (const extra of ['text', 'raw\0']) {
+        const raw = JSON.stringify({
+          extra,
+          user_badge: { ...grant, granted_by_id: 2, post_id: 3, post_number: 4, topic_id: 5 },
+        });
+        const receipt = await receive(raw);
+        expect(receipt.duplicate).toBe(false);
+        expect((await receive(raw)).duplicate).toBe(true);
+        expect(await stored(receipt.inbound_event_id)).toEqual({
+          payload: { user_badge: grant },
+          rawPayload: null,
+        });
+      }
+      expect(await stored((await receive('{bad')).inbound_event_id)).toEqual({
+        payload: {},
+        rawPayload: null,
+      });
+    },
+  );
+
   it('discards the transport copy of a like on a Discourse whisper', async () => {
     const discourse = await run((tx) => seedConnection(tx, 'discourse'));
     const receipt = await run((tx) =>

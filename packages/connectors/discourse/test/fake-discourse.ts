@@ -11,7 +11,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADMIN_PAGE_SIZE, POSTS_PAGE_SIZE } from '../src/index.js';
+import { ADMIN_PAGE_SIZE, BADGES_PAGE_SIZE, POSTS_PAGE_SIZE } from '../src/index.js';
 
 const DIR = join(import.meta.dirname, 'fixtures', 'api');
 
@@ -70,6 +70,8 @@ export interface FakeOptions {
   padUsersTo?: number;
   /** Pad `/posts.json` with generated posts so the `before` walk really pages. */
   padPostsTo?: number;
+  /** Pad the "Welcome" badge with generated grants so its `offset` walk really pages. */
+  padGrantsTo?: number;
 }
 
 export interface FakeDiscourse {
@@ -163,6 +165,27 @@ export function fakeDiscourse(options: FakeOptions = {}): FakeDiscourse {
   }
   allPosts.sort((a, b) => b.id - a.id);
 
+  // Newest first, as `UserBadgesController#index` orders them. Badge 9 is one
+  // the forum hides: it has a grant, and `/badges.json` does not list it.
+  const badges = [
+    { id: 5, name: 'Welcome', slug: 'welcome', grant_count: 2 },
+    { id: 3, name: 'Regular', slug: 'regular', grant_count: 1 },
+    { id: 7, name: 'Never granted', slug: 'never-granted', grant_count: 0 },
+  ];
+  const grant = (id: number, badge_id: number, user_id: number) => ({
+    id,
+    badge_id,
+    user_id,
+    granted_by_id: -1,
+    granted_at: '2024-03-01T10:00:00.000Z',
+    created_at: '2024-03-01T10:05:00.000Z',
+    post_id: 9005,
+    topic_id: 101,
+  });
+  const grants = [grant(33, 5, 13), grant(32, 5, -1), grant(31, 5, 12), grant(21, 3, 12)];
+  for (let i = grants.length; i < (options.padGrantsTo ?? 0); i += 1)
+    grants.push(grant(100 + i, 5, 12));
+
   const listRow = (u: RawUser): RawUser => {
     const row = { ...u };
     if (options.noEmails === true && u.id !== me.id && u.staged !== true) {
@@ -253,6 +276,22 @@ export function fakeDiscourse(options: FakeOptions = {}): FakeDiscourse {
             ? { more_topics_url: `/c/${slug}/${category[2]}?page=${page + 1}` }
             : {}),
         },
+      });
+    }
+
+    if (path === '/badges.json') return json({ badges, badge_types: [] });
+    if (path === '/user_badges.json') {
+      const badge = Number(url.searchParams.get('badge_id'));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const rows = grants
+        .filter((row) => row.badge_id === badge)
+        .slice(offset, offset + BADGES_PAGE_SIZE);
+      return json({
+        badges: badges.filter((row) => row.id === badge),
+        users: allUsers
+          .filter((user) => rows.some((row) => row.user_id === user.id))
+          .map(({ id, username, name }) => ({ id, username, name })),
+        user_badge_info: { grant_count: 99, user_badges: rows },
       });
     }
 

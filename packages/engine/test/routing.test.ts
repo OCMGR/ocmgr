@@ -60,6 +60,7 @@ import {
   RoutingTokenMissingError,
   redactMember,
   refreshDeliveriesForMember,
+  routingCandidate,
   runDiscover,
   sendRoutingTest,
   sendUserTest,
@@ -987,6 +988,19 @@ describe.skipIf(!hasDb)('routing', () => {
       expect((await dbx.db.tenant(ws, (tx) => evaluateActivity(tx, second))).matched).toHaveLength(
         0,
       );
+    });
+
+    it('announces a first post, not a badge earned before it', async () => {
+      await seedRule({ name: 'newcomers', filter: { first_time_contributor: true } });
+      const badge = await seedActivity({
+        type: 'badge_granted',
+        occurredAt: new Date('2026-09-07T09:30:00.000Z'),
+      });
+      const post = await seedActivity({ externalId: 'first' });
+      expect((await dbx.db.tenant(ws, (tx) => routingCandidate(tx, badge)))?.firstOnSource).toBe(
+        false,
+      );
+      expect((await dbx.db.tenant(ws, (tx) => evaluateActivity(tx, post))).matched).toHaveLength(1);
     });
 
     it('does not announce what happened before the rule existed', async () => {

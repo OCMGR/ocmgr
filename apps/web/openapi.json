@@ -20130,6 +20130,13 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "dated_by": {
+                                "type": "string",
+                                "enum": [
+                                  "received"
+                                ],
+                                "description": "The source confirms that this happened but not when: occurred_at is when Datum received the confirmation."
                               }
                             },
                             "required": [
@@ -31628,11 +31635,11 @@
                                           },
                                           "is_contribution": {
                                             "type": "boolean",
-                                            "description": "Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest."
+                                            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
                                           },
                                           "initiated_by_member": {
                                             "type": "boolean",
-                                            "description": "Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
+                                            "description": "Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
                                           }
                                         },
                                         "additionalProperties": false
@@ -31852,11 +31859,11 @@
                                           },
                                           "is_contribution": {
                                             "type": "boolean",
-                                            "description": "Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest."
+                                            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
                                           },
                                           "initiated_by_member": {
                                             "type": "boolean",
-                                            "description": "Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
+                                            "description": "Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
                                           }
                                         },
                                         "additionalProperties": false
@@ -32076,11 +32083,11 @@
                                           },
                                           "is_contribution": {
                                             "type": "boolean",
-                                            "description": "Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest."
+                                            "description": "Exclude badges, membership events and account lifecycle events when true. Select only those events when false. Reactions count as contributions, matching the digest."
                                           },
                                           "initiated_by_member": {
                                             "type": "boolean",
-                                            "description": "Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
+                                            "description": "Exclude reactions, votes, stars, forks, badges, membership events and account events when true, as Activity’s “Started by the member” does. Select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
                                           }
                                         },
                                         "additionalProperties": false
@@ -39174,7 +39181,7 @@
                             },
                             "first_time_contributor": {
                               "type": "boolean",
-                              "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                              "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                             },
                             "member": {
                               "type": "string",
@@ -39948,7 +39955,7 @@
                             },
                             "first_time_contributor": {
                               "type": "boolean",
-                              "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                              "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                             },
                             "member": {
                               "type": "string",
@@ -46362,7 +46369,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Observed membership and account lifecycle types, excluded by is_contribution:true."
+                            "description": "Observed badge, membership and account lifecycle types, excluded by is_contribution:true."
                           }
                         },
                         "required": [
@@ -60421,7 +60428,7 @@
                               },
                               "first_time_contributor": {
                                 "type": "boolean",
-                                "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                                "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                               },
                               "member": {
                                 "type": "string",
@@ -60862,7 +60869,7 @@
                       },
                       "first_time_contributor": {
                         "type": "boolean",
-                        "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                        "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                       },
                       "member": {
                         "type": "string",
@@ -61116,7 +61123,7 @@
                         },
                         "first_time_contributor": {
                           "type": "boolean",
-                          "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                         },
                         "member": {
                           "type": "string",
@@ -61513,7 +61520,7 @@
                         },
                         "first_time_contributor": {
                           "type": "boolean",
-                          "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                         },
                         "member": {
                           "type": "string",
@@ -61819,7 +61826,7 @@
                       },
                       "first_time_contributor": {
                         "type": "boolean",
-                        "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                        "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                       },
                       "member": {
                         "type": "string",
@@ -62067,7 +62074,7 @@
                         },
                         "first_time_contributor": {
                           "type": "boolean",
-                          "description": "Only somebody’s first activity on this source. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
                         },
                         "member": {
                           "type": "string",

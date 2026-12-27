@@ -66,6 +66,14 @@ function activityEvidenceSql() {
     else 'reported' end`;
 }
 
+/**
+ * Whether the row is dated by when Datum was told, because its source gave no
+ * time: a Gainsight badge, whose payload says so, and a Luma cancellation.
+ */
+export const receivedSql = sql<boolean>`((i.source_kind = 'gainsight-cc' and a.type = 'badge_granted'
+    and coalesce(a.payload->>'datedBy' = 'received', false))
+  or (i.source_kind = 'luma' and a.type = 'event_registration_cancelled'))`;
+
 /** Circle's confirmations, dated by when Datum received them. */
 export const attendanceSql = sql`(select o.id, o.connection_id, o.identity_id, 'attendance' as type,
     o.observed_at as occurred_at, o.created_at, 'succeeded' as state,
@@ -111,6 +119,7 @@ interface Row extends Record<string, unknown> {
   title: string | null;
   at: string;
   imported_at: string;
+  received: boolean;
 }
 
 const byTime = (x: { at: string; id: string }, y: { at: string; id: string }) =>
@@ -142,6 +151,7 @@ export async function importedMilestones(
     from: SQL,
     stateOf: SQL,
     title: SQL,
+    dated: SQL,
     only: SQL,
     evidenceOf = sql`'confirmed'::text`,
   ) =>
@@ -149,6 +159,7 @@ export async function importedMilestones(
       await tx.execute<Row>(sql`
         select a.id, i.member_id, a.type, ${stateOf} as state, i.source_kind as source, ${title} as title,
           ${evidenceOf} as evidence, left(c.name, 128) as connection,
+          ${dated} as received,
           ${instantKey(sql`a.occurred_at`)} as at, ${instantKey(sql`a.created_at`)} as imported_at
         from ${from} join identities i on i.id = a.identity_id
         left join connections c on c.id = a.connection_id
@@ -166,18 +177,20 @@ export async function importedMilestones(
         sql`activity_events a`,
         sql`'succeeded'`,
         actionTitleSql,
+        receivedSql,
         milestoneActivitySql(kind),
         activityEvidenceSql(),
       )),
     );
   if (happened && (!kind || kind === 'event_attended'))
-    rows.push(...(await read(attendanceSql, sql`a.state`, sql`a.title`, sql`true`)));
+    rows.push(...(await read(attendanceSql, sql`a.state`, sql`a.title`, sql`true`, sql`true`)));
   if (!kind || kind === 'quiz_taken')
     rows.push(
       ...(await read(
         quizSql,
         sql`a.state`,
         sql`a.title`,
+        sql`false`,
         state ? sql`a.state = ${state}` : sql`true`,
       )),
     );
@@ -199,8 +212,6 @@ export async function importedMilestones(
       title: row.title,
       at: row.at,
       importedAt: row.imported_at,
-      received:
-        row.type === 'attendance' ||
-        (row.source === 'luma' && row.type === 'event_registration_cancelled'),
+      received: row.received,
     }));
 }

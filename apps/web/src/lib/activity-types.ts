@@ -102,7 +102,7 @@ export function eventVerb(type: string): string {
  */
 export const SOURCE_TYPES: Record<string, readonly string[]> = {
   slack: ['message', 'reaction', 'join', 'membership', 'deactivated'],
-  discourse: ['topic_created', 'post_created', 'like', 'suspended'],
+  discourse: ['topic_created', 'post_created', 'like', 'suspended', 'badge_granted'],
   github: ['issue', 'pr', 'discussion', 'comment', 'commit', 'star', 'fork'],
   discord: ['thread_created', 'message', 'joined'],
   flarum: ['discussion_created', 'post_created', 'member_joined'],
@@ -147,6 +147,7 @@ export const SOURCE_TYPES: Record<string, readonly string[]> = {
     'gainsight-cc.idea.created',
     'gainsight-cc.article.created',
     'gainsight-cc.productUpdate.created',
+    'badge_granted',
   ],
   gradual: [
     'gradual.forum_post_created',

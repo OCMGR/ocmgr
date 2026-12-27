@@ -2,8 +2,8 @@
  * Connection config and the backfill cursor for the `discourse` connector.
  *
  * The streams run in one order — the whole member list, then topics per
- * category, then the site-wide post stream — so the cursor is
- * `{stream, page, before, categoryIndex}` and a run resumes anywhere.
+ * category, then the site-wide post stream, then badges — so the cursor is
+ * `{stream, page, before, categoryIndex, badge}` and a run resumes anywhere.
  */
 import { ConnectorBaseUrl, stripTrailingCharacters } from '@ocmgr/core';
 import { z } from 'zod';
@@ -42,6 +42,11 @@ export const DiscourseConfig = z.strictObject({
   topics: z.boolean().default(true),
   /** Walk `/posts.json` backwards through the whole forum for `post_created`. */
   posts: z.boolean().default(true),
+  /**
+   * Read who was granted each badge the forum lists, as `badge_granted`. One
+   * request per 96 grants. Off also ignores the badge webhook.
+   */
+  badges: z.boolean().default(true),
   /**
    * Fetch `/u/{username}.json` per member for the bio, website, location and
    * custom user fields — the profile slots that carry the cross-references the
@@ -89,8 +94,15 @@ export const DiscourseConfig = z.strictObject({
 });
 export type DiscourseConfig = z.infer<typeof DiscourseConfig>;
 
-export const DISCOURSE_STREAMS = ['users', 'topics', 'posts'] as const;
+export const DISCOURSE_STREAMS = ['users', 'topics', 'posts', 'badges'] as const;
 export type DiscourseStream = (typeof DISCOURSE_STREAMS)[number];
+
+/** The streams a run walks after the member list. */
+export interface DiscourseStreams {
+  topics: boolean;
+  posts: boolean;
+  badges: boolean;
+}
 
 /** A category as discovery found it. Subcategories are flattened into the list. */
 export const DiscourseCategoryRef = z.strictObject({
@@ -105,15 +117,20 @@ export const DiscourseCursor = z.strictObject({
   stream: z.enum(DISCOURSE_STREAMS),
   /**
    * The `users` stream's admin page (1-based, as `AdminUserIndexQuery` reads
-   * it) and the `topics` stream's topic-list page (0-based, as `TopicQuery`
-   * reads it). Two conventions in one field because they are two different
-   * streams' pages and neither is ever read by the other.
+   * it), the `topics` stream's topic-list page (0-based, as `TopicQuery`
+   * reads it) and the `badges` stream's page of one badge's grants (0-based).
+   * Different conventions in one field because no stream reads another's page.
    */
   page: z.number().int().nonnegative().default(1),
   /** `/posts.json?before=<post id>`; `null` starts at the newest post. */
   before: z.number().int().positive().nullable().default(null),
   /** Index into `categories` for the `topics` stream; ignored by the others. */
   categoryIndex: z.number().int().nonnegative().default(0),
+  /**
+   * The badge the `badges` stream is reading, by id: badges are walked in id
+   * order, so one created or hidden meanwhile does not move the others.
+   */
+  badge: z.number().int().positive().optional(),
   /**
    * The categories as discovered when the run started, so a resumed run walks
    * the same list even if one was created or deleted meanwhile. Without it a
@@ -142,11 +159,15 @@ export function initialCursor(categories: readonly DiscourseCategoryRef[]): Disc
 export function advance(
   cur: DiscourseCursor,
   categories: readonly DiscourseCategoryRef[],
-  options: { topics: boolean; posts: boolean },
+  options: DiscourseStreams,
 ): DiscourseCursor | null {
   const rest = { categories: [...categories] };
+  const badgesStream = (): DiscourseCursor | null =>
+    options.badges ? { stream: 'badges', page: 0, before: null, categoryIndex: 0, ...rest } : null;
   const postsStream = (): DiscourseCursor | null =>
-    options.posts ? { stream: 'posts', page: 1, before: null, categoryIndex: 0, ...rest } : null;
+    options.posts
+      ? { stream: 'posts', page: 1, before: null, categoryIndex: 0, ...rest }
+      : badgesStream();
   const topicsAt = (index: number): DiscourseCursor | null =>
     options.topics && index < categories.length
       ? { stream: 'topics', page: 0, before: null, categoryIndex: index, ...rest }
@@ -154,6 +175,7 @@ export function advance(
 
   if (cur.stream === 'users') return topicsAt(0) ?? postsStream();
   if (cur.stream === 'topics') return topicsAt(cur.categoryIndex + 1) ?? postsStream();
+  if (cur.stream === 'posts') return badgesStream();
   return null;
 }
 

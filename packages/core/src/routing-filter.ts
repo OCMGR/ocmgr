@@ -83,7 +83,7 @@ export const RoutingFilterInput = z
       .boolean()
       .optional()
       .describe(
-        'Only somebody’s first activity on this source. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new.',
+        'Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new.',
       ),
     /** Only this member, following merges: the "Notify me" watch (ADR 0036). */
     member: z
