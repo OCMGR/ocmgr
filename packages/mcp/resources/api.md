@@ -348,8 +348,7 @@ For local writes, set `OCMGR_MCP_WRITE=1`. Use `explore` for reads and `act` for
 calls with `dry_run` and `plan_hash`. Use a normal connection, REST
 or the CLI for administration.
 
-Compact and act listings omit the statements report and reset. Explore can describe
-these tools. To run them, use direct calls or full discovery with admin scope.
+The statements report and reset work only from the [instance terminal](https://ocmgr.com/docs/self-hosting/telemetry). MCP refuses `get_db_statements` and `reset_db_statements` for every role.
 
 You can call a permitted tool directly even when compact discovery omits it.
 In Explore, `ocmgr.search` finds tools. `ocmgr.help` lists their arguments.
@@ -427,6 +426,7 @@ Help includes input and output JSON schemas with field descriptions shortened to
 240 characters and schema depth capped at ten or less to fit 48KiB.
 `schemaCompacted` indicates a shortened schema. Datum validates requests against
 the full schema.
+
 `ocmgr.call(name,args,{pick:["members.name","nextCursor"]})` returns the ordinary result, or `{error:{code,message}}`.
 Optional `pick` selects dotted paths, per nested array element, before results enter
 the sandbox and before per-call/cumulative byte accounting. Unknown paths are
