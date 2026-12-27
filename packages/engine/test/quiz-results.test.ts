@@ -71,7 +71,7 @@ describe.skipIf(databaseUrl() === null)('current account quiz results', () => {
     });
     return { ws, ...data };
   }
-  it('records only known accounts without activities, observations or matcher effects', async () => {
+  it('records and announces only known accounts, without observations or matcher effects', async () => {
     const { ws, connectionId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {
       const result = await ingest(tx, {
@@ -84,11 +84,13 @@ describe.skipIf(databaseUrl() === null)('current account quiz results', () => {
       expect(result).toMatchObject({
         identitiesCreated: 0,
         observations: 0,
-        activityEvents: 0,
-        touchedIdentityIds: [],
+        activityEvents: 1,
+        touchedIdentityIds: [identity.id],
         quizResults: { written: 1, unknown: 1, erased: 0 },
       });
-      expect(await tx.select().from(schema.outboundEvents)).toHaveLength(0);
+      expect(await tx.select().from(schema.outboundEvents)).toMatchObject([
+        { topic: 'activity.created', payload: { type: 'circle.quiz_failed' } },
+      ]);
       expect(await tx.select().from(schema.identityKeys)).toHaveLength(0);
       expect((await getMember(tx, identity.memberId)).identities[0]?.quizResults).toBeUndefined();
       expect(

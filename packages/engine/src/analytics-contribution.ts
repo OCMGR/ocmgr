@@ -1,9 +1,11 @@
+import { RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
 import { type SQL, sql } from 'drizzle-orm';
 
 /**
  * The one definition of a contribution: any activity but these
- * types. They are channel membership and account lifecycle rows, and badges,
- * which a forum gives by itself for posts that already count — the Slack
+ * types. They are channel membership and account lifecycle rows, badges,
+ * which a forum gives by itself for posts that already count, and the
+ * milestones Tightknit and Circle report as records of their own — the Slack
  * poll's daily refresh stamps a `membership` row with the ingest clock for
  * every member newly in a channel, so counting them would make a newcomer who
  * only joined a channel "active" that week.
@@ -63,16 +65,30 @@ export const NON_CONTRIBUTION_TYPES = [
   'gradual.space_joined',
   'gradual.space_removed',
   'badge_granted',
+  'tightknit.event_registered',
+  'tightknit.event_unregistered',
+  'tightknit.award_given',
+  'tightknit.milestone_completed',
+  'tightknit.journey_completed',
+  'circle.event_attended',
+  'circle.quiz_passed',
+  'circle.quiz_failed',
+  'circle.quiz_taken',
 ] as const;
+
+const literals = (types: readonly string[]) => sql.raw(`(${types.map((t) => `'${t}'`).join(',')})`);
 
 /**
  * The list as an SQL literal, `('membership',…)`, for `type not in` — a
  * literal rather than parameters, so presence reads retain their query plans.
  * Safe to inline: the values are the constants above.
  */
-export const NON_CONTRIBUTION_SQL = sql.raw(
-  `(${NON_CONTRIBUTION_TYPES.map((t) => `'${t}'`).join(',')})`,
-);
+export const NON_CONTRIBUTION_SQL = literals(NON_CONTRIBUTION_TYPES);
+
+/** The activity that announces a milestone recorded elsewhere, for `type not in`. */
+export const RECORDED_MILESTONE_SQL = literals(RECORDED_MILESTONE_TYPES);
+/** Something a member was given or finished: never the sign that somebody new showed up. */
+export const MILESTONE_ONLY_SQL = literals(['badge_granted', ...RECORDED_MILESTONE_TYPES]);
 
 /** `type` is a contribution: the one test every contribution count shares. */
 export const isContributionSql = (type: SQL, expected = true): SQL =>

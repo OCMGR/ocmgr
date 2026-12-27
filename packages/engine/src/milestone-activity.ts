@@ -13,12 +13,14 @@ import { getWorkspaceSettings } from './team-state.js';
 
 /**
  * Milestones and events that connected sources import, read where they are
- * already stored. Nothing is copied: an entry is counted once, follows merges
- * and splits, and goes when its member is erased.
+ * already stored. An entry is counted once, follows merges and splits, and goes
+ * when its member is erased.
  *
- * Most are activity. Circle's confirmed attendance and quiz results are not,
- * and stay out of the feed and every contribution count (ADR 0044): Circle does
- * not say when somebody attended, and only the latest attempt at a quiz is kept.
+ * Most are activity. Circle's confirmed attendance and quiz results have their
+ * own records, and are read from those: Circle does not say when somebody
+ * attended, and only the latest attempt at a quiz is kept. The activity that
+ * announces them (recorded-milestones.ts) is left out here, and out of every
+ * contribution count.
  */
 
 /** Where in time a row sits, to the microsecond, in text that sorts as time does. */
@@ -68,11 +70,13 @@ function activityEvidenceSql() {
 
 /**
  * Whether the row is dated by when Datum was told, because its source gave no
- * time: a Gainsight badge, whose payload says so, and a Luma cancellation.
+ * time: a Gainsight badge, whose payload says so, a Luma cancellation, and the
+ * activity that announces Circle's live attendance.
  */
 export const receivedSql = sql<boolean>`((i.source_kind = 'gainsight-cc' and a.type = 'badge_granted'
     and coalesce(a.payload->>'datedBy' = 'received', false))
-  or (i.source_kind = 'luma' and a.type = 'event_registration_cancelled'))`;
+  or (i.source_kind = 'luma' and a.type = 'event_registration_cancelled')
+  or a.type = 'circle.event_attended')`;
 
 /** Circle's confirmations, dated by when Datum received them. */
 export const attendanceSql = sql`(select o.id, o.connection_id, o.identity_id, 'attendance' as type,

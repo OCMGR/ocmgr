@@ -63,6 +63,7 @@ import { valueNorm } from './normalise.js';
 import { enrolActivities } from './outcomes.js';
 import { presenceIdentityIds, recordPresence } from './presence.js';
 import { recordQuizResults } from './quiz-results.js';
+import { circleMilestones } from './recorded-milestones.js';
 import { retainedActivityContext } from './retained-activity-context.js';
 import { shownExternalId } from './review-export.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
@@ -522,6 +523,11 @@ export async function ingest(
     result.activityEventsSkipped += count - activities.length;
   }
 
+  // The records below are written further down. Here they join the page's
+  // activity, so that they reach webhooks, workflows, sinks and outcomes.
+  const recorded = new Set(await circleMilestones(tx, { ...input, fragments, activities }));
+  if (recorded.size) activities = [...activities, ...recorded];
+
   // -- identities -----------------------------------------------------------
   const sourceOf = new Map<string, IdentityFragment['source']>();
   for (const f of fragments) if (!sourceOf.has(f.externalId)) sourceOf.set(f.externalId, f.source);
@@ -592,7 +598,10 @@ export async function ingest(
     return false;
   };
   fragments = fragments.filter((f) => keep(f.externalId));
-  activities = activities.filter((a) => keep(a.identityExternalId));
+  // The record a milestone came with is counted where it is dropped.
+  activities = activities.filter((a) =>
+    recorded.has(a) ? !suppressed.has(a.identityExternalId) : keep(a.identityExternalId),
+  );
   const labels = input.labels?.filter((a) => keep(a.externalId));
   const crmAssertions = input.crmAssertions?.filter(
     (a) => a.objectType !== 'contact' || keep(`id:${a.externalId}`),
@@ -979,7 +988,8 @@ export async function ingest(
       a.occurredAt,
       parseDate(a.occurredAt, 'activity occurredAt').toISOString(),
     );
-    touch(identityId, at);
+    // Attendance is dated by when Datum was told, not by when the member was there.
+    if (a.type !== 'circle.event_attended') touch(identityId, at);
     activityRows.push({
       connectionId: input.connectionId,
       externalId: a.externalId,

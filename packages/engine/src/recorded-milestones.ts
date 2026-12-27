@@ -1,0 +1,163 @@
+import { createHash } from 'node:crypto';
+import type { ActivityEvent, BackfillPage, RecordedMilestoneType } from '@ocmgr/core';
+import { inSet, schema, type TenantTx } from '@ocmgr/db';
+import { and, eq } from 'drizzle-orm';
+import type { IngestInput } from './ingest.js';
+
+/**
+ * Milestones that a source reports as records of their own, as the activity
+ * that announces them. The original record is written beside it, in the same
+ * transaction, and stays what lists of milestones read.
+ *
+ * Migration 0397 builds the same keys in SQL for the records stored before
+ * this existed, so that reading one again announces nothing.
+ */
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+const milestone = (
+  source: ActivityEvent['source'],
+  connectionId: string,
+  account: string,
+  type: RecordedMilestoneType,
+  externalId: string,
+  occurredAt: string,
+  payload: Record<string, unknown>,
+): ActivityEvent => ({
+  source,
+  connectionId,
+  externalId,
+  identityExternalId: account,
+  type,
+  occurredAt,
+  payload: Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined)),
+});
+
+/**
+ * Tightknit's log and its journeys both say that a member finished a journey
+ * or a milestone. Only the journeys name it, so only they are used for those.
+ */
+export function tightknitMilestones(
+  workspaceId: string,
+  connectionId: string,
+  page: Pick<BackfillPage, 'outcomes' | 'journeys' | 'journeyProgress'>,
+): ActivityEvent[] {
+  const journeys = new Map((page.journeys ?? []).map((journey) => [journey.id, journey]));
+  return [
+    ...(page.outcomes ?? []).flatMap((row) =>
+      row.provider !== 'tightknit' ||
+      row.kind === 'journey_completed' ||
+      row.kind === 'milestone_completed'
+        ? []
+        : [
+            milestone(
+              'generic',
+              connectionId,
+              row.externalId,
+              `tightknit.${row.kind}`,
+              `outcome:${digest(JSON.stringify([workspaceId, connectionId, row.key]))}`,
+              row.at,
+              {},
+            ),
+          ],
+    ),
+    ...(page.journeyProgress ?? []).map((row) => {
+      const journey = journeys.get(row.journeyId);
+      const run = digest(
+        JSON.stringify([workspaceId, connectionId, row.journeyId, row.externalId]),
+      );
+      const step = journey?.milestones.find((m) => m.id === row.milestoneId);
+      return milestone(
+        'generic',
+        connectionId,
+        row.externalId,
+        row.milestoneId ? 'tightknit.milestone_completed' : 'tightknit.journey_completed',
+        row.milestoneId ? `milestone:${run}:${row.milestoneId}` : `journey:${run}`,
+        row.at,
+        {
+          title: row.milestoneId ? step?.name : journey?.name,
+          journeyId: row.journeyId,
+          journeyTitle: journey?.name,
+          milestoneId: row.milestoneId,
+        },
+      );
+    }),
+  ];
+}
+
+/** Circle's live attendance and quiz results, for accounts that Datum knows. */
+export async function circleMilestones(
+  tx: TenantTx,
+  input: Pick<
+    IngestInput,
+    | 'connectionId'
+    | 'attendance'
+    | 'quizResults'
+    | 'events'
+    | 'fragments'
+    | 'activities'
+    | 'identityExternalIds'
+  >,
+): Promise<ActivityEvent[]> {
+  const { connectionId, attendance = [], quizResults = [] } = input;
+  if (!attendance.length && !quizResults.length) return [];
+  const accounts = [...new Set([...attendance, ...quizResults].map((row) => row.externalId))];
+  const { identities, communityEvents } = schema;
+  // These records never create an account, so neither does their activity.
+  const stored = await tx
+    .select({ id: identities.externalId })
+    .from(identities)
+    .where(
+      and(
+        eq(identities.connectionId, connectionId),
+        inSet(identities.externalId, accounts, 'text'),
+      ),
+    );
+  const known = new Set([
+    ...stored.map((row) => row.id),
+    ...input.fragments.map((row) => row.externalId),
+    ...input.activities.map((row) => row.identityExternalId),
+    ...(input.identityExternalIds ?? []),
+  ]);
+  const refs = [...new Set(attendance.map((row) => `circle:event:${row.eventId}`))];
+  const titles = new Map<string, string>();
+  if (refs.length)
+    for (const row of await tx
+      .select({ ref: communityEvents.threadRef, title: communityEvents.title })
+      .from(communityEvents)
+      .where(
+        and(
+          eq(communityEvents.connectionId, connectionId),
+          inSet(communityEvents.threadRef, refs, 'text'),
+        ),
+      ))
+      titles.set(row.ref, row.title);
+  for (const event of input.events ?? []) titles.set(event.threadRef, event.title);
+  return [
+    ...attendance.map((row) =>
+      milestone(
+        'circle',
+        connectionId,
+        row.externalId,
+        'circle.event_attended',
+        `attendance:${row.eventId}:${digest(row.externalId)}`,
+        row.observedAt,
+        {
+          title: titles.get(`circle:event:${row.eventId}`),
+          eventId: row.eventId,
+          datedBy: 'received',
+        },
+      ),
+    ),
+    ...quizResults.map((row) =>
+      milestone(
+        'circle',
+        connectionId,
+        row.externalId,
+        row.result ? `circle.quiz_${row.result}` : 'circle.quiz_taken',
+        `quiz:${row.attemptId}:${row.result ?? 'taken'}`,
+        row.attemptCreatedAt,
+        { quizId: row.quizId, courseId: row.courseId },
+      ),
+    ),
+  ].filter((row) => known.has(row.identityExternalId));
+}
