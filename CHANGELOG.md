@@ -33,13 +33,13 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 ### Added
 
 - Show Discourse and Gainsight badges in Milestones & events ([#217](https://github.com/OCMGR/ocmgr/pull/217)). Discourse needs a global API key to read badges, and Gainsight needs a subscription to its badge event. The setup steps say how.
-- Send Tightknit and Circle milestones to webhooks, workflows, routing rules and sinks ([#223](https://github.com/OCMGR/ocmgr/pull/223)). The upgrade copies the milestones you already have, without announcing them, and rebuilds the activity summaries. That took 48 seconds with 4 million activities, and Datum keeps taking in new activity while it runs.
+- Send Tightknit and Circle milestones to webhooks, workflows, routing rules and sinks ([#223](https://github.com/OCMGR/ocmgr/pull/223)). The upgrade copies the milestones you already have, without announcing them, and rebuilds the activity summaries. That took 48 seconds with 4 million activities, and Datum keeps taking in new activity while it runs. Routing rules, webhooks and activity sinks that take every activity type now get new milestones too. Choose the types you want if you don't need them.
 - Start or complete an outcome when a member reaches a milestone ([#224](https://github.com/OCMGR/ocmgr/pull/224)). For example: of the people who complete onboarding, how many earn an award within 30 days?
 - Send workflow runs and outreach to analytics and warehouse sinks ([#225](https://github.com/OCMGR/ocmgr/pull/225)). This is off until you turn on **Send workflow runs and outreach** for a sink.
 
 ### Changed
 
-- Count only real contributions on member pages, the Activity chart and top contributors ([#222](https://github.com/OCMGR/ocmgr/pull/222)). Joins, account changes and badges no longer count there, so some numbers go down. `get_member` returns the new `contributionCount` beside `activityCount`, which doesn't change. Badges also stop counting as contributions in Home and the reports ([#217](https://github.com/OCMGR/ocmgr/pull/217)).
+- Count only real contributions on member pages, the Activity header and chart, and top contributors ([#222](https://github.com/OCMGR/ocmgr/pull/222)). Joins, account changes and badges no longer count there, so some numbers go down. `get_member` returns the new `contributionCount` beside `activityCount`, which doesn't change. Badges also stop counting as contributions in Home and the reports ([#217](https://github.com/OCMGR/ocmgr/pull/217)).
 
 ### Fixed
 
