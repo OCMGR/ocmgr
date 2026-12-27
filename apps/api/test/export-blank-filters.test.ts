@@ -11,11 +11,13 @@ describe.skipIf(databaseUrl() === null)('blank filters on exports', () => {
   let h: ApiHarness;
   beforeAll(async () => {
     h = await apiHarness();
-    for (const id of ['ada', 'grace'])
-      await h.request(
+    for (const id of ['ada', 'grace']) {
+      const response = await h.request(
         '/community/v1/source/9301/user',
         post({ id, fullName: id, email: `${id}@example.com` }),
       );
+      expect(response.status, await response.text()).toBe(202);
+    }
   });
   afterAll(async () => {
     await h?.close();
@@ -50,6 +52,17 @@ describe.skipIf(databaseUrl() === null)('blank filters on exports', () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
       error: { code: 'USAGE', message: `No value was given for: ${name}. Nothing was exported.` },
+    });
+  });
+
+  it('never silently chooses one of two conflicting export filters', async () => {
+    const response = await h.request('/v1/export?format=json&query=ada&query=grace');
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'USAGE', message: expect.stringContaining('query') },
+    });
+    expect(await h.json('/v1/export?format=json&query=ada&query=ada')).toMatchObject({
+      members: 1,
     });
   });
 

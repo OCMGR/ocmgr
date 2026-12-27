@@ -310,7 +310,7 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
                   : {}),
                 ...(search.segment ? { segment: search.segment } : {}),
                 ...(search.organisation ? { organisation: search.organisation } : {}),
-                ...(search.actor_tag ? { actor_tags: search.actor_tag } : {}),
+                ...(search.actor_tag ? { actor_tags: [search.actor_tag] } : {}),
               },
               controls: (
                 <>

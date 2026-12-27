@@ -99,7 +99,9 @@ export function Contributions({
         unwrap(
           await api.GET('/v1/activity', {
             signal,
-            params: { query: { member_id: member.memberId, source, include: 'totals', limit: 1 } },
+            params: {
+              query: { member_id: member.memberId, source, include: ['totals'], limit: 1 },
+            },
           }),
         ),
     })),

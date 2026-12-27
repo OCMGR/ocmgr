@@ -38,6 +38,7 @@ import { z } from 'zod';
 import { DEFAULT_MAX_BODY_BYTES, readJson } from '../body.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
 import { type ApiEnv, actorFor, principalId, requireScope } from '../principal.js';
+import { singleQueryValue } from '../query-value.js';
 import type { ServerDeps } from '../types.js';
 import { activityTypes, isActivityTypeId } from './activity-types.js';
 import { compatConnection } from './connection.js';
@@ -75,9 +76,11 @@ function publicUrl(deps: ServerDeps, requestUrl: string): string {
 }
 
 function contactLookup(c: Context<ApiEnv>): ContactLookup {
-  const given = CONTACT_LOOKUP_KEYS.map((key) => ({ key, value: c.req.query(key) })).filter(
-    (lookup): lookup is ContactLookup => !!lookup.value,
-  );
+  const query = c.req.queries();
+  const given = CONTACT_LOOKUP_KEYS.map((key) => ({
+    key,
+    value: singleQueryValue(key, query[key]),
+  })).filter((lookup): lookup is ContactLookup => !!lookup.value);
   if (given.length !== 1) {
     throw badRequest(
       given.length === 0

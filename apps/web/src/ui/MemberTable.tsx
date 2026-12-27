@@ -27,6 +27,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { workspaceStorageKey } from '../api/browser-session.js';
 import type { MemberRow } from '../api/client.js';
+import type { MemberInclude } from '../api/queries/keys.js';
 import type { MemberSort } from '../api/queries.js';
 import { counted } from '../lib/counted.js';
 import { accountSource, accountSourceTitle } from '../lib/language.js';
@@ -161,20 +162,18 @@ export function customFieldColumn(field: { key: string; name: string }): ExtraCo
  * turned off should stop costing them. It is part of the cache key for the
  * same reason: two different projections are two different answers.
  */
-export function memberInclude(columns: Columns): string {
+export function memberInclude(columns: Columns): MemberInclude[] {
   return [
     'title',
-    columns.shown('organisation') && 'organisation',
+    ...(columns.shown('organisation') ? (['organisation'] as const) : []),
     // The chip row is the accounts *and* the matcher's open proposal.
-    columns.shown('accounts') && 'accounts,review',
-    columns.shown('tags') && 'tags',
+    ...(columns.shown('accounts') ? (['accounts', 'review'] as const) : []),
+    ...(columns.shown('tags') ? (['tags'] as const) : []),
     // `segments` is a join onto the materialised memberships, so it is asked
     // for only when the column is on — the same rule the histogram follows.
-    columns.shown('segments') && 'segments',
-    columns.shown('activity') && 'activity',
-  ]
-    .filter((p): p is string => typeof p === 'string')
-    .join(',');
+    ...(columns.shown('segments') ? (['segments'] as const) : []),
+    ...(columns.shown('activity') ? (['activity'] as const) : []),
+  ];
 }
 
 /** Which header sorts by what: only the three columns a sort exists for. */
