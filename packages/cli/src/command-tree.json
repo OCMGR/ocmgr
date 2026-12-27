@@ -3449,6 +3449,14 @@
         "description": "Exclude threads carrying any of these tags; unknown tags exclude nothing"
       },
       {
+        "flags": "--is-contribution",
+        "description": "Only contributions, including reactions"
+      },
+      {
+        "flags": "--no-is-contribution",
+        "description": "Only badges, membership and account lifecycle events"
+      },
+      {
         "flags": "--first-contribution",
         "description": "Only first observed contributions, across current identities, excluding team"
       },

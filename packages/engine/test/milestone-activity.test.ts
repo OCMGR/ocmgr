@@ -400,6 +400,23 @@ describe.skipIf(databaseUrl() === null)('milestones imported as activity', () =>
     expect(await timeline('intervention')).toEqual([]);
   });
 
+  it('filters joins and badges before paging contributions', async () => {
+    await add('join', 'generic', 10, 'join');
+    await add('badge', 'generic', 8, 'badge_granted');
+    const page = (cursor?: string) =>
+      t.db.tenant(ws, (tx) =>
+        memberTimeline(
+          tx,
+          owner,
+          timelineInput.parse({ id: ada, record_type: 'contribution', limit: 2, cursor }),
+        ),
+      );
+    const first = await page();
+    expect(first.items.map((i) => names.get(i.id))).toEqual(['post', 'booking']);
+    if (!first.nextCursor) throw new Error('Missing cursor');
+    expect((await page(first.nextCursor)).items.map((i) => names.get(i.id))).toEqual(['no', 'yes']);
+  });
+
   it('follows a merge and drops an erased member', async () => {
     await t.db.tenant(ws, (tx) =>
       mergeMembers(tx, {

@@ -79,6 +79,7 @@ export const feedKey = (filter: FeedFilter) =>
     filter.needsReply ?? null,
     filter.title ?? null,
     filter.excludeActivityTags ?? [],
+    filter.isContribution ?? null,
     filter.firstContribution ?? null,
     filter.until ?? null,
     filter.sort ?? 'newest',

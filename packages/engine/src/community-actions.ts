@@ -4,6 +4,7 @@ import { and, desc, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { activityTagIds } from './activity-tags.js';
+import { isContributionSql } from './analytics-contribution.js';
 import {
   type SwappedReference,
   subjectHeldBy,
@@ -697,7 +698,7 @@ export const timelineInput = z.strictObject({
     .enum(['member_event', 'intervention', 'contribution'])
     .optional()
     .describe(
-      'member_event also keeps the contributions that are milestones or events, such as an event registration or a completed course.',
+      'contribution excludes badges, membership and account events. member_event includes milestones such as registrations and completed courses. Omit for all history.',
     ),
   id: z.uuid(),
   limit: pageInput.limit,
@@ -766,7 +767,9 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
       ? milestoneActivitySql()
       : q.record_type === 'intervention'
         ? sql`false`
-        : sql`true`;
+        : q.record_type === 'contribution'
+          ? isContributionSql(sql`a.type`)
+          : sql`true`;
   const rows = (
     await tx.execute<{ type: string; id: string; at: string; dated_by: string | null }>(sql`
  with contributions as (

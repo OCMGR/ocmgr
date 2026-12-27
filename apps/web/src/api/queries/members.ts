@@ -101,11 +101,11 @@ export function useExplain(id: string | undefined) {
 export function useActivitySummary(
   memberId: string | undefined,
   days = 90,
-  calendar?: { granularity: 'day'; until?: string },
+  calendar?: { granularity: 'day'; until?: string; is_contribution?: boolean },
 ) {
   return useQuery<ActivitySummary, Error>({
     queryKey: calendar
-      ? ['activity', memberId, days, 'day', calendar.until]
+      ? ['activity', memberId, days, 'day', calendar.until, calendar.is_contribution]
       : ['activity', memberId, days],
     enabled: memberId !== undefined,
     queryFn: async ({ signal }) =>

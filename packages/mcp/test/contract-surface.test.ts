@@ -68,6 +68,15 @@ it('asks for the request body on an empty REST push', async () => {
 });
 
 describe('contract query validation', () => {
+  it.each([true, false])('accepts is_contribution=%s on activity reads', (is_contribution) => {
+    const filters = { is_contribution };
+    for (const tool of ['list_activity', 'list_busy_threads', 'export_activity'] as const)
+      expect(TOOL_DEFINITIONS[tool].input.parse({ filters })).toMatchObject({ filters });
+    expect(
+      TOOL_DEFINITIONS.get_activity_summary.input.parse({ member_id: id, is_contribution }),
+    ).toMatchObject({ is_contribution });
+  });
+
   it.each(['foo', 'pushapi'])('rejects enum source %s across REST, MCP and CLI', async (source) => {
     for (const [path, tool, args, method] of [
       [`/v1/members?source=${source}`, 'search_members', { source }, 'GET'],

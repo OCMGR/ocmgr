@@ -227,6 +227,7 @@ export const activityFilterInput = (c: Context<ApiEnv>, memberId?: string) => ({
       segment: str(c, 'segment'),
       actor_tags: tagNames(c, 'actor_tags'),
       exclude_activity_tags: tagNames(c, 'exclude_activity_tags'),
+      is_contribution: bool(c, 'is_contribution'),
       first_contribution: bool(c, 'first_contribution'),
       tags: tagNames(c, 'tags'),
       source: str(c, 'source'),

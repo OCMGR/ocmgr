@@ -116,6 +116,7 @@ function Calendar({ member, source, phone, days }: Props & { days: number }) {
     : undefined;
   const summary = useActivitySummary(member.memberId, until ? days : 365, {
     granularity: 'day',
+    is_contribution: true,
     ...(until && { until }),
   });
   const [selectedDate, setSelectedDate] = useState<number>();

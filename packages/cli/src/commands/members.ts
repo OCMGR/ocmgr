@@ -767,6 +767,8 @@ export function registerMembers(program: Command): void {
       '--exclude-activity-tag <name...>',
       'Exclude threads carrying any of these tags; unknown tags exclude nothing',
     )
+    .option('--is-contribution', 'Only contributions, including reactions')
+    .option('--no-is-contribution', 'Only badges, membership and account lifecycle events')
     .option(
       '--first-contribution',
       'Only first observed contributions, across current identities, excluding team',
@@ -827,6 +829,7 @@ export function registerMembers(program: Command): void {
             tz?: string;
             days?: string;
             excludeActivityTag?: string[];
+            isContribution?: boolean;
             firstContribution?: boolean;
             team?: boolean;
             onlyTeam?: boolean;
@@ -962,6 +965,9 @@ export function registerMembers(program: Command): void {
               ...(source === undefined ? {} : { source }),
               ...(since === undefined ? {} : { since }),
               ...(validated.until === undefined ? {} : { until: validated.until }),
+              ...(validated.filters?.is_contribution === undefined
+                ? {}
+                : { isContribution: validated.filters.is_contribution }),
               ...(validated.filters?.first_contribution === undefined
                 ? {}
                 : { firstContribution: validated.filters.first_contribution }),
@@ -1031,6 +1037,7 @@ export function registerMembers(program: Command): void {
           const input = ActivitySummaryInput.parse({
             granularity: opts.granularity,
             member_id: activity.opts().member,
+            is_contribution: activity.opts().isContribution,
             ...(opts.days === undefined ? {} : { days: Number(opts.days) }),
             ...(opts.until === undefined ? {} : { until: isoDate(opts.until, '--until') }),
           });
@@ -1091,6 +1098,7 @@ function activityCliInput(opts: {
   organisation?: string;
   tone?: string[];
   needsReply?: boolean;
+  isContribution?: boolean;
   firstContribution?: boolean;
   title?: string;
 }) {
@@ -1105,6 +1113,7 @@ function activityCliInput(opts: {
       actor_tags: opts.actorTag,
       tags: opts.tag,
       exclude_activity_tags: opts.excludeActivityTag,
+      is_contribution: opts.isContribution,
       first_contribution: opts.firstContribution,
       team: opts.onlyTeam ? true : opts.team === false ? false : undefined,
       initiated_by_member: opts.initiated,

@@ -388,6 +388,7 @@ export function activityFilters(
         tags?: string[] | undefined;
         organisation?: string | undefined;
         needs_reply?: boolean | undefined;
+        is_contribution?: boolean | undefined;
         first_contribution?: boolean | undefined;
         exclude_activity_tags?: string[] | undefined;
         title?: string | undefined;
@@ -395,6 +396,7 @@ export function activityFilters(
     | undefined,
 ) {
   return {
+    ...(filters?.is_contribution === undefined ? {} : { isContribution: filters.is_contribution }),
     ...(filters?.first_contribution === undefined
       ? {}
       : { firstContribution: filters.first_contribution }),

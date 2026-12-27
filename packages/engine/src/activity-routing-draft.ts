@@ -25,6 +25,7 @@ export function activityRoutingDraft(
     title: options.title !== undefined,
     date: options.since !== undefined || options.until !== undefined,
     needs_reply: options.needsReply !== undefined,
+    is_contribution: options.isContribution !== undefined,
     initiated_by_member: options.initiatedByMember !== undefined,
     // Feed first contribution is across all sources; routing is first activity on this source.
     first_contribution: options.firstContribution !== undefined,

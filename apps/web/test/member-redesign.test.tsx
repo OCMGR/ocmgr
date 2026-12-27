@@ -66,6 +66,75 @@ it('shows twenty-five titles, source counts, sent-only routing and earlier histo
   expect(within(history).getByText('Contribution 27')).toBeVisible();
 });
 
+it('counts the same post in history, source totals, calendar and key facts', async () => {
+  const summaries: string[] = [];
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({ ...MEMBER, activityCount: 3, contributionCount: 1 }),
+    ),
+    http.get('/v1/activity', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      const events =
+        q.get('is_contribution') !== 'true'
+          ? [event(0), event(2), event(3)]
+          : q.get('source') === 'slack'
+            ? []
+            : [event(0)];
+      return HttpResponse.json({ events, total: events.length });
+    }),
+    http.get('/v1/activity/summary', ({ request }) => {
+      const filter = new URL(request.url).searchParams.get('is_contribution');
+      summaries.push(String(filter));
+      const total = filter === 'true' ? 1 : 3;
+      return HttpResponse.json({
+        until: '2026-10-01T12:00:00Z',
+        sources: [{ source: 'github', total, buckets: [...Array<number>(364).fill(0), total] }],
+      });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const history = within(await screen.findByRole('region', { name: 'Contribution history' }));
+  expect(await history.findByText('Contribution 0')).toBeVisible();
+  expect(history.queryByText('Contribution 2')).toBeNull();
+  expect(await history.findByRole('button', { name: 'GitHub 1' })).toBeVisible();
+  expect(history.getAllByText('1 contribution')).toHaveLength(2);
+  expect(screen.getByText('Contributions · 12 weeks').nextElementSibling).toHaveTextContent(/^1/);
+  expect(summaries).toEqual(['true']);
+  await user.click(history.getByRole('link', { name: 'View activity' }));
+  expect(await screen.findByText('Contribution 2')).toBeVisible();
+});
+
+it('keeps a join under All without counting it as a contribution', async () => {
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({ ...MEMBER, activityCount: 1, contributionCount: 0 }),
+    ),
+    http.get('/v1/activity', () => HttpResponse.json({ events: [], total: 0 })),
+    http.get('/v1/members/:id/timeline', () =>
+      HttpResponse.json({
+        items: [
+          {
+            ...event(0),
+            type: 'contribution',
+            record_type: 'contribution',
+            kind: 'join',
+            title: 'Joined today',
+            at: event(0).occurredAt,
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  expect(await screen.findByText('Joined today')).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'History sources' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Contributions' }));
+  expect(await screen.findByText('No contributions recorded.')).toBeVisible();
+  expect(screen.getAllByText('0 contributions')).toHaveLength(2);
+});
+
 it('keeps the source in the URL and sends it to the history API', async () => {
   const requests: string[] = [];
   server.use(
@@ -187,6 +256,7 @@ it('renders empty sections without an email reveal or an organization explanatio
       HttpResponse.json({
         ...MEMBER,
         activityCount: 0,
+        contributionCount: 0,
         emails: [],
         emailsMasked: [],
         profile: {},

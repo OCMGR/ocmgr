@@ -252,6 +252,7 @@ describe('explore explicit policy', () => {
           sources: { type: 'array', items: { type: 'string' } },
           identities: { type: 'array' },
           activityCount: { type: 'integer' },
+          contributionCount: { type: 'integer' },
         },
       },
       continuation: expect.stringContaining('partial:true,cursor'),

@@ -242,6 +242,7 @@ function feedOnlyFilters(search: ActivitySearch): string[] {
     [search.tag ?? search.exclude_activity_tag, 'activity tag'],
     [search.title, 'title'],
     [search.started, 'who started it'],
+    [search.is_contribution !== undefined, 'contribution status'],
     [search.first, 'first contributions'],
   ];
   return named.filter(([value]) => value).map(([, name]) => name);
@@ -369,6 +370,7 @@ type ActivitySearch = {
   exclude_activity_tag?: string | undefined;
   sort?: 'oldest' | 'newest' | undefined;
   started?: boolean | undefined;
+  is_contribution?: boolean | undefined;
   team?: true | 'only' | undefined;
   view?: View | undefined;
   /** Presence's range, source connection and Everyone (`team`), when it is the view. */
@@ -405,6 +407,7 @@ function ActivityList({
     tags: search.tag ? [search.tag] : undefined,
     team: team === true ? undefined : team === 'only',
     initiatedByMember,
+    isContribution: search.is_contribution,
     source: search.source as FeedFilter['source'],
     type: search.type,
     title: search.title,
@@ -457,15 +460,20 @@ function ActivityList({
             firstContribution: search.first,
           };
   const query = useActivityFeed(filter, view !== 'presence' && view !== 'threads');
+  // A chosen type may not be a contribution, so its own events are counted.
+  const isContribution = search.is_contribution ?? (search.type ? undefined : true);
+  const volume = { ...base, isContribution };
+  const unit =
+    isContribution === undefined ? 'event' : isContribution ? 'contribution' : 'other event';
   const totalWindow = useActivityCount(
-    { ...base, since: localMidnight(windowStart) },
+    { ...volume, since: localMidnight(windowStart) },
     view !== 'presence',
   );
   const older = useActivityCount(
     { ...replyFilter, until: range.until && range.until < olderThan ? range.until : olderThan },
     view === 'reply' && (!range.since || range.since < olderThan),
   );
-  const daily = useActivityDaily(base, view !== 'presence');
+  const daily = useActivityDaily(volume, view !== 'presence');
   const settings = useWorkspaceSettings();
   const hours = settings.data?.replySlaHours ?? 4;
   const session = useSession();
@@ -593,8 +601,8 @@ function ActivityList({
                 )}
                 <span className={view === 'reply' ? 'hidden md:inline' : undefined}>
                   {totalWindow.data?.total === undefined ? '–' : grouped(totalWindow.data.total)}{' '}
-                  {totalWindow.data?.total === 1 ? 'contribution' : 'contributions'} in the last 30
-                  days
+                  {unit}
+                  {totalWindow.data?.total === 1 ? '' : 's'} in the last 30 days
                   {teamExcluded > 0 && (
                     <>
                       {' '}
@@ -655,6 +663,12 @@ function ActivityList({
                 <FilterChip label="Member" onRemove={() => set({ member: undefined })} />
               )}
             </MemberFilters>
+            {search.is_contribution !== undefined && (
+              <FilterChip
+                label={search.is_contribution ? 'Contributions only' : 'Other events only'}
+                onRemove={() => set({ is_contribution: undefined })}
+              />
+            )}
             <ChoiceMenu
               label="Type"
               value={search.type}
@@ -746,8 +760,8 @@ function ActivityList({
                     {...stripRange(days, search.since, search.until)}
                     label={
                       days.every((d) => d.count === 0)
-                        ? 'No contributions in the last 30 days'
-                        : 'LAST 30 DAYS · CONTRIBUTIONS PER DAY'
+                        ? `No ${unit}s in the last 30 days`
+                        : `LAST 30 DAYS · ${unit.toUpperCase()}S PER DAY`
                     }
                     onCommit={([a, b]) => set({ since: days[a]?.date, until: days[b]?.date })}
                   />
@@ -801,6 +815,7 @@ function ActivityList({
               since: undefined,
               until: undefined,
               started: undefined,
+              is_contribution: undefined,
               member: undefined,
               organisation: undefined,
               exclude_activity_tag: undefined,

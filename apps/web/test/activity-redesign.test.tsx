@@ -831,6 +831,30 @@ it('says when the feed is narrowed to an organisation, with its thread tone (F-a
 it('counts one contribution in the singular (F-activity-3)', async () => {
   mountAt('/activity?view=all');
   expect(await screen.findByText(/^1 contribution in the last 30 days/)).toBeVisible();
+  const params = calls.map(({ url }) => url.searchParams);
+  expect(
+    params.find((q) => q.has('since') && q.get('include') === 'totals')?.get('is_contribution'),
+  ).toBe('true');
+  expect(params.find((q) => q.get('include')?.includes('actor'))?.has('is_contribution')).toBe(
+    false,
+  );
+  expect(params.find((q) => q.get('include') === 'daily')?.get('is_contribution')).toBe('true');
+});
+
+it('counts the chosen type, even when it is not a contribution', async () => {
+  mountAt('/activity?view=all&type=join');
+  await screen.findByText('Question a');
+  expect(await screen.findByText(/^1 event in the last 30 days/)).toBeVisible();
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.every(({ url }) => !url.searchParams.has('is_contribution'))).toBe(true);
+});
+
+it('keeps an explicit false contribution filter in a shared view', async () => {
+  mountAt('/activity?view=all&is_contribution=false');
+  await screen.findByText('Question a');
+  expect(await screen.findByText(/^1 other event in the last 30 days/)).toBeVisible();
+  const list = calls.find(({ url }) => url.searchParams.get('include')?.includes('actor'));
+  expect(list?.url.searchParams.get('is_contribution')).toBe('false');
 });
 it('applies the displayed threads scope to counts and export, restoring Everyone in the feed', async () => {
   const threads: URLSearchParams[] = [];
