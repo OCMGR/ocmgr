@@ -542,10 +542,11 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
           returning id,revision,definition
         ) insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,next_check)
           select id,revision,definition,gen_random_uuid(),${c.person.memberId},${at(6)},${at(7)},now() from plan`);
+        // A goal asks what the member did, so a real pass inside its window counts.
         await evaluateOutcomes(tx);
-        expect(
-          (await tx.execute(sql`select id from outcome_cases where state='met'`)).rows,
-        ).toEqual([]);
+        expect((await tx.execute(sql`select state from outcome_cases`)).rows).toEqual([
+          { state: 'met' },
+        ]);
       });
       expect(await c.activity()).toEqual(stored);
       await c.readCircle();
