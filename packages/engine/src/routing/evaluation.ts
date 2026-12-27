@@ -12,6 +12,7 @@ import {
   activityTagSubjectsSql,
   sameActivityThreadSql,
 } from '../activity-tags.js';
+import { MILESTONE_ONLY_SQL } from '../analytics-contribution.js';
 import { notErasedIdentitySql } from '../erasedGuard.js';
 import { resolveMemberIds } from '../member-resolution.js';
 import { needsReplySql } from '../query.js';
@@ -100,7 +101,7 @@ export async function routingCandidate(
              c.created_at as connection_created_at,
              i.member_id, i.id as identity_id, i.source_kind,
              ${isOutsideCommunitySql(settings, sql`i.member_id`)} as is_team,
-             a.type <> 'badge_granted' and not exists (
+             a.type not in ${MILESTONE_ONLY_SQL} and not exists (
                select 1
                ${
                  boundedActivity
@@ -114,7 +115,7 @@ export async function routingCandidate(
                where i2.member_id = i.member_id
                  ${boundedActivity ? sql`and i2.workspace_id=i.workspace_id` : sql``}
                  and i2.source_kind = i.source_kind
-                 and a2.type <> 'badge_granted'
+                 and a2.type not in ${MILESTONE_ONLY_SQL}
                  and ${notErasedIdentitySql(sql`i2.id`, boundedActivity ? sql`i2.workspace_id` : undefined)}
                  and (a2.occurred_at, a2.id) < (a.occurred_at, a.id)
              ) as first_on_source

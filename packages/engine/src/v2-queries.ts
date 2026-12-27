@@ -12,6 +12,7 @@
  */
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasureTombstoneSql } from './erasedGuard.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { activityFrom, underestimatedActivityRelations } from './query.js';
@@ -186,7 +187,7 @@ export async function memberActivityCounts(
         ids.map((id) => sql`${id}::uuid`),
         sql`, `,
       )})
-        and ${notErasedActivity}
+        and ${notErasedActivity} and a.type not in ${RECORDED_MILESTONE_SQL}
       group by i.member_id
     `)
   ).rows;
@@ -229,6 +230,6 @@ export const activityCountsJoin = sql`
            max(a.occurred_at) as last_activity
     from ${activityEvents} a
     join ${identities} i on i.id = a.identity_id
-    where ${notErasedActivity}
+    where ${notErasedActivity} and a.type not in ${RECORDED_MILESTONE_SQL}
     group by i.member_id
   ) ac on ac.member_id = m.id`;

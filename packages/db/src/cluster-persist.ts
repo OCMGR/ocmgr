@@ -28,9 +28,10 @@ import {
   type ClusterState,
   type Link,
   type LinkMethod,
+  RECORDED_MILESTONE_TYPES,
   stateFrom,
 } from '@ocmgr/core';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import {
   adoptMemberLabels,
   type MergedSegmentChange,
@@ -100,7 +101,12 @@ export async function activityByIdentity(
     const rows = await tx
       .select({ identityId: activityEvents.identityId, n: sql<number>`count(*)::int` })
       .from(activityEvents)
-      .where(inArray(activityEvents.identityId, ids))
+      .where(
+        and(
+          inArray(activityEvents.identityId, ids),
+          notInArray(activityEvents.type, [...RECORDED_MILESTONE_TYPES]),
+        ),
+      )
       .groupBy(activityEvents.identityId);
     for (const r of rows) out.set(r.identityId, r.n);
   }

@@ -33,3 +33,23 @@ export type MilestoneActivityKind = (typeof MILESTONE_ACTIVITY)[MilestoneActivit
 export const MILESTONE_ACTIVITY_TYPES = Object.keys(
   MILESTONE_ACTIVITY,
 ).sort() as MilestoneActivityType[];
+
+/**
+ * Milestones a source reports as records of their own rather than as activity:
+ * Tightknit's outcomes and journeys, and Circle's live attendance and quizzes.
+ * Each is also stored as an activity of one of these types, so that webhooks,
+ * workflows, sinks and outcomes can use it. Lists of milestones read the
+ * original record, so these are not in `MILESTONE_ACTIVITY`.
+ */
+export const RECORDED_MILESTONE_TYPES = [
+  'tightknit.event_registered',
+  'tightknit.event_unregistered',
+  'tightknit.award_given',
+  'tightknit.milestone_completed',
+  'tightknit.journey_completed',
+  'circle.event_attended',
+  'circle.quiz_passed',
+  'circle.quiz_failed',
+  'circle.quiz_taken',
+] as const;
+export type RecordedMilestoneType = (typeof RECORDED_MILESTONE_TYPES)[number];

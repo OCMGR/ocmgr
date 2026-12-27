@@ -35,7 +35,7 @@ async function ownershipChanges(client: Pick<pg.Client, 'query'>) {
                       'organisations_pending_erasure'))
                  or (c.relkind = 'm' and c.relname in ('daily_activity', 'member_months',
                       'contribution_weeks', 'contribution_weeks_v2', 'contribution_weeks_v3',
-                      'contribution_weeks_v4'))
+                      'contribution_weeks_v4', 'contribution_weeks_v5'))
                  or (c.relkind = 'r' and c.relname in ('contribution_days', 'thread_firsts',
                       'contribution_days_dirty', 'thread_firsts_dirty'))))
        union all

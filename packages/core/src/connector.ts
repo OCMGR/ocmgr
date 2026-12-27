@@ -576,7 +576,7 @@ export const EventRosterRead = z.strictObject({
 });
 export type EventRosterRead = z.infer<typeof EventRosterRead>;
 
-// Independent provider observations. These never enter contribution analytics.
+// Independent provider observations. These never count as contributions.
 // The connector discards provider payloads and passes only these typed facts.
 export const ProviderOutcome = z.discriminatedUnion('provider', [
   z.strictObject({

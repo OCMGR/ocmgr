@@ -187,7 +187,14 @@ describe.skipIf(databaseUrl() === null)('Circle durable attendance receipt', () 
     expect(state.rows).toHaveLength(1);
     expect(state.rows[0]?.observedAt).toEqual(now);
     expect(state.rows[0]?.occurredAt).toBeNull();
-    expect(state.activity).toEqual([]);
+    // Announced once, whatever was replayed, and dated by the first receipt.
+    expect(state.activity).toMatchObject([
+      {
+        type: 'circle.event_attended',
+        occurredAt: now,
+        payload: { title: 'Event', eventId: '30', datedBy: 'received' },
+      },
+    ]);
     expect(
       state.receipts
         .filter((row) => row.status === 'processed')
@@ -206,6 +213,10 @@ describe.skipIf(databaseUrl() === null)('Circle durable attendance receipt', () 
         await h.t.db.tenant(h.workspaceId, (tx) => tx.select().from(schema.attendanceObservations))
       )[0]?.redactedAt,
     ).not.toBeNull();
+    const [activity] = await h.t.db.tenant(h.workspaceId, (tx) =>
+      tx.select().from(schema.activityEvents),
+    );
+    expect(activity?.payload).toBeNull();
   });
   it('discards a genuinely new delivery about an erased account rather than retaining its payload', async () => {
     circleFetch.mockImplementation(async (url) =>

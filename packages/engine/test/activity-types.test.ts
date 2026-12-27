@@ -61,6 +61,10 @@ const EMITTED: ReadonlyArray<readonly [source: string, type: string, kind: Kind]
   ['circle', 'comment_created', 'contribution'],
   ['circle', 'event_created', 'contribution'],
   ['circle', 'event_rsvp', 'event'],
+  ['circle', 'circle.event_attended', 'passive'],
+  ['circle', 'circle.quiz_passed', 'passive'],
+  ['circle', 'circle.quiz_failed', 'passive'],
+  ['circle', 'circle.quiz_taken', 'passive'],
   ['dev', 'article', 'contribution'],
   ['dev', 'comment', 'contribution'],
   ['discord', 'thread_created', 'question'],
@@ -79,6 +83,11 @@ const EMITTED: ReadonlyArray<readonly [source: string, type: string, kind: Kind]
   ['gainsight-cc', 'gainsight-cc.answer.accepted', 'contribution'],
   ['gainsight-cc', 'badge_granted', 'passive'],
   ['generic', 'starred', 'passive'],
+  ['generic', 'tightknit.event_registered', 'passive'],
+  ['generic', 'tightknit.event_unregistered', 'passive'],
+  ['generic', 'tightknit.award_given', 'passive'],
+  ['generic', 'tightknit.milestone_completed', 'passive'],
+  ['generic', 'tightknit.journey_completed', 'passive'],
   ['gradual', 'gradual.forum_post_created', 'question'],
   ['gradual', 'gradual.forum_comment_created', 'contribution'],
   ['gradual', 'gradual.forum_post_upvoted', 'passive'],
@@ -205,4 +214,21 @@ describe('activity type classification', () => {
       expect(VOCABULARY_ACTIVITY_TYPES.has(type), type).toBe(true);
     expect([...VOCABULARY_ACTIVITY_TYPES].filter((type) => type.startsWith('erased:'))).toEqual([]);
   });
+});
+
+it('uses the database spelling of UUIDs for Tightknit replay keys', async () => {
+  const { tightknitMilestones } = await import('../src/recorded-milestones.js');
+  const ws = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
+  const page = {
+    journeyProgress: [
+      {
+        journeyId: 'jour_Mixed1234567',
+        externalId: 'prof_Mixed1234567',
+        at: '2026-01-01T00:00:00Z',
+      },
+    ],
+  };
+  expect(tightknitMilestones(ws, ws.toLowerCase(), page)[0]?.externalId).toBe(
+    tightknitMilestones(ws.toLowerCase(), ws.toLowerCase(), page)[0]?.externalId,
+  );
 });

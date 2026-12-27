@@ -1,7 +1,7 @@
 import type { TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { initiatedByMemberSql } from './activity-types.js';
-import { isContributionSql } from './analytics-contribution.js';
+import { isContributionSql, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import type { Digest } from './digest-schema.js';
 import { notErasedActivitySetSql } from './erasedGuard.js';
 import { getWorkspaceSettings, isTeamMemberSetSql, nonPersonMemberIdsSql } from './team-state.js';
@@ -110,7 +110,7 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
       percentile_cont(0.5) within group (order by extract(epoch from replied_at-started_at)) as seconds
     from replies group by period
   ) select c.*, r.known, r.answered, r.seconds,
-    (select a.occurred_at from activity_events a where ${communityActivity}
+    (select a.occurred_at from activity_events a where ${communityActivity} and a.type not in ${RECORDED_MILESTONE_SQL}
       order by a.occurred_at desc limit 1) as last_event_at
     from counts c left join reply_stats r on r.period=c.period order by c.period`;
 }

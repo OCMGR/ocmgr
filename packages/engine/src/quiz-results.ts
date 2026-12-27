@@ -110,7 +110,10 @@ export async function recordQuizResults(
         },
         // A shifted provider page cannot replace a newer attempt with an older one;
         // the same attempt may legitimately have a different current result.
-        setWhere: sql`${t.redactedAt} is null and ${t.observedAt} < excluded.observed_at and (${t.attemptId} = excluded.attempt_id or ${t.attemptCreatedAt} <= excluded.attempt_created_at)`,
+        setWhere: sql`${t.redactedAt} is null and
+          (${t.observedAt} < excluded.observed_at or
+            (${t.observedAt} = excluded.observed_at and ${t.attemptId} = excluded.attempt_id and ${t.result} is distinct from excluded.result))
+          and (${t.attemptId} = excluded.attempt_id or ${t.attemptCreatedAt} <= excluded.attempt_created_at)`,
       })
       .returning({ id: t.id });
     totals.written += written.length;

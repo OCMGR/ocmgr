@@ -9,6 +9,7 @@ import { lockWorkspace, requireGraphFence, schema, type TenantTx } from '@ocmgr/
 import { recordEvents } from '@ocmgr/events';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { OrganisationSetNotFoundError } from './errors.js';
 import { communityOrganisationsRelation, organisationReadySql } from './organisation-community.js';
@@ -96,7 +97,7 @@ async function selected(tx: TenantTx, filter: unknown, ids?: readonly string[]) 
         join identities i on i.member_id = om.member_id
         join activity_events a on a.identity_id = i.id
         where not ${isOutsideCommunitySetSql(settings, sql`om.member_id`)}
-          and a.occurred_at >= now() - interval '90 days' and ${erasure ?? sql`true`}
+          and a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days' and ${erasure ?? sql`true`}
         group by om.organisation_id
       ) select b.id, b.workspace_id, b.key, b.kind, b.name, b.domain,
         b.github_login, b.employees, b.member_count, b.first_seen, b.last_seen,

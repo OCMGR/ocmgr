@@ -37,6 +37,7 @@ import {
   pairStateHash,
 } from '@ocmgr/judgment';
 import { and, desc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { erasedTwinIdentities } from './erasedGuard.js';
 import { erasedGraphMembers } from './graph-erasure.js';
@@ -467,7 +468,12 @@ export async function activitySummaries(
         n: sql<number>`count(*)::int`,
       })
       .from(activityEvents)
-      .where(inArray(activityEvents.identityId, slice))
+      .where(
+        and(
+          inArray(activityEvents.identityId, slice),
+          sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
+        ),
+      )
       .groupBy(activityEvents.identityId, activityEvents.type);
     for (const r of rows) {
       // Types are source data too. Check before truncation, which could cut

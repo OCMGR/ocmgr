@@ -1345,7 +1345,9 @@ The same filter works on busy threads and exports; CLI
 
 `get_member` returns `activityCount` for all activity and `contributionCount`
 for contributions across the member’s accounts. Contributions include reactions
-and exclude badges, membership events and account lifecycle events.
+and exclude badges, membership events, account lifecycle events, and the
+milestones that Tightknit and Circle report (`tightknit.*`,
+`circle.event_attended` and `circle.quiz_*`).
 
 Use `filters.is_contribution` on `list_activity`, `list_busy_threads` and
 `export_activity`, or `is_contribution` on `get_activity_summary`. REST uses

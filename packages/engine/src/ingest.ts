@@ -35,6 +35,7 @@ import {
   type PresenceSignal,
   preciseIsoTimestamp,
   type QuizResultSnapshot,
+  RECORDED_MILESTONE_TYPES,
   type ThreadFact,
 } from '@ocmgr/core';
 import { inSet, requireGraphFence, schema, type TenantTx, unnestRows } from '@ocmgr/db';
@@ -63,6 +64,7 @@ import { valueNorm } from './normalise.js';
 import { enrolActivities } from './outcomes.js';
 import { presenceIdentityIds, recordPresence } from './presence.js';
 import { recordQuizResults } from './quiz-results.js';
+import { circleMilestones, previousMilestones } from './recorded-milestones.js';
 import { retainedActivityContext } from './retained-activity-context.js';
 import { shownExternalId } from './review-export.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
@@ -74,6 +76,7 @@ import { writeThreadFacts } from './thread-facts.js';
 import { threadRefOf } from './thread-ref.js';
 import { type ToneEvent, toneIsRoot } from './tone-state.js';
 
+const milestoneTypes = new Set<string>(RECORDED_MILESTONE_TYPES);
 const { activityEvents, connections, identities, observations } = schema;
 
 export { threadRefOf } from './thread-ref.js';
@@ -409,7 +412,7 @@ export async function ingest(
   await deferConnectionHealth(
     tx,
     input.connectionId,
-    input.activities.map((a) => a.externalId),
+    input.activities.filter((a) => !milestoneTypes.has(a.type)).map((a) => a.externalId),
   );
   // Presence and CRM assertions share the erasure/vault fence. Take it before
   // the graph fence, including pages containing CRM assertions alone.
@@ -522,6 +525,11 @@ export async function ingest(
     result.activityEventsSkipped += count - activities.length;
   }
 
+  // The records below are written further down. Here they join the page's
+  // activity, so that they reach webhooks, workflows, sinks and outcomes.
+  const recorded = new Set(await circleMilestones(tx, { ...input, fragments, activities }));
+  if (recorded.size) activities = [...activities, ...recorded];
+
   // -- identities -----------------------------------------------------------
   const sourceOf = new Map<string, IdentityFragment['source']>();
   for (const f of fragments) if (!sourceOf.has(f.externalId)) sourceOf.set(f.externalId, f.source);
@@ -592,7 +600,10 @@ export async function ingest(
     return false;
   };
   fragments = fragments.filter((f) => keep(f.externalId));
-  activities = activities.filter((a) => keep(a.identityExternalId));
+  // The record a milestone came with is counted where it is dropped.
+  activities = activities.filter((a) =>
+    recorded.has(a) ? !suppressed.has(a.identityExternalId) : keep(a.identityExternalId),
+  );
   const labels = input.labels?.filter((a) => keep(a.externalId));
   const crmAssertions = input.crmAssertions?.filter(
     (a) => a.objectType !== 'contact' || keep(`id:${a.externalId}`),
@@ -864,6 +875,24 @@ export async function ingest(
       if (rematch.has(k.id)) receipt(identityRun(externalId)).rematchIdentityIds.push(k.id);
   }
 
+  const copies = activities.filter(
+    (a) =>
+      recorded.has(a) ||
+      (connection.config.connector === 'tightknit' && milestoneTypes.has(a.type)),
+  );
+  const historical = await previousMilestones(tx, input.connectionId, copies);
+  if (input.quizResults?.length) {
+    result.quizResults = await recordQuizResults(tx, input.connectionId, input.quizResults);
+    result.erasedDropped += result.quizResults.erased;
+    // Only the current result can announce a change. A shifted page may
+    // contain an older attempt or correction that the snapshot writer refused.
+    const quizzes = copies.filter((a) => a.type.startsWith('circle.quiz_'));
+    const current = await previousMilestones(tx, input.connectionId, quizzes);
+    activities = activities.filter(
+      (a) => !recorded.has(a) || !a.type.startsWith('circle.quiz_') || current.has(a.externalId),
+    );
+  }
+
   // -- activity -------------------------------------------------------------
   const activityEventInputs: {
     activityId: string;
@@ -979,7 +1008,7 @@ export async function ingest(
       a.occurredAt,
       parseDate(a.occurredAt, 'activity occurredAt').toISOString(),
     );
-    touch(identityId, at);
+    if (!milestoneTypes.has(a.type)) touch(identityId, at);
     activityRows.push({
       connectionId: input.connectionId,
       externalId: a.externalId,
@@ -989,6 +1018,7 @@ export async function ingest(
       ref: a.ref ?? null,
       threadRef: threadRefOf(a),
       payload: activityMetadata({
+        ...(historical.has(a.externalId) ? { historical: true } : {}),
         ...Object.fromEntries(
           Object.entries(a.payload).filter(
             ([key]) =>
@@ -1158,9 +1188,12 @@ export async function ingest(
     );
     result.activityEvents += inserted.length;
     result.activityEventsSkipped += slice.length - inserted.length;
-    for (const row of inserted) result.activityEventIds.push(row.id);
+    const live = historical.size
+      ? inserted.filter((row) => !historical.has(row.externalId))
+      : inserted;
+    for (const row of live) result.activityEventIds.push(row.id);
     if (input.receiptRuns)
-      for (const row of inserted) receipt(activityRun(row.externalId)).activityIds.push(row.id);
+      for (const row of live) receipt(activityRun(row.externalId)).activityIds.push(row.id);
     /*
      * `activity.created` for the rows the insert *returned*, which is the same
      * set routing is enqueued for and for the same reason: a re-ingest of a
@@ -1169,7 +1202,7 @@ export async function ingest(
      * certain. Titles and locations only — ocmgr does not store what
      * anybody said (ADR 0007), so no event can carry it.
      */
-    for (const row of inserted) {
+    for (const row of live) {
       activityEventInputs.push({
         activityId: row.id,
         identityId: row.identityId,
@@ -1251,11 +1284,6 @@ export async function ingest(
     result.gamification = await recordGamification(tx, input.connectionId, input.gamification);
     result.erasedDropped += result.gamification.erased;
   }
-  if (input.quizResults?.length) {
-    result.quizResults = await recordQuizResults(tx, input.connectionId, input.quizResults);
-    result.erasedDropped += result.quizResults.erased;
-  }
-
   if (input.attendance?.length) {
     result.attendance = await recordAttendance(
       tx,
