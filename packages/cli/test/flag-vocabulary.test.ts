@@ -162,9 +162,12 @@ it('reads the first page for an empty --cursor, not the page in --input', async 
     .spyOn(TOOL_DEFINITIONS.list_attention_items, 'handler')
     .mockRejectedValue(new Error('stop before the database'));
   const input = JSON.stringify({ cursor: MEMBER, limit: 2 });
+  await run('attention', 'list', '--input', input);
+  const original = read.mock.lastCall?.[1];
   await run('attention', 'list', '--input', input, '--cursor', '');
   const query = read.mock.lastCall?.[1];
   read.mockRestore();
+  expect(original).toMatchObject({ cursor: MEMBER, limit: 2 });
   expect(query).toMatchObject({ limit: 2 });
   expect(query?.cursor).toBeUndefined();
 });

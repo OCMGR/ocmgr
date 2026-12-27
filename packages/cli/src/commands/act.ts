@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { ActInput, directContext, TOOL_DEFINITIONS, ToolAccessError } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import { scriptCode } from './input-file.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 export function registerAct(program: Command) {
@@ -29,14 +29,12 @@ export function registerAct(program: Command) {
             runId?: string;
           },
         ) => {
-          if ((opts.code === undefined) === (opts.file === undefined))
-            throw new CliError('USAGE', 'Provide exactly one of --code or --file');
           const input = ActInput.parse({
             continuation: opts.continuation,
             dry_run: opts.dryRun,
             plan_hash: opts.planHash,
             run_id: opts.runId,
-            code: opts.code ?? (await readFile(opts.file as string, 'utf8')),
+            code: await scriptCode(opts),
           });
           const h = openHandles();
           try {

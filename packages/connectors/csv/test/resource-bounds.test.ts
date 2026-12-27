@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   DEFAULT_MAX_COLUMNS,
+  inspectCsvUpload,
   MAX_PAGE_BYTES,
   MAX_RECORD_BYTES,
   maxColumns,
@@ -17,6 +19,22 @@ afterEach(() => {
 });
 
 const options = { delimiter: ',', relaxColumnCount: true };
+
+it('validates upload rows while hashing the exact bytes across stream chunks', async () => {
+  await inDir(async (file) => {
+    const body = `\ufeffname,company\r\n${'"Zoë\nSmith",Acme\r\n'.repeat(5000)}`;
+    await writeFile(file, body);
+    expect(await inspectCsvUpload(file, options)).toEqual({
+      headers: ['name', 'company'],
+      fileHash: createHash('sha256').update(body).digest('hex'),
+      largestRow: { record: 2, bytes: Buffer.byteLength(JSON.stringify(['Zoë\nSmith', 'Acme'])) },
+    });
+    await writeFile(file, `${body}ok,${'x'.repeat(100001)}`);
+    await expect(inspectCsvUpload(file, options)).rejects.toThrow(/record 5002/);
+    await writeFile(file, `name,${'x'.repeat(1001)}\nAda,1\n`);
+    await expect(inspectCsvUpload(file, options)).rejects.toThrow(/header exceeds/);
+  });
+});
 
 it('rejects file open errors through every reader without an uncaught stream error', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-missing-'));

@@ -3,7 +3,7 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { CliError } from '../cli-error.js';
 import { openHandles, requireWorkspace } from '../context.js';
-import { readJsonFile } from './json-file.js';
+import { readJsonFile } from './input-file.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 export function registerSlackExport(program: Command) {

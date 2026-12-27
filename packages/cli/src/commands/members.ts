@@ -1052,12 +1052,12 @@ export function registerMembers(program: Command): void {
     )
     .description('Busiest threads by observed replies and participants; no message text')
     .action(
-      withOutput(async (out, opts: GlobalOptions) => {
+      withOutput(async (out, opts: GlobalOptions & { cursor?: string }) => {
         const filters = activity.opts();
         const input = TOOL_DEFINITIONS.list_busy_threads.input.parse({
           ...activityCliInput(filters),
           limit: positiveInt(filters.limit, '--limit'),
-          cursor: filters.cursor,
+          cursor: opts.cursor,
         });
         const ws = requireWorkspace(opts.workspace);
         const h = openHandles();

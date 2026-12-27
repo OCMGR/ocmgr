@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { directContext, ExploreInput, TOOL_DEFINITIONS, ToolAccessError } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import { scriptCode } from './input-file.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 export function registerExplore(program: Command) {
@@ -19,11 +19,9 @@ export function registerExplore(program: Command) {
           out,
           opts: GlobalOptions & { code?: string; file?: string; continuation?: string },
         ) => {
-          if ((opts.code === undefined) === (opts.file === undefined))
-            throw new CliError('USAGE', 'Provide exactly one of --code or --file');
           const input = ExploreInput.parse({
             continuation: opts.continuation,
-            code: opts.code ?? (await readFile(opts.file as string, 'utf8')),
+            code: await scriptCode(opts),
           });
           const h = openHandles();
           try {

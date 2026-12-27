@@ -8,11 +8,17 @@
  * assembled by people — would lose one of them to an object's key collision
  * instead of being reported as the ambiguity it is.
  */
+import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { ConnectorSetupError } from '@ocmgr/core';
-import { parse } from 'csv-parse';
+import {
+  ConnectorSetupError,
+  CsvUploadHeaders,
+  CsvUploadRow,
+  RequestRefusedError,
+} from '@ocmgr/core';
+import { CsvError, parse } from 'csv-parse';
 
 export const MAX_RECORD_BYTES = 1024 * 1024;
 export const MAX_PAGE_BYTES = 16 * 1024 * 1024;
@@ -78,9 +84,9 @@ export interface ReadOptions {
 
 async function* records(
   file: string,
-  options: ReadOptions & { from?: number; to?: number },
+  options: ReadOptions & { from?: number; to?: number; digest?: Hash },
 ): AsyncGenerator<string[]> {
-  // Held so the `finally` can close it. Every caller here stops short of the
+  // Held so the `finally` can close it. Several callers stop short of the
   // end — `readHeader` after one record, `readRows` at `to`, and `inspectRows`
   // at its row limit — and breaking out of the loop below destroys only the
   // parser: `pipe` does not propagate that to its source, so the descriptor
@@ -91,6 +97,8 @@ async function* records(
     throw new ConnectorSetupError('CSV input must be a regular file.', true);
   const columns = maxColumns();
   const source = createReadStream(file);
+  const { digest } = options;
+  if (digest) source.on('data', (chunk) => digest.update(chunk));
   let recordBytes = 0;
   const parser = source.pipe(
     parse({
@@ -101,9 +109,18 @@ async function* records(
       cast(value, context) {
         if (context.index === 0) recordBytes = 0;
         recordBytes += Buffer.byteLength(value);
-        if (recordBytes > MAX_RECORD_BYTES) throw new Error('CSV record exceeds the byte limit');
+        if (recordBytes > MAX_RECORD_BYTES)
+          throw new RequestRefusedError(
+            'USAGE',
+            'CSV record exceeds the byte limit',
+            'Keep each CSV record within 1 MiB.',
+          );
         if (context.index >= columns)
-          throw new Error('CSV row exceeds the column limit; see OCMGR_CSV_MAX_COLUMNS');
+          throw new RequestRefusedError(
+            'USAGE',
+            'CSV row exceeds the column limit; see OCMGR_CSV_MAX_COLUMNS',
+            'Check the delimiter and the number of columns in the file.',
+          );
         return value;
       },
       // Excel writes a BOM. Without this the first header arrives as
@@ -125,9 +142,51 @@ async function* records(
   source.on('error', (error) => parser.destroy(error));
   try {
     for await (const row of parser) yield row as string[];
+  } catch (error) {
+    if (!(error instanceof CsvError)) throw error;
+    // Do not echo the parser's copy of a field or record in diagnostics.
+    const line = typeof error.lines === 'number' ? ` at line ${error.lines}` : '';
+    const problem =
+      error.code === 'CSV_QUOTE_NOT_CLOSED'
+        ? 'Unclosed CSV quote'
+        : error.code === 'CSV_MAX_RECORD_SIZE'
+          ? 'CSV record exceeds the byte limit'
+          : 'Invalid CSV record';
+    throw new RequestRefusedError(
+      'USAGE',
+      `${problem}${line}.`,
+      error.code === 'CSV_MAX_RECORD_SIZE'
+        ? 'Keep each CSV record within 1 MiB.'
+        : 'Check the delimiter and closing quotes in the CSV file.',
+    );
   } finally {
     source.destroy();
   }
+}
+
+/** Check the entire upload before its first durable batch. Hash the original
+ * bytes, including BOM and line endings, so existing retry IDs still match. */
+export async function inspectCsvUpload(file: string, options: ReadOptions) {
+  const digest = createHash('sha256');
+  let headers: string[] | undefined;
+  let largestRow: { record: number; bytes: number } | undefined;
+  let record = 0;
+  for await (const row of records(file, { ...options, digest })) {
+    record++;
+    const parsed = (headers ? CsvUploadRow : CsvUploadHeaders).safeParse(row);
+    if (!parsed.success)
+      throw new RequestRefusedError(
+        'USAGE',
+        `CSV ${headers ? `record ${record}` : 'header'} exceeds the upload limit.`,
+        parsed.error.issues[0]?.message,
+      );
+    if (!headers) headers = parsed.data;
+    else {
+      const bytes = Buffer.byteLength(JSON.stringify(parsed.data));
+      if (!largestRow || bytes > largestRow.bytes) largestRow = { record, bytes };
+    }
+  }
+  return { headers, fileHash: digest.digest('hex'), largestRow };
 }
 
 /** The header row, or `null` for an empty file. */
