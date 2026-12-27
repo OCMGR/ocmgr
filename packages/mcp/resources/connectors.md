@@ -1504,7 +1504,10 @@ secret URL. Empty selection disables reception. Ordinary imports create known
 accounts first; unresolved accounts leave a recoverable intake error for replay.
 
 Confirmations are separate observed facts with `occurredAt: null` and the original
-receipt `observedAt`. They do not enter contribution activity, routing or scores.
+receipt `observedAt`. Each one also appears in Activity as `circle.event_attended`,
+dated by that receipt, so webhooks, alerts, workflows and sinks can use it. It
+never counts as a contribution. Quiz results do the same, as `circle.quiz_passed`,
+`circle.quiz_failed`, or `circle.quiz_taken` when Circle gives no result.
 `list_event_attendance`, `GET /v1/event-attendance` and `ocmgr attendance list`
 provide the same bounded member or per-event read. No historical attendance, duration,
 all-future-event subscription or recurring-occurrence distinction is inferred.

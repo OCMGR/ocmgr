@@ -129,6 +129,7 @@ export async function syncPresence(
       ...storedConnectorSettings(loaded.connection.config),
       presenceEnabled: true,
       topics: false,
+      badges: false,
       posts: false,
       profiles: false,
       linkedAccounts: false,

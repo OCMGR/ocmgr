@@ -1,5 +1,6 @@
 /** Names for chart pickers. Never interpolate a free-form activity type, a
  * connection name or a payload value into a vendor's event/property catalogue. */
+import { RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
 import {
   PASSIVE_EVENT_TYPES,
   QUESTION_EVENT_TYPES,
@@ -8,6 +9,7 @@ import {
 import { NON_CONTRIBUTION_TYPES } from '../analytics-contribution.js';
 
 const lifecycle = new Set<string>(NON_CONTRIBUTION_TYPES);
+const recorded = new Set<string>(RECORDED_MILESTONE_TYPES);
 const sources = new Map(
   Object.entries({
     self: 'Manual',
@@ -149,7 +151,8 @@ function actionName(type: string, source: string): string {
 }
 
 function category(type: string, action: string): string {
-  if (type === 'badge_granted') return 'Learning';
+  if (type.startsWith('tightknit.event_') || type === 'circle.event_attended') return 'Event';
+  if (type === 'badge_granted' || recorded.has(type)) return 'Learning';
   if (lifecycle.has(type)) return 'Membership and Account';
   if (PASSIVE_EVENT_TYPES.has(type) && type !== 'deleted') return 'Reaction';
   if (/^(Event|Session) /.test(action)) return 'Event';

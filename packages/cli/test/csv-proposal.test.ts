@@ -105,6 +105,60 @@ describe.skipIf(databaseUrl() === null)('file import CLI', () => {
       cli(['connection', 'show', accepted.id]).config.columns[0].assignments[1].field,
     ).toBeNull();
   });
+  it('validates explicit sample rows even when reading headers from disk', () => {
+    const result = spawnSync(
+      process.execPath,
+      [CLI_BIN, 'csv', 'propose', '--file', path, '--rows', '[42]', '--json'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+      },
+    );
+    expect(result.status, result.stderr).toBe(2);
+    expect(JSON.parse(result.stderr).error.message).toContain('--rows');
+  });
+
+  it.each([
+    ['unclosed quote', 'broken@example.test,"unfinished', 'closing quotes'],
+    // Escaping expands each control character to six bytes. This row fits
+    // in 768 KiB alone, but not alongside its headers and upload metadata.
+    ['oversize upload', ['\u001f'.repeat(65520), '\u001f'.repeat(65520)].join(','), '768 KiB'],
+  ])(
+    'finds a final record with an %s before queueing earlier CSV batches',
+    async (problem, last, hint) => {
+      const file = join(dir, `${problem}.csv`);
+      const rows = Array.from(
+        { length: 2500 },
+        (_, i) => `member${i}@example.test,${'a'.repeat(64)}`,
+      );
+      await writeFile(file, ['mail,Full Nme', ...rows, last].join('\n'));
+      const { columns } = cli(['csv', 'propose', '--file', file]);
+      const { id } = cli([
+        'connection',
+        'create',
+        '--kind',
+        'csv',
+        '--config',
+        JSON.stringify({ browserUpload: true, columns }),
+      ]);
+      const result = spawnSync(
+        process.execPath,
+        [CLI_BIN, 'csv', 'import', id, '--file', file, '--json'],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws },
+        },
+      );
+      expect(cli(['inbound', 'list', '--connection', id]).events).toEqual([]);
+      expect(result.status, result.stderr).toBe(2);
+      expect(JSON.parse(result.stderr).error).toMatchObject({
+        code: 'USAGE',
+        message: expect.stringContaining('2502'),
+        hint: expect.stringContaining(hint),
+      });
+    },
+  );
+
   it('reads a local proposal and labels rolled-back upload receipts', () => {
     const proposed = cli(['csv', 'propose', '--file', path]);
     expect(proposed.columns).toHaveLength(1);

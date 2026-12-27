@@ -58,6 +58,8 @@ export {
   MILESTONE_ACTIVITY_TYPES,
   type MilestoneActivityKind,
   type MilestoneActivityType,
+  RECORDED_MILESTONE_TYPES,
+  type RecordedMilestoneType,
 } from './milestones.js';
 export * from './network.js';
 export * from './normalise/index.js';

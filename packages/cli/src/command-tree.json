@@ -1186,8 +1186,7 @@
           },
           {
             "flags": "--rows <json>",
-            "description": "JSON array of sample rows",
-            "defaultValue": "[]"
+            "description": "Sample rows as JSON (defaults to the first 20 file rows, or none with --headers)"
           }
         ],
         "registration": "registerCsvUpload"

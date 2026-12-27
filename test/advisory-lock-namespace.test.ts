@@ -135,6 +135,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/db/migrations/0321_analytics_contribution_rollups.sql',
       'packages/db/migrations/0396_badges_not_contributions.sql',
       'packages/db/migrations/0396_badges_not_contributions.sql',
+      'packages/db/migrations/0397_recorded_milestones.sql',
+      'packages/db/migrations/0397_recorded_milestones.sql',
       'packages/db/src/migrate.ts',
       'packages/db/src/system.ts',
       'packages/db/src/system.ts',
@@ -222,7 +224,9 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       // folds their dirty keys, take the same analytics lock.
       '20260916',
       '20260916',
-      // Badges leave the contribution rollups under the same lock.
+      // Badges, then recorded milestones, leave the contribution rollups under the same lock.
+      '20260916',
+      '20260916',
       '20260916',
       '20260916',
       // The migration runner's precondition uses the analytics lock.

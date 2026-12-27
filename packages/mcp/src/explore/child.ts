@@ -83,8 +83,27 @@ async function start(start: {
     let checkpointBytes =
       start.resume == null ? 0 : Buffer.byteLength(JSON.stringify(start.resume));
     let bytesIn = 0;
+    // A caught JS exception must not turn an interrupted walk into success.
+    // Report the stop once, before the script can return a different result.
+    const messageLimit = () => {
+      const message =
+        start.bindings === 'act' ? 'Act message limit exceeded' : 'Explore message limit exceeded';
+      if (messages === L.messages + 1) {
+        send({
+          type: 'done',
+          result: {
+            ...failure('LIMIT', message),
+            partial: true,
+            reason: 'LIMIT',
+            logs,
+            logsTruncated,
+          },
+        });
+      }
+      return { error: vm.newError(message) };
+    };
     const rpc = vm.newFunction('rpc', (payload) => {
-      if (++messages > L.messages) return { error: vm.newError('Explore message limit exceeded') };
+      if (++messages > L.messages) return messageLimit();
       ++nextId;
       const length = vm.getProp(payload, 'length');
       const chars = vm.getNumber(length);
@@ -112,7 +131,7 @@ async function start(start: {
       ),
     );
     const checkpoint = vm.newFunction('checkpoint', (payload) => {
-      if (++messages > L.messages) return { error: vm.newError('Explore message limit exceeded') };
+      if (++messages > L.messages) return messageLimit();
       const length = vm.getProp(payload, 'length');
       const chars = vm.getNumber(length);
       length.dispose();

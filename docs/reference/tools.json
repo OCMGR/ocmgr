@@ -9247,8 +9247,7 @@
       },
       {
         "flags": "--rows <json>",
-        "description": "JSON array of sample rows",
-        "default": "[]"
+        "description": "Sample rows as JSON (defaults to the first 20 file rows, or none with --headers)"
       }
     ],
     "input": {

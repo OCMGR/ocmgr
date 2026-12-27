@@ -4,7 +4,7 @@ import { and, desc, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { activityTagIds } from './activity-tags.js';
-import { isContributionSql } from './analytics-contribution.js';
+import { isContributionSql, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import {
   type SwappedReference,
   subjectHeldBy,
@@ -769,7 +769,8 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
         ? sql`false`
         : q.record_type === 'contribution'
           ? isContributionSql(sql`a.type`)
-          : sql`true`;
+          : // The record behind one of these is in the list already.
+            sql`a.type not in ${RECORDED_MILESTONE_SQL}`;
   const rows = (
     await tx.execute<{ type: string; id: string; at: string; dated_by: string | null }>(sql`
  with contributions as (

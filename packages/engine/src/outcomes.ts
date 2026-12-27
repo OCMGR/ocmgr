@@ -754,8 +754,9 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
  when c.goal='team_reply' then case when exists(select from sources k where k.id=c.connection_id and ${checkedSql(sql`k`)}) then 'missed' else 'incomplete' end
  when (select coalesce(
  -- Tightknit can close a walk successfully after skipping the journeys API.
- bool_and(${checkedSql(sql`k`)} and not (k.provider='tightknit' and k.skipped is true
-   and c.definition->>'goalMilestone' in ('journey_completed','milestone_completed'))) filter(where k.expected),
+ bool_and(${checkedSql(sql`k`)} and (k.provider='tightknit' and k.skipped is true
+   and (c.definition->>'goalMilestone' in ('journey_completed','milestone_completed')
+     or c.definition->>'goalActivity' in ('tightknit.journey_completed','tightknit.milestone_completed'))) is not true) filter(where k.expected),
  -- No live account to watch. Any live source could show a return, so ask for
  -- one read since the deadline and none known to be broken. A goal on a source
  -- that only has imports needs a newer import.
@@ -773,11 +774,13 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
        )
      ) end expected
    from sources s where not s.imported and (s.reports_activity or
-     (c.goal='milestone' and s.provider='tightknit' and c.definition->>'goalMilestone' in ${tightknitMilestones}))
+     (s.provider='tightknit' and (c.definition->>'goalMilestone' in ${tightknitMilestones}
+       or starts_with(c.definition->>'goalActivity','tightknit.'))))
  ) k) then 'missed'
  else 'incomplete' end decision,alert.posted_at
  from due c
- cross join lateral (select coalesce(c.source,case when c.goal='milestone' then ${milestoneProviderSql} end) as source) target
+ cross join lateral (select case when starts_with(c.definition->>'goalActivity','tightknit.') then 'tightknit'
+   else coalesce(c.source,${milestoneProviderSql}) end as source) target
  left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
  left join lateral (
  ${evidence}

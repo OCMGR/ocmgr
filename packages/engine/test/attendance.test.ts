@@ -77,7 +77,7 @@ describe.skipIf(databaseUrl() === null)('observed attendance', () => {
     });
     return { ws, ...data };
   }
-  it('records one fact without creating contributions, profiles, matcher keys or announcements', async () => {
+  it('records one fact and announces it, without contributions, profiles or matcher keys', async () => {
     const { ws, connectionId, runId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {
       const result = await ingest(tx, {
@@ -90,13 +90,14 @@ describe.skipIf(databaseUrl() === null)('observed attendance', () => {
       expect(result).toMatchObject({
         identitiesCreated: 0,
         observations: 0,
-        activityEvents: 0,
-        touchedIdentityIds: [],
+        activityEvents: 1,
+        touchedIdentityIds: [identity.id],
         attendance: { written: 1, erased: 0, identityIds: [identity.id] },
       });
-      expect(await tx.select().from(schema.outboundEvents)).toHaveLength(0);
+      expect(await tx.select().from(schema.outboundEvents)).toMatchObject([
+        { topic: 'activity.created', payload: { type: 'circle.event_attended' } },
+      ]);
       expect(await tx.select().from(schema.identityKeys)).toHaveLength(0);
-      expect(await tx.select().from(schema.activityEvents)).toHaveLength(0);
       const read = await listAttendance(tx, {
         connection: connectionId,
         event_id: '30',
