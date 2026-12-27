@@ -1,8 +1,21 @@
 import { connectionStartHref } from '../api/browser-session.js';
 import type { Connection } from '../api/client.js';
 import type { Connector } from '../api/sources.js';
+
 export const kindOf = (c: Connection) => c.connector ?? c.kind;
-export const isPushSource = (kind: string) => kind === 'generic' || kind === 'commonroom-compat';
+export const COMMON_ROOM_PUSH = 'commonroom-compat';
+export const isPushSource = (kind: string) => kind === 'generic' || kind === COMMON_ROOM_PUSH;
+export const COMMON_ROOM_PAUSE_NOTICE =
+  'Common Room API pushes still arrive while paused. To stop them, turn off the integration that sends them.';
+
+/** Common Room writes synchronously even when paused. Existing pauses can still be cleared. */
+export function canTogglePause(c: Connection) {
+  if (c.status === 'paused') return true;
+  // Only a reconnect can reactivate a connection that cannot authenticate.
+  return (
+    c.status !== 'needs_reauth' && c.status !== 'disconnected' && kindOf(c) !== COMMON_ROOM_PUSH
+  );
+}
 
 /** Where a reconnect starts: OAuth sources and GitHub (whose App install is a redirect). */
 export function reconnectHref(c: Connection): string | undefined {

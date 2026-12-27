@@ -41,7 +41,14 @@ import { counted } from '../lib/counted.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
 import { sourceName as kindName } from '../lib/language.js';
 import { ago, dayKey, localDayMonth, localHourMinute } from '../lib/since.js';
-import { isPushSource, kindOf, reconnectHref } from '../lib/source-catalogue.js';
+import {
+  COMMON_ROOM_PAUSE_NOTICE,
+  COMMON_ROOM_PUSH,
+  canTogglePause,
+  isPushSource,
+  kindOf,
+  reconnectHref,
+} from '../lib/source-catalogue.js';
 import {
   isCompletedCsv,
   isDestinationConnection,
@@ -229,7 +236,7 @@ function ConnectionScreen({
   const kind = c ? kindOf(c) : '';
   const archivedJudgment = kind === 'judgment';
   // The first compatibility push creates a source outside the installable catalogue.
-  const compat = kind === 'commonroom-compat';
+  const compat = kind === COMMON_ROOM_PUSH;
   const setup = useConnector(archivedJudgment || compat ? '' : kind);
   const connector = connectors.data?.connectors.find((k) => k.kind === kind);
   const kindLabel = compat ? kindName(kind) : kind;
@@ -535,10 +542,7 @@ function ConnectionScreen({
                 Webhook URL
               </MenuItem>
             )}
-            {/* Only a reconnect makes a connection that cannot
-                        authenticate active again; the API refuses Pause and
-                        Resume on it. */}
-            {!stopped && (
+            {canTogglePause(c) && (
               <MenuItem
                 disabled={pause.isPending}
                 onClick={() => {
@@ -777,6 +781,11 @@ function ConnectionScreen({
           </p>
         )}
 
+        {compat && c.status === 'paused' && (
+          <p className="border-b border-rule px-4 md:px-6 py-3 text-base">
+            {COMMON_ROOM_PAUSE_NOTICE}
+          </p>
+        )}
         {inHistoryTab && (
           <div className="px-4 pt-6 md:px-7">
             {(stopped || archivedJudgment || (phone && health.state === 'attention')) && (
@@ -1130,7 +1139,9 @@ function ConnectionScreen({
                       <span className="truncate text-row font-medium text-ink">{name}</span>
                       <span className="text-fine text-muted">
                         Added {new Date(c.createdAt).toLocaleDateString('en-GB')}
-                        {kind !== 'slack-export' &&
+                        {compat && ' · Uses a Datum API key'}
+                        {!compat &&
+                          kind !== 'slack-export' &&
                           (c.hasCredentials ? ' · credential stored' : ' · no stored credential')}
                       </span>
                     </div>

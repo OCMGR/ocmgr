@@ -923,6 +923,7 @@ it('shows Common Room push settings without requesting an installable connector'
   const checks = within(await screen.findByRole('region', { name: 'Setup progress' }));
   expect(lookup).not.toHaveBeenCalled();
   expect(checks.getByRole('button', { name: 'Check push settings' })).toBeVisible();
+  expect(screen.queryByText(/no stored credential/i)).toBeNull();
   expect(checks.queryByRole('button', { name: 'Configure live delivery' })).toBeNull();
   expect(screen.getByRole('link', { name: /Common Room API setup guide/ })).toHaveAttribute(
     'href',
