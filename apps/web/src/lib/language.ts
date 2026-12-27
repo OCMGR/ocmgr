@@ -23,6 +23,7 @@ const SOURCE_NAMES: Record<string, string> = {
   discourse: 'Discourse',
   csv: 'CSV import',
   generic: 'Push API',
+  'commonroom-compat': 'Common Room API',
   enrichment: 'Enrichment',
   self: 'Added by hand',
 };

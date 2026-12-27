@@ -24,6 +24,7 @@ import { browserSessionChanged } from './api/browser-session.js';
 import { activeWorkspace, useSession } from './api/session.js';
 import { importRouteChunk } from './lib/chunk-reload.js';
 import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
+import { filterText, text } from './lib/search-text.js';
 import { settingsSection } from './lib/settings.js';
 import { localDate } from './lib/since.js';
 import { SOURCE_TABS } from './lib/source-tabs.js';
@@ -266,7 +267,7 @@ const attentionRoute = createRoute({
         ? { state: search.state }
         : {}),
       ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
-      ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+      ...(filterText(search.service) ? { service: filterText(search.service)?.slice(0, 256) } : {}),
       ...(search.preferences === true ? { preferences: true } : {}),
     }),
   ),
@@ -282,11 +283,11 @@ const automationsRoute = createRoute({
       ...uuidParam(search, 'run'),
       ...uuidParam(search, 'item'),
       ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
-      ...(text(search.workflow)?.trim()
-        ? { workflow: text(search.workflow)?.trim().slice(0, 128) }
+      ...(filterText(search.workflow)?.trim()
+        ? { workflow: filterText(search.workflow)?.trim().slice(0, 128) }
         : {}),
-      ...(text(search.executor)?.trim()
-        ? { executor: text(search.executor)?.trim().slice(0, 256) }
+      ...(filterText(search.executor)?.trim()
+        ? { executor: filterText(search.executor)?.trim().slice(0, 256) }
         : {}),
       ...dayRange(search),
       ...(isChoice(search.origin, ['datum', 'slack', 'tightknit'])
@@ -318,7 +319,7 @@ const outboxSearch = discarding(
       ? { state: search.state }
       : {}),
     ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
-    ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+    ...(filterText(search.service) ? { service: filterText(search.service)?.slice(0, 256) } : {}),
     ...(text(search.delivery) ? { delivery: text(search.delivery) } : {}),
     ...(text(search.event) ? { event: text(search.event) } : {}),
     ...(search.view === 'events' ||
@@ -435,11 +436,11 @@ const membersRoute = createRoute({
   path: '/members',
   component: screen(() => import('./screens/Members.js').then((m) => m.Members)),
   validateSearch: discarding(MEMBERS_KEYS, (search: Record<string, unknown>) => {
-    const q = text(search.q);
+    const q = filterText(search.q);
     const source = text(search.source);
     const connection = text(search.connection);
     const organisation = text(search.organisation);
-    const tag = text(search.tag);
+    const tag = filterText(search.tag);
     const segment = text(search.segment);
     const filter = filterParam(search.filter);
     // Whole days back from today, capped at a century so `daysAgo` stays within
@@ -498,8 +499,8 @@ const organisationsSearch = discarding(
   ['filter', 'q', 'min', 'corporate', 'tag', 'team', 'open', 'sort'],
   (search: Record<string, unknown>) => {
     const filter = filterParam(search.filter);
-    const q = text(search.q);
-    const tag = text(search.tag);
+    const q = filterText(search.q);
+    const tag = filterText(search.tag);
     const open = text(search.open);
     // A finite whole number of people, as `min_members` requires.
     const min = decimal(search.min);
@@ -691,20 +692,6 @@ function dayRange({ since, until }: Record<string, unknown>): { since?: string; 
   return range.since && range.until && range.since > range.until ? {} : range;
 }
 
-/**
- * A free-text or id parameter, kept as typed text. `parseSearch` preserves
- * numeric strings; booleans such as `?q=true` still need converting back to
- * text before a screen calls `.trim()`. Arrays and objects are not text-box
- * values, and an empty or blank value says nothing.
- */
-function text(value: unknown): string | undefined {
-  if (typeof value === 'string') return value.trim() === '' ? undefined : value;
-  if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
-    return String(value);
-  }
-  return undefined;
-}
-
 // The router parses JSON before validation. Keep an object-shaped filter for
 // the screen's own language parser, and let it warn about other supplied values
 // (including duplicate parameters) instead of treating them as absent.
@@ -772,11 +759,12 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
   // the tag 2024, though the router read both as numbers.
   const organisation = text(search.organisation);
   const segment = text(search.segment);
-  const actorTag = text(search.actor_tag);
-  const tag = text(search.tag);
+  const actorTag = filterText(search.actor_tag);
+  const tag = filterText(search.tag);
+  const excludedTag = filterText(search.exclude_activity_tag);
   const source = text(search.source);
-  const type = text(search.type);
-  const title = text(search.title);
+  const type = filterText(search.type);
+  const title = filterText(search.title);
   return {
     ...(isChoice(search.tone, ['positive', 'neutral', 'negative', 'mixed', 'unclear'])
       ? { tone: search.tone as ShownTone }
@@ -796,9 +784,7 @@ const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown
     ...(search.team === 'only' ? { team: 'only' as const } : {}),
     ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
     ...(search.first === true ? { first: true as const } : {}),
-    ...(text(search.exclude_activity_tag) !== undefined
-      ? { exclude_activity_tag: text(search.exclude_activity_tag) }
-      : {}),
+    ...(excludedTag !== undefined ? { exclude_activity_tag: excludedTag } : {}),
     ...(search.sort === 'oldest' || search.sort === 'newest'
       ? { sort: search.sort as 'oldest' | 'newest' }
       : {}),
