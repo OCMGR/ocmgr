@@ -34,6 +34,38 @@ describe.skipIf(databaseUrl() === null)('explore recovery over tenant activity r
     });
   });
   afterAll(async () => t?.close());
+  it('resumes busy threads across long source references, including passive-only threads', async () => {
+    const workspaceId = await seedWorkspace(t.system);
+    const references = ['a'.repeat(2200), 'b'.repeat(10000), 'c'];
+    await t.db.tenant(workspaceId, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const identity = await seedIdentity(tx, connectionId);
+      await tx.insert(schema.activityEvents).values(
+        references.map((threadRef, i) => ({
+          connectionId,
+          identityId: identity.id,
+          externalId: `long-ref-${i}`,
+          type: i === 1 ? 'reaction' : 'issue',
+          occurredAt: new Date('2026-10-18T00:00:00Z'),
+          threadRef,
+        })),
+      );
+    });
+    const ctx = directContext({ db: t.db, workspaceId });
+    let cursor: string | undefined;
+    for (const threadRef of references) {
+      const page = (await exploreDispatch(ctx, {
+        id: 1,
+        op: 'call',
+        name: 'list_busy_threads',
+        args: { limit: 1, filters: { initiated_by_member: false }, cursor },
+      })) as { threads: { threadRef: string }[]; nextCursor?: string };
+      expect(page).not.toHaveProperty('error');
+      expect(page.threads.map((thread) => thread.threadRef)).toEqual([threadRef]);
+      cursor = page.nextCursor;
+    }
+    expect(cursor).toBeUndefined();
+  });
   it('keeps the activity position when adding or dropping local daily counts', async () => {
     const ctx = directContext({ db: t.db, workspaceId });
     const page = (args: Record<string, unknown>) =>

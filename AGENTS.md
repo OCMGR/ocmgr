@@ -653,7 +653,7 @@ and its REST route; `docs/mcp-smoke.md` is the checklist, with an
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
 go stale again).
 
-`explore` (ADR 0042) runs a JavaScript async function body over 67 explicitly
+`explore` (ADR 0042) runs a JavaScript async function body over 68 explicitly
 allowlisted reads. Search ranks OR tokens by name > title > description with
 plural/prefix matching; help returns bounded input/output schemas. `ocmgr.call`,
 `ocmgr.search` and `ocmgr.help` cross a JSON-only

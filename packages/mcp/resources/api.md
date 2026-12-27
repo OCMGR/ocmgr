@@ -348,7 +348,7 @@ For local writes, set `OCMGR_MCP_WRITE=1`. Use `explore` for reads and `act` for
 calls with `dry_run` and `plan_hash`. Use a normal connection, REST
 or the CLI for administration.
 
-The statements report and reset are excluded from compact/act discovery and explore; use direct calls or full discovery with admin scope.
+The statements report and reset work only from the [instance terminal](https://ocmgr.com/docs/self-hosting/telemetry). MCP refuses `get_db_statements` and `reset_db_statements` for every role.
 
 You can call a permitted tool directly even when compact discovery omits it.
 In Explore, `ocmgr.search` finds tools. `ocmgr.help` lists their arguments.
@@ -414,13 +414,19 @@ ocmgr explore --code 'return await ocmgr.help("search_members")' --json
 ocmgr explore --code 'const r = await ocmgr.call("search_members", {limit: 5}); return r.error ? r : r.members.map(m => ({id: m.memberId, name: m.name}));' --json
 ```
 
-`ocmgr.search(query)` returns the top 12 names and short descriptions, using OR
-tokens, singular/plural and prefix matching, weighted name > title > description;
-an empty query lists the allowlist. `ocmgr.help(name)` returns the description
-and input/output JSON schemas, with descriptions over 120 characters dropped
-and structural schema depth capped at ten (reduced further if needed to fit
-48KiB). UUID/date/date-time regexes become formats; generic integer bounds are
-omitted, while meaningful caps, enums and required fields remain. `schemaCompacted` indicates a shortened schema. Datum checks requests against the full schema.
+`ocmgr.search(query)` returns up to 12 matching reads. It ranks exact names first,
+then matches words, singulars, plurals and prefixes in names, titles and descriptions.
+An empty query lists every read. To list only the reads available inside Explore,
+use `return (await ocmgr.search("")).filter(t => t.callableInExplore)`.
+Permissions and workspace privacy settings still apply.
+
+`ocmgr.help(name)` describes any tool, including writes. Check `callableInExplore`
+before calling it. When false, use a direct tool call with the required scope.
+Help includes input and output JSON schemas with field descriptions shortened to
+240 characters and schema depth capped at ten or less to fit 48KiB.
+`schemaCompacted` indicates a shortened schema. Datum validates requests against
+the full schema.
+
 `ocmgr.call(name,args,{pick:["members.name","nextCursor"]})` returns the ordinary result, or `{error:{code,message}}`.
 Optional `pick` selects dotted paths, per nested array element, before results enter
 the sandbox and before per-call/cumulative byte accounting. Unknown paths are
@@ -453,8 +459,9 @@ Every response includes `stats: {calls, ms, bytesIn, bytesOut, peakCheckpointByt
 call attempts admitted within the cap, elapsed wall milliseconds, projected response
 bytes admitted to the guest, bytes of serialized `{value,logs}` (excluding the
 continuation/envelope), and the largest saved checkpoint. Invalid checkpoints never
-replace valid progress. The 51st call or cumulative result-byte exhaustion stops the
-run; excess concurrent operations remain error data.
+replace valid progress. The 51st read or 101st message stops the run with `LIMIT`,
+even if the script catches the exception. Exhausting the cumulative result budget
+also stops the run. Excess concurrent operations return error data to the script.
 
 On a limit stop, or a return with `partial:true`, the response carries a signed
 `continuation`. Pass that token with the **identical code** to `explore({code,
@@ -544,7 +551,8 @@ privacy mode applies even at a terminal. Datum writes such as tags and segments
 remain individual tools; `ocmgr.call` cannot execute them inside act.
 
 All three surfaces accept the strict input
-`{code: string, dry_run?: boolean, plan_hash?: string, continuation?: string}`.
+`{code: string, run_id?: string, dry_run?: boolean, plan_hash?: string, continuation?: string}`.
+Use `run_id` (`--run-id` in the CLI) to link protected operations to a verified workflow run.
 Code is limited to 64KiB; a plan hash is 64 lowercase hexadecimal characters.
 The CLI accepts exactly one of `--code <js>` or `--file <path>`, with
 `--dry-run`, `--plan-hash <hash>`, `--continuation <token>` and `--json`:
@@ -2857,7 +2865,7 @@ The catalogue has 283 MCP tools. Each one is also a CLI command and a REST route
 | `list_member_link_clicks` | `ocmgr attribution clicks` | `GET /v1/members/{id}/link-clicks` | read. One member's own tracked-link clicks across every account, newest first: when, `link` or `qr`, referrer host, and the link with its channel and labels. Personal clicks by a person's browser only (never bots, previews, scanners or suspect rows); merges followed. Clicks are not activity and never appear in `list_activity`. `limit`, `cursor`. |
 | `rebuild_attribution` | `ocmgr attribution rebuild` | `POST /v1/attribution/rebuild` | admin. Admin. Resolve the workspace's conversions again (or `member_id`'s, or those `since`) and replace the stored answers that changed, one transaction per 500 conversions, so one stopped part way can simply be run again; `dry_run` counts and rolls back. The five-minute `attribution.sweep` looks one week back for conversions without an answer. It also refreshes older-model stored answers regardless of age. Use rebuild for older conversions without an answer. |
 | `get_digest` | `ocmgr digest` | `GET /v1/digest` | read. Needs-you queue and community KPIs over closed UTC periods; `sections` limits reads and `format: "text"` adds a copyable summary. Read scope; no message text or email addresses. |
-| `explore` | `ocmgr explore` | `POST /v1/explore` | read. Read; bounded JavaScript over 67 explicitly allowlisted tools. |
+| `explore` | `ocmgr explore` | `POST /v1/explore` | read. Run bounded JavaScript over reads marked `callableInExplore`. |
 | `act` | `ocmgr act` | `POST /v1/act` | write. Write; bounded gateway scripts, dry plans and journaled continuations. |
 | `list_organisation_sets` | `ocmgr organisations sets list` | `GET /v1/organisation-sets` | read. List saved organisation filters with team excluded. |
 | `get_organisation_set` | `ocmgr organisations sets show` | `GET /v1/organisation-sets/{id}` | read. Show saved organisation filters with team excluded. |

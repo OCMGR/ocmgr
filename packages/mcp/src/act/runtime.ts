@@ -7,7 +7,12 @@ import {
 } from '@ocmgr/engine';
 import type { z } from 'zod';
 import { ExploreRateLimitError, ToolAccessError } from '../context.js';
-import { type ExploreRequest, failure, SandboxStop } from '../explore/protocol.js';
+import {
+  type ExploreRequest,
+  type ExploreResult,
+  failure,
+  SandboxStop,
+} from '../explore/protocol.js';
 import { runSandbox, type SandboxOptions } from '../explore/runner.js';
 import type { ActInput, ActOutput, ActPlanEntry } from './protocol.js';
 
@@ -388,6 +393,13 @@ export class ActExecution {
 /** A touched server with require_plan_over 0 reviews every run, members or not. */
 const EVERY_RUN_PLAN =
   'Act calls a server whose policy requires a reviewed plan for every run (require_plan_over 0)';
+
+// Checkpoint recovery clears truncated but retains the stop reason. A
+// cooperative partial return has no reason and can proceed to execution.
+function previewStopped(result: ExploreResult) {
+  return Boolean(result.error || result.truncated || result.reason);
+}
+
 /** One wall deadline covers the implicit preview and execution. No unbounded plan cache. */
 export async function executeAct(
   input: z.infer<typeof ActInput>,
@@ -416,7 +428,7 @@ export async function executeAct(
       onDrain?.(drain);
       // A successful preview must release its sandbox before the real pass.
       // Timed-out operations retain admission while draining, without delaying the reply.
-      if (execution.dry && !input.dry_run && !result.error) {
+      if (execution.dry && !input.dry_run && !previewStopped(result)) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const completed = await Promise.race([
           drain.then(() => true),
@@ -447,7 +459,15 @@ export async function executeAct(
   });
   if (input.dry_run)
     return { ...preview, plan: dry.plan, plan_hash: hash, stats: stats(preview, dry) };
-  if (preview.error || preview.truncated) return { ...preview, stats: stats(preview, dry) };
+  if (previewStopped(preview)) {
+    const report = stats(preview, dry);
+    if (!preview.partial) return { ...preview, stats: report };
+    // Implicit preview checkpoints never reach the continuation. Report the
+    // same progress that resuming the real run will restore.
+    const value = options?.resume ?? null;
+    report.bytesOut = Buffer.byteLength(JSON.stringify({ value, logs: preview.logs }));
+    return { ...preview, value, stats: report };
+  }
   if (input.plan_hash && input.plan_hash !== hash) {
     const result = failure(
       'CONFLICT',
