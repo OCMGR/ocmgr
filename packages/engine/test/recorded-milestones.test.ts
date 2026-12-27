@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Connector, type ProviderOutcome, RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
-import { link, MIGRATIONS_FOLDER, runMigrations } from '@ocmgr/db';
+import { link, MIGRATIONS_FOLDER, runMigrations, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tightknitConnector } from '../../connectors/registry/src/community-outcomes.js';
@@ -36,7 +37,7 @@ import { writeJourneyProgress } from '../src/journey-progress.js';
 import { activitySummaries } from '../src/judgment.js';
 import { activityShapes } from '../src/match.js';
 import { listMembers, refreshMemberActivityRanks } from '../src/members-list.js';
-import { evaluateOutcomes } from '../src/outcomes.js';
+import { evaluateOutcomes, saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
 import { communityPulse } from '../src/pulse.js';
 import { recordQuizResults } from '../src/quiz-results.js';
@@ -189,7 +190,27 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
         { apiKey: 'test' },
         { cursor: null },
       );
-    return { ws, ...seeded, activity, announced, readCircle, readTightknit };
+    const savePlans = (definitions: Record<string, unknown>[]) =>
+      db.db.tenant(ws, async (tx) => {
+        await writeJourneyProgress(tx, seeded.tightknit, 'tightknit', { journeys: [journey] });
+        const ids: string[] = [];
+        for (const definition of definitions) {
+          const { id } = await saveOutcome(
+            tx,
+            saveOutcomeInput.parse({
+              name: 'Progress',
+              state: 'active',
+              request_key: randomUUID(),
+              definition: { hours: 240, ...definition },
+            }),
+          );
+          ids.push(id);
+        }
+        await tx.execute(sql`update outcome_plans set since=${at(1)}`);
+        return ids;
+      });
+    const tenant = <T>(run: (tx: TenantTx) => Promise<T>) => db.db.tenant(ws, run);
+    return { ws, ...seeded, activity, announced, savePlans, tenant, readCircle, readTightknit };
   }
 
   it('counts none of them as a contribution', () => {
@@ -393,6 +414,53 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
       'circle.quiz_passed',
       'circle.quiz_taken',
     ]);
+  });
+
+  it('starts and finishes an outcome when Tightknit and Circle report milestones', async () => {
+    const c = await community();
+    const plans = await c.savePlans([
+      {
+        start: 'milestone',
+        startMilestone: 'milestone_completed',
+        startJourney: journey.id,
+        startStep: 'mile_SAMPLE000001',
+        goal: 'milestone',
+        goalMilestone: 'journey_completed',
+        goalJourney: journey.id,
+      },
+      {
+        start: 'milestone',
+        startMilestone: 'event_attended',
+        goal: 'milestone',
+        goalMilestone: 'quiz_passed',
+      },
+      { start: 'first', goal: 'contribution' },
+    ]);
+    await c.readTightknit();
+    await c.readCircle();
+    await c.readTightknit();
+    const state = await c.tenant(async (tx) => {
+      await tx.execute(sql`update outcome_cases set next_check=now()`);
+      await evaluateOutcomes(tx);
+      return (
+        await tx.execute<{ plan: string; member: string; state: string; type: string | null }>(
+          sql`select c.plan_id as plan,c.member_id as member,c.state,a.type from outcome_cases c
+              left join activity_events a on a.id=c.observed_id`,
+        )
+      ).rows;
+    });
+    expect(state).toHaveLength(2);
+    expect(state).toEqual(
+      expect.arrayContaining([
+        {
+          plan: plans[0],
+          member: c.ada.memberId,
+          state: 'met',
+          type: 'tightknit.journey_completed',
+        },
+        { plan: plans[1], member: c.person.memberId, state: 'met', type: 'circle.quiz_passed' },
+      ]),
+    );
   });
 
   it('lists each milestone once, and never as a first contribution', async () => {

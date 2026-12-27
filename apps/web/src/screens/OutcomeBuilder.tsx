@@ -4,6 +4,8 @@ import { cloneElement, type ReactNode, useEffect, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import { counted, people } from '../lib/counted.js';
+import { sourceName } from '../lib/language.js';
+import { wording } from '../lib/workflow-labels.js';
 import { Card } from '../ui/Card.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { inputClass, Select, TextInput } from '../ui/Field.js';
@@ -55,6 +57,7 @@ import {
 } from './outcome-model.js';
 
 const hints = {
+  milestone: 'Choose an event, award, course or journey milestone.',
   first: 'Their first post, reply or other contribution across linked accounts.',
   segment: 'Choose a saved group such as Champions or Newcomers.',
   activity: 'Choose an activity such as attending a meetup or opening an issue.',
@@ -461,12 +464,23 @@ export function Builder({
   const [part, open] = useState<number>();
   const d = draft ?? base,
     workspace = useSession().data?.activeWorkspaceId;
+  const sameMilestone =
+    d.start === 'milestone' &&
+    d.goal === 'milestone' &&
+    !!d.startMilestone &&
+    d.startMilestone === d.goalMilestone &&
+    d.startJourney === d.goalJourney &&
+    d.startStep === d.goalStep &&
+    d.startSource === d.source;
   const conflict =
     (d.startSegment && d.startSegment === d.goalSegment) ||
     d.audience.some((a) => a.id === d.startSegment || (a.id === d.goalSegment && !a.exclude));
   const badHours = !(d.hours > 0 && d.hours <= 8760 && Number.isInteger(d.hours));
   const ready =
     !conflict &&
+    !sameMilestone &&
+    (d.start !== 'milestone' || !!d.startMilestone) &&
+    (d.goal !== 'milestone' || !!d.goalMilestone) &&
     chosen &&
     target &&
     !badHours &&
@@ -521,6 +535,12 @@ export function Builder({
   }
   function pick(
     key:
+      | 'startMilestone'
+      | 'startJourney'
+      | 'startStep'
+      | 'goalMilestone'
+      | 'goalJourney'
+      | 'goalStep'
       | 'startSegment'
       | 'startActivity'
       | 'workflow'
@@ -532,15 +552,19 @@ export function Builder({
       | 'source',
     list: Option[],
     placeholder: string,
+    clear: (keyof Definition)[] = [],
+    empty = placeholder,
   ) {
     return (
       <Select
         label={placeholder}
         className="w-full"
         value={d[key] ?? ''}
-        onChange={(e) => (e.target.value ? update({ [key]: e.target.value }) : update({}, [key]))}
+        onChange={(e) =>
+          e.target.value ? update({ [key]: e.target.value }, clear) : update({}, [key, ...clear])
+        }
       >
-        <option value="">{placeholder}</option>
+        <option value="">{empty}</option>
         {d[key] && !list.some((a) => a.id === d[key]) && (
           <option value={d[key]} disabled>
             Unavailable
@@ -552,6 +576,51 @@ export function Builder({
           </option>
         ))}
       </Select>
+    );
+  }
+
+  function milestoneFields(side: 'start' | 'goal') {
+    const prefix = side === 'start' ? 'Starting' : 'Target';
+    const source = side === 'start' ? 'startSource' : 'source';
+    const kind = d[`${side}Milestone`],
+      journey = d[`${side}Journey`];
+    const sources = o.milestones.find((m) => m.id === kind)?.sources ?? [];
+    const choices = o.milestones.map(({ id }) => ({
+      id,
+      name:
+        id === 'quiz_taken'
+          ? 'Quiz taken'
+          : id === 'course_ended'
+            ? 'Course enrollment ended'
+            : wording(id),
+    }));
+    return (
+      <>
+        {pick(`${side}Milestone`, choices, `${prefix} milestone`, [
+          source,
+          `${side}Journey`,
+          `${side}Step`,
+        ])}
+        {(kind === 'journey_completed' || kind === 'milestone_completed') &&
+          pick(`${side}Journey`, o.journeys, `${prefix} journey`, [`${side}Step`], 'Any journey')}
+        {kind === 'milestone_completed' &&
+          journey &&
+          pick(
+            `${side}Step`,
+            o.journeys.find((j) => j.id === journey)?.steps ?? [],
+            `${prefix} step`,
+            [],
+            'Any step',
+          )}
+        {sources.length > 1 &&
+          pick(
+            source,
+            sources.map((id) => ({ id, name: sourceName(id) })),
+            `${prefix} source`,
+            [],
+            'Any source',
+          )}
+      </>
     );
   }
 
@@ -595,6 +664,9 @@ export function Builder({
               },
               [
                 'startSegment',
+                'startMilestone',
+                'startJourney',
+                'startStep',
                 'startSource',
                 'workflow',
                 'rule',
@@ -606,6 +678,7 @@ export function Builder({
           }}
         />
       </div>
+      {d.start === 'milestone' && milestoneFields('start')}
       {d.start === 'segment' && pick('startSegment', o.segments, 'Starting segment')}
       {d.start === 'workflow' && pick('workflow', o.workflows, 'Workflow')}
       {d.start === 'question' && pick('rule', o.rules, 'Unanswered question rule')}
@@ -639,6 +712,9 @@ export function Builder({
             update({ goal: e.target.value as Definition['goal'], manual: false }, [
               'source',
               'goalSegment',
+              'goalMilestone',
+              'goalJourney',
+              'goalStep',
               'goalActivity',
             ]);
           }}
@@ -657,9 +733,11 @@ export function Builder({
             ))}
         </Select>
         {target &&
-          (d.goal === 'segment'
-            ? pick('goalSegment', o.segments, 'Target segment')
-            : d.goal !== 'team_reply' && pick('source', o.sources, 'Any source'))}
+          (d.goal === 'milestone'
+            ? milestoneFields('goal')
+            : d.goal === 'segment'
+              ? pick('goalSegment', o.segments, 'Target segment')
+              : d.goal !== 'team_reply' && pick('source', o.sources, 'Any source'))}
         {target &&
           d.goal === 'activity' &&
           pick('goalActivity', o.activities, 'Qualifying activity')}
@@ -789,11 +867,13 @@ export function Builder({
         <p className="text-fine text-muted">
           {ready
             ? (preview.error?.message ?? 'Estimating recent matches…')
-            : conflict
-              ? 'Choose different start, audience and target segments.'
-              : chosen && target && badHours
-                ? 'Enter a whole number of hours, from 1 to 8,760.'
-                : 'Complete your choices to preview recent matches.'}
+            : sameMilestone
+              ? 'Choose a different milestone for the goal.'
+              : conflict
+                ? 'Choose different start, audience and target segments.'
+                : chosen && target && badHours
+                  ? 'Enter a whole number of hours, from 1 to 8,760.'
+                  : 'Complete your choices to preview recent matches.'}
         </p>
       )}
       {ready && (!preview.data || preview.isError) && (
@@ -912,7 +992,7 @@ export function Builder({
                 <h1 className="text-hero font-semibold text-ink">{name}</h1>
               </button>
             )}
-            <p className="text-base text-muted">{summary}</p>
+            <p className="text-base text-muted wrap-anywhere">{summary}</p>
             <div>
               {compact.map((v, i) => (
                 <button
@@ -960,7 +1040,7 @@ export function Builder({
                 footer={previewPanel}
               >
                 <div className="flex flex-col gap-3 pb-1">
-                  <p className="text-fact font-semibold text-ink">{summary}</p>
+                  <p className="text-fact font-semibold text-ink wrap-anywhere">{summary}</p>
                   <p className="text-base text-muted">
                     {d.audience.length
                       ? `${audience(d, o)} at the start.`

@@ -1,6 +1,10 @@
 # Outcomes and scoped webhooks
 
-An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case. Your team and bots never start one by contributing or by entering a segment.
+An outcome starts on new evidence. Choose a first contribution, a specific activity, a milestone, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, milestone, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case. Your team and bots never start one by contributing or by entering a segment.
+
+Use `ocmgr outcomes list --json` to find milestone kinds and their sources. Set `start` or `goal` to `milestone` and give the kind in `startMilestone` or `goalMilestone`. To narrow it to one source, set `startSource` or `source`. Use `tightknit` for Tightknit. A quiz attempt counts towards `quiz_taken` whatever the result. Only a confirmed pass counts towards `quiz_passed`.
+
+For `journey_completed` or `milestone_completed`, choose a journey ID from `journeys` in the list with `startJourney` or `goalJourney`. Leave it out to count any journey. For a milestone within that journey, set `startStep` or `goalStep` to a step ID. A goal specific to one provider needs a read from that provider after the deadline before it can count as missed.
 
 For a missed contribution or activity, each live activity source where the member has an account must sync after the deadline. Slack exports match live Slack connections unless both workspace IDs are known and differ. With no matching account, one live activity source must sync after the deadline and none can have an error. A named goal source requires a sync on every live activity connection of that kind, or a newer import if it has only files. Team replies depend on the question’s own connection.
 
@@ -37,7 +41,7 @@ For a preview send only the definition wrapper. Edits require the plan ID, curre
 
 By default an outcome tracks everyone who qualifies and compares periods. To test an action, give the outcome two to four groups. Each group gets one workflow or no action. Datum puts each person who qualifies in one group at random, with an even split, and starts that group’s workflow for them. A person stays in the same group for the life of the outcome.
 
-A group can use any enabled Claude routine, ChatGPT workspace agent, n8n, Zapier or Discourse workflow in Destinations. `starts` in `ocmgr outcomes list` gives their IDs. Groups need a first contribution, activity or segment start, and count each person once. Only administrators can see an outcome with groups.
+A group can use any enabled Claude routine, ChatGPT workspace agent, n8n, Zapier or Discourse workflow in Destinations. `starts` in `ocmgr outcomes list` gives their IDs. Groups need a first contribution, activity, milestone or segment start, and count each person once. Only administrators can see an outcome with groups.
 
 1. Preview the definition with its `groups`. `forecast.sizes` gives the people and days needed for each size of change. The size uses 80% power and 95% confidence, shared between every pair of groups. With fewer than ten finished matches it assumes that half succeed.
 2. Look at `forecast.clashes`. It names each workflow that its own events would also start, for every group. Remove that event from the workflow in Destinations.

@@ -10,7 +10,8 @@ export type Test = NonNullable<Json200<'get_outcome_report'>['test']>;
 export const letter = (i: number) => 'ABCD'.charAt(i);
 export const isTest = (d: Definition) => (d.groups?.length ?? 0) > 1;
 /** Only these starts can put a person in a group. */
-export const canCompare = (d: Definition) => ['first', 'activity', 'segment'].includes(d.start);
+export const canCompare = (d: Definition) =>
+  ['first', 'activity', 'milestone', 'segment'].includes(d.start);
 export const groupName = (g: { name: string | null; workflow: string | null }) =>
   g.name ?? (g.workflow ? 'Unavailable workflow' : 'No action');
 /** A rough length of time: "12 days", "6 weeks", "3 months". */
@@ -80,6 +81,7 @@ export const duration = (hours: number) =>
 export const goals = {
   contribution: 'Make a contribution',
   activity: 'Record an activity',
+  milestone: 'Reach a milestone',
   segment: 'Enter a segment',
   reply: 'Reply to another member’s question',
   team_reply: 'Team replies in the same thread',
@@ -87,11 +89,44 @@ export const goals = {
 export const starts = {
   first: 'First contribution',
   activity: 'Specific activity',
+  milestone: 'Reaches a milestone',
   segment: 'Enters a segment',
   question: 'Unanswered question flagged',
   workflow: 'Workflow starts for a member',
 };
+// Goal, start and the phrase after “within … of”.
+function milestoneText(d: Definition, o: Options, form: 0 | 1 | 2) {
+  const side = form === 0 ? 'goal' : 'start';
+  const kind = d[`${side}Milestone`],
+    journey = d[`${side}Journey`],
+    step = d[`${side}Step`];
+  const source = side === 'start' ? d.startSource : d.source;
+  const selected = o.journeys.find((j) => j.id === journey);
+  const where = journey ? `the ${selected?.name ?? 'Unavailable'} journey` : 'a journey';
+  const what = step ? `“${label(selected?.steps ?? [], step)}”` : 'a milestone';
+  const phrases = {
+    event_registered: ['Register', 'Registers', 'registering', 'for an event'],
+    event_unregistered: ['Cancel', 'Cancels', 'cancelling', 'an event registration'],
+    event_attended: ['Attend', 'Attends', 'attending', 'an event'],
+    event_checked_in: ['Check', 'Checks', 'checking', 'in to an event'],
+    award_given: ['Receive', 'Receives', 'receiving', 'an award'],
+    course_enrolled: ['Enroll', 'Enrolls', 'enrolling', 'in a course'],
+    course_completed: ['Complete', 'Completes', 'completing', 'a course'],
+    course_ended: ['End', 'Ends', 'ending', 'a course enrollment'],
+    certificate_issued: ['Receive', 'Receives', 'receiving', 'a certificate'],
+    certificate_revoked: ['Have', 'Has', 'having', 'a certificate revoked'],
+    onboarding_completed: ['Complete', 'Completes', 'completing', 'onboarding'],
+    quiz_passed: ['Pass', 'Passes', 'passing', 'a quiz'],
+    quiz_taken: ['Take', 'Takes', 'taking', 'a quiz'],
+    journey_completed: ['Complete', 'Completes', 'completing', where],
+    milestone_completed: ['Reach', 'Reaches', 'reaching', journey ? `${what} in ${where}` : what],
+  };
+  const phrase = phrases[kind ?? 'milestone_completed'];
+  return `${phrase[form]} ${phrase[3]}${source ? ` on ${sourceName(source)}` : ''}`;
+}
+
 export function goal(d: Definition, o: Options) {
+  if (d.goal === 'milestone') return `${success(d, o)} within ${duration(d.hours)}`;
   return (
     (d.goal === 'segment'
       ? `Enter ${o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment'}`
@@ -202,6 +237,8 @@ export function audience(d: Definition, o: Options) {
 }
 export function startText(d: Definition, o: Options) {
   switch (d.start) {
+    case 'milestone':
+      return milestoneText(d, o, 1);
     case 'first':
       return 'First contribution';
     case 'question':
@@ -220,6 +257,8 @@ export function startText(d: Definition, o: Options) {
 /** The start, worded to follow "within 1 hour of". Segment names are never bent to fit. */
 export function startPoint(d: Definition, o: Options) {
   switch (d.start) {
+    case 'milestone':
+      return milestoneText(d, o, 2);
     case 'first':
       return 'their first contribution';
     case 'question':
@@ -236,6 +275,7 @@ export function startPoint(d: Definition, o: Options) {
   }
 }
 export function success(d: Definition, o: Options) {
+  if (d.goal === 'milestone') return milestoneText(d, o, 0);
   const verb =
     d.goal === 'segment'
       ? d.goalSegment

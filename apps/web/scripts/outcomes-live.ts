@@ -18,6 +18,15 @@ export async function checkOutcomes(request: BrowserRequest) {
         await page.getByText('Met', { exact: true }).last().waitFor();
         await page.getByLabel('Result', { exact: true }).selectOption('missed');
         await page.getByText('No entries in this selection.').waitFor();
+      } else {
+        await page.getByRole('button', { name: 'Track an outcome' }).click();
+        await page.getByRole('button', { name: 'Create a custom outcome' }).click();
+        await page.getByRole('button', { name: /Choose a goal/ }).click();
+        await page.getByLabel('Success', { exact: true }).selectOption('milestone');
+        await page.getByLabel('Target milestone').selectOption('milestone_completed');
+        await page.getByLabel('Target journey').selectOption('jour_123456789012');
+        await page.getByLabel('Target step').selectOption('mile_123456789012');
+        assert(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'));
       }
       await page.goto(`${origin}/destinations/webhooks`);
       await page.getByRole('heading', { name: 'Webhooks', exact: true }).waitFor();

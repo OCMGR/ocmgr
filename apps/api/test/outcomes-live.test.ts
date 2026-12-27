@@ -268,6 +268,15 @@ it.runIf(process.env.OCMGR_OUTCOMES_LIVE === '1')(
       );
       for (const raw of [m.id, m.memberId, other.memberId, 'user:1'])
         expect(JSON.stringify(data)).not.toContain(raw);
+      await h.t.db.tenant(ws, async (tx) => {
+        const tk = await seedConnection(tx, 'generic');
+        await tx.execute(
+          sql`update connections set config='{"connector":"tightknit"}' where id=${tk}`,
+        );
+        await tx.execute(sql`insert into provider_workflows(connection_id,external_id,name,steps)
+          values(${tk},'jour_123456789012','Onboarding for new community organisers',
+            '[{"id":"mile_123456789012","name":"Set up your first community event and invite the team"}]')`);
+      });
       await checkOutcomes((path, init) => h.request(path, { ...init, cookies }));
     } finally {
       receiver.close();

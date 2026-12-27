@@ -3,6 +3,7 @@ import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   blank,
+  canCompare,
   type Definition,
   goal,
   named,
@@ -48,6 +49,8 @@ const options = {
   tests: [],
   activities: [],
   sources: [],
+  journeys: [],
+  milestones: [],
 };
 beforeEach(() => {
   reset();
@@ -1069,4 +1072,110 @@ it('keeps distinct activity names when a saved outcome uses a type outside the l
   } as Options);
   expect(o.activities).toEqual([{ id: 'rsvp', name: 'RSVPed to an event · rsvp' }]);
   expect(goal(definition, o)).toContain('RSVPed to an event · event_rsvp');
+});
+
+const milestones: Options['milestones'] = [
+  { id: 'journey_completed', sources: ['tightknit'] },
+  { id: 'milestone_completed', sources: ['tightknit'] },
+  { id: 'award_given', sources: ['tightknit', 'discourse'] },
+];
+const journeys = [
+  { id: 'one', name: 'Onboarding', steps: [{ id: 'a', name: 'Profile' }] },
+  { id: 'two', name: 'Advanced', steps: [] },
+];
+
+it('names milestone starts and goals in the question and results', () => {
+  const o = named({ ...options, plans: [], journeys, milestones });
+  const d: Definition = {
+    ...blank,
+    goal: 'milestone',
+    goalMilestone: 'journey_completed',
+    goalJourney: 'one',
+    hours: 720,
+  };
+  expect(question(d, o)).toBe(
+    'Do members complete the Onboarding journey within 30 days of their first contribution?',
+  );
+  expect(goal(d, o)).toBe('Complete the Onboarding journey within 30 days');
+  expect(success({ ...d, goalJourney: 'gone' }, o)).toContain('Unavailable');
+  const from: Definition = {
+    ...blank,
+    start: 'milestone',
+    startMilestone: 'journey_completed',
+    startJourney: 'one',
+  };
+  expect(canCompare(from)).toBe(true);
+  expect(startText(from, o)).toBe('Completes the Onboarding journey');
+  expect(startPoint(from, o)).toBe('completing the Onboarding journey');
+  expect(
+    startText({ ...from, startMilestone: 'milestone_completed', startStep: 'gone' }, o),
+  ).toContain('Unavailable');
+});
+it('chooses milestones on a phone and clears dependent choices before saving', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  let saved: unknown;
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json({ ...options, milestones, journeys })),
+    http.post('/v1/outcomes/preview', () => HttpResponse.json({ candidates: 0, eligible: 0 })),
+    http.post('/v1/outcomes', async ({ request }) => {
+      saved = await request.json();
+      return HttpResponse.json(options.plans[0]);
+    }),
+  );
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: /Track an outcome/ }));
+  await user.click(screen.getByRole('button', { name: 'Create a custom outcome' }));
+  await user.type(screen.getByLabelText('Name'), 'Milestones');
+  const button = (name: string | RegExp) => screen.getByRole('button', { name });
+  await user.click(button(/Choose a starting event/));
+  await user.click(screen.getByRole('button', { name: /Start event/ }));
+  await user.click(screen.getByRole('menuitemradio', { name: /Reaches a milestone/ }));
+  const pick = (label: string, value: string) =>
+    user.selectOptions(screen.getByLabelText(label), value);
+  await pick('Starting milestone', 'milestone_completed');
+  await pick('Starting journey', 'one');
+  await pick('Starting step', 'a');
+  await pick('Starting journey', 'two');
+  expect(screen.getByLabelText('Starting step')).toHaveValue('');
+  await pick('Starting milestone', 'award_given');
+  expect(screen.queryByLabelText('Starting journey')).toBeNull();
+  await pick('Starting source', 'discourse');
+  await pick('Starting milestone', 'journey_completed');
+  await pick('Starting milestone', 'award_given');
+  expect(screen.getByLabelText('Starting source')).toHaveValue('');
+  await pick('Starting source', 'tightknit');
+  await user.click(button('Done'));
+  await user.click(button(/Choose a goal/));
+  await pick('Success', 'milestone');
+  await user.click(button('Done'));
+  expect(button('Start tracking')).toBeDisabled();
+  await user.click(button(/^Success/));
+  await pick('Target milestone', 'milestone_completed');
+  await pick('Target journey', 'one');
+  await pick('Target step', 'a');
+  expect(screen.queryByLabelText('Target source')).toBeNull();
+  await user.click(button('Done'));
+  await user.click(button('Start tracking'));
+  await waitFor(() =>
+    expect(saved).toMatchObject({
+      state: 'active',
+      definition: {
+        ...blank,
+        start: 'milestone',
+        startMilestone: 'award_given',
+        startSource: 'tightknit',
+        goal: 'milestone',
+        goalMilestone: 'milestone_completed',
+        goalJourney: 'one',
+        goalStep: 'a',
+      },
+    }),
+  );
+  expect(saved).not.toHaveProperty('definition.startJourney');
+  expect(saved).not.toHaveProperty('definition.startStep');
 });

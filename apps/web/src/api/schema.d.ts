@@ -1144,7 +1144,7 @@ export interface paths {
     };
     /**
      * List outcome plans and available tracking options
-     * @description List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use.
+     * @description List outcome plans and available tracking options, with the results of each outcome that compares groups. `starts` lists the workflows a group can use. `milestones` lists kinds and sources for starts and goals. `journeys` lists journeys and their steps.
      *
      *     Needs the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.
      */
@@ -1152,7 +1152,7 @@ export interface paths {
     put?: never;
     /**
      * Save an outcome plan for future matches
-     * @description Save an outcome plan for future matches. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.
+     * @description Save an outcome plan for future matches. For a milestone start or goal, choose `startMilestone` or `goalMilestone` from list_outcomes. To compare actions, send two to four `groups`, with `change` and the `people` that preview_outcome gives for it. Each person who qualifies joins one group at random, and Datum starts its workflow for them.
      *
      *     Needs the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.
      */
@@ -1174,7 +1174,7 @@ export interface paths {
     put?: never;
     /**
      * Estimate matches without enrolling members or sending messages
-     * @description Estimate matches without enrolling members or sending messages. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.
+     * @description Estimate matches without enrolling members or sending messages. Use list_outcomes for milestone kinds, journeys and steps. When the definition compares groups, `forecast` gives the people and days needed for each size of change, and any workflow that its own events would also start.
      *
      *     Needs the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.
      */
@@ -10611,17 +10611,61 @@ export interface operations {
               name: string;
               definition: {
                 /** @enum {string} */
-                start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+                start: 'first' | 'activity' | 'milestone' | 'segment' | 'question' | 'workflow';
                 /** Format: uuid */
                 startSegment?: string;
                 startActivity?: string;
+                /** @enum {string} */
+                startMilestone?:
+                  | 'event_registered'
+                  | 'event_unregistered'
+                  | 'event_attended'
+                  | 'event_checked_in'
+                  | 'course_enrolled'
+                  | 'course_completed'
+                  | 'course_ended'
+                  | 'certificate_issued'
+                  | 'certificate_revoked'
+                  | 'onboarding_completed'
+                  | 'award_given'
+                  | 'milestone_completed'
+                  | 'journey_completed'
+                  | 'quiz_passed'
+                  | 'quiz_taken';
+                startJourney?: string;
+                startStep?: string;
                 startSource?: string;
                 /** Format: uuid */
                 rule?: string;
                 workflow?: string;
                 /** @enum {string} */
-                goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+                goal:
+                  | 'contribution'
+                  | 'activity'
+                  | 'milestone'
+                  | 'segment'
+                  | 'reply'
+                  | 'team_reply';
                 goalActivity?: string;
+                /** @enum {string} */
+                goalMilestone?:
+                  | 'event_registered'
+                  | 'event_unregistered'
+                  | 'event_attended'
+                  | 'event_checked_in'
+                  | 'course_enrolled'
+                  | 'course_completed'
+                  | 'course_ended'
+                  | 'certificate_issued'
+                  | 'certificate_revoked'
+                  | 'onboarding_completed'
+                  | 'award_given'
+                  | 'milestone_completed'
+                  | 'journey_completed'
+                  | 'quiz_passed'
+                  | 'quiz_taken';
+                goalJourney?: string;
+                goalStep?: string;
                 /** Format: uuid */
                 goalSegment?: string;
                 source?: string;
@@ -10745,6 +10789,34 @@ export interface operations {
               /** Format: uuid */
               plan: string;
             }[];
+            milestones: {
+              /** @enum {string} */
+              id:
+                | 'event_registered'
+                | 'event_unregistered'
+                | 'event_attended'
+                | 'event_checked_in'
+                | 'course_enrolled'
+                | 'course_completed'
+                | 'course_ended'
+                | 'certificate_issued'
+                | 'certificate_revoked'
+                | 'onboarding_completed'
+                | 'award_given'
+                | 'milestone_completed'
+                | 'journey_completed'
+                | 'quiz_passed'
+                | 'quiz_taken';
+              sources: string[];
+            }[];
+            journeys: {
+              id: string;
+              name: string;
+              steps: {
+                id: string;
+                name: string;
+              }[];
+            }[];
             activities: {
               id: string;
               name: string;
@@ -10788,17 +10860,55 @@ export interface operations {
           state: 'draft' | 'active' | 'paused' | 'archived';
           definition: {
             /** @enum {string} */
-            start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+            start: 'first' | 'activity' | 'milestone' | 'segment' | 'question' | 'workflow';
             /** Format: uuid */
             startSegment?: string;
             startActivity?: string;
+            /** @enum {string} */
+            startMilestone?:
+              | 'event_registered'
+              | 'event_unregistered'
+              | 'event_attended'
+              | 'event_checked_in'
+              | 'course_enrolled'
+              | 'course_completed'
+              | 'course_ended'
+              | 'certificate_issued'
+              | 'certificate_revoked'
+              | 'onboarding_completed'
+              | 'award_given'
+              | 'milestone_completed'
+              | 'journey_completed'
+              | 'quiz_passed'
+              | 'quiz_taken';
+            startJourney?: string;
+            startStep?: string;
             startSource?: string;
             /** Format: uuid */
             rule?: string;
             workflow?: string;
             /** @enum {string} */
-            goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+            goal: 'contribution' | 'activity' | 'milestone' | 'segment' | 'reply' | 'team_reply';
             goalActivity?: string;
+            /** @enum {string} */
+            goalMilestone?:
+              | 'event_registered'
+              | 'event_unregistered'
+              | 'event_attended'
+              | 'event_checked_in'
+              | 'course_enrolled'
+              | 'course_completed'
+              | 'course_ended'
+              | 'certificate_issued'
+              | 'certificate_revoked'
+              | 'onboarding_completed'
+              | 'award_given'
+              | 'milestone_completed'
+              | 'journey_completed'
+              | 'quiz_passed'
+              | 'quiz_taken';
+            goalJourney?: string;
+            goalStep?: string;
             /** Format: uuid */
             goalSegment?: string;
             source?: string;
@@ -10860,17 +10970,55 @@ export interface operations {
             name: string;
             definition: {
               /** @enum {string} */
-              start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+              start: 'first' | 'activity' | 'milestone' | 'segment' | 'question' | 'workflow';
               /** Format: uuid */
               startSegment?: string;
               startActivity?: string;
+              /** @enum {string} */
+              startMilestone?:
+                | 'event_registered'
+                | 'event_unregistered'
+                | 'event_attended'
+                | 'event_checked_in'
+                | 'course_enrolled'
+                | 'course_completed'
+                | 'course_ended'
+                | 'certificate_issued'
+                | 'certificate_revoked'
+                | 'onboarding_completed'
+                | 'award_given'
+                | 'milestone_completed'
+                | 'journey_completed'
+                | 'quiz_passed'
+                | 'quiz_taken';
+              startJourney?: string;
+              startStep?: string;
               startSource?: string;
               /** Format: uuid */
               rule?: string;
               workflow?: string;
               /** @enum {string} */
-              goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+              goal: 'contribution' | 'activity' | 'milestone' | 'segment' | 'reply' | 'team_reply';
               goalActivity?: string;
+              /** @enum {string} */
+              goalMilestone?:
+                | 'event_registered'
+                | 'event_unregistered'
+                | 'event_attended'
+                | 'event_checked_in'
+                | 'course_enrolled'
+                | 'course_completed'
+                | 'course_ended'
+                | 'certificate_issued'
+                | 'certificate_revoked'
+                | 'onboarding_completed'
+                | 'award_given'
+                | 'milestone_completed'
+                | 'journey_completed'
+                | 'quiz_passed'
+                | 'quiz_taken';
+              goalJourney?: string;
+              goalStep?: string;
               /** Format: uuid */
               goalSegment?: string;
               source?: string;
@@ -10940,17 +11088,55 @@ export interface operations {
         'application/json': {
           definition: {
             /** @enum {string} */
-            start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+            start: 'first' | 'activity' | 'milestone' | 'segment' | 'question' | 'workflow';
             /** Format: uuid */
             startSegment?: string;
             startActivity?: string;
+            /** @enum {string} */
+            startMilestone?:
+              | 'event_registered'
+              | 'event_unregistered'
+              | 'event_attended'
+              | 'event_checked_in'
+              | 'course_enrolled'
+              | 'course_completed'
+              | 'course_ended'
+              | 'certificate_issued'
+              | 'certificate_revoked'
+              | 'onboarding_completed'
+              | 'award_given'
+              | 'milestone_completed'
+              | 'journey_completed'
+              | 'quiz_passed'
+              | 'quiz_taken';
+            startJourney?: string;
+            startStep?: string;
             startSource?: string;
             /** Format: uuid */
             rule?: string;
             workflow?: string;
             /** @enum {string} */
-            goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+            goal: 'contribution' | 'activity' | 'milestone' | 'segment' | 'reply' | 'team_reply';
             goalActivity?: string;
+            /** @enum {string} */
+            goalMilestone?:
+              | 'event_registered'
+              | 'event_unregistered'
+              | 'event_attended'
+              | 'event_checked_in'
+              | 'course_enrolled'
+              | 'course_completed'
+              | 'course_ended'
+              | 'certificate_issued'
+              | 'certificate_revoked'
+              | 'onboarding_completed'
+              | 'award_given'
+              | 'milestone_completed'
+              | 'journey_completed'
+              | 'quiz_passed'
+              | 'quiz_taken';
+            goalJourney?: string;
+            goalStep?: string;
             /** Format: uuid */
             goalSegment?: string;
             source?: string;
@@ -11092,17 +11278,55 @@ export interface operations {
             revisions: number[];
             definition: {
               /** @enum {string} */
-              start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+              start: 'first' | 'activity' | 'milestone' | 'segment' | 'question' | 'workflow';
               /** Format: uuid */
               startSegment?: string;
               startActivity?: string;
+              /** @enum {string} */
+              startMilestone?:
+                | 'event_registered'
+                | 'event_unregistered'
+                | 'event_attended'
+                | 'event_checked_in'
+                | 'course_enrolled'
+                | 'course_completed'
+                | 'course_ended'
+                | 'certificate_issued'
+                | 'certificate_revoked'
+                | 'onboarding_completed'
+                | 'award_given'
+                | 'milestone_completed'
+                | 'journey_completed'
+                | 'quiz_passed'
+                | 'quiz_taken';
+              startJourney?: string;
+              startStep?: string;
               startSource?: string;
               /** Format: uuid */
               rule?: string;
               workflow?: string;
               /** @enum {string} */
-              goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+              goal: 'contribution' | 'activity' | 'milestone' | 'segment' | 'reply' | 'team_reply';
               goalActivity?: string;
+              /** @enum {string} */
+              goalMilestone?:
+                | 'event_registered'
+                | 'event_unregistered'
+                | 'event_attended'
+                | 'event_checked_in'
+                | 'course_enrolled'
+                | 'course_completed'
+                | 'course_ended'
+                | 'certificate_issued'
+                | 'certificate_revoked'
+                | 'onboarding_completed'
+                | 'award_given'
+                | 'milestone_completed'
+                | 'journey_completed'
+                | 'quiz_passed'
+                | 'quiz_taken';
+              goalJourney?: string;
+              goalStep?: string;
               /** Format: uuid */
               goalSegment?: string;
               source?: string;

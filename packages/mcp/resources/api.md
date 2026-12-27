@@ -2389,6 +2389,10 @@ Segment uses the same event names and snake_case keys such as `community_source`
 PostHog also uses snake_case for events, such as `community_message_sent`.
 Both formats keep the same user IDs, group keys and profile properties such as `ocmgr_segments` and `ocmgr_tags`.
 
+### Milestones in Outcomes
+
+Use `list_outcomes` to find milestone kinds, sources, journeys and steps. In `preview_outcome` and `save_outcome`, set `start` or `goal` to `milestone` and supply `startMilestone` or `goalMilestone`. Filter by source with `startSource` or `source`. For `journey_completed` and `milestone_completed`, optionally supply `startJourney` or `goalJourney`. For a specific milestone in that journey, also supply `startStep` or `goalStep`.
+
 ### Outcomes tests
 
 Set `outcome_tests: true` to send who joined which group of an Outcomes test, and their result.

@@ -1,3 +1,4 @@
+import { outcomeMilestone } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
 import { and, desc, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
@@ -18,6 +19,13 @@ import {
   outcomeTests,
   testEntries,
 } from './outcome-groups.js';
+import {
+  journeyOptions,
+  milestoneOptions,
+  milestoneProviderSql,
+  milestoneSql,
+  tightknitMilestones,
+} from './outcome-milestones.js';
 import { buildTrend, outcomeTrend } from './outcome-trend.js';
 import { firstContributionSql } from './query.js';
 import { FULL_READ, piecePollFailedSql } from './runs.js';
@@ -32,14 +40,20 @@ const key = z.string().trim().min(1).max(160);
 const state = z.enum(['draft', 'active', 'paused', 'archived']);
 export const outcomeDefinition = z
   .strictObject({
-    start: z.enum(['first', 'activity', 'segment', 'question', 'workflow']),
+    start: z.enum(['first', 'activity', 'milestone', 'segment', 'question', 'workflow']),
     startSegment: z.uuid().optional(),
     startActivity: key.optional(),
+    startMilestone: outcomeMilestone.optional(),
+    startJourney: key.optional(),
+    startStep: key.optional(),
     startSource: key.optional(),
     rule: z.uuid().optional(),
     workflow: key.optional(),
-    goal: z.enum(['contribution', 'activity', 'segment', 'reply', 'team_reply']),
+    goal: z.enum(['contribution', 'activity', 'milestone', 'segment', 'reply', 'team_reply']),
     goalActivity: key.optional(),
+    goalMilestone: outcomeMilestone.optional(),
+    goalJourney: key.optional(),
+    goalStep: key.optional(),
     goalSegment: z.uuid().optional(),
     source: key.optional(),
     manual: z.boolean().default(false),
@@ -79,12 +93,38 @@ export const outcomeDefinition = z
       ),
   })
   .superRefine((q, c) => {
-    if (q.groups && (!['first', 'activity', 'segment'].includes(q.start) || q.follow || !q.once))
+    for (const side of ['start', 'goal'] as const) {
+      const kind = q[`${side}Milestone`],
+        journey = q[`${side}Journey`],
+        step = q[`${side}Step`];
+      if ((q[side] === 'milestone') !== !!kind)
+        c.addIssue({
+          code: 'custom',
+          path: [`${side}Milestone`],
+          message: kind ? 'Remove the milestone kind.' : 'Choose a milestone kind.',
+        });
+      if (journey && kind !== 'journey_completed' && kind !== 'milestone_completed')
+        c.addIssue({
+          code: 'custom',
+          path: [`${side}Journey`],
+          message: 'Choose a journey only for a journey or one of its milestones.',
+        });
+      if (step && (!journey || kind !== 'milestone_completed'))
+        c.addIssue({
+          code: 'custom',
+          path: [`${side}Step`],
+          message: 'Choose a journey milestone before choosing a step.',
+        });
+    }
+    if (
+      q.groups &&
+      (!['first', 'activity', 'milestone', 'segment'].includes(q.start) || q.follow || !q.once)
+    )
       c.addIssue({
         code: 'custom',
         path: ['groups'],
         message:
-          'Groups need a contribution, activity or segment start, count each person once and start their own workflows.',
+          'Groups need a contribution, activity, milestone or segment start, count each person once and start their own workflows.',
       });
     if (q.groups && new Set(q.groups.map((g) => g.workflow)).size !== q.groups.length)
       c.addIssue({
@@ -117,6 +157,12 @@ export const outcomeDefinition = z
         message: 'Choose the specific activity, workflow, alert rule or segment.',
       });
     if (
+      (q.start === 'milestone' &&
+        q.goal === 'milestone' &&
+        q.startMilestone === q.goalMilestone &&
+        q.startSource === q.source &&
+        q.startJourney === q.goalJourney &&
+        q.startStep === q.goalStep) ||
       (q.goal === 'team_reply' && q.start !== 'question') ||
       (q.goal === 'segment' && q.start === 'segment' && q.goalSegment === q.startSegment)
     )
@@ -186,6 +232,8 @@ export const outcomeOptions = z.object({
   tests: z
     .array(outcomeTest.extend({ plan: z.uuid() }))
     .describe('Results of each outcome that compares groups, for its current version.'),
+  milestones: z.array(z.object({ id: outcomeMilestone, sources: z.array(z.string()) })),
+  journeys: z.array(option.extend({ steps: z.array(option) })),
   activities: z.array(option),
   sources: z.array(option),
 });
@@ -243,6 +291,8 @@ export async function listOutcomePlans(
             sql`select id,name from (select distinct on(subscription_id) subscription_id id,plan->>'name' as name,enabled,principal from workflow_definitions order by subscription_id,revision desc) w where enabled and (${admin} or principal like 'api:%')`,
           )
         : [],
+    milestones: await milestoneOptions(tx),
+    journeys: admin || demo ? await journeyOptions(tx) : [],
     activities: await options(
       sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} order by occurred_at desc limit 5000) a order by name`,
     ),
@@ -275,7 +325,11 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
     const opts = await listOutcomePlans(tx, true, 60, false);
     const has = (list: { id: string }[], id: string | undefined) =>
       !id || list.some((v) => v.id === id);
+    const available = (journey?: string, step?: string) =>
+      !journey || opts.journeys.some((j) => j.id === journey && has(j.steps, step));
     if (
+      !available(d.startJourney, d.startStep) ||
+      !available(d.goalJourney, d.goalStep) ||
       !has(opts.segments, d.goalSegment) ||
       !has(opts.segments, d.startSegment) ||
       !has(opts.rules, d.rule) ||
@@ -377,9 +431,9 @@ export async function enrolActivities(tx: TenantTx, ids: string[]) {
   // require historical ownership. Recheck the group against the live plan
   // in the enrolling statement, since plan edits do not fence ingestion.
   const history = sql`(coalesce(jsonb_array_length(p.definition->'audience'),0) > 0 or p.definition->>'goal'='segment')`;
-  const { rows } = await tx.execute<{ kind: 'first' | 'activity'; history: boolean }>(
+  const { rows } = await tx.execute<{ kind: 'first' | 'activity' | 'milestone'; history: boolean }>(
     sql`select distinct p.definition->>'start' kind,${history} history from outcome_plans p
-        where p.state='active' and p.definition->>'start' in ('first','activity')`,
+        where p.state='active' and p.definition->>'start' in ('first','activity','milestone')`,
   );
   if (!rows.length) return;
   const settings = await getWorkspaceSettings(tx);
@@ -389,21 +443,26 @@ export async function enrolActivities(tx: TenantTx, ids: string[]) {
     : undefined;
   const page = JSON.stringify(ids);
   for (const group of rows) {
+    const milestone = group.kind === 'milestone';
+    const match = milestone
+      ? milestoneSql(sql`p.definition`, 'start', sql`a.source`)
+      : sql`
+      (p.definition->>'startSource' is null or p.definition->>'startSource'=a.source)
+      ${group.kind === 'activity' ? sql`and p.definition->>'startActivity'=a.type` : sql``}`;
     // Materialize before the join so that erasure and first-contribution
     // checks run once per event. Keep the outbound_events_activity_idx predicate.
     await tx.execute(sql`with candidates as materialized (
       select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time,
-        i.source_kind::text source,a.type
+        i.source_kind::text source,a.type ${milestone ? sql`,a.payload` : sql.empty()}
       from activity_events a join identities i on i.id=a.identity_id
       join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text
         and e.topic='activity.created' and e.redacted_at is null
       where a.workspace_id=${tx.workspaceId} and a.id in (select jsonb_array_elements_text(${page}::jsonb)::uuid)
         and ${group.kind === 'first' ? first : sql`not ${outside}`} and ${notErasedIdentitySql(sql`i.id`)}
     ), raw_matches as materialized (
-      select c.*,p.id plan_id from candidates c join outcome_plans p on p.state='active'
+      select a.*,p.id plan_id from candidates a join outcome_plans p on p.state='active'
         and p.definition->>'start'=${group.kind} and ${history}=${group.history}
-        and p.since<=c.at_time and (p.definition->>'startSource' is null or p.definition->>'startSource'=c.source)
-        ${group.kind === 'activity' ? sql`and p.definition->>'startActivity'=c.type` : sql``}
+        and p.since<=a.at_time and ${match}
     ), ${holders(group.history)}
     select enrol_outcome_for_holder(p,m.member_id,m.anchor,m.id,m.connection_id,m.at_time,m.holder)
     from matches m join outcome_plans p on p.id=m.plan_id order by p.id,m.at_time,m.id`);
@@ -441,7 +500,19 @@ export async function previewOutcome(
         ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
         : d.start === 'question'
           ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
-          : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind::text=${d.startSource}` : sql``}`;
+          : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days'
+            and ${
+              d.start === 'milestone'
+                ? milestoneSql(
+                    sql`${JSON.stringify(d)}::jsonb`,
+                    'start',
+                    sql`i.source_kind::text`,
+                    d.startMilestone,
+                  )
+                : sql`
+              ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`}
+              ${d.startSource ? sql`and i.source_kind::text=${d.startSource}` : sql``}`
+            }`;
   const test = isTest(d);
   // How often people reached the goal lately, for those whose time is up.
   const [segment] =
@@ -470,7 +541,7 @@ export async function previewOutcome(
       uncertain: number;
       breakdown: { reason: string; count: number }[];
       examples: { reason: string; name: string }[];
-    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first'].includes(d.start))},
+    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first', 'milestone'].includes(d.start))},
     -- Bound the fallback for installations with pre-journal tag changes.
     -- A truncated set cannot prove the latest transition, so ignore it all.
     prior as materialized (
@@ -631,8 +702,9 @@ async function evidenceSql(
  select a.id,a.occurred_at from identities i join activity_events a on a.identity_id=i.id and a.workspace_id=c.workspace_id
  where c.goal not in ('segment','team_reply') and i.member_id=c.member_id
  and a.occurred_at>c.started_at and a.occurred_at<=least(c.deadline,now()) and a.id is distinct from c.activity_id
- and (c.source is null or i.source_kind::text=c.source) and ${notErasedIdentitySql(sql`i.id`)}
+ and (c.goal='milestone' or c.source is null or i.source_kind::text=c.source) and ${notErasedIdentitySql(sql`i.id`)}
  and case c.goal when 'activity' then a.type=c.definition->>'goalActivity'
+ when 'milestone' then ${milestoneSql(sql`c.definition`, 'goal', sql`i.source_kind::text`)}
  when 'reply' then ${reply} and exists(select 1 from lateral (
  select root.type,author.member_id from activity_events root join identities author on author.id=root.identity_id
  where root.thread_ref=a.thread_ref and ${sameThread} and root.occurred_at<a.occurred_at and ${initiatedByMemberSql(sql`root.type`)}
@@ -655,7 +727,10 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
    and (received_at <= (select max(deadline) from due) or adapter='usage-deferred')
  group by connection_id
  ), sources as materialized (
- select k.id,k.kind,k.status,${importedSql(sql`k`)} imported,
+ select k.id,k.kind,k.status,
+ case when k.config->>'connector'='tightknit' then 'tightknit' else k.kind::text end provider,
+ k.last_verify_detail#>>'{details,optionalScope}'='true' skipped,
+ ${importedSql(sql`k`)} imported,
  coalesce(k.config->>'connector','') not in ${connectorsWithoutActivity()}
    and (${slackEventsOnlySql(sql`k`)} is not true or w.connection_id is not null
      or exists(select from ingest_runs r where r.workspace_id=k.workspace_id and r.connection_id=k.id and r.kind='webhook')) reports_activity,
@@ -678,16 +753,19 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
  when c.goal='segment' then case when exists(select from segments where id=(c.definition->>'goalSegment')::uuid and deleted_at is null and evaluated_at>=c.deadline and definition_version=(c.definition->>'segmentVersion')::int) then 'missed' else 'incomplete' end
  when c.goal='team_reply' then case when exists(select from sources k where k.id=c.connection_id and ${checkedSql(sql`k`)}) then 'missed' else 'incomplete' end
  when (select coalesce(
- bool_and(${checkedSql(sql`k`)}) filter(where k.expected),
+ -- Tightknit can close a walk successfully after skipping the journeys API.
+ bool_and(${checkedSql(sql`k`)} and (k.provider='tightknit' and k.skipped is true
+   and (c.definition->>'goalMilestone' in ('journey_completed','milestone_completed')
+     or target.activity in ('tightknit.journey_completed','tightknit.milestone_completed'))) is not true) filter(where k.expected),
  -- No live account to watch. Any live source could show a return, so ask for
  -- one read since the deadline and none known to be broken. A goal on a source
  -- that only has imports needs a newer import.
- case when c.source is null then bool_or(${checkedSql(sql`k`)})
+ case when target.source is null then bool_or(${checkedSql(sql`k`)})
  and not bool_or(k.status in ('error','needs_reauth') or k.poll_failed
    or (k.status='active' and coalesce(k.held or k.waiting_since<=c.deadline,false)))
- else exists(select from sources f where f.imported and f.kind::text=c.source and ${checkedSql(sql`f`)}) end,false)
+ else exists(select from sources f where f.imported and f.kind::text=target.source and ${checkedSql(sql`f`)}) end,false)
  from (
-   select s.*,case when c.source is not null then s.kind::text=c.source
+   select s.*,case when target.source is not null then s.provider=target.source
      else exists(
        select from identities i join sources o on o.id=i.connection_id
        where i.member_id=c.member_id and (
@@ -695,10 +773,17 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
            and (o.team_id is null or s.team_id is null or o.team_id=s.team_id))
        )
      ) end expected
-   from sources s where s.reports_activity and not s.imported
+   from sources s where not s.imported and (s.reports_activity or
+     (s.provider='tightknit' and (c.definition->>'goalMilestone' in ${tightknitMilestones}
+       or starts_with(target.activity,'tightknit.'))))
  ) k) then 'missed'
  else 'incomplete' end decision,alert.posted_at
- from due c left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
+ from due c
+ -- An outcome can keep the activity from before its goal was changed.
+ cross join lateral (select case when c.goal='activity' then c.definition->>'goalActivity' end as activity) kept
+ cross join lateral (select kept.activity,case when starts_with(kept.activity,'tightknit.') then 'tightknit'
+   else coalesce(c.source,${milestoneProviderSql}) end as source) target
+ left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
  left join lateral (
  ${evidence}
  ) x on true
