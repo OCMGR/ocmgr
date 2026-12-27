@@ -1,4 +1,4 @@
-import { schema } from '@ocmgr/db';
+import { isWorkspaceId, schema } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { InvalidCursorError } from './errors.js';
 
@@ -129,7 +129,7 @@ export interface ThreadCursor {
   participants: number;
   lastAt: string;
   connectionId: string;
-  threadRef: string;
+  threadRef: string | { eventId: string };
 }
 
 export function encodeThreadCursor(cursor: ThreadCursor): string {
@@ -162,10 +162,10 @@ export function decodeThreadCursor(
       !count(value.r) ||
       !count(value.p) ||
       typeof value.c !== 'string' ||
-      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value.c) ||
-      typeof value.th !== 'string' ||
-      value.th === '' ||
-      value.th.length > 2048
+      !isWorkspaceId(value.c) ||
+      !(typeof value.th === 'string'
+        ? value.th !== '' && value.th.length <= 2048
+        : typeof value.th?.eventId === 'string' && isWorkspaceId(value.th.eventId))
     )
       throw new Error('invalid thread cursor');
     return {

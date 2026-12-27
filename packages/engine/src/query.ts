@@ -60,6 +60,7 @@ import {
   notErasedActivitySql,
   notErasureTombstoneSql,
 } from './erasedGuard.js';
+import { InvalidCursorError } from './errors.js';
 import { readGamification } from './gamification.js';
 import { parseInstantBound } from './instant.js';
 import { judgmentsForPairs } from './judgment.js';
@@ -1990,6 +1991,29 @@ export interface BusyThread {
   answered: boolean;
   needsReply: boolean;
 }
+
+// Keep short references inline for the usual walk. A long or heavily escaped
+// provider key can exceed the cursor envelope after two JSON/base64 encodings.
+async function threadPosition(
+  tx: TenantTx,
+  {
+    connection_id,
+    thread_ref: ref,
+    root_id,
+  }: { connection_id: string; thread_ref: string; root_id: string | null },
+) {
+  if (Buffer.byteLength(JSON.stringify(ref)) <= 2048) return ref;
+  if (root_id) return { eventId: root_id };
+  // Passive-only threads have no root. Any event in this thread can anchor it.
+  const [event] = await tx
+    .select({ eventId: activityEvents.id })
+    .from(activityEvents)
+    .where(and(eq(activityEvents.connectionId, connection_id), eq(activityEvents.threadRef, ref)))
+    .limit(1);
+  if (!event) throw new InvalidCursorError('', 'Thread changed. Restart pagination.');
+  return event;
+}
+
 /**
  * Replies after the first observed contribution, never inferred message contents.
  * Discord's thread-created metadata and same-id starter message describe one
@@ -2056,6 +2080,22 @@ async function listBusyThreadsPage(
   const cursor = decodeThreadCursor(options.cursor);
   const offset = 'offset' in cursor ? cursor.offset : 0;
   const key = 'keyset' in cursor ? cursor.keyset : undefined;
+  let threadRef = key?.threadRef;
+  if (key && typeof threadRef === 'object') {
+    const [event] = await tx
+      .select({ ref: activityEvents.threadRef })
+      .from(activityEvents)
+      .where(
+        and(
+          eq(activityEvents.connectionId, key.connectionId),
+          eq(activityEvents.id, threadRef.eventId),
+        ),
+      )
+      .limit(1);
+    if (!event?.ref)
+      throw new InvalidCursorError(options.cursor ?? '', 'Thread changed. Restart pagination.');
+    threadRef = event.ref;
+  }
   const asOf =
     key?.asOf ??
     (await tx.execute<{ t: string }>(sql`select now()::text as t`)).rows[0]?.t ??
@@ -2066,7 +2106,7 @@ async function listBusyThreadsPage(
       : sql`(replies < ${key.replies} or (replies = ${key.replies} and (
           participants < ${key.participants} or (participants = ${key.participants} and (
             last_at < ${key.lastAt}::timestamptz or (last_at = ${key.lastAt}::timestamptz and
-              (connection_id, thread_ref) > (${key.connectionId}::uuid, ${key.threadRef})))))))`;
+              (connection_id, thread_ref) > (${key.connectionId}::uuid, ${threadRef})))))))`;
   const rows = (
     await tx.execute<{
       connection_id: string;
@@ -2191,7 +2231,7 @@ async function listBusyThreadsPage(
             participants: last.participants,
             lastAt: last.last_at_text,
             connectionId: last.connection_id,
-            threadRef: last.thread_ref,
+            threadRef: await threadPosition(tx, last),
           }),
         }
       : {}),
