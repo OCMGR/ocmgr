@@ -502,6 +502,29 @@ describe('signed continuation and recovery through real QuickJS children', {
     privacy: 'standard' as const,
     sign,
   };
+  it.each([
+    ['TIMEOUT', { timeoutMs: 1 }],
+    ['RESULT_TOO_LARGE', { resultBytes: 1 }],
+  ] as const)(
+    'reports %s before any checkpoint and resumes at the start',
+    async (reason, limits) => {
+      const code = 'return {saved:ocmgr.resume(), page:await ocmgr.call("first")}';
+      const dispatch = async () => ({ row: 1 });
+      const stopped = await runExploration(code, dispatch, { ...binding, ...limits });
+      expect(stopped).toMatchObject({
+        partial: true,
+        reason,
+        error: { code: reason },
+        continuation: expect.any(String),
+      });
+      const resumed = await runExploration(code, dispatch, {
+        ...binding,
+        continuation: stopped.continuation,
+      });
+      expect(resumed.value).toEqual({ saved: null, page: { row: 1 } });
+      expect(resumed.continuation).toBeUndefined();
+    },
+  );
   it.each(['ocmgr.checkpoint({cursor:101})', 'await ocmgr.search("members")'])(
     'preserves progress when a script catches the message limit at %s',
     async (operation) => {
@@ -534,6 +557,7 @@ describe('signed continuation and recovery through real QuickJS children', {
       const result = await runExploration(code, async () => null, { ...binding, continuation });
       expect(result.error).toBeUndefined();
       expect(result.value).toEqual({ partial: n < 3, n });
+      expect(result.reason).toBeUndefined();
       continuation = result.continuation;
       if (n < 3) expect(continuation).toBeDefined();
       else expect(continuation).toBeUndefined();
