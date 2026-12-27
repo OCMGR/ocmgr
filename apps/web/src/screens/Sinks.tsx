@@ -1367,8 +1367,7 @@ function vendorLabel(id: SinkMappingId): string {
   );
 }
 
-const WORKFLOW_BACKFILL =
-  'A backfill sends outreach and the runs still kept. Runs are kept for 14 days.';
+const WORKFLOW_BACKFILL = 'A backfill includes all past outreach, and runs from the last 14 days.';
 
 export function SinkForm({
   sink,
@@ -1754,7 +1753,7 @@ export function SinkForm({
 
       {mapping.endsWith('-activities') && (
         <Checkbox
-          label="Workflow runs and outreach"
+          label="Send workflow runs and outreach"
           description={WORKFLOW_BACKFILL}
           checked={analytics.workflow_events}
           disabled={busy}
@@ -1952,7 +1951,7 @@ export function SinkForm({
               ['groups', 'Send organization groups'],
               ['segment_events', 'Track segment entries and departures'],
               ['outcome_tests', 'Send Outcomes test groups and results'],
-              ['workflow_events', 'Workflow runs and outreach', WORKFLOW_BACKFILL],
+              ['workflow_events', 'Send workflow runs and outreach', WORKFLOW_BACKFILL],
             ] as const
           ).map(([key, label, description]) => (
             <Checkbox
