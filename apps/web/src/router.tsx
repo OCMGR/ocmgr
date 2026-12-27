@@ -267,7 +267,7 @@ const attentionRoute = createRoute({
         ? { state: search.state }
         : {}),
       ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
-      ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+      ...(filterText(search.service) ? { service: filterText(search.service)?.slice(0, 256) } : {}),
       ...(search.preferences === true ? { preferences: true } : {}),
     }),
   ),
@@ -283,11 +283,11 @@ const automationsRoute = createRoute({
       ...uuidParam(search, 'run'),
       ...uuidParam(search, 'item'),
       ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
-      ...(text(search.workflow)?.trim()
-        ? { workflow: text(search.workflow)?.trim().slice(0, 128) }
+      ...(filterText(search.workflow)?.trim()
+        ? { workflow: filterText(search.workflow)?.trim().slice(0, 128) }
         : {}),
-      ...(text(search.executor)?.trim()
-        ? { executor: text(search.executor)?.trim().slice(0, 256) }
+      ...(filterText(search.executor)?.trim()
+        ? { executor: filterText(search.executor)?.trim().slice(0, 256) }
         : {}),
       ...dayRange(search),
       ...(isChoice(search.origin, ['datum', 'slack', 'tightknit'])
@@ -319,7 +319,7 @@ const outboxSearch = discarding(
       ? { state: search.state }
       : {}),
     ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
-    ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+    ...(filterText(search.service) ? { service: filterText(search.service)?.slice(0, 256) } : {}),
     ...(text(search.delivery) ? { delivery: text(search.delivery) } : {}),
     ...(text(search.event) ? { event: text(search.event) } : {}),
     ...(search.view === 'events' ||

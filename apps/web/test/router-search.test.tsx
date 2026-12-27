@@ -107,6 +107,16 @@ describe('literal text on the routes that read text', () => {
     expect(sent(path)?.get(key)).toBe('null');
   });
 
+  it.each([
+    ['/automations?workflow=null&executor=null', { workflow: 'null', executor: 'null' }],
+    ['/attention?service=null&assignee=null', { service: 'null' }],
+    ['/outbox?view=attention&service=null&event=null', { service: 'null' }],
+  ])('keeps null as a word in the text filters of %s', async (url, search) => {
+    const { router } = mountAt(url);
+    await waitFor(() => expect(router.state.status).toBe('idle'));
+    expect(router.state.location.search).toEqual(search);
+  });
+
   it('does not turn a null selection into an organization detail link', async () => {
     const { router } = mountAt('/organisations?open=null&tag=null');
     await waitFor(() => expect(sent('/v1/organisations')).toBeDefined());
