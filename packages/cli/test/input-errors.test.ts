@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { registerAct } from '../src/commands/act.js';
 import { registerAdmin } from '../src/commands/admin.js';
 import { analyticsParams, registerAnalytics } from '../src/commands/analytics.js';
 import { registerDoctor } from '../src/commands/doctor.js';
+import { registerExplore } from '../src/commands/explore.js';
 import { registerLabels } from '../src/commands/labels.js';
 import { registerMembers } from '../src/commands/members.js';
 import { registerMerge } from '../src/commands/merge.js';
@@ -149,6 +151,8 @@ describe('JSON flags and files outside the first sweep', () => {
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const program = new Command().option('--json').option('--workspace <id>');
     registerMigration(program);
+    registerAct(program);
+    registerExplore(program);
     registerSlackExport(program);
     registerWorkspaceSettings(program);
     registerDoctor(program);
@@ -158,6 +162,24 @@ describe('JSON flags and files outside the first sweep', () => {
       error: { code: string; message: string };
     };
   }
+
+  it.each(['act', 'explore'])('rejects invalid UTF-8 before running a %s script', async (name) => {
+    const file = join(dir, 'corrupt.js');
+    await writeFile(file, Buffer.from('return "a\xffb"', 'latin1'));
+    expect((await run([name, '--file', file])).error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('UTF-8'),
+    });
+  });
+
+  it('checks the script file byte limit before decoding', async () => {
+    const file = join(dir, 'large.js');
+    await writeFile(file, Buffer.alloc(64 * 1024 + 1, 0xff));
+    expect((await run(['act', '--file', file])).error).toMatchObject({
+      code: 'USAGE',
+      message: expect.stringContaining('64 KiB'),
+    });
+  });
 
   it('rejects invalid UTF-8 inside JSON strings instead of changing the uploaded data', async () => {
     const file = join(dir, 'corrupt.json');
