@@ -38,8 +38,11 @@ function refuseBlankValues(command: Command, path: string): void {
         (key === 'description' || key === 'note' || emptyOptions[path]?.includes(key))
       )
         continue;
-      // Cursors start at the first page. The remaining flags have their own validation.
-      if (['cursor', 'workspace', 'actor', 'reason'].includes(key)) continue;
+      // An empty page token starts a paging loop. Import checkpoints are
+      // JSON instead, where restarting must be an explicit null.
+      if (key === 'cursor' && value === '' && path !== 'ingest' && path !== 'migration stage')
+        continue;
+      if (['workspace', 'actor', 'reason'].includes(key)) continue;
       if (path === 'digest' && key === 'sections') continue;
       if ((path === 'sink create' || path === 'sink update') && key === 'topics') continue;
       const blank = (text: unknown) => {
@@ -94,6 +97,27 @@ export async function validateToolFlags(command: Command, options: object): Prom
     names.unshift(current.name());
   const path = names.join(' ');
   refuseBlankValues(command, path);
+  const explicit = (key: string) => command.getOptionValueSource(key) === 'cli';
+  if (
+    path === 'events destination create' &&
+    flags.file !== undefined &&
+    ['type', 'url', 'tokenStdin', 'topics', 'instructions'].some(explicit)
+  )
+    throw new CliError('USAGE', 'Use --file or the routine flags, not both.');
+  if (path === 'migration stage' && flags.bundle !== undefined && explicit('cursor'))
+    throw new CliError(
+      'USAGE',
+      '--cursor is for --page-file. A bundle resumes from its saved position.',
+    );
+  if (path === 'migration inspect') {
+    if (flags.transport === 'bundle' && flags.bundle === undefined)
+      throw new CliError('USAGE', '--transport bundle requires --bundle <directory>.');
+    if (flags.bundle !== undefined && explicit('transport') && flags.transport !== 'bundle')
+      throw new CliError(
+        'USAGE',
+        '--bundle requires the bundle transport. Omit --transport or use --transport bundle.',
+      );
+  }
   if (path === 'members search' && command.args[0]?.trim() === '')
     throw new CliError('USAGE', 'The search query cannot be empty. Omit it to list all members.');
   if (path === 'pieces install' && command.args[0]?.trim() === '')

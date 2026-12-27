@@ -133,9 +133,11 @@ describe('explore sandbox security', { timeout: L.wallMs * 2 }, () => {
     expect((await run('return 1')).value).toBe(1);
   });
   it('bounds metadata floods and oversized call arguments', async () => {
-    expect((await run('for(let i=0;i<101;i++) await ocmgr.search("")')).error?.code).toBe(
-      'SANDBOX',
-    );
+    expect(await run('for(let i=0;i<101;i++) await ocmgr.search("")')).toMatchObject({
+      partial: true,
+      reason: 'LIMIT',
+      error: { code: 'LIMIT' },
+    });
     expect(
       (await run('return await ocmgr.call("test", {value:"x".repeat(70000)})')).error?.code,
     ).toBe('SANDBOX');
@@ -500,6 +502,54 @@ describe('signed continuation and recovery through real QuickJS children', {
     privacy: 'standard' as const,
     sign,
   };
+  it.each([
+    ['TIMEOUT', { timeoutMs: 1 }],
+    ['RESULT_TOO_LARGE', { resultBytes: 1 }],
+  ] as const)(
+    'reports %s before any checkpoint and resumes at the start',
+    async (reason, limits) => {
+      const code = 'return {saved:ocmgr.resume(), page:await ocmgr.call("first")}';
+      const dispatch = async () => ({ row: 1 });
+      const stopped = await runExploration(code, dispatch, { ...binding, ...limits });
+      expect(stopped).toMatchObject({
+        partial: true,
+        reason,
+        error: { code: reason },
+        continuation: expect.any(String),
+      });
+      const resumed = await runExploration(code, dispatch, {
+        ...binding,
+        continuation: stopped.continuation,
+      });
+      expect(resumed.value).toEqual({ saved: null, page: { row: 1 } });
+      expect(resumed.continuation).toBeUndefined();
+    },
+  );
+  it.each(['ocmgr.checkpoint({cursor:101})', 'await ocmgr.search("members")'])(
+    'preserves progress when a script catches the message limit at %s',
+    async (operation) => {
+      const code = `if (ocmgr.resume()) return ocmgr.resume().cursor;
+        for (let i=1; i<=100; i++) ocmgr.checkpoint({cursor:i});
+        try { ${operation} } catch {}
+        return "finished";`;
+      const dispatch = vi.fn(async () => null);
+      const result = await runExploration(code, dispatch, binding);
+      expect(result).toMatchObject({
+        partial: true,
+        reason: 'LIMIT',
+        error: { code: 'LIMIT' },
+        value: { cursor: 100 },
+        continuation: expect.any(String),
+      });
+      const resumed = await runExploration(code, dispatch, {
+        ...binding,
+        continuation: result.continuation,
+      });
+      expect(resumed.error).toBeUndefined();
+      expect(resumed.value).toBe(100);
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
   it('advances cooperative returns through two resumes to completion', async () => {
     const code = 'const n=(ocmgr.resume()?.n || 0)+1; return {partial:n<3,n};';
     let continuation: string | undefined;
@@ -507,6 +557,7 @@ describe('signed continuation and recovery through real QuickJS children', {
       const result = await runExploration(code, async () => null, { ...binding, continuation });
       expect(result.error).toBeUndefined();
       expect(result.value).toEqual({ partial: n < 3, n });
+      expect(result.reason).toBeUndefined();
       continuation = result.continuation;
       if (n < 3) expect(continuation).toBeDefined();
       else expect(continuation).toBeUndefined();

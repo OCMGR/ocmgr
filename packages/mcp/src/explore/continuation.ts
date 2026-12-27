@@ -135,7 +135,11 @@ export async function runExploration(
     const continuation = `${body}.${await options.sign(body)}`;
     if (Buffer.byteLength(continuation) > CONTINUATION_BYTES)
       throw new Error('Continuation exceeds its fixed envelope');
-    return { ...result, partial: true as const, continuation };
+    // A stop before the first checkpoint still resumes, from the beginning.
+    // Keep a cooperative partial return free of any invented failure reason.
+    const reason =
+      result.reason ?? result.error?.code ?? (result.truncated ? 'RESULT_TOO_LARGE' : undefined);
+    return { ...result, partial: true as const, ...(reason ? { reason } : {}), continuation };
   }
   return result;
 }
