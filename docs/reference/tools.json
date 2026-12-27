@@ -1964,6 +1964,56 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "source": {
+          "description": "Only what a connected source of this kind reported, named as list_activity names it: Tightknit is `generic`, a Slack workflow run is `slack`. Leaves out actions reported by agents and people.",
+          "type": "string",
+          "enum": [
+            "self",
+            "github",
+            "slack",
+            "discourse",
+            "vanilla",
+            "bevy",
+            "gainsight-cc",
+            "gradual",
+            "bettermode",
+            "circle",
+            "flarum",
+            "verint",
+            "dev",
+            "stackoverflow",
+            "meetup",
+            "luma",
+            "discord",
+            "generic",
+            "csv",
+            "enrichment"
+          ]
+        },
+        "team": {
+          "description": "false leaves out your own staff and accounts classified as bots; true is your staff alone; omit it for everybody. A record with no member, such as a Slack workflow run, is not staff.",
+          "type": "boolean"
+        },
+        "segment": {
+          "description": "Only members in this segment now, by id or name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "organisation": {
+          "description": "Only people in this organisation, by key (\"domain:acme.io\", \"github:acme\") or id.",
+          "type": "string",
+          "minLength": 1
+        },
+        "actor_tags": {
+          "description": "Only members with any of these tags, by name or id.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "additionalProperties": false

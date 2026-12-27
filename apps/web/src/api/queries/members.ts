@@ -30,6 +30,7 @@ import { invalidate, PAGE, PEOPLE_CHANGED, type SourceKind } from './shared.js';
 export interface MemberFilter {
   source?: SourceKind | undefined;
   company?: string | undefined;
+  team?: boolean | 'all' | undefined;
 }
 
 export function useMembers(query: string, filters: MemberFilter, { enabled = true } = {}) {
@@ -40,7 +41,13 @@ export function useMembers(query: string, filters: MemberFilter, { enabled = tru
     readonly unknown[],
     string | undefined
   >({
-    queryKey: ['members', query, filters.source ?? null, filters.company ?? null],
+    queryKey: [
+      'members',
+      query,
+      filters.source ?? null,
+      filters.company ?? null,
+      ...(filters.team === undefined ? [] : [filters.team]),
+    ],
     enabled,
     initialPageParam: undefined,
     queryFn: async ({ pageParam }) =>
@@ -52,6 +59,7 @@ export function useMembers(query: string, filters: MemberFilter, { enabled = tru
               ...(query !== '' ? { query } : {}),
               ...(filters.source !== undefined ? { source: filters.source } : {}),
               ...(filters.company !== undefined ? { company: filters.company } : {}),
+              ...(filters.team !== undefined ? { team: filters.team } : {}),
               ...(pageParam !== undefined ? { cursor: pageParam } : {}),
             },
           },

@@ -60,8 +60,11 @@ Use the normal connection create, verify and backfill operations with kinds `tig
 | --- | --- |
 | REST | `GET /v1/community-actions?provider=slack-workflows&state=failed` then `GET /v1/community-actions/{id}` |
 | CLI | `ocmgr actions list --input '{"provider":"tightknit","kind":"milestone_completed"}' --json` then `ocmgr actions show --id <id> --json` |
+| CLI, filtered | `ocmgr actions list --input '{"record_type":"member_event","segment":"Champions","team":false,"since":"2026-12-01T00:00:00Z"}' --json` |
 | CLI, journeys | `ocmgr automations list --input '{"origin":"tightknit","state":"stalled"}' --json` then `ocmgr actions show --id <id> --json` |
 | MCP | Call `list_community_actions` with `{"provider":"all"}`, then `get_community_action` with the returned ID. |
+
+`source`, `team`, `segment`, `organisation` and `actor_tags` narrow the list as they do in `list_activity`. They read the member who holds each record today, so a merge or a split moves its records with it.
 
 Provider observations are workspace-visible to authorized readers. The reporter API cannot create provider-only action kinds. Slack workflow records have a null `member_id`. The normal member erasure rules apply to Tightknit subject links. Action evidence has no age cutoff. These connectors do not store general execution payloads.
 

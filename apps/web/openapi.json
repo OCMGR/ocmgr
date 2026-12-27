@@ -20720,6 +20720,80 @@
             "required": false,
             "name": "since",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "self",
+                "github",
+                "slack",
+                "discourse",
+                "vanilla",
+                "bevy",
+                "gainsight-cc",
+                "gradual",
+                "bettermode",
+                "circle",
+                "flarum",
+                "verint",
+                "dev",
+                "stackoverflow",
+                "meetup",
+                "luma",
+                "discord",
+                "generic",
+                "csv",
+                "enrichment"
+              ],
+              "description": "Only what a connected source of this kind reported, named as list_activity names it: Tightknit is `generic`, a Slack workflow run is `slack`. Leaves out actions reported by agents and people."
+            },
+            "required": false,
+            "description": "Only what a connected source of this kind reported, named as list_activity names it: Tightknit is `generic`, a Slack workflow run is `slack`. Leaves out actions reported by agents and people.",
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "false leaves out your own staff and accounts classified as bots; true is your staff alone; omit it for everybody. A record with no member, such as a Slack workflow run, is not staff."
+            },
+            "required": false,
+            "description": "false leaves out your own staff and accounts classified as bots; true is your staff alone; omit it for everybody. A record with no member, such as a Slack workflow run, is not staff.",
+            "name": "team",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Only members in this segment now, by id or name."
+            },
+            "required": false,
+            "description": "Only members in this segment now, by id or name.",
+            "name": "segment",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Only people in this organisation, by key (\"domain:acme.io\", \"github:acme\") or id."
+            },
+            "required": false,
+            "description": "Only people in this organisation, by key (\"domain:acme.io\", \"github:acme\") or id.",
+            "name": "organisation",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only members with any of these tags, by name or id."
+            },
+            "required": false,
+            "description": "Only members with any of these tags, by name or id.",
+            "name": "actor_tags",
+            "in": "query"
           }
         ],
         "responses": {

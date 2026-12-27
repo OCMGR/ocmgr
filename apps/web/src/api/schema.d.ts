@@ -12783,6 +12783,36 @@ export interface operations {
         actor?: string;
         evidence?: 'reported' | 'confirmed';
         since?: string;
+        /** @description Only what a connected source of this kind reported, named as list_activity names it: Tightknit is `generic`, a Slack workflow run is `slack`. Leaves out actions reported by agents and people. */
+        source?:
+          | 'self'
+          | 'github'
+          | 'slack'
+          | 'discourse'
+          | 'vanilla'
+          | 'bevy'
+          | 'gainsight-cc'
+          | 'gradual'
+          | 'bettermode'
+          | 'circle'
+          | 'flarum'
+          | 'verint'
+          | 'dev'
+          | 'stackoverflow'
+          | 'meetup'
+          | 'luma'
+          | 'discord'
+          | 'generic'
+          | 'csv'
+          | 'enrichment';
+        /** @description false leaves out your own staff and accounts classified as bots; true is your staff alone; omit it for everybody. A record with no member, such as a Slack workflow run, is not staff. */
+        team?: boolean;
+        /** @description Only members in this segment now, by id or name. */
+        segment?: string;
+        /** @description Only people in this organisation, by key ("domain:acme.io", "github:acme") or id. */
+        organisation?: string;
+        /** @description Only members with any of these tags, by name or id. */
+        actor_tags?: string;
       };
       header?: never;
       path?: never;

@@ -1,15 +1,16 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { usePageTitle } from '../lib/page-title.js';
 import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
-import { DateFilterInput, Select, TextInput } from '../ui/Field.js';
+import { Select, TextInput } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Control, controlClass, textLink } from '../ui/primitives.js';
+import { RangeDays } from '../ui/RangeDay.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import {
   CellAnchor,
@@ -132,46 +133,6 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
     </TableRow>
   );
 }
-/**
- * One end of the run range. A typed date passes through other valid dates
- * (2026 starts as year 0002), and each would reload the list and could clear
- * the other end. Hold typed dates until Enter or leaving the box; a date
- * picked from the calendar applies at once.
- */
-function RangeDay({
-  label,
-  value,
-  max,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  max: string;
-  onCommit: (day: string) => void;
-}) {
-  const [draft, setDraft] = useState<string>();
-  const typing = useRef(false);
-  return (
-    <label className="flex items-center gap-2 text-fine text-muted">
-      {label}
-      <DateFilterInput
-        value={draft ?? value}
-        max={max}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-          else if (/^(\d|Backspace|Delete|ArrowUp|ArrowDown)$/.test(e.key)) typing.current = true;
-        }}
-        onChange={(day) => (typing.current ? setDraft(day) : onCommit(day))}
-        onBlur={() => {
-          typing.current = false;
-          if (draft === undefined) return;
-          setDraft(undefined);
-          if (draft !== value) onCommit(draft);
-        }}
-      />
-    </label>
-  );
-}
 export function Automations() {
   const session = useSession().data;
   const search = useSearch({ from: '/automations' });
@@ -218,11 +179,6 @@ export function Automations() {
   const rows = results.data?.pages.flatMap((p) => p.runs) ?? [];
   const apply = (name: string, value: string) => {
     const next = { ...filters, [name]: value || undefined };
-    if (next.since && next.until && next.since > next.until) {
-      // Keep the day just edited when it crosses the other end of the range.
-      if (name === 'since') delete next.until;
-      else delete next.since;
-    }
     void navigate({ to: '/automations', search: next, replace: true });
   };
   usePageTitle(session && !session.workflows ? 'Automations' : null);
@@ -370,15 +326,16 @@ export function Automations() {
                     }}
                     onBlur={(e) => apply('executor', e.target.value.trim())}
                   />
-                  {(['since', 'until'] as const).map((k) => (
-                    <RangeDay
-                      key={k}
-                      label={k === 'since' ? 'From' : 'To'}
-                      value={filters[k] ?? ''}
-                      max={k === 'until' ? '9999-12-30' : '9999-12-31'}
-                      onCommit={(day) => apply(k, day)}
-                    />
-                  ))}
+                  <RangeDays
+                    range={filters}
+                    onChange={(days) =>
+                      void navigate({
+                        to: '/automations',
+                        search: { ...filters, ...days },
+                        replace: true,
+                      })
+                    }
+                  />
                 </>
               )}
               {filtered && (

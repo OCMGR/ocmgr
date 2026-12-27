@@ -50,22 +50,29 @@ type Change = Merge | Split | Other;
  */
 export async function swappedReferences(
   tx: TenantTx,
-  scope: { members: readonly string[]; holder?: string },
+  scope: { members: readonly string[]; holder?: string } | 'subjects',
 ): Promise<SwappedReference[]> {
   // Only a split that kept accounts can have handed its id over. For a
   // member filter we also need ids that sent an account to today's holder.
   // Guard the array functions themselves since SQL can reorder predicates.
+  const holder = scope === 'subjects' ? undefined : scope.holder;
   const sent =
-    scope.holder === undefined
+    holder === undefined
       ? sql.empty()
       : sql`or exists (
     select 1 from jsonb_array_elements(case when jsonb_typeof(subjects->'moves') = 'array'
       then subjects->'moves' end) move
     cross join lateral jsonb_array_elements_text(case when jsonb_typeof(move->'identities') = 'array'
       then move->'identities' end) account(id)
-    join identities i on i.member_id = ${scope.holder}::uuid
+    join identities i on i.member_id = ${holder}::uuid
       and i.id = case when pg_input_is_valid(account.id, 'uuid') then account.id::uuid end
   )`;
+  const from = sql`case when pg_input_is_valid(subjects->>'from', 'uuid')
+    then (subjects->>'from')::uuid end`;
+  const named =
+    scope === 'subjects'
+      ? sql`${from} in (select s.member_id from community_action_subjects s)`
+      : sql`(lower(subjects->>'from') = any(${sql.param(scope.members.map((id) => id.toLowerCase()))}::text[]) ${sent})`;
   const found = await tx.execute<{ source: string }>(sql`
     select distinct lower(subjects->>'from') as source from audit_events
     where action in ('member.split','identity.split')
@@ -73,7 +80,7 @@ export async function swappedReferences(
       and case when jsonb_typeof(subjects->'kept') = 'array'
         then jsonb_array_length(subjects->'kept') > 0 else false end
       and jsonb_typeof(subjects->'moves') = 'array'
-      and (lower(subjects->>'from') = any(${sql.param(scope.members.map((id) => id.toLowerCase()))}::text[]) ${sent})`);
+      and ${named}`);
   const sources = new Set(found.rows.map((row) => row.source));
   if (!sources.size) return [];
 
@@ -224,12 +231,20 @@ function splitAccounts(split: Split) {
 /** Merges first at one instant: the window ends where the merge began. */
 const order = (change: Change) => (change.kind === 'merge' ? 0 : 1);
 
-/** The member a window gives the subject row, or null when none covers it. */
+/**
+ * The member a window gives the subject row, or null when none covers it.
+ * Keyed by member, so a row reads its own windows and not every split's.
+ */
 function swapHolder(swaps: readonly SwappedReference[], subject: SQL): SQL {
+  const windows: Record<string, Omit<SwappedReference, 'member'>[]> = {};
+  for (const { member, ...window } of swaps) {
+    windows[member] ??= [];
+    windows[member].push(window);
+  }
   return sql`(select w.holder
-    from jsonb_to_recordset(${JSON.stringify(swaps)}::jsonb)
-      as w(member uuid, since timestamptz, until timestamptz, holder uuid)
-    where w.member = ${subject}.member_id and ${subject}.created_at < w.until
+    from jsonb_to_recordset(${JSON.stringify(windows)}::jsonb -> ${subject}.member_id::text)
+      as w(since timestamptz, until timestamptz, holder uuid)
+    where ${subject}.created_at < w.until
       and (w.since is null or ${subject}.created_at >= w.since) limit 1)`;
 }
 
@@ -250,6 +265,34 @@ export async function subjectHeldBy(tx: TenantTx, member: string, subject: SQL) 
   const where = sql`(${subject}.member_id = any(${sql.param(stored)}::uuid[]) and coalesce(
     ${swapHolder(swaps, subject)} = ${member}::uuid, ${alias}))`;
   return { where, swaps };
+}
+
+/**
+ * The member each subject row is about today, as SQL, for filters on that
+ * member: the same reading `currentHolders` gives a page for display. `scope`
+ * selects the rows of `community_actions` and `community_action_subjects` the
+ * caller will read, so only retired ids among those are followed.
+ */
+export async function subjectHolderSql(tx: TenantTx, scope: SQL | undefined) {
+  const subject = sql`community_action_subjects`;
+  const retired = await tx.execute<{ id: string }>(sql`
+    select distinct ${subject}.member_id as id from community_actions
+      join ${subject} on ${subject}.action_id = community_actions.id
+      join members on members.id = ${subject}.member_id and members.status <> 'active'
+    where ${scope ?? sql`true`}`);
+  const swaps = await swappedReferences(tx, 'subjects');
+  const ids = retired.rows.map((row) => row.id);
+  const holders = ids.length ? await resolveMemberIds(tx, ids, 'omit') : new Map<string, string>();
+  const reads: SQL[] = [];
+  if (swaps.length) reads.push(swapHolder(swaps, subject));
+  // An object, not rows: a key lookup per subject stays cheap however many
+  // members have merged.
+  if (holders.size)
+    reads.push(
+      sql`(${JSON.stringify(Object.fromEntries(holders))}::jsonb ->> ${subject}.member_id::text)::uuid`,
+    );
+  reads.push(sql`${subject}.member_id`);
+  return sql<string | null>`coalesce(${sql.join(reads, sql`, `)})`;
 }
 
 /** The holder each window gives these actions' subjects, keyed `action:stored`. */

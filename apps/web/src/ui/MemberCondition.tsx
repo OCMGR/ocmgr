@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MemberSearch, RoutingRule } from '../api/client.js';
-import { useMember, useMembers } from '../api/queries.js';
+import { type MemberFilter, useMember, useMembers } from '../api/queries.js';
 import { cx } from './primitives.js';
 import { usePopover } from './usePopover.js';
 
@@ -20,6 +20,7 @@ const label = (person: Person) => person.name ?? person.handle ?? 'Unnamed membe
 export function MemberCondition({
   value,
   saved,
+  team,
   placeholder = 'Search members',
   disabled,
   boxed = false,
@@ -27,6 +28,7 @@ export function MemberCondition({
 }: {
   value: string;
   saved?: RoutingRule['member'];
+  team?: MemberFilter['team'];
   /** What the empty box says, e.g. "All members" where empty means no filter. */
   placeholder?: string;
   disabled: boolean;
@@ -52,7 +54,7 @@ export function MemberCondition({
     const timer = setTimeout(() => setSettled(typed), 180);
     return () => clearTimeout(timer);
   }, [open, typed]);
-  const results = useMembers(settled, {}, { enabled: open && settled === typed });
+  const results = useMembers(settled, { team }, { enabled: open && settled === typed });
   const waiting = settled !== typed || results.isPending;
   // A failed refetch can still carry cached data. Enter must only pick a visible option.
   const people =
