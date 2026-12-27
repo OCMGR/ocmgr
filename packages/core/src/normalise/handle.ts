@@ -50,11 +50,11 @@ export const LEADING_THE = 'the';
 export const HANDLE_MIN_LENGTH = 4;
 
 /**
- * No name is longer than this, so a longer form cannot be one. The forms of a
- * handle are together as long as its square, and a pushed record or a file
+ * The longest handle whose forms can all be compared with a name. The forms of
+ * a handle are together as long as its square, and a pushed record or a file
  * chooses the handle.
  */
-const MAX_HANDLE_FORM_LENGTH = 512;
+export const MAX_HANDLE_FORM_LENGTH = 512;
 
 /** A lower-case letter then a capital: the boundary `handleWords` splits a camelCase handle at. */
 const CAMEL_BOUNDARY = /(\p{Ll})(\p{Lu})/gu;
@@ -93,7 +93,7 @@ export function normaliseHandle(raw: string): string {
 /**
  * Run the stemming loop, reporting the forms it passes through to `onForm`:
  * the normalised handle first, then each strip in turn that is short enough
- * to be a name. `null` as the result when the handle is nothing but a suffix.
+ * to compare. `null` as the result when the handle is nothing but a suffix.
  */
 function stemLoop(raw: string, onForm?: (form: string) => void): string | null {
   const words = handleWords(raw);
@@ -172,7 +172,8 @@ export function handleStem(raw: string, minLength = HANDLE_MIN_LENGTH): string |
  * `theodore`. Whoever asks "is this handle the name?" has to ask it of each:
  * a strip can land on a string that is no longer the name.
  *
- * After the first, a form too long to be a name is left out.
+ * After the first, a form over {@link MAX_HANDLE_FORM_LENGTH} is left out, so
+ * the forms of a longer handle cannot show that it is *not* the name.
  */
 export function handleForms(raw: string): string[] {
   const forms = new Set<string>();

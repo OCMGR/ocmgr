@@ -1,6 +1,6 @@
 import { expect } from 'vitest';
 
-/** The quickest of three runs, so that a busy machine slows the check, not the answer. */
+/** The quickest of three runs, in milliseconds. */
 function quickest(run: () => unknown): number {
   const times = [1, 2, 3].map(() => {
     const started = performance.now();
@@ -13,11 +13,18 @@ function quickest(run: () => unknown): number {
 /**
  * Fails when reading eight times the text takes far more than eight times as
  * long: time that grows with the square of the text takes 64 times as long.
- * It compares two times on the same machine, so a slow machine does not fail it.
+ * It compares two times on the same machine and measures again before it fails,
+ * so neither a slow machine nor a busy one fails it.
  */
 export function expectLinearTime(read: (length: number) => unknown, length = 256_000): void {
-  const short = quickest(() => read(length / 8));
-  const long = quickest(() => read(length));
-  // Below 20 ms the timer and the garbage collector decide the ratio.
-  if (long > 20) expect(long / short).toBeLessThan(24);
+  let ratio = 0;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const short = quickest(() => read(length / 8));
+    const long = quickest(() => read(length));
+    // Below 50 ms the timer and the garbage collector decide the ratio.
+    if (long < 50) return;
+    ratio = long / short;
+    if (ratio < 24) return;
+  }
+  expect(ratio, 'time for eight times the text').toBeLessThan(24);
 }

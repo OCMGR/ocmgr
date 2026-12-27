@@ -297,29 +297,42 @@ function markdownDestinations(text: string): Map<number, number> {
 const TITLE_CLOSE: Readonly<Record<string, string>> = { '"': '"', "'": "'", '(': ')' };
 
 /**
- * Reads the Markdown title after `index`, past any spaces, and gives the index
- * after it, or `index` itself when no title is there.
+ * Finds the end of a Markdown link from the end of its destination: past an
+ * optional title and the closing parenthesis. `undefined` when the link does
+ * not close there.
  *
- * Give it rising indexes: it looks for each closing mark once, so links with
- * unclosed titles cannot each read the rest of the text again.
+ * Give it rising indexes. It looks for each title's closing mark once and
+ * remembers what follows it, so links with unclosed titles, or with one closing
+ * mark between them, cannot each read the same text again.
  */
-export function markdownTitles(text: string): (index: number) => number {
+function linkEnds(text: string): (index: number) => number | undefined {
   const spaces = /\s*/y;
-  const closes = new Map<string, number>();
-  return (index) => {
+  const skipSpaces = (index: number): number => {
     spaces.lastIndex = index;
     spaces.test(text);
-    const start = spaces.lastIndex;
-    const mark = TITLE_CLOSE[text[start] ?? ''];
-    if (mark === undefined) return index;
-    const known = closes.get(mark);
-    if (known === undefined || known <= start) {
-      let at = start + 1;
-      while (at < text.length && text[at] !== mark) at += text[at] === '\\' ? 2 : 1;
-      closes.set(mark, at < text.length ? at : Number.POSITIVE_INFINITY);
+    return spaces.lastIndex;
+  };
+  const closing = (index: number): number | undefined => {
+    const end = skipSpaces(index);
+    return text[end] === ')' ? end + 1 : undefined;
+  };
+  const titles = new Map<string, { close: number; end: number | undefined }>();
+  return (index) => {
+    const start = skipSpaces(index);
+    if (text[start] === ')') return start + 1;
+    const mark = start > index ? TITLE_CLOSE[text[start] ?? ''] : undefined;
+    if (mark === undefined) return undefined;
+    let title = titles.get(mark);
+    if (title === undefined || title.close <= start) {
+      let close = start + 1;
+      while (close < text.length && text[close] !== mark) close += text[close] === '\\' ? 2 : 1;
+      title =
+        close < text.length
+          ? { close, end: closing(close + 1) }
+          : { close: Number.POSITIVE_INFINITY, end: undefined };
+      titles.set(mark, title);
     }
-    const at = closes.get(mark) as number;
-    return at === Number.POSITIVE_INFINITY ? index : at + 1;
+    return title.end;
   };
 }
 
@@ -337,8 +350,7 @@ export function extractUrls(
   const starts = /\[|(?<![^\s<(["'`])[^\s<>"'`()[\]/?#]*[/?#]/g;
   const urlPrefix =
     /^(?:https?:\/\/|(?:www\.)?(?:github\.com|twitter\.com|x\.com|linkedin\.com\/in)\/)./i;
-  const linkTail = markdownTitles(text);
-  const closing = /\s*\)/y;
+  const linkEnd = linkEnds(text);
   for (let m = starts.exec(text); m !== null; m = starts.exec(text)) {
     let start = m.index;
     let end = starts.lastIndex;
@@ -386,10 +398,7 @@ export function extractUrls(
     if (urlPrefix.test(url)) out.add(url);
     if (markdown) {
       // A title describes the destination and may itself mention another profile.
-      const from = angled && text[end] === '>' ? end + 1 : end;
-      const afterTitle = /\s/.test(text[from] ?? '') ? linkTail(from) : from;
-      closing.lastIndex = afterTitle;
-      if (closing.test(text)) end = closing.lastIndex;
+      end = linkEnd(angled && text[end] === '>' ? end + 1 : end) ?? end;
     }
     starts.lastIndex = end;
   }

@@ -28,6 +28,10 @@ it.each<[string, (length: number) => unknown]>([
   ['the stem of a handle with many first words', (n) => handleStem(`${long('the_', n)}ada`)],
   ['the forms of a handle with many parts', (n) => handleForms(long('1<', n))],
   ['links with unclosed titles', (n) => extractUrls(long('[a](b (', n))],
+  [
+    'links that share the end of a title',
+    (n) => extractUrls(`${long('[a](b (', n / 2)})${long(' ', n / 2)}x`),
+  ],
 ])('reads %s in linear time', (_, read) => expectLinearTime(read));
 
 it('keeps every date form that Date itself writes, with spaces around it', () => {
@@ -52,13 +56,16 @@ it('gives a very long handle the stem its short spelling has', () => {
   expect(forms.at(-1)).toBe('janesmith');
 });
 
-it('still sees that a very long handle is the name', () => {
+it('never calls a very long handle independent of the name', () => {
   // The stem is `jsukh`: only the form before it is the name.
   for (const length of [20, 512, 513, 5_000]) {
     const handle = `jsukh${'_'.repeat(length - 10)}dev42`;
     expect(handleStem(handle)).toBe('jsukh');
     expect(handleNameRelation(handle, ['Jane Sukhdev']).dependence).toBe('derived');
   }
+  const last = 'a'.repeat(509);
+  expect(handleNameRelation(`j${last}_dev42`, [`Jane ${last}dev`]).dependence).toBe('derived');
+  expect(handleNameRelation(`j${last}_dev42`, []).dependence).toBe('independent');
 });
 
 it('takes no URL from a link title, however long the title is', () => {
