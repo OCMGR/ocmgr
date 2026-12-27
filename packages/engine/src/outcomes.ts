@@ -756,7 +756,7 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
  -- Tightknit can close a walk successfully after skipping the journeys API.
  bool_and(${checkedSql(sql`k`)} and (k.provider='tightknit' and k.skipped is true
    and (c.definition->>'goalMilestone' in ('journey_completed','milestone_completed')
-     or c.definition->>'goalActivity' in ('tightknit.journey_completed','tightknit.milestone_completed'))) is not true) filter(where k.expected),
+     or target.activity in ('tightknit.journey_completed','tightknit.milestone_completed'))) is not true) filter(where k.expected),
  -- No live account to watch. Any live source could show a return, so ask for
  -- one read since the deadline and none known to be broken. A goal on a source
  -- that only has imports needs a newer import.
@@ -775,11 +775,13 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
      ) end expected
    from sources s where not s.imported and (s.reports_activity or
      (s.provider='tightknit' and (c.definition->>'goalMilestone' in ${tightknitMilestones}
-       or starts_with(c.definition->>'goalActivity','tightknit.'))))
+       or starts_with(target.activity,'tightknit.'))))
  ) k) then 'missed'
  else 'incomplete' end decision,alert.posted_at
  from due c
- cross join lateral (select case when starts_with(c.definition->>'goalActivity','tightknit.') then 'tightknit'
+ -- An outcome can keep the activity from before its goal was changed.
+ cross join lateral (select case when c.goal='activity' then c.definition->>'goalActivity' end as activity) kept
+ cross join lateral (select kept.activity,case when starts_with(kept.activity,'tightknit.') then 'tightknit'
    else coalesce(c.source,${milestoneProviderSql}) end as source) target
  left join deliveries alert on c.definition->>'start'='question' and alert.id=c.anchor_id and alert.status='sent'
  left join lateral (

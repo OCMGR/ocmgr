@@ -51,6 +51,7 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
     goalSource?: string,
     activity?: string,
     milestone?: string,
+    keptActivity?: string,
   ) {
     const plan = await saveOutcome(
       tx,
@@ -64,7 +65,7 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
             ? { goal: 'milestone', goalMilestone: milestone }
             : activity
               ? { goal: 'activity', goalActivity: activity }
-              : { goal: 'contribution' }),
+              : { goal: 'contribution', goalActivity: keptActivity }),
           hours: 24,
           ...(goalSource ? { source: goalSource } : {}),
         },
@@ -110,6 +111,10 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       expect(await result(tx, [live, tk], 'generic', 'post')).toBe('missed');
       expect(await result(tx, [live, tk], 'generic', undefined, 'event_registered')).toBe('missed');
       expect(await result(tx, [live, tk], undefined, undefined, 'event_attended')).toBe('missed');
+      // An activity left from an earlier goal does not add its source to this one.
+      expect(
+        await result(tx, [live], undefined, undefined, undefined, 'tightknit.journey_completed'),
+      ).toBe('missed');
       await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,counts,completed_ingest,started_at,finished_at)
       values(${tk},'poll','succeeded','{"pages":1}',false,now(),now())`);
       expect(await journey()).toBe('incomplete');
