@@ -75,6 +75,7 @@ export const GUIDE_PAGES: Readonly<Record<string, string>> = {
   generic: docsUrl('sources/webhooks', 'connect-a-webhook-source'),
   enrichment: docsUrl('sources/enrichment'),
   commonroom: docsUrl('getting-started/from-common-room'),
+  'commonroom-compat': docsUrl('agents/common-room-api'),
   tightknit: docsUrl('sources/tightknit', 'connect-tightknit'),
   'piece:salesforce': docsUrl('sinks/crm-and-warehouse'),
   'piece:snowflake': docsUrl('sinks/crm-and-warehouse', 'snowflake-tables-and-permission-checks'),

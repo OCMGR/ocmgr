@@ -29,6 +29,12 @@ describe.skipIf(databaseUrl() === null)('digest REST and MCP parity', () => {
       }),
     );
     expect({ ...rest, as_of: '' }).toEqual({ ...mcp, as_of: '' });
+    const repeated = DigestOutput.parse(
+      await h.json('/v1/digest?period=quarter&sections=needs_you&sections=kpis&format=text', {
+        token: h.readToken,
+      }),
+    );
+    expect({ ...repeated, as_of: '' }).toEqual({ ...mcp, as_of: '' });
     expect(rest.text).toContain('Last quarter');
     expect(rest.needs_you?.open).toBe(0);
   });
@@ -37,7 +43,12 @@ describe.skipIf(databaseUrl() === null)('digest REST and MCP parity', () => {
       await h.json('/v1/digest?sections=needs_you', { token: h.readToken }),
     );
     expect(rest.kpis).toBeUndefined();
-    for (const query of ['period=today', 'sections=anything', 'format=csv']) {
+    for (const query of [
+      'period=today',
+      'sections=anything',
+      'sections=kpis&sections=anything',
+      'format=csv',
+    ]) {
       const response = await h.request(`/v1/digest?${query}`);
       expect(response.status).toBe(400);
     }

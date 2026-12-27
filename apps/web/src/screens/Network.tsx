@@ -38,10 +38,12 @@ function evidenceDay(iso: string) {
   return day === 'Today' || day === 'Yesterday' ? day : localDayMonth(new Date(iso));
 }
 
+type ReplyKind = NonNullable<NetworkFilter['kinds']>[number] | '';
+
 export function Network() {
   const [days, setDays] = useState(90);
   const [connection, setConnection] = useState('');
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useState<ReplyKind>('');
   const [includeTeam, setIncludeTeam] = useState(false);
   const [rankBy, setRankBy] = useState<Ranking>('connections');
   const [selected, setSelected] = useState<string>();
@@ -65,8 +67,8 @@ export function Network() {
       includeTeam,
       rankBy,
       limit: 100,
-      ...(connection ? { connectionIds: connection } : {}),
-      ...(kind ? { kinds: kind } : {}),
+      ...(connection ? { connectionIds: [connection] } : {}),
+      ...(kind ? { kinds: [kind] } : {}),
     };
   }, [days, connection, kind, includeTeam, rankBy]);
   const network = useNetwork(filter);
@@ -280,7 +282,7 @@ export function Network() {
               aria-label="Relationship kind"
               value={kind}
               onChange={(e) => {
-                setKind(e.target.value);
+                setKind(e.target.value as ReplyKind);
                 resetSelection();
               }}
             >

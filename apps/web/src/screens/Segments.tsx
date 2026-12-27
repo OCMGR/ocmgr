@@ -34,6 +34,7 @@ import {
   useVerifySink,
 } from '../api/queries.js';
 import {
+  type SegmentHistoryOptions,
   type SegmentStatus,
   type SegmentStatusDef,
   type SegmentTransition,
@@ -2366,14 +2367,14 @@ function History({
 }) {
   const [direction, setDirection] = useState<'all' | 'entered' | 'left'>('all');
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
-  const options = {
+  const options: SegmentHistoryOptions = {
     ...(since ? { since } : {}),
     ...(direction !== 'all' ? { direction } : {}),
-    include: 'title,organisation',
+    include: ['title', 'organisation'],
   };
   const first = useSegmentHistory(id, undefined, {
     ...(since ? { since } : {}),
-    include: 'title,organisation',
+    include: ['title', 'organisation'],
   });
   const totals = first.data?.totals;
   useEffect(() => {
@@ -2463,7 +2464,7 @@ function HistoryPage({
   id: string;
   cursor: string | undefined;
   preview?: boolean;
-  options: { since?: string; direction?: 'entered' | 'left'; include: string };
+  options: SegmentHistoryOptions;
   last: boolean;
   onMore: (next: string) => void;
   window: MovementWindow;

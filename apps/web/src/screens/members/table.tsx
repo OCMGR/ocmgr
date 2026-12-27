@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import { ApiError, api, type MemberRow, unwrap } from '../../api/client.js';
+import type { MemberInclude } from '../../api/queries/keys.js';
 import type { MemberSort } from '../../api/queries.js';
 import { counted } from '../../lib/counted.js';
 import { docsUrl } from '../../lib/docs.js';
@@ -33,16 +34,14 @@ export const MEMBERS_COLUMNS = [
   { key: 'activity', label: 'Activity · 12 weeks', width: 184 },
   { key: 'lastSeen', label: 'Last seen', width: 96 },
 ] as const;
-export function membersInclude(columns: Columns) {
+export function membersInclude(columns: Columns): MemberInclude[] {
   return [
     'title',
-    columns.shown('organisation') && 'organisation',
-    columns.shown('accounts') && 'accounts,review',
-    columns.shown('labels') && 'tags,segments',
-    columns.shown('activity') && 'activity',
-  ]
-    .filter(Boolean)
-    .join(',');
+    ...(columns.shown('organisation') ? (['organisation'] as const) : []),
+    ...(columns.shown('accounts') ? (['accounts', 'review'] as const) : []),
+    ...(columns.shown('labels') ? (['tags', 'segments'] as const) : []),
+    ...(columns.shown('activity') ? (['activity'] as const) : []),
+  ];
 }
 const sorts: Record<string, MemberSort> = {
   person: 'name',

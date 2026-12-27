@@ -6,10 +6,16 @@ import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useConnectors, useVerifyConnection } from '../api/sources.js';
 import { counted } from '../lib/counted.js';
-import { docsUrl } from '../lib/docs.js';
+import { docsUrl, setupGuideUrl } from '../lib/docs.js';
 import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
-import { reconnectHref, sourceOptions } from '../lib/source-catalogue.js';
+import {
+  COMMON_ROOM_PAUSE_NOTICE,
+  COMMON_ROOM_PUSH,
+  canTogglePause,
+  reconnectHref,
+  sourceOptions,
+} from '../lib/source-catalogue.js';
 import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Select } from '../ui/Field.js';
@@ -47,6 +53,8 @@ function healthTip(c: Connection): { content: string; docsHref: string } | undef
       content: 'Holds the credential a sink writes with; nothing is read from it.',
       docsHref: docsUrl('sinks'),
     };
+  if (state === 'paused' && kind === COMMON_ROOM_PUSH)
+    return { content: COMMON_ROOM_PAUSE_NOTICE, docsHref: setupGuideUrl(kind) };
   if (state === 'paused')
     return { content: 'Paused: deliveries are kept but not processed until you resume.', docsHref };
   if (state === 'no_recent_data') {
@@ -806,7 +814,7 @@ export function Sources() {
                                               : 'Import newer export'}
                                           </MenuItem>
                                         )}
-                                        {!['needs_reauth', 'disconnected'].includes(c.status) && (
+                                        {canTogglePause(c) && (
                                           <MenuItem
                                             disabled={pause.isPending}
                                             onClick={() => {
