@@ -45,7 +45,9 @@ describe.skipIf(databaseUrl() === null)('source agent readiness', () => {
       body: JSON.stringify({ config: { host: 'other.example' } }),
     });
     expect(changed.status).toBe(400);
-    expect(await changed.text()).not.toContain('test-private-value');
+    const error = await changed.text();
+    expect(error).toContain('Create a new Postgres connection');
+    expect(error).not.toContain('test-private-value');
     const ctx = directContext({
       db: h.t.db,
       workspaceId: h.workspaceId,

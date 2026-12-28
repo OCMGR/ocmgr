@@ -109,6 +109,7 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
     const id = JSON.parse(created.stdout).id;
     const moved = run(['connection', 'update', id, '--config', '{"database":"other"}']);
     expect(moved.status).toBe(2);
+    expect(moved.stderr).toContain('Create a new Postgres connection');
     expect(moved.stdout + moved.stderr).not.toContain('test-private-value');
     expect(JSON.parse(run(['connection', 'show', id]).stdout).config.database).toBe('community');
   });

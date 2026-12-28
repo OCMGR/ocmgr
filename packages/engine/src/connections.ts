@@ -662,7 +662,7 @@ export async function updateConnection(
         !(pinnable.has(key) && (previousConfig[key] ?? null) === null) &&
         !sameInstanceValue(connectorName, key, previousConfig[key], parsed[key]),
     );
-    if (changedScope) throw new ConnectionScopeChangeError(changedScope);
+    if (changedScope) throw new ConnectionScopeChangeError(changedScope, connectorName);
     // The same instance, but no longer over TLS: refused on an existing
     // connection, whose credentials were being sent over https.
     const downgraded = instanceKeysOf(connectorName).find((key) =>

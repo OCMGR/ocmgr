@@ -141,6 +141,10 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
       );
       const memberId = randomUUID();
       await privateRun(async (tx) => {
+        await tx.insert(schema.members).values({ id: memberId });
+        await tx
+          .insert(schema.memberProfiles)
+          .values({ memberId, attrs: { name: 'Live profile marker' } });
         await tx.update(schema.workspaceSettings).set({ agentPrivacy });
         await setEventsIncludePersonalData(tx, true);
       });
@@ -172,7 +176,9 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
         if (agentPrivacy === 'pseudonymous')
           expect(received.at(-1)?.body.text).toContain(`{{datum:${memberId}}}`);
         else expect(received.at(-1)?.body.text).not.toContain('Who:');
-        expect(received.at(-1)?.body.text).not.toMatch(/Alex Private|private@example.com/);
+        expect(received.at(-1)?.body.text).not.toMatch(
+          /Live profile marker|Alex Private|private@example\.com/,
+        );
         const retained = await privateRun(
           async (tx) =>
             (
