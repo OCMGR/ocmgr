@@ -2066,7 +2066,10 @@ async function listBusyThreadsPage(
     sql`, `,
   );
   // Signups alone make no thread; comments on an event still do.
-  const conversation = sql`a.thread_ref is not null and ${conversationTypeSql(sql`a.type`)}`;
+  // Including passive participants admits reactions, but the activity copies of
+  // Circle and Tightknit milestones neither participate nor name a discussion.
+  const conversation = sql`a.thread_ref is not null and a.type not in ${RECORDED_MILESTONE_SQL}
+    and ${conversationTypeSql(sql`a.type`)}`;
   /*
    * Scoped to one member, `matched` holds only that person's events, so the
    * latest label and the negative count are their judged events per

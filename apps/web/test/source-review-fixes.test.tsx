@@ -173,6 +173,81 @@ it.each(['needs_reauth', 'disconnected'] as const)(
   },
 );
 
+it('distinguishes a successful scheduled sync from an earlier failed import outside the first page', async () => {
+  const sync = { kind: 'poll', startedAt: at, finishedAt: at, status: 'succeeded' };
+  const startedAt = '2026-10-20T18:34:00Z';
+  const failed = {
+    kind: 'backfill',
+    startedAt,
+    finishedAt: '2026-10-20T18:35:00Z',
+    status: 'failed',
+  };
+  connection = {
+    ...connection,
+    status: 'error',
+    health: { state: 'attention', reason: 'verify_failed' },
+  };
+  server.use(
+    http.get('/v1/setup', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            id: connection.id,
+            kind: connection.kind,
+            auth: { configured: true },
+            missing: [],
+            lastVerify: { ok: true, at, result: null },
+            lastImport: failed,
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/connections/:id/runs', ({ request }) =>
+      HttpResponse.json(
+        new URL(request.url).searchParams.has('cursor')
+          ? // The run list groups pages under the first start time. Setup reports the last page.
+            {
+              runs: [
+                {
+                  ...failed,
+                  startedAt: '2026-10-20T18:30:00Z',
+                  id: 'historical',
+                  pages: 2,
+                  counts: {},
+                },
+              ],
+            }
+          : { runs: [{ ...sync, id: 'sync', pages: 1, counts: {} }], nextCursor: 'older' },
+      ),
+    ),
+  );
+  const { user } = mountAt('/sources/c1');
+  const summary = within(await screen.findByRole('region', { name: 'Latest sync' }));
+  expect(summary.getByText('Completed')).toBeVisible();
+  await user.click(await screen.findByRole('button', { name: 'Review failed import' }));
+  const runs = within(await screen.findByRole('region', { name: 'Runs' }));
+  expect(await runs.findByText(/Backfill failed/)).toHaveTextContent('20 Oct 2026 · 18:34 UTC');
+  expect(runs.getByText('No failures in loaded runs')).toBeVisible();
+  await user.click(runs.getByRole('button', { name: 'Load more' }));
+  expect(await runs.findByText(/Backfill · failed/)).toBeVisible();
+  expect(runs.queryByText(/Backfill failed/)).toBeNull();
+  expect(runs.getByText('1 failed')).toBeVisible();
+});
+
+it.each([true, false])(
+  'only labels a failed verification when the recorded check failed (ok=%s)',
+  async (ok) => {
+    connection = {
+      ...connection,
+      status: 'error',
+      health: { state: 'attention', reason: 'verify_failed' },
+      lastVerify: { ok, checkedAt: at, message: '', details: {} },
+    };
+    mountAt('/sources');
+    expect(await screen.findByText(ok ? 'Check required' : 'Last check failed')).toBeVisible();
+  },
+);
+
 it('keeps a failed import visible when a newer webhook succeeded', async () => {
   const delivery = { kind: 'webhook', status: 'succeeded', startedAt: at, finishedAt: at };
   const startedAt = '2026-10-20T18:34:00Z';

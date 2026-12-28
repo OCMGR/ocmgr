@@ -374,7 +374,11 @@ function ConnectionScreen({
       search: t === 'overview' ? {} : { tab: t },
     });
   const setupStatus = useSetupStatus(
-    !!c && !archivedJudgment && (tab === 'overview' || tab === 'settings'),
+    !!c &&
+      !archivedJudgment &&
+      (tab === 'overview' ||
+        tab === 'settings' ||
+        (tab === 'runs' && (c.status === 'error' || !!c.restartRequired))),
   );
   const readiness = setupStatus.data?.connections.find((row) => row.id === id);
   const setupNeedsAttention =
@@ -1390,7 +1394,12 @@ function ConnectionScreen({
         )}
         {tab === 'runs' && (
           <div className="px-4 md:px-6 py-6">
-            <Runs key={c.id} connection={c} following={followingRun} />
+            <Runs
+              key={c.id}
+              connection={c}
+              following={followingRun}
+              lastImport={readiness?.lastImport}
+            />
           </div>
         )}
 
@@ -2091,16 +2100,33 @@ function Runs({
   connection: c,
   recent = false,
   following = false,
+  lastImport,
 }: {
   connection: Connection;
   recent?: boolean;
   following?: boolean;
+  lastImport?: Json200<'get_setup_status'>['connections'][number]['lastImport'] | undefined;
 }) {
   const runs = useRunHistory(c.id, recent, following);
   const unsupported = runs.error instanceof ApiError && [404, 501].includes(runs.error.status);
   const rows = runs.data?.pages.flatMap((page) => page.runs) ?? [];
   const running = rows.some((run) => run.status === 'running');
   const failed = rows.filter((run) => run.status === 'failed').length;
+  // Scheduled syncs can fill several pages after a failed historical import.
+  // Surface the failure until its own row (or a newer import) is in view.
+  const olderFailure =
+    lastImport?.status === 'failed' &&
+    (lastImport.kind === 'backfill' || lastImport.kind === 'import') &&
+    !rows.some(
+      (row) =>
+        (row.kind === 'backfill' || row.kind === 'import') &&
+        // A grouped import can start before its last failed page.
+        (Date.parse(row.startedAt) >= Date.parse(lastImport.startedAt) ||
+          (row.status === 'failed' &&
+            row.finishedAt != null &&
+            lastImport.finishedAt != null &&
+            Date.parse(row.finishedAt) === Date.parse(lastImport.finishedAt))),
+    );
   return (
     <section aria-label={recent ? 'Recent runs' : 'Runs'} className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-3">
@@ -2120,6 +2146,12 @@ function Runs({
           running && <span className="text-fine text-muted">Refreshing while a run is going</span>
         )}
       </div>
+      {olderFailure && !runs.isPending && (
+        <p className="text-base text-ink">
+          {runKinds[lastImport.kind]} failed · <RecordedTime at={lastImport.startedAt} />.{' '}
+          {c.restartRequired ?? 'Syncs run separately from historical imports.'}
+        </p>
+      )}
       {runs.error && !unsupported ? (
         <LoadError what="runs" onRetry={() => void runs.refetch()} />
       ) : (
@@ -2147,6 +2179,8 @@ function Runs({
                 <span>
                   {failed > 0 ? (
                     <span className="font-semibold text-ink">{failed} failed</span>
+                  ) : runs.hasNextPage || olderFailure ? (
+                    'No failures in loaded runs'
                   ) : (
                     'None failed'
                   )}
@@ -2397,7 +2431,7 @@ function LatestImport({
       : undefined;
   return (
     <div className="source-history-section">
-      <SettingsSection title="Latest import">
+      <SettingsSection title={latest?.kind === 'poll' ? 'Latest sync' : 'Latest import'}>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-base">
           {latest ? (
             <>
