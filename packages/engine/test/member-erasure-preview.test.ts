@@ -229,14 +229,24 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
 
   describe('an erasure interrupted between its two transactions', () => {
     /** `t.db`, whose second transaction does all its work and then rolls back. */
-    const interrupted = (): TenantDb => ({
-      ...t.db,
-      tenant: (ws, run) =>
-        t.db.tenant(ws, async (tx) => {
-          await run(tx);
-          throw new Error('injected second-transaction failure');
-        }),
-    });
+    const interrupted = (): TenantDb => {
+      let redacted = false;
+      return {
+        ...t.db,
+        redactor: async (ws, run) => {
+          const result = await t.db.redactor(ws, run);
+          redacted = true;
+          return result;
+        },
+        // What the erasure reads before its first transaction is not interrupted.
+        tenant: (ws, run) =>
+          t.db.tenant(ws, async (tx) => {
+            const result = await run(tx);
+            if (redacted) throw new Error('injected second-transaction failure');
+            return result;
+          }),
+      };
+    };
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const count = (ws: string, query: ReturnType<typeof sql>) =>
       t.db.tenant(ws, async (tx) => (await tx.execute<{ n: number }>(query)).rows[0]?.n as number);

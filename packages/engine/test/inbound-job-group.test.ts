@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { pieceMapping } from '@ocmgr/pieces-host';
 import { describe, expect, it } from 'vitest';
-import { type InboundGroupInput, inboundJobGroup } from '../src/inbound-job-group.js';
+import {
+  type InboundGroupInput,
+  inboundAccounts,
+  inboundJobGroup,
+} from '../src/inbound-job-group.js';
 import { InboundJobPayload, inboundJobs } from '../src/inbound-jobs.js';
 
 const connectionId = '00000000-0000-4000-8000-000000000001';
@@ -210,6 +214,122 @@ describe('inbound scheduling groups', () => {
       ).toBe(hashed(String(sample.expect.externalId)));
     },
   );
+
+  it.each<[string, Partial<InboundGroupInput>, string[]]>([
+    [
+      'everyone in a Bevy batch',
+      {
+        kind: 'bevy',
+        payload: [
+          { type: 'user', data: [{ id: 1 }, { id: 2 }] },
+          { type: 'attendee', data: [{ id: 3 }] },
+          {
+            type: 'event',
+            data: [
+              {
+                id: 4,
+                published_by: { id: 5 },
+                key_persons: [{ person_id: 6 }],
+                chapter: { id: 7, chapter_team: [{ id: 8, user: { id: 9 } }] },
+              },
+            ],
+          },
+        ],
+      },
+      ['1', '2', 'attendee-3', '5', '9', 'person-6'],
+    ],
+    [
+      'a Bevy record without its array',
+      { kind: 'bevy', payload: [{ type: 'chaptermember', data: { id: 8, user_id: 42 } }] },
+      ['42'],
+    ],
+    [
+      'a Bevy user by their own id only',
+      { kind: 'bevy', payload: [{ type: 'user', data: [{ id: 7, user_id: 42 }] }] },
+      ['7'],
+    ],
+    [
+      'Bevy accounts as the connector stores them',
+      {
+        kind: 'bevy',
+        payload: [
+          { type: 'user', data: [{ id: ' 0042 ' }] },
+          { type: 'attendee', data: [{ id: 3, user_id: '0' }] },
+        ],
+      },
+      ['42', 'attendee-3'],
+    ],
+    [
+      'the author of a Discourse post in an event Datum ignores',
+      {
+        kind: 'discourse',
+        headers: { 'x-discourse-event': 'post_edited' },
+        payload: { post: { user_id: 7 } },
+      },
+      ['7'],
+    ],
+    [
+      'a Gradual account after its site and port, in either spelling',
+      {
+        kind: 'gradual',
+        config: { baseUrl: 'https://www.example.com:8443/hub' },
+        payload: { userId: '42' },
+      },
+      ['example.com:8443:42', 'www.example.com:8443:42'],
+    ],
+    [
+      'a Bettermode account after its region and network',
+      {
+        kind: 'bettermode',
+        config: { networkId: 'n:1' },
+        payload: { data: { name: 'member.created', object: { id: 'u1' } } },
+      },
+      ['us:n:1:u1'],
+    ],
+    [
+      'nobody when a Vanilla comment does not say who wrote it',
+      { kind: 'vanilla', payload: { comment: { commentID: 1 }, discussion: { insertUserID: 5 } } },
+      [],
+    ],
+    [
+      'the author of a flat Vanilla comment',
+      { kind: 'vanilla', payload: { commentID: 20, insertUserID: 99 } },
+      ['99'],
+    ],
+    [
+      'the author of a Vanilla comment, not of its discussion',
+      {
+        kind: 'vanilla',
+        payload: { comment: { insertUserID: 99 }, discussion: { insertUserID: 5 } },
+      },
+      ['99'],
+    ],
+    [
+      'the author of an edited Slack message',
+      {
+        kind: 'slack',
+        payload: {
+          event: {
+            type: 'message',
+            subtype: 'message_changed',
+            message: { user: 'U1' },
+            previous_message: { user: 'U1' },
+          },
+        },
+      },
+      ['U1'],
+    ],
+    // An objectId can be a company's, and the delivery holds nothing else.
+    [
+      'nobody in a HubSpot receipt',
+      { config: { connector: 'piece:hubspot' }, payload: [{ objectId: 42 }] },
+      [],
+    ],
+    ['nobody in a mapped push', { payload: { users: [{ id: 'u1' }] } }, []],
+    ['nobody in another adapter', { kind: 'luma', adapter: 'push' }, []],
+  ])('names %s for erasure', (_, overrides, expected) => {
+    expect(inboundAccounts(input(overrides))).toEqual(expected);
+  });
 
   it('keeps all-form Typeform subjects scoped to their form', () => {
     const payload = {

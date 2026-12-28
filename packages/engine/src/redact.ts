@@ -97,7 +97,14 @@ import {
   recordMergedSegmentChanges,
 } from './events-hooks.js';
 import { eraseEphemeralReferences } from './gateway-ephemeral.js';
-import { eraseInbound, rawInboundAccountKeys, rawInboundErasureScope } from './inbound.js';
+import {
+  eraseInbound,
+  findUnattributedInbound,
+  inboundAccountsOf,
+  rawInboundAccountKeys,
+  rawInboundErasureScope,
+  unattributedInboundScope,
+} from './inbound.js';
 import { accountRunIds, JOURNEY_KIND } from './journey-progress.js';
 import { eraseJudgments } from './judgment.js';
 import { rebuildKeys } from './keys.js';
@@ -575,6 +582,7 @@ export async function redactMember(
   const refKey = randomBytes(32);
   const rawAccounts = new Map<string, readonly string[]>();
   const rawReceipts = new Map<string, Set<string>>();
+  const namedReceipts = new Map<string, readonly string[]>();
   const redact = async (tx: TenantTx) => {
     // Vault fence exclusive: erases all personal data in the workspace (ADR 0053).
     await lockWorkspace(tx, 'exclusive', 'redact');
@@ -606,6 +614,8 @@ export async function redactMember(
     }
     const opaque = await rawInboundErasureScope(tx, identityIds, rawAccounts, rawReceipts);
     if ('inspect' in opaque) return opaque;
+    const unattributed = await unattributedInboundScope(tx, identityIds, namedReceipts);
+    if ('accounts' in unattributed) return unattributed;
     // Sink test receipts may contain mapped personal properties. Conservatively
     // invalidate all of this workspace's receipts, including in-flight posts.
     // Their keys remain consumed; a late completion cannot restore the result.
@@ -732,14 +742,10 @@ export async function redactMember(
     // (ADR 0021, and ADR 0007's amendment): its payload goes now rather than
     // when the retention sweep gets to it.
     const likedRuns = await eraseDiscourseLikedAuthors(tx, identityIds);
-    const inboundEvents = await eraseInbound(
-      tx,
-      identityIds,
-      now,
-      scope,
-      likedRuns,
-      opaque.matched,
-    );
+    const inboundEvents = await eraseInbound(tx, identityIds, now, scope, likedRuns, [
+      ...opaque.matched,
+      ...unattributed.matched,
+    ]);
     if (identityIds.length)
       await tx
         .update(schema.attendanceObservations)
@@ -1247,9 +1253,18 @@ export async function redactMember(
       announced: [...ownIds, ...twinIds],
     };
   };
+  // Read what is waiting before the first locked pass. That pass works the
+  // scope out again, and asks for any account this one did not see.
+  const expected = await db.tenant(workspaceId, async (tx) => {
+    const plan = await erasurePlan(tx, await resolveMemberId(tx, input.memberId));
+    return inboundAccountsOf(tx, [...plan.ownIds, ...plan.twinIds, ...plan.holderIds]);
+  });
+  await findUnattributedInbound(db, workspaceId, expected, namedReceipts);
   let result = await db.redactor(workspaceId, redact);
-  while ('inspect' in result) {
-    await rawInboundAccountKeys(db, workspaceId, result.inspect, rawAccounts);
+  while ('inspect' in result || 'accounts' in result) {
+    if ('inspect' in result)
+      await rawInboundAccountKeys(db, workspaceId, result.inspect, rawAccounts);
+    else await findUnattributedInbound(db, workspaceId, result.accounts, namedReceipts);
     result = await db.redactor(workspaceId, redact);
   }
 

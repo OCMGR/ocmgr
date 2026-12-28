@@ -82,7 +82,7 @@ import {
 import { storedConnectorSettings } from './connector-config.js';
 import { STOPPED_DELIVERY } from './constants.js';
 import { readCredentials } from './credentials.js';
-import { idScopeWhere, notErasedIdentitySql } from './erasedGuard.js';
+import { idScopeWhere, notErasedIdentitySql, scopeConnectionIds } from './erasedGuard.js';
 import {
   ConnectionNotFoundError,
   failureIdentity,
@@ -92,7 +92,13 @@ import {
   transientDatabaseError,
 } from './errors.js';
 import { credentialBearingInspectionBody } from './inbound-inspection.js';
-import { identityJobGroup, inboundJobSubject, memberJobGroup } from './inbound-job-group.js';
+import {
+  identityJobGroup,
+  inboundAccounts,
+  inboundJobSubject,
+  memberJobGroup,
+  PERSON_PIECES,
+} from './inbound-job-group.js';
 import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
 import { ingest, type ReceiptIngestResult, threadRefOf } from './ingest.js';
@@ -1351,6 +1357,117 @@ export async function rawInboundAccountKeys(
   }
 }
 
+export interface InboundAccount {
+  connectionId: string;
+  externalId: string;
+}
+const accountKey = (a: InboundAccount) => `${a.connectionId}\u0000${a.externalId}`;
+/** A connector's own delivery, still readable, that no processing tied to an account. */
+const unattributed = sql`(${e.adapter} = 'connector' and ${e.redactedAt} is null
+  and (${e.status} <> 'processed'
+    or jsonb_array_length(coalesce(${e.effects}->'touchedIdentityIds', '[]'::jsonb)) = 0))`;
+
+/**
+ * The deliveries from a connector's own webhook that name these accounts and
+ * that processing never attributed: still queued, held by a paused source,
+ * failed, or ingested to nothing. They have no run and no effects, so nothing
+ * else ties them to the person. Matched on the account id the vendor sent,
+ * never on a name or an address, and on every connection the id names the same
+ * account on, which is the scope the tombstone holds in.
+ *
+ * Read as the app role before the erasure takes its locks, each connection
+ * once and in small pages, because a paused source can hold days of
+ * deliveries. One that arrives after this read is not looked for: like any
+ * later delivery, processing it drops the erased person's records.
+ */
+export async function findUnattributedInbound(
+  db: TenantDb,
+  workspaceId: string,
+  accounts: readonly InboundAccount[],
+  known: Map<string, readonly string[]>,
+) {
+  const wanted = new Map<string, { externalId: string; matched: string[] }[]>();
+  await db.tenant(workspaceId, async (tx) => {
+    for (const account of accounts) {
+      const matched: string[] = [];
+      known.set(accountKey(account), matched);
+      for (const id of await scopeConnectionIds(tx, account.connectionId))
+        wanted.set(id, [...(wanted.get(id) ?? []), { externalId: account.externalId, matched }]);
+    }
+  });
+  for (const [connectionId, people] of wanted) {
+    const waiting = await db.tenant(workspaceId, (tx) =>
+      tx
+        .select({ id: e.id })
+        .from(e)
+        .where(and(eq(e.connectionId, connectionId), unattributed)),
+    );
+    for (const page of chunk(
+      waiting.map((row) => row.id),
+      50,
+    )) {
+      const rows = await db.tenant(workspaceId, (tx) =>
+        tx
+          .select({
+            id: e.id,
+            connectionId: e.connectionId,
+            adapter: e.adapter,
+            headers: e.headers,
+            payload: e.payload,
+            rawPayload: e.rawPayload,
+            kind: schema.connections.kind,
+            config: schema.connections.config,
+          })
+          .from(e)
+          .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
+          .where(inArray(e.id, page)),
+      );
+      for (const row of rows) {
+        const ids = new Set(inboundAccounts(row).map(storableText));
+        for (const { externalId, matched } of people) if (ids.has(externalId)) matched.push(row.id);
+      }
+    }
+  }
+}
+
+/** The accounts of these identities that `inboundAccounts` can name. Circle and
+ * most pieces send only references, so their backlogs are not worth reading. */
+export async function inboundAccountsOf(
+  tx: TenantTx,
+  ids: readonly string[],
+): Promise<InboundAccount[]> {
+  if (!ids.length) return [];
+  const { rows } = await tx.execute<{ connection_id: string; external_id: string }>(sql`
+    select i.connection_id, i.external_id from identities i
+    join connections c on c.id = i.connection_id
+    where i.id = any(${sql.param(ids)}::uuid[])
+      and c.kind <> 'circle'
+      and (c.kind <> 'generic' or c.config->>'connector' = any(${sql.param(PERSON_PIECES)}::text[]))`);
+  return rows.map((row) => ({ connectionId: row.connection_id, externalId: row.external_id }));
+}
+
+/** The accounts `findUnattributedInbound` still has to read, or what it found. */
+export async function unattributedInboundScope(
+  tx: TenantTx,
+  ids: readonly string[],
+  known: ReadonlyMap<string, readonly string[]>,
+): Promise<{ accounts: InboundAccount[] } | { matched: string[] }> {
+  const all = await inboundAccountsOf(tx, ids);
+  const accounts = all.filter((account) => !known.has(accountKey(account)));
+  if (accounts.length) return { accounts };
+  // One processed since the read is attributed by its effects like any other.
+  const matched: string[] = [];
+  const found = new Set(all.flatMap((account) => known.get(accountKey(account)) ?? []));
+  for (const page of chunk([...found])) {
+    const rows = await tx
+      .select({ id: e.id })
+      .from(e)
+      .where(and(inArray(e.id, page), unattributed));
+    for (const row of rows) matched.push(row.id);
+  }
+  return { matched };
+}
+
 /** Resolve only immutable receipt IDs, rechecking the account scope on every locked pass. */
 export async function rawInboundErasureScope(
   tx: TenantTx,
@@ -2049,6 +2166,7 @@ export type InboundPrepare = (input: {
   discard?: string;
 }>;
 class DiscardPreparedDelivery extends Error {}
+const ERASED_DELIVERY = 'Delivery erased on a redaction request.';
 
 /** Durable processing effects and optional, unpersisted dispatch decisions. */
 export interface InboundEffects {
@@ -2405,7 +2523,7 @@ async function processInboundOnce(
         .set({
           status: 'ignored',
           dispatchedAt: now(),
-          error: 'Delivery erased on a redaction request.',
+          error: ERASED_DELIVERY,
         })
         .where(and(eq(e.id, id), isNull(e.dispatchedAt))),
     );
@@ -2541,12 +2659,15 @@ async function processInboundOnce(
             );
       const [row] = await tx.select().from(e).where(eq(e.id, id)).for('update');
       if (!row || row.dispatchedAt || row.status === 'failed') return null;
-      if (row.effects)
+      // An erasure may have cleared it while its page was being prepared.
+      const cleared = row.redactedAt && row.payload === null;
+      const saved = row.effects && { ...row.effects, connectionId: row.connectionId };
+      if (saved && (!cleared || (await canRecoverClearedEffects(tx, saved))))
         return inspect(tx, {
-          ...row.effects,
-          connectionId: row.connectionId,
+          ...saved,
           ...(dispatch?.deferSuccess ? { successConnectionId: row.connectionId } : {}),
         });
+      if (cleared) throw new DiscardPreparedDelivery(ERASED_DELIVERY);
       // SHARE unless this delivery rewrites settings or CRM assertion state: a settings or
       // credential write still waits for this commit, but a webhook receipt for
       // the same connection (SHARE too, `readCredentialsForReceipt`) can

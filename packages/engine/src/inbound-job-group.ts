@@ -294,6 +294,113 @@ export function inboundJobSubject(input: InboundGroupInput): string | undefined 
   }
 }
 
+/** The pieces whose signed deliveries hold a person's own record. */
+export const PERSON_PIECES = ['piece:typeform', 'piece:calendly'];
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** A Bevy id as its connector stores it: trimmed, and a number without its zeros. */
+function bevyId(value: unknown): string | undefined {
+  const id = key(typeof value === 'string' ? value.trim() : value);
+  if (!id || !/^\d+$/.test(id)) return id;
+  return Number(id) > 0 ? String(Number(id)) : undefined;
+}
+
+const BEVY_ATTENDEE = ['attendee', 'attendees'];
+/** The Bevy records whose `user` and `user_id` name an account. */
+const BEVY_USER_RECORDS = [
+  ...['chapterMembers', 'chaptermember', 'chapter_member', 'chapterTeam'],
+  ...BEVY_ATTENDEE,
+];
+/** Every account a Bevy batch names. A record with two different users names
+ * both: the parser takes it for neither, so nothing else would clear it. */
+function bevyAccounts(payload: unknown): (string | undefined)[] {
+  const users = (record: Record<string, unknown>) => [
+    bevyId(object(record.user).id),
+    bevyId(record.user_id),
+  ];
+  const prefixed = (prefix: string, value: unknown) => {
+    const id = bevyId(value);
+    return id && `${prefix}-${id}`;
+  };
+  return list(payload).flatMap((batch) => {
+    const { type, data } = object(batch);
+    // One record may come without its array.
+    return (Array.isArray(data) ? data : [data]).flatMap((raw) => {
+      const record = object(raw);
+      const kind = String(type);
+      const named = BEVY_USER_RECORDS.includes(kind) ? users(record) : [];
+      if (kind === 'user' || kind === 'users') named.push(bevyId(record.id));
+      if (kind === 'person') named.push(prefixed('person', record.id));
+      // A guest has no user account, so their own record is their account.
+      if (BEVY_ATTENDEE.includes(kind) && !named.some(Boolean))
+        named.push(prefixed('attendee', record.id));
+      const team = [record, object(record.chapter)].flatMap((chapter) =>
+        list(chapter.chapter_team),
+      );
+      return [
+        ...named,
+        bevyId(object(record.published_by).id),
+        ...team.flatMap((member) => users(object(member))),
+        ...list(record.key_persons).map((person) => prefixed('person', object(person).person_id)),
+      ];
+    });
+  });
+}
+
+/** What a connector puts before the vendor's id: the connection's own site. */
+function sites(kind: string, config: Record<string, unknown>): string[] {
+  if (kind === 'gradual') {
+    // The connector keeps the spelling it first saw, with or without `www.`.
+    const host = new URL(String(config.baseUrl)).host.replace(/^www\./, '');
+    return [`${host}:`, `www.${host}:`];
+  }
+  if (kind === 'bettermode') return [`${config.region ?? 'us'}:${config.networkId}:`];
+  return [''];
+}
+
+/**
+ * The accounts a connector's own delivery is about, as `identities.external_id`
+ * holds them, for erasure to attribute one that processing has not: its
+ * subject, the author that a Discourse like or a Slack edit embeds, and
+ * everyone in a Bevy batch. Empty for a custom mapping, which erasure never
+ * interprets, and for a piece whose delivery holds only references (HubSpot),
+ * where an id may be a company's.
+ */
+export function inboundAccounts(input: InboundGroupInput): string[] {
+  const { adapter, config, kind } = input;
+  if (adapter !== 'connector') return [];
+  if (kind === 'generic' && !PERSON_PIECES.includes(String(config.connector))) return [];
+  try {
+    const payload = input.rawPayload
+      ? JSON.parse(input.rawPayload.toString('utf8'))
+      : input.payload;
+    const accounts = kind === 'bevy' ? bevyAccounts(payload) : [subject(input, payload)];
+    // The author, whatever the event: a forum can send some that Datum ignores.
+    if (kind === 'discourse')
+      accounts.push(
+        key(at(payload, '/post/user_id')),
+        key(at(payload, '/topic/created_by/id')),
+        key(at(payload, '/like/post/user_id')),
+      );
+    if (kind === 'vanilla') {
+      // A comment can come with its discussion, which is somebody else's.
+      const flat = object(payload);
+      const post = flat.commentID || flat.discussionID ? flat : undefined;
+      accounts.push(key(object(flat.comment ?? flat.discussion ?? post).insertUserID));
+    }
+    if (kind === 'slack')
+      accounts.push(
+        key(at(payload, '/event/message/user')),
+        key(at(payload, '/event/previous_message/user')),
+      );
+    const named = new Set(accounts.filter((id) => id !== undefined));
+    return sites(kind, config).flatMap((site) => [...named].map((id) => site + id));
+  } catch {
+    // Unreadable, so the ordinary processor reports it.
+    return [];
+  }
+}
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 /** Scheduling hint only: never changes parsing, matching or member locking.

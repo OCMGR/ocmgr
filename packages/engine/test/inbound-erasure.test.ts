@@ -1,12 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import { GenericConfig, mapGenericPayload } from '@ocmgr/connector-generic';
+import { LumaConfig, parseLumaWebhook } from '@ocmgr/connector-luma';
 import { schema } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventRow, guestRow } from '../../connectors/luma/test/fake-luma.js';
 import {
   databaseUrl,
   expectDbError,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
@@ -294,6 +298,199 @@ describe.skipIf(databaseUrl() === null)('inbound erasure fence', () => {
       expect(await processInbound(t.db, ws, later.inbound_event_id)).toBeNull();
     },
   );
+
+  /**
+   * A connector's own delivery that processing never attributed names its person
+   * only in the payload: queued, held by a paused source, failed, or ingested to
+   * nothing. Before this it kept that payload until the 14-day sweep.
+   */
+  describe('connector deliveries that were never attributed', () => {
+    const setup = async (
+      kind: (typeof schema.SOURCE_KINDS)[number],
+      config: Record<string, unknown> = {},
+    ) => {
+      const ws = await seedWorkspace(t.system);
+      const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
+      const connect = () =>
+        run(async (tx) => {
+          const id = await seedConnection(tx, kind);
+          await tx.update(schema.connections).set({ config }).where(eq(schema.connections.id, id));
+          return id;
+        });
+      const connectionId = await connect();
+      const person = (externalId: string, on = connectionId) =>
+        run((tx) => seedIdentity(tx, on, { externalId }));
+      const receive = async (
+        body: unknown,
+        options: {
+          on?: string;
+          headers?: Record<string, string>;
+          status?: 'failed' | 'processed';
+        } = {},
+      ) => {
+        const receipt = await run((tx) =>
+          recordInbound(tx, {
+            connectionId: options.on ?? connectionId,
+            providerEventId: randomUUID(),
+            raw: Buffer.from(JSON.stringify(body)),
+            headers: options.headers ?? {},
+            verified: true,
+          }),
+        );
+        const id = receipt.inbound_event_id;
+        if (options.status)
+          await t.superuser.query('update inbound_events set status = $2 where id = $1', [
+            id,
+            options.status,
+          ]);
+        return id;
+      };
+      const kept = async (id: string) => {
+        const [row] = await run((tx) =>
+          tx.select().from(schema.inboundEvents).where(eq(schema.inboundEvents.id, id)),
+        );
+        expect(row?.redactedAt === null).toBe(row?.payload !== null || row?.rawPayload !== null);
+        return row?.redactedAt === null;
+      };
+      const erase = (memberId: string) =>
+        redactMember(t.db, ws, { memberId, reason: 'Erase unattributed deliveries' });
+      return { ws, run, connect, connectionId, person, receive, kept, erase };
+    };
+    const registered = (id: string, extra: Record<string, unknown> = {}) => ({
+      type: 'guest.registered',
+      data: { ...guestRow(id, extra), event: eventRow('evt-1') },
+    });
+
+    it('clears a Luma guest whatever state the delivery is in, and nobody else', async () => {
+      const s = await setup('luma');
+      const other = await s.connect();
+      const { memberId } = await s.person('usr-g1');
+      await s.person('usr-g10');
+      const hers = [
+        await s.receive(registered('g1')),
+        await s.receive(registered('g1'), { status: 'failed' }),
+        // Ingested to nothing: an unanswered invitation makes no account.
+        await s.receive(registered('g1'), { status: 'processed' }),
+        // Luma ids are global: another calendar names the same account.
+        await s.receive(registered('g1'), { on: other }),
+      ];
+      const others = [
+        await s.receive(registered('g10')),
+        // The id in a name is not the account.
+        await s.receive(registered('g2', { user_name: 'usr-g1' })),
+        await s.receive({ type: 'event.updated', data: eventRow('evt-1') }),
+      ];
+      for (const id of [...hers, ...others]) expect(await s.kept(id)).toBe(true);
+      expect((await s.erase(memberId)).inboundEvents).toBe(hers.length);
+      for (const id of hers) expect(await s.kept(id)).toBe(false);
+      for (const id of others) expect(await s.kept(id)).toBe(true);
+      await processInbound(t.db, s.ws, hers[0] as string);
+      const [row] = await s.run((tx) =>
+        tx
+          .select()
+          .from(schema.inboundEvents)
+          .where(eq(schema.inboundEvents.id, hers[0] as string)),
+      );
+      expect(row).toMatchObject({ status: 'ignored', payload: null });
+    });
+
+    it('clears a Luma guest with no Luma account by the guest id', async () => {
+      const s = await setup('luma');
+      const { memberId } = await s.person('guest:g1');
+      const hers = await s.receive(registered('g1', { user_id: null }));
+      const other = await s.receive(registered('g2', { user_id: null }));
+      await s.erase(memberId);
+      expect(await s.kept(hers)).toBe(false);
+      expect(await s.kept(other)).toBe(true);
+    });
+
+    it('clears Discourse posts by the person and likes that embed their post', async () => {
+      const s = await setup('discourse');
+      const { memberId } = await s.person('42');
+      const headers = (event: string) => ({ 'x-discourse-event': event });
+      const post = (user_id: number) => ({ post: { id: 7, user_id, cooked: 'Their words' } });
+      const like = (user: number, author: number) => ({
+        like: { user: { id: user }, post: { id: 7, user_id: author, cooked: 'Their words' } },
+      });
+      const hers = [
+        await s.receive(post(42), { headers: headers('post_created'), status: 'failed' }),
+        await s.receive(like(42, 9), { headers: headers('post_liked') }),
+        await s.receive(like(9, 42), { headers: headers('post_liked') }),
+      ];
+      const others = [
+        await s.receive(post(420), { headers: headers('post_created') }),
+        await s.receive(
+          { post: { id: 42, user_id: 9, cooked: 'Other words' } },
+          { headers: headers('post_created') },
+        ),
+      ];
+      for (const id of [...hers, ...others]) expect(await s.kept(id)).toBe(true);
+      await s.erase(memberId);
+      for (const id of hers) expect(await s.kept(id)).toBe(false);
+      for (const id of others) expect(await s.kept(id)).toBe(true);
+    });
+
+    it('clears a Gradual profile, whose account is prefixed with its site', async () => {
+      const s = await setup('gradual', { baseUrl: 'https://example.gradual.com' });
+      const { memberId } = await s.person('example.gradual.com:u_1');
+      const hers = await s.receive({ userId: 'u_1', firstName: 'Person' });
+      const other = await s.receive({ userId: 'ux1', firstName: 'Other' });
+      expect(await s.kept(hers)).toBe(true);
+      await s.erase(memberId);
+      expect(await s.kept(hers)).toBe(false);
+      expect(await s.kept(other)).toBe(true);
+    });
+
+    it('keeps the same id on another forum, which is another account', async () => {
+      const s = await setup('discourse');
+      const other = await s.connect();
+      const { memberId } = await s.person('42');
+      const headers = { 'x-discourse-event': 'user_updated' };
+      const hers = await s.receive({ user: { id: 42 } }, { headers });
+      const theirs = await s.receive({ user: { id: 42 } }, { headers, on: other });
+      await s.erase(memberId);
+      expect(await s.kept(hers)).toBe(false);
+      expect(await s.kept(theirs)).toBe(true);
+    });
+
+    it('stops a delivery that the erasure cleared while it was being prepared', async () => {
+      const s = await setup('luma');
+      const { memberId } = await s.person('usr-g1');
+      const id = await s.receive(registered('g1'));
+      await processInbound(t.db, s.ws, id, async () => {
+        await s.erase(memberId);
+        return {
+          page: parseLumaWebhook(
+            {
+              connectionId: s.connectionId,
+              ingestRunId: randomUUID(),
+              config: LumaConfig.parse({}),
+              credentials: {},
+              now: () => observedAt.toISOString(),
+            },
+            { type: 'event.updated', data: eventRow('evt-late') },
+          ),
+        };
+      });
+      expect(await s.run((tx) => tx.select().from(schema.communityEvents))).toEqual([]);
+      const [row] = await s.run((tx) =>
+        tx.select().from(schema.inboundEvents).where(eq(schema.inboundEvents.id, id)),
+      );
+      expect(row).toMatchObject({ status: 'ignored', payload: null, effects: null });
+    });
+
+    it('reads a delivery stored as bytes', async () => {
+      const s = await setup('vanilla');
+      const { memberId } = await s.person('1');
+      const profile = (userID: number) => ({ user: { userID, name: 'Person\u0000' } });
+      const hers = await s.receive(profile(1));
+      const other = await s.receive(profile(10));
+      expect(await s.kept(hers)).toBe(true);
+      await s.erase(memberId);
+      expect(await s.kept(hers)).toBe(false);
+      expect(await s.kept(other)).toBe(true);
+    });
+  });
 
   it('scopes successive erasures to the remaining people in a queued mixed receipt', async () => {
     const ws = await seedWorkspace(t.system);
