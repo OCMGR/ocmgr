@@ -294,6 +294,39 @@ export function inboundJobSubject(input: InboundGroupInput): string | undefined 
   }
 }
 
+/**
+ * Every source account a connector's own delivery is about, for erasure to
+ * attribute one that processing has not. The same accounts processing would
+ * record: the subject, plus the author a Discourse like embeds, and each record
+ * of a Bevy batch. Empty for anything else, including a custom mapping, which
+ * erasure never interprets.
+ */
+export function inboundAccounts(input: InboundGroupInput): string[] {
+  if (input.adapter !== 'connector') return [];
+  if (input.kind === 'generic' && !String(input.config.connector ?? '').startsWith('piece:'))
+    return [];
+  let payload: unknown;
+  try {
+    payload = input.rawPayload ? JSON.parse(input.rawPayload.toString('utf8')) : input.payload;
+  } catch {
+    return [];
+  }
+  const parts =
+    input.kind === 'bevy' && Array.isArray(payload)
+      ? payload.flatMap((batch) => {
+          const { data } = object(batch);
+          return (Array.isArray(data) ? data : [data]).map((record) => [
+            { ...object(batch), data: [record] },
+          ]);
+        })
+      : [payload];
+  const accounts = parts.map((part) =>
+    inboundJobSubject({ ...input, payload: part, rawPayload: null }),
+  );
+  if (input.kind === 'discourse') accounts.push(key(at(payload, '/like/post/user_id')));
+  return [...new Set(accounts.filter((account) => account !== undefined))];
+}
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 /** Scheduling hint only: never changes parsing, matching or member locking.

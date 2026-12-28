@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { pieceMapping } from '@ocmgr/pieces-host';
 import { describe, expect, it } from 'vitest';
-import { type InboundGroupInput, inboundJobGroup } from '../src/inbound-job-group.js';
+import {
+  type InboundGroupInput,
+  inboundAccounts,
+  inboundJobGroup,
+} from '../src/inbound-job-group.js';
 import { InboundJobPayload, inboundJobs } from '../src/inbound-jobs.js';
 
 const connectionId = '00000000-0000-4000-8000-000000000001';
@@ -210,6 +214,20 @@ describe('inbound scheduling groups', () => {
       ).toBe(hashed(String(sample.expect.externalId)));
     },
   );
+
+  it('names every account of a connector delivery, and none of a mapped push', () => {
+    const bevy = [
+      { type: 'user', data: [{ id: 1 }, { id: 2 }] },
+      { type: 'attendee', data: [{ id: 3 }] },
+    ];
+    expect(inboundAccounts(input({ kind: 'bevy', payload: bevy }))).toEqual([
+      '1',
+      '2',
+      'attendee-3',
+    ]);
+    expect(inboundAccounts(input({ payload: { users: [{ id: 'u1' }] } }))).toEqual([]);
+    expect(inboundAccounts(input({ kind: 'bevy', adapter: 'push', payload: bevy }))).toEqual([]);
+  });
 
   it('keeps all-form Typeform subjects scoped to their form', () => {
     const payload = {

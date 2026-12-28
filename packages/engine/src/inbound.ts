@@ -92,7 +92,12 @@ import {
   transientDatabaseError,
 } from './errors.js';
 import { credentialBearingInspectionBody } from './inbound-inspection.js';
-import { identityJobGroup, inboundJobSubject, memberJobGroup } from './inbound-job-group.js';
+import {
+  identityJobGroup,
+  inboundAccounts,
+  inboundJobSubject,
+  memberJobGroup,
+} from './inbound-job-group.js';
 import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
 import { ingest, type ReceiptIngestResult, threadRefOf } from './ingest.js';
@@ -1349,6 +1354,113 @@ export async function rawInboundAccountKeys(
       known.set(row.id, standardPushAccountKeys(parsed).map(storableText));
     }
   }
+}
+
+export interface InboundAccount {
+  connectionId: string;
+  externalId: string;
+}
+const accountKey = (a: InboundAccount) => `${a.connectionId}\u0000${a.externalId}`;
+/** A connector's own delivery, still readable, that no processing tied to an account. */
+const unattributed = sql`(${e.adapter} = 'connector' and ${e.redactedAt} is null
+  and (${e.status} <> 'processed'
+    or jsonb_array_length(coalesce(${e.effects}->'touchedIdentityIds', '[]'::jsonb)) = 0))`;
+
+/**
+ * The deliveries from a connector's own webhook that name these accounts and
+ * that processing never attributed: still queued, held by a paused source,
+ * failed, or ingested to nothing. They have no run and no effects, so nothing
+ * else ties them to the person. Matched on the account id the vendor sent,
+ * never on a name or an address.
+ *
+ * Read as the app role before the erasure takes its locks, because a paused
+ * source can hold days of deliveries. One that arrives after this read is
+ * checked against the tombstone when it is processed.
+ */
+export async function findUnattributedInbound(
+  db: TenantDb,
+  workspaceId: string,
+  accounts: readonly InboundAccount[],
+  known: Map<string, readonly string[]>,
+) {
+  for (const account of accounts) {
+    // The vendor's own id, as jsonb prints it: some identities prefix it.
+    const id = account.externalId.replace(
+      /^(guest:|attendee-|person-|commit-email:|commit-user:)/,
+      '',
+    );
+    const quoted = JSON.stringify(id).toLowerCase();
+    const text = sql`lower(${e.payload}::text)`;
+    const candidates = await db.tenant(workspaceId, (tx) =>
+      tx
+        .select({ id: e.id })
+        .from(e)
+        .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
+        .where(
+          and(
+            eq(e.connectionId, account.connectionId),
+            unattributed,
+            sql`(${schema.connections.kind} <> 'generic' or ${schema.connections.config}->>'connector' like 'piece:%')`,
+            // A piece's mapping derives its ids, so only the mapping can match them.
+            sql`(${e.rawPayload} is not null or (${e.payload} is not null and (${schema.connections.kind} = 'generic'
+              or strpos(${text}, ${`: ${quoted}`}) > 0
+              or strpos(${text}, ${`: ${id.toLowerCase()},`}) > 0
+              or strpos(${text}, ${`: ${id.toLowerCase()}}`}) > 0)))`,
+          ),
+        ),
+    );
+    const matched: string[] = [];
+    for (const page of chunk(
+      candidates.map((row) => row.id),
+      8,
+    )) {
+      const rows = await db.tenant(workspaceId, (tx) =>
+        tx
+          .select({
+            id: e.id,
+            connectionId: e.connectionId,
+            adapter: e.adapter,
+            headers: e.headers,
+            payload: e.payload,
+            rawPayload: e.rawPayload,
+            kind: schema.connections.kind,
+            config: schema.connections.config,
+          })
+          .from(e)
+          .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
+          .where(inArray(e.id, page)),
+      );
+      for (const row of rows)
+        if (inboundAccounts(row).some((name) => storableText(name) === account.externalId))
+          matched.push(row.id);
+    }
+    known.set(accountKey(account), matched);
+  }
+}
+
+/**
+ * The accounts `findUnattributedInbound` still has to read, or what it found.
+ * An account whose connection holds no such delivery needs no second pass.
+ */
+export async function unattributedInboundScope(
+  tx: TenantTx,
+  ids: readonly string[],
+  known: ReadonlyMap<string, readonly string[]>,
+): Promise<{ accounts: InboundAccount[] } | { matched: string[] }> {
+  if (!ids.length) return { matched: [] };
+  const { rows } = await tx.execute<{ connection_id: string; external_id: string }>(sql`
+    select i.connection_id, i.external_id from identities i
+    join connections c on c.id = i.connection_id
+    where i.id = any(${sql.param(ids)}::uuid[])
+      and (c.kind <> 'generic' or c.config->>'connector' like 'piece:%')
+      and exists (select 1 from ${e} where ${e.connectionId} = c.id and ${unattributed})`);
+  const all = rows.map((row) => ({
+    connectionId: row.connection_id,
+    externalId: row.external_id,
+  }));
+  const accounts = all.filter((account) => !known.has(accountKey(account)));
+  if (accounts.length) return { accounts };
+  return { matched: all.flatMap((account) => known.get(accountKey(account)) ?? []) };
 }
 
 /** Resolve only immutable receipt IDs, rechecking the account scope on every locked pass. */
