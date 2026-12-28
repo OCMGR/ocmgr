@@ -15,7 +15,6 @@ import {
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
 import { mergeMembers } from '../src/merge-members.js';
-import { saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
 import { testEvent } from '../src/sinks/analytics-taxonomy.js';
 import {
@@ -32,6 +31,7 @@ import {
   updateSink,
 } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
+import { seedOutcomeTest } from './helpers/sink-outcome.js';
 
 describe('test events', () => {
   const experiment = {
@@ -174,27 +174,12 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
       });
       await tx.update(schema.sinks).set({ verifiedAt: new Date() }).where(eq(schema.sinks.id, id));
       const sink = await updateSink(tx, id, { enabled: true });
-      return { connection, sink, plan: await test(tx) };
+      return { connection, sink, plan: await seedOutcomeTest(tx) };
     });
     const f = { ws, connection, sink, plan, events, paths, runtime };
     return f;
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
-  // Two groups with no action: no workflow is needed to split people.
-  const test = async (tx: TenantTx, groups: object[] = [{}, {}]) => {
-    const plan = await saveOutcome(
-      tx,
-      saveOutcomeInput.parse({
-        name: 'Welcome',
-        state: 'draft',
-        request_key: randomUUID(),
-        definition: { start: 'activity', startActivity: 'post', goal: 'contribution', hours: 24 },
-      }),
-    );
-    await tx.execute(sql`update outcome_plans set state='active',since=now()-interval '9 days',
-      definition=definition||${JSON.stringify({ groups, change: 20, people: 40 })}::jsonb where id=${plan.id}`);
-    return plan.id;
-  };
   const person = (f: Fixture) =>
     t.db.tenant(f.ws, async (tx) => {
       const id = randomUUID();
@@ -408,7 +393,7 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
 
     await t.db.tenant(f.ws, async (tx) => {
       await updateSink(tx, f.sink.id, { config: { user_key: 'member_id', outcome_tests: true } });
-      f.plan = await test(tx, [{}]);
+      f.plan = await seedOutcomeTest(tx, [{}]);
     });
     expect((await entry(f, await join(f))).sinkDue).toBe(false);
   });
