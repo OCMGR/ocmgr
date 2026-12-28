@@ -960,7 +960,7 @@ function RecentActivity({
     <section>
       <div className="flex items-center justify-between border-b border-rule pb-2">
         <Tooltip
-          content="Titles only. Datum never stores message text."
+          content="Titles only, not message text."
           docsHref={docsUrl('getting-started/concepts', 'activity')}
         >
           <h3 className={sectionLabel}>Recent activity</h3>

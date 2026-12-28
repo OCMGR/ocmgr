@@ -303,9 +303,7 @@ it('opens documented tooltips on hover and focus, with keyboard access to Explai
   const history = await screen.findByRole('heading', { name: 'History' });
   expect(screen.getByRole('heading', { name: 'Identity' })).toBeVisible();
   await user.hover(within(history).getByText('History'));
-  expect(
-    await screen.findByText('Titles and places only. Message text is never stored.'),
-  ).toBeVisible();
+  expect(await screen.findByText('Titles and places only, not message text.')).toBeVisible();
   await user.unhover(within(history).getByText('History'));
   const explain = screen.getByRole('button', { name: 'Explain' });
   keyboardFocus(explain);

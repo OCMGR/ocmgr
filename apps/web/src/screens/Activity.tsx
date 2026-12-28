@@ -1019,7 +1019,7 @@ function TitleBox({
     <SearchInput
       label="Title contains"
       placeholder="Search titles"
-      title="Searches thread titles only. Message text is never stored."
+      title="Searches thread titles only, not message text."
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
