@@ -18,8 +18,8 @@ Webhook destinations require HTTPS even when private network access is enabled.
 Before upgrading, switch HTTP endpoints to the final HTTPS URL and rotate any
 credentials previously sent over HTTP. Workers disable remaining HTTP destinations
 and keep their history. Update the URL and re-enable the destination to resume.
-Rebuild and redeploy the Outpost image during the upgrade. It rejects queued
-HTTP deliveries and retries even when the private network proxy is off.
+Rebuild and redeploy the delivery service image during the upgrade. It rejects
+queued HTTP deliveries and retries even when the private network proxy is off.
 
 ## Publication backlog
 
