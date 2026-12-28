@@ -432,7 +432,7 @@ export function backfillPageJob(runtime: BackfillRuntime) {
             setup instanceof ConnectorCheckpointError && importRestartRequired(setup.message);
           // One the caller named can be refused before a run is recorded, so the
           // failed job has to say it.
-          if (refusedPosition && payload.cursor != null)
+          if (refusedPosition && payload.cursor != null && !payload.continuation)
             throw new BackfillJobError(error, { permanent: true });
           if (
             error instanceof PathOutsideImportRootError ||

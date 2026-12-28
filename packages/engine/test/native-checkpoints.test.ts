@@ -1158,6 +1158,19 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     const restarted = await read();
     expect(restarted.source).not.toHaveProperty('restartRequired');
     expect(restarted.source?.health.state).not.toBe('attention');
+
+    // A position the caller named fails its job, since that can be refused
+    // before a run is recorded. A walk's own next page leaves only its run.
+    const position = { page: 2 };
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .update(schema.connections)
+        .set({ backfillCursor: position, cursorRunId: old.id })
+        .where(eq(schema.connections.id, connection.id)),
+    );
+    await expect(run({ cursor: position })).rejects.toMatchObject({ permanent: true });
+    await run({ cursor: position, continuation: true });
+    expect((await read()).source?.restartRequired).toContain('Restart the import');
   });
 
   describe('a deferred run whose scheduled retry finds polling off', () => {
