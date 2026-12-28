@@ -143,7 +143,8 @@ export const discourseSetup: ConnectorSetup = {
       label: 'Forum URL',
       kind: 'url',
       required: true,
-      description: 'The forum home page, e.g. https://forum.example.com. Include the subdirectory if the forum is in one.',
+      description:
+        'The forum home page, e.g. https://forum.example.com. Include the subdirectory if the forum is in one.',
     },
     {
       name: 'apiKey',
