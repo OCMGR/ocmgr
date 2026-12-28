@@ -544,9 +544,11 @@ user the URL and the words and **wait** — this is a vendor click, and the key
 level it asks for is the whole difference between a useful connection and a
 useless one:
 
-> Admin → API → Keys → "New API Key". Description `ocmgr`, **User Level
-> "All Users"**, Scope "Global" (or Granular with read access to Users, Topics
-> and Posts). Copy the key.
+> Admin → Advanced → API keys → "Add API key" (older forums: Admin → API →
+> Keys → "New API Key"). Description `ocmgr`, **User level "All users"**, Scope
+> "Global" (or Granular with read access to Users, Topics and Posts, which
+> cannot read badges). If the form has **Expires**, it starts at six months:
+> choose "Never", or replace the key before that date. Copy the key.
 
 Then, in `deploy/.env` — both lines, because a Discourse key *impersonates* the
 account named beside it and a key with no username reads as the anonymous user:

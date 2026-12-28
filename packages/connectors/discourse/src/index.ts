@@ -152,7 +152,7 @@ export const discourseSetup: ConnectorSetup = {
       required: true,
       env: 'DISCOURSE_API_KEY',
       description:
-        'An admin API key from Admin → API → Keys. It is only used to read. A non-admin key still works, but reads no member list and no addresses.',
+        'An admin API key from Admin → Advanced → API keys. It is only used to read. A non-admin key still works, but reads no member list and no addresses.',
     },
     {
       name: 'apiUsername',
@@ -170,7 +170,7 @@ export const discourseSetup: ConnectorSetup = {
       required: false,
       env: 'DISCOURSE_WEBHOOK_SECRET',
       description:
-        'The secret from Admin → API → Webhooks. Only needed to receive webhooks; a backfill-only install does not use it.',
+        'The secret from Admin → Advanced → Webhooks. Only needed to receive webhooks; a backfill-only install does not use it.',
     },
     {
       name: 'webhookUrlSecret',
@@ -232,12 +232,12 @@ export const discourseSetup: ConnectorSetup = {
     {
       human_url: '<base>/admin/api/keys',
       what_to_say:
-        'Open Admin → API → Keys on your forum and click "New API Key". Set the description to "ocmgr", User Level to "All Users" (this is what makes it an admin key), and Scope to "Global" (or Granular with read access to Users, Topics and Posts, which cannot read badges). Store the key with update_connection credentials.apiKey and the admin username it acts as with credentials.apiUsername (`system` is fine). A key that is not "All Users" reads no member list and no email addresses, so the forum cannot be linked to your other sources automatically.',
+        'Open Admin → Advanced → API keys on your forum and click "Add API key". Set the description to "ocmgr", User level to "All users" (this is what makes it an admin key), and Scope to "Global" (or Granular with read access to Users, Topics and Posts, which cannot read badges). If the form has Expires, it starts at six months: choose "Never", or replace the key before that date, because the source stops working when the key expires. Store the key with update_connection credentials.apiKey and the admin username it acts as with credentials.apiUsername (`system` is fine). A key that is not "All users" reads no member list and no email addresses, so the forum cannot be linked to your other sources automatically. Older forums keep this page under Admin → API and call the button "New API Key".',
     },
     {
       human_url: '<base>/admin/api/web_hooks',
       what_to_say:
-        'Optional, for live updates: store the generated Discourse Secret with update_connection credentials.webhookSecret, then call prepare_connection_webhook and use its complete private URL as the Payload URL in Admin → API → Webhooks → "New Webhook". Set content type application/json and tick "User Event", "Topic Event", "Post Event", "Like Event" and "Badge Event" under "Select individual events". Datum requires both the provider signature and the connection-specific URL secret.',
+        'Optional, for live updates: choose a random secret of at least 12 characters and store it with update_connection credentials.webhookSecret, then call prepare_connection_webhook. On your forum, open Admin → Advanced → Webhooks and click "Add webhook". Enter the complete private URL as the Payload URL and the same secret as the Secret, and set the content type to application/json. Under "Select individual events", tick "User is created" and "User is updated" (User Events), "Topic is created" (Topic Events), "Post is created" (Post Events), "When a user likes a post." (Like Events) and "User badge is granted" (Badge Events). Older forums keep this page under Admin → API, call the button "New Webhook" and may show one checkbox for each group, such as "Badge Event". Datum requires both the provider signature and the connection-specific URL secret.',
     },
   ],
   verify: {

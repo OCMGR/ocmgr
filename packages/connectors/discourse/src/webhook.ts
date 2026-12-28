@@ -137,7 +137,7 @@ export function verifySignature(req: WebhookRequest, secret: string): void {
   if (secret.length === 0) {
     throw new DiscourseWebhookError(
       'no_secret',
-      'no Discourse webhook secret: set DISCOURSE_WEBHOOK_SECRET to the value pasted into Admin → API → Webhooks',
+      'no Discourse webhook secret: set DISCOURSE_WEBHOOK_SECRET to the value pasted into Admin → Advanced → Webhooks',
     );
   }
   const signature = header(req, 'x-discourse-event-signature');
