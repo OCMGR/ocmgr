@@ -8,6 +8,7 @@ import {
   compareInstants,
   DiscoveryOptions,
   instantMillis,
+  linkSettingsFrom,
   preciseIsoTimestamp,
   subMillisecondDigits,
   verificationFailure,
@@ -506,16 +507,19 @@ export function createLumaConnector(
       // Without the pass-start marker, marks and coverage may credit the end of
       // a roster read and miss changes during a pass across settlement. Finish
       // an existing cursor, then rebuild those proofs once from the top. The
-      // same single re-read fills in where earlier registrations came from.
+      // same single re-read fills in where earlier registrations came from. It
+      // waits until tracked links are on, because ingest drops attribution
+      // while they are off.
+      const readsAttribution = linkSettingsFrom(process.env).enabled;
       if (
         freshListing &&
         (ctx.pieceStore?.[PASS_START_KEY] !== true ||
-          ctx.pieceStore?.[READS_ATTRIBUTION_KEY] !== true)
+          (readsAttribution && ctx.pieceStore?.[READS_ATTRIBUTION_KEY] !== true))
       ) {
         const pieceStore: Record<string, unknown> = {
           ...ctx.pieceStore,
           [PASS_START_KEY]: true,
-          [READS_ATTRIBUTION_KEY]: true,
+          ...(readsAttribution ? { [READS_ATTRIBUTION_KEY]: true } : {}),
         };
         for (const key of [STATE_KEY, SETTLED_KEY, PENDING_KEY]) delete pieceStore[key];
         ctx = { ...ctx, pieceStore };

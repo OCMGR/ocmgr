@@ -14,13 +14,15 @@ import { looksLikeEmail } from './looks-like-email.js';
  */
 
 /** Rounds of percent-decoding worth reading: a value still encoded past this is refused. */
-const EMAIL_DECODE_ROUNDS = 4;
+const DECODE_ROUNDS = 4;
 
-/** The label with `@` and `%` decoded to a fixed point, or null if it never settles. */
-function decodedForEmailCheck(value: string): string | null {
+/** The label with its ASCII characters percent-decoded to a fixed point, or null if it never settles. */
+function decodedLabel(value: string): string | null {
   let current = value;
-  for (let round = 0; round < EMAIL_DECODE_ROUNDS; round += 1) {
-    const next = current.replace(/%25/g, '%').replace(/%40/gi, '@');
+  for (let round = 0; round < DECODE_ROUNDS; round += 1) {
+    const next = current.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
     if (next === current) return current;
     current = next;
   }
@@ -33,7 +35,9 @@ function decodedForEmailCheck(value: string): string | null {
  * raw, returned by read-scope `explain_attribution`, and missed by the erasure of
  * whoever it names if that is not the person who converted. Encoded forms count
  * however many times they were encoded, because a hidden field can hand the value
- * on still encoded, and each redirect on the way may encode it again.
+ * on still encoded, and each redirect on the way may encode it again. A label
+ * holding an ad click ID (`…?gclid=…`) is refused for the same reason: the ID
+ * names one person's click.
  */
 export const AttributionLabel = z
   .string()
@@ -42,12 +46,12 @@ export const AttributionLabel = z
   .refine(
     (value) => {
       if (value.trim() !== value || /\p{Cc}/u.test(value)) return false;
-      const decoded = decodedForEmailCheck(value);
-      return decoded !== null && !looksLikeEmail(decoded);
+      const decoded = decodedLabel(value);
+      return decoded !== null && !looksLikeEmail(decoded) && !holdsClickId(decoded);
     },
     {
       message:
-        'Attribution labels must be trimmed and free of control characters and email addresses',
+        'Attribution labels must be trimmed and free of control characters, email addresses and ad click IDs',
     },
   );
 
@@ -96,6 +100,22 @@ const AD_CLICK_PARAMS: Readonly<Record<string, AdNetwork>> = Object.freeze({
   // Last: an ad's own click ID is the stronger claim when a URL carries both.
   fbclid: 'meta',
 });
+
+const CLICK_ID_IN_TEXT = new RegExp(
+  `(?:^|[^a-z0-9_])(?:${Object.keys(AD_CLICK_PARAMS).join('|')})=`,
+  'i',
+);
+function holdsClickId(text: string): boolean {
+  return CLICK_ID_IN_TEXT.test(text);
+}
+
+/** The click IDs themselves, only to keep them out of the values stored beside them. */
+export function adClickIds(params: Readonly<Record<string, unknown>>): string[] {
+  return Object.keys(AD_CLICK_PARAMS).flatMap((name) => {
+    const value = params[name];
+    return typeof value === 'string' && value.trim() !== '' ? [value.trim()] : [];
+  });
+}
 
 /** The network named by the click ID parameters a URL carried, without keeping any of them. */
 export function adNetworkFrom(params: Readonly<Record<string, unknown>>): AdNetwork | undefined {
@@ -281,7 +301,9 @@ export const GetAttributionReportInput = z.strictObject({
     .min(1)
     .max(100)
     .optional()
-    .describe('Only conversions on this source kind, such as luma. Clicks are not narrowed.'),
+    .describe(
+      'Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed.',
+    ),
   team: LinkTeamFilter,
 });
 export type GetAttributionReportInput = z.infer<typeof GetAttributionReportInput>;

@@ -40,7 +40,9 @@ export async function recordActivityAttributions(
 /**
  * Attribution for activities an earlier read stored without it, because the
  * connector did not read it yet. Only where none is stored, on the same
- * account, and never for an erased one, so the first answer stands.
+ * account, and never for an erased one, so the first answer stands. A stored
+ * credit was decided without this evidence, so it is marked outdated and the
+ * next sweep decides it again.
  */
 export async function fillActivityAttributions(
   tx: TenantTx,
@@ -58,6 +60,7 @@ export async function fillActivityAttributions(
         and a.external_id = v.external_id and a.identity_id = v.identity_id
       where ${notErasedIdentitySql(sql`a.identity_id`)}
         and not exists (select 1 from activity_attributions aa where aa.activity_event_id = a.id)`);
+    if (found.rows.length === 0) continue;
     const attributions = new Map(slice.map((r) => [r.externalId, r.attribution]));
     filled += await recordActivityAttributions(
       tx,
@@ -66,6 +69,8 @@ export async function fillActivityAttributions(
         return attribution ? [{ id: row.id, attribution }] : [];
       }),
     );
+    await tx.execute(sql`update conversion_attributions set model_version = 0
+      where activity_event_id = any(${sql.param(found.rows.map((r) => r.id))}::uuid[])`);
   }
   return filled;
 }

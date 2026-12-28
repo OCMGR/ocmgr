@@ -1,5 +1,6 @@
 import {
   type ActivityEvent,
+  adClickIds,
   adNetworkFrom,
   attributionFrom,
   type CommunityEvent,
@@ -35,9 +36,14 @@ export const VendorEvent = z.object({
 function marketing(raw: unknown) {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const params = raw as Record<string, unknown>;
+  const clickIds = adClickIds(params);
   const trimmed = (key: string) => {
     const value = params[key];
-    return typeof value === 'string' ? value.trim() : undefined;
+    // A template can copy the click ID into a UTM. That one is dropped too.
+    if (typeof value !== 'string') return undefined;
+    const label = value.trim();
+    const copied = clickIds.some((id) => label === id || (id.length >= 8 && label.includes(id)));
+    return copied ? undefined : label;
   };
   const read = attributionFrom({
     utmSource: trimmed('utm_source'),

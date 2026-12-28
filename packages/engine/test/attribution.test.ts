@@ -1247,7 +1247,7 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       let swept = false;
       const db = createDb(
         recording(t.pool, async (query) => {
-          if (!swept && /ca\.basis, i\.source_kind/.test(query)) {
+          if (!swept && /with unlinked as/.test(query)) {
             swept = true;
             await sweep(ws);
           }

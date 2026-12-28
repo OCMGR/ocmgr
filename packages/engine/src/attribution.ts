@@ -70,12 +70,14 @@ import { MemberNotFoundError, RequestRefusedError } from './errors.js';
 import { parseInstantBound } from './instant.js';
 import {
   attributionPlanRecovery,
+  conversionSource,
   cursorInstant,
   decodeLinkCursor,
   encodeLinkCursor,
   previousLinkClick,
   type ReportedColumns,
   reportedColumns,
+  reportedKnown,
   reportedOf,
 } from './link-sql.js';
 import { finalUrl, linkBase } from './links.js';
@@ -836,7 +838,7 @@ export async function sweepAttributionPage(
     where model_version < ${ATTRIBUTION_MODEL_VERSION}
     order by model_version, activity_event_id limit ${ATTRIBUTION_PAGE}`);
   const cutoff = new Date(now.getTime() - ATTRIBUTION_SWEEP_LOOKBACK_MS).toISOString();
-  const from = (at: SQL) => sql`${at} >= ${cutoff}::timestamptz
+  const from = (at: SQL) => sql`${at} >= ${after?.createdAt ?? cutoff}::timestamptz
       ${after ? sql`and (${at}, a.id) > (${after.createdAt}::timestamptz, ${after.id}::uuid)` : sql``}
       and ${conversionSql()}
       and not exists (select 1 from conversion_attributions ca where ca.activity_event_id = a.id)`;
@@ -1067,7 +1069,7 @@ export async function getAttributionReport(
   const cutoff = since === undefined ? null : parseInstantBound('since', since);
   const types = input.types === 'events_and_forms' ? SIGNUP_TYPES : CONVERSION_TYPES;
   const inWindow = sql`${conversionSql(types)}
-      ${input.source ? sql`and i.source_kind::text = ${input.source}` : sql``}
+      ${input.source ? sql`and ${conversionSource} = ${input.source}` : sql``}
       ${cutoff ? sql`and a.occurred_at >= ${cutoff}::timestamptz` : sql``}
       ${eventFilter}
       and ${notErasedIdentitySql(sql`a.identity_id`)}
@@ -1084,11 +1086,29 @@ export async function getAttributionReport(
         key: string | null;
         basis: AttributionBasis | null;
         on_source: string;
+        reported: boolean;
         n: number;
       } & ReportedColumns
     >(sql`
-        select ${key} as key, ca.basis, i.source_kind::text as on_source, null as reported_network,
-          null as reported_source, null as reported_campaign, count(*)::int as n
+        with unlinked as (
+          select ${conversionSource} as on_source, ${reportedColumns},
+            coalesce(${reportedKnown}, false) as reported, count(*)::int as n
+          from activity_events a
+          join identities i on i.id = a.identity_id
+          left join activity_attributions aa on aa.activity_event_id = a.id and aa.redacted_at is null
+          where ${inWindow}
+            and not exists (select 1 from conversion_attributions ca
+              where ca.activity_event_id = a.id)
+          group by 1, 2, 3, 4, 5
+        ), listed as (
+          select reported_network, reported_source, reported_campaign
+          from unlinked where reported
+          group by 1, 2, 3
+          order by sum(n) desc, 1, 2, 3 limit ${REPORTED_SOURCES_LIMIT}
+        )
+        select ${key} as key, ca.basis, ${conversionSource} as on_source, false as reported,
+          null as reported_network, null as reported_source, null as reported_campaign,
+          count(*)::int as n
         from conversion_attributions ca
         join activity_events a on a.workspace_id = ca.workspace_id and a.id = ca.activity_event_id
         join identities i on i.id = a.identity_id
@@ -1096,14 +1116,14 @@ export async function getAttributionReport(
         where ${inWindow}
         group by 1, 2, 3
         union all
-        select null, null, i.source_kind::text, ${reportedColumns}, count(*)::int
-        from activity_events a
-        join identities i on i.id = a.identity_id
-        left join activity_attributions aa on aa.activity_event_id = a.id and aa.redacted_at is null
-        where ${inWindow}
-          and not exists (select 1 from conversion_attributions ca
-            where ca.activity_event_id = a.id)
-        group by 3, 4, 5, 6`);
+        select null, null, u.on_source, u.reported, l.reported_network, l.reported_source,
+          l.reported_campaign, sum(u.n)::int
+        from unlinked u
+        left join listed l on u.reported
+          and l.reported_network is not distinct from u.reported_network
+          and l.reported_source is not distinct from u.reported_source
+          and l.reported_campaign is not distinct from u.reported_campaign
+        group by 3, 4, 5, 6, 7`);
     // Read both sides of a compaction in the same snapshot. Only daily totals
     // survive for anonymous clicks older than 13 months.
     const clicks = await tx.execute<{
@@ -1201,9 +1221,10 @@ export async function getAttributionReport(
     totals.unattributed += c.n;
     unattributedRow.unattributed += c.n;
     addSource(unattributedRow.sources, c.on_source, c.n);
+    if (c.reported) totals.reported += c.n;
+    // Null on the sources past the list's limit, which only the total counts.
     const reported = reportedOf(c);
     if (!reported) continue;
-    totals.reported += c.n;
     const id = JSON.stringify([reported.adNetwork, reported.source, reported.campaign]);
     const held = reportedRows.get(id) ?? { ...reported, conversions: 0, sources: [] };
     held.conversions += c.n;
@@ -1212,7 +1233,6 @@ export async function getAttributionReport(
   }
   const reported = [...reportedRows.entries()]
     .sort(([a, x], [b, y]) => y.conversions - x.conversions || (a < b ? -1 : 1))
-    .slice(0, REPORTED_SOURCES_LIMIT)
     .map(([, r]) => r);
   for (const r of [...rows.values(), unattributedRow, ...reported])
     r.sources.sort((a, b) => b.conversions - a.conversions || a.source.localeCompare(b.source));

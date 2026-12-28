@@ -7566,7 +7566,7 @@ export interface operations {
         since?: string;
         /** @description all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups. */
         types?: 'all' | 'events_and_forms';
-        /** @description Only conversions on this source kind, such as luma. Clicks are not narrowed. */
+        /** @description Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed. */
         source?: string;
         /** @description Include staff and classified non-person members. They are excluded by default. */
         team?: boolean;
@@ -7626,7 +7626,6 @@ export interface operations {
               };
               unattributed: number;
             }[];
-            /** @description Where unattributed conversions came from, as their source reported it: UTMs, a referrer host or an ad network. Most first, at most 100. */
             reported: {
               /**
                * @description The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.
@@ -7641,10 +7640,8 @@ export interface operations {
                 | 'x'
                 | 'yandex'
                 | null;
-              /** @description utm_source in lower case, else the referrer host, else utm_medium. */
-              source: string | null;
-              /** @description utm_campaign, else utm_content. */
-              campaign: string | null;
+              source?: string | null;
+              campaign?: string | null;
               conversions: number;
               /** @description The sources these conversions happened on, most first. */
               sources: {

@@ -53,6 +53,16 @@ export const reportedColumns = sql`aa.ad_network as reported_network,
 export const reportedKnown = sql`(aa.redacted_at is null
   and coalesce(aa.ad_network, ${REPORTED.source}, ${REPORTED.campaign}) is not null)`;
 
+/**
+ * What a conversion happened on, for an identity `i`: its source, or for a
+ * mapped or pushed one the connector its connection was created with, so a
+ * Calendly booking reads as Calendly and not as a generic push.
+ */
+export const conversionSource = sql`(case when i.source_kind = 'generic'
+  then (select coalesce(nullif(cn.config->>'connector', ''), cn.kind::text)
+    from connections cn where cn.id = i.connection_id)
+  else i.source_kind::text end)`;
+
 export type ReportedColumns = {
   reported_network: string | null;
   reported_source: string | null;

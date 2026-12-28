@@ -1018,6 +1018,8 @@ it('reads where a registration came from: its UTMs and an ad network, never the 
     utm_content: 'ada@example.com',
     gclid: 'PRIVATE CLICK',
     fbclid: 'PRIVATE CLICK',
+    // A template that copied the click ID into a UTM.
+    utm_term: 'google-PRIVATE CLICK',
   });
   expect(activities.map((a) => [a.type, a.attribution])).toEqual([
     [
@@ -1042,7 +1044,7 @@ it('reads where a registration came from: its UTMs and an ad network, never the 
     expect(from(odd).activities[0]).not.toHaveProperty('attribution');
 });
 
-it('re-reads settled guest lists once, to fill in where earlier registrations came from', async () => {
+it('re-reads settled guest lists once links are on, to fill in where registrations came from', async () => {
   const guestReads: string[] = [];
   const event = { ...eventRow('old'), start_at: '2026-01-10T18:00:00Z', end_at: null };
   const connector = createLumaConnector({
@@ -1053,7 +1055,10 @@ it('re-reads settled guest lists once, to fill in where earlier registrations ca
       if (metadata) return metadata;
       if (url.pathname === '/v1/events/guests/list') {
         guestReads.push(url.searchParams.get('sort_column') ?? '');
-        return Response.json({ entries: [guestRow('g')], has_more: false });
+        return Response.json({
+          entries: [guestRow('g', { attribution_params: { utm_source: 'linkedin' } })],
+          has_more: false,
+        });
       }
       return Response.json({ entries: [event], has_more: false });
     },
@@ -1065,16 +1070,25 @@ it('re-reads settled guest lists once, to fill in where earlier registrations ca
       'luma:watermarks': { 'old:complete': '2026-09-01T12:00:00Z' },
     },
   };
+  const sources = new Set<unknown>();
   const walk = async () => {
     let cursor: LumaCursor | null = null;
     do {
       const page = await connector.backfill(context, cursor);
+      for (const a of page.activities) sources.add(a.attribution?.utmSource);
       context.pieceStore = page.pieceStore ?? {};
       cursor = page.nextCursor;
     } while (cursor);
   };
+  // Ingest drops attribution while links are off, so the re-read waits for them.
+  vi.stubEnv('OCMGR_LINKS', 'off');
+  await walk();
+  expect(guestReads).toEqual([]);
+  vi.stubEnv('OCMGR_LINKS', 'on');
   await walk();
   expect(guestReads).toEqual(['registered_at', 'checked_in_at']);
+  expect(sources).toContain('linkedin');
   await walk();
   expect(guestReads).toHaveLength(2);
+  vi.unstubAllEnvs();
 });

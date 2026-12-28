@@ -4884,10 +4884,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 100,
-              "description": "Only conversions on this source kind, such as luma. Clicks are not narrowed."
+              "description": "Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed."
             },
             "required": false,
-            "description": "Only conversions on this source kind, such as luma. Clicks are not narrowed.",
+            "description": "Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed.",
             "name": "source",
             "in": "query"
           },
@@ -5095,15 +5095,13 @@
                             "type": [
                               "string",
                               "null"
-                            ],
-                            "description": "utm_source in lower case, else the referrer host, else utm_medium."
+                            ]
                           },
                           "campaign": {
                             "type": [
                               "string",
                               "null"
-                            ],
-                            "description": "utm_campaign, else utm_content."
+                            ]
                           },
                           "conversions": {
                             "type": "integer"
@@ -5130,13 +5128,10 @@
                         },
                         "required": [
                           "adNetwork",
-                          "source",
-                          "campaign",
                           "conversions",
                           "sources"
                         ]
-                      },
-                      "description": "Where unattributed conversions came from, as their source reported it: UTMs, a referrer host or an ad network. Most first, at most 100."
+                      }
                     },
                     "totals": {
                       "type": "object",

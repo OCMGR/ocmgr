@@ -94,7 +94,12 @@ export function SignupSources({ enabled }: { enabled: boolean }) {
   });
   const others: Row[] = (data?.reported ?? []).map((row) => ({
     key: JSON.stringify([row.adNetwork, row.source, row.campaign]),
-    name: reportedLabel(row),
+    // The contract lets agent privacy leave these two out; a session always gets them.
+    name: reportedLabel({
+      adNetwork: row.adNetwork,
+      source: row.source ?? null,
+      campaign: row.campaign ?? null,
+    }),
     on: row.sources,
     signups: row.conversions,
   }));

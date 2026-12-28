@@ -77,9 +77,12 @@ describe.skipIf(databaseUrl() === null)('tracked link storage', () => {
         identityId,
         uaClass: 'browser',
       });
-      await tx
-        .insert(schema.activityAttributions)
-        .values({ activityEventId: activityId, utmContent: 'abcdefg', referrerHost: 'news.test' });
+      await tx.insert(schema.activityAttributions).values({
+        activityEventId: activityId,
+        utmContent: 'abcdefg',
+        referrerHost: 'news.test',
+        adNetwork: 'google',
+      });
     });
   });
   afterAll(async () => t?.close());
@@ -178,6 +181,7 @@ describe.skipIf(databaseUrl() === null)('tracked link storage', () => {
         .update(schema.linkRecipients)
         .set({ identityId: null, redactedAt: stamp })
         .where(eq(schema.linkRecipients.id, recipientId));
+      // Names no ad network, as a process from before the column does.
       await tx
         .update(schema.activityAttributions)
         .set({ utmContent: null, referrerHost: null, redactedAt: stamp })
@@ -186,6 +190,10 @@ describe.skipIf(databaseUrl() === null)('tracked link storage', () => {
     const [click] = await t.db.tenant(a, (tx) => tx.select().from(schema.linkClicks));
     expect(click?.identityId).toBeNull();
     expect(click?.redactedAt?.toISOString()).toBe(stamp.toISOString());
+    const [attribution] = await t.db.tenant(a, (tx) =>
+      tx.select().from(schema.activityAttributions),
+    );
+    expect(attribution).toMatchObject({ adNetwork: null, redactedAt: stamp });
     await expectDbError(
       t.db.redactor(a, (tx) =>
         tx

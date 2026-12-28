@@ -5,6 +5,7 @@
  * appears while the switch is off.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { ATTRIBUTION_MODEL_VERSION } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -482,6 +483,7 @@ describe.skipIf(databaseUrl() === null)(
           )
         ).rows[0];
       await read('ada');
+      await read('eve');
       await read('grace');
       await redactMember(t.db, s.ws, {
         memberId: (await stored('grace')).member_id,
@@ -499,15 +501,75 @@ describe.skipIf(databaseUrl() === null)(
       expect(again.activityEvents).toBe(0);
       await read('grace', utmsOf(s.link.finalUrl));
       await read('ada', { utmSource: 'later', utmCampaign: 'later' });
+      // Eve's registration was already credited, by inference, to another link.
+      const other = await createTrackedLink(
+        t.db,
+        s.ws,
+        { target_url: 'https://example.com/other', channel: 'print' },
+        user,
+        on,
+      );
+      await t.superuser.query(
+        `insert into conversion_attributions (workspace_id, activity_event_id, link_id, basis, window_ms, model_version)
+         select workspace_id, id, $2, 'member_time', 1000, $3 from activity_events where external_id = $1`,
+        ['guest:eve:registered', other.id, ATTRIBUTION_MODEL_VERSION],
+      );
+      await read('eve', utmsOf(s.link.finalUrl));
       expect((await stored('ada')).utm_campaign).toBe('october');
       expect((await stored('grace'))?.utm_campaign ?? null).toBeNull();
       const swept = await t.db.tenant(s.ws, (tx) => sweepAttributionPage(tx, new Date()));
-      expect(swept).toMatchObject({ resolved: 1, attributed: 1 });
+      expect(swept).toMatchObject({ resolved: 2, attributed: 2 });
+      const eve = await t.superuser.query(
+        'select link_id, basis from conversion_attributions where activity_event_id = $1',
+        [(await stored('eve')).id],
+      );
+      expect(eve.rows).toEqual([{ link_id: s.link.id, basis: 'utm_link' }]);
       const ada = await stored('ada');
       const member = await t.db.tenant(s.ws, (tx) =>
         getMember(tx, ada.member_id, { links: on.settings }),
       );
       expect(member.firstCameVia).toMatchObject({ source: 'luma', link: { linkId: s.link.id } });
+    });
+
+    it('names a mapped source by its connection, leaves out cancellations and lists at most 100', async () => {
+      const s = await seed(false);
+      const calendly = await t.db.tenant(s.ws, async (tx) => {
+        const connectionId = await seedConnection(tx, 'generic');
+        await tx.execute(sql`update connections set config = '{"connector": "piece:calendly"}'
+          where id = ${connectionId}`);
+        const guest = await seedIdentity(tx, connectionId);
+        const add = (type: string, utmCampaign: string) =>
+          conversion(tx, connectionId, guest.id, {
+            type,
+            at: new Date(Date.now() - HOUR),
+            reported: { utmSource: 'x', utmCampaign },
+          });
+        for (let n = 0; n < 103; n += 1) await add('event_registered', `c${n}`);
+        return { guest, cancelled: await add('event_registration_cancelled', 'gone') };
+      });
+      await t.superuser.query("update identities set source_kind = 'generic' where id = $1", [
+        calendly.guest.id,
+      ]);
+      await t.db.tenant(s.ws, async (tx) => {
+        const report = await getAttributionReport(
+          tx,
+          { by: 'link', source: 'piece:calendly' },
+          on.settings,
+        );
+        expect(report.totals).toMatchObject({ conversions: 103, unattributed: 103, reported: 103 });
+        expect(report.reported).toHaveLength(100);
+        expect(report.rows.at(-1)?.sources).toEqual([
+          { source: 'piece:calendly', conversions: 103 },
+        ]);
+        const page = await listActivity(tx, {
+          memberId: calendly.guest.memberId,
+          limit: 200,
+          links: on.settings,
+        });
+        const byId = new Map(page.events.map((e) => [e.id, e]));
+        expect(page.events.filter((e) => e.reportedSource).length).toBeGreaterThan(90);
+        expect(byId.get(calendly.cancelled) ?? {}).not.toHaveProperty('reportedSource');
+      });
     });
 
     it("rolls up an organisation's links with the team left out unless team: true", async () => {

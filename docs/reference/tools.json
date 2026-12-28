@@ -4875,7 +4875,7 @@
           ]
         },
         "source": {
-          "description": "Only conversions on this source kind, such as luma. Clicks are not narrowed.",
+          "description": "Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed.",
           "type": "string",
           "minLength": 1,
           "maxLength": 100

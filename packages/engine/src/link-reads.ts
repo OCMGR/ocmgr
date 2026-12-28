@@ -34,6 +34,7 @@ import { conversionSql } from './attribution.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import {
   attributionPlanRecovery,
+  conversionSource,
   cursorInstant,
   decodeLinkCursor,
   encodeLinkCursor,
@@ -93,7 +94,7 @@ export async function activityLinkVia(
   return new Map(rows.rows.map((r) => [r.activity_id, viaOf(settings, r)]));
 }
 
-/** Where the source said each of these activities came from, by activity id. */
+/** Where the source said each of these conversions came from, by activity id. */
 export async function activityReportedSources(
   tx: TenantTx,
   activityIds: readonly string[],
@@ -103,7 +104,10 @@ export async function activityReportedSources(
   const rows = await tx.execute<ReportedColumns & { activity_id: string }>(sql`
     select aa.activity_event_id as activity_id, ${reportedColumns}
     from activity_attributions aa
-    where aa.activity_event_id = any(${sql.param([...activityIds])}::uuid[]) and ${reportedKnown}`);
+    join activity_events a on a.id = aa.activity_event_id
+    join identities i on i.id = a.identity_id
+    where aa.activity_event_id = any(${sql.param([...activityIds])}::uuid[])
+      and ${reportedKnown} and ${conversionSql()}`);
   return new Map(
     rows.rows.flatMap((r) => {
       const reported = reportedOf(r);
@@ -128,7 +132,7 @@ export async function memberFirstCameVia(
         | { [K in keyof ViaRow]: null }
       )
   >(sql`
-    select ${cursorInstant(sql`a.occurred_at`)} as occurred_at, i.source_kind::text as on_source,
+    select ${cursorInstant(sql`a.occurred_at`)} as occurred_at, ${conversionSource} as on_source,
       ${reportedColumns}, ca.link_id, l.host, l.slug, l.channel, l.source, l.campaign, l.content, ca.basis
     from identities i
     join activity_events a on a.identity_id = i.id

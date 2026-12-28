@@ -96,11 +96,11 @@ export function useTrackedLinks(query: string, includeArchived: boolean, enabled
 export type SignupScope = 'events' | 'all' | (string & {});
 
 /**
- * Where signups came from, over whole UTC days: event registrations and forms,
+ * Where signups came from, over whole UTC days up to today: event registrations and forms,
  * everything including joins, or one source's registrations and forms.
  */
 export function useSignupSources(scope: SignupScope, days: number, enabled = true) {
-  const since = `${new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`;
+  const since = `${new Date(Date.now() - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`;
   return useQuery({
     queryKey: ['attribution', 'report', scope, since],
     enabled,

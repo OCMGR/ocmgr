@@ -77,7 +77,11 @@ export function reportedLabel({ adNetwork, source, campaign }: ReportedSource): 
 /** The same small tag for a source no tracked link stands behind, so it links nowhere. */
 export function ReportedTag({ from, on }: { from: ReportedSource; on: string }) {
   return (
-    <span className="text-cap text-muted" title={`Reported by ${sourceName(on)}`}>
+    <span
+      className="text-cap text-muted"
+      // A mapped or pushed source is only "generic" here, which would name the wrong thing.
+      title={on === 'generic' ? undefined : `Reported by ${sourceName(on)}`}
+    >
       via {reportedLabel(from)}
     </span>
   );

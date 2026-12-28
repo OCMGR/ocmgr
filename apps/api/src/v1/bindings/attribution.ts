@@ -15,6 +15,8 @@ export const attributionBindings = [
         by: str(c, 'by'),
         event_id: str(c, 'event_id'),
         since: str(c, 'since'),
+        types: str(c, 'types'),
+        source: str(c, 'source'),
         team: bool(c, 'team'),
       }),
   }),

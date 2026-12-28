@@ -58,7 +58,6 @@ const NONE_SUSPECT_REVIEWED: Record<string, string> = {
   list_tracked_links: 'A tracked link’s utm_content campaign label, not exported content.',
   get_tracked_link: 'A tracked link’s utm_content campaign label, not exported content.',
   list_member_link_clicks: 'A tracked link’s utm_content campaign label, not exported content.',
-  get_attribution_report: 'A tracked link’s utm_content campaign label, not exported content.',
   list_organisation_sets:
     'Names of definitions somebody made (tags, segments, sets, reports, fields, sinks, rules, keys, connections), not people.',
   create_organisation_set:

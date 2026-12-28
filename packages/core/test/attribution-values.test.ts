@@ -9,6 +9,10 @@ describe('source-reported attribution values (ADR 0046)', () => {
       'ada%40example.com',
       'ADA%40EXAMPLE.COM',
       'ada%2540example.com',
+      'ada%40example%2Ecom',
+      '%61da%40example%2ecom',
+      'https://example.org/?gclid=PRIVATE',
+      'spring%26fbclid%3DPRIVATE',
       'ada%252540example.com',
       '%25252525252525252540',
     ])
