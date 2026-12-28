@@ -294,45 +294,82 @@ export function inboundJobSubject(input: InboundGroupInput): string | undefined 
   }
 }
 
+/** The pieces whose signed deliveries hold a person's own record. */
+const PERSON_PIECES = ['piece:typeform', 'piece:calendly'];
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** Every account a Bevy batch names: the parser gives each of them a profile. */
+function bevyAccounts(payload: unknown): (string | undefined)[] {
+  return list(payload).flatMap((batch) => {
+    const { type, data } = object(batch);
+    return list(data).flatMap((raw) => {
+      const record = object(raw);
+      const team = [record, object(record.chapter)].flatMap((chapter) =>
+        list(chapter.chapter_team),
+      );
+      const people = list(record.key_persons).map((person) => key(object(person).person_id));
+      return [
+        inboundBevySubject(type, record),
+        key(object(record.published_by).id),
+        ...team.map((member) => inboundBevySubject('chapterTeam', member)),
+        ...people.map((id) => id && `person-${id}`),
+      ];
+    });
+  });
+}
+const inboundBevySubject = (type: unknown, record: unknown) =>
+  subject(
+    {
+      connectionId: '',
+      kind: 'bevy',
+      config: {},
+      adapter: 'connector',
+      headers: {},
+      payload: null,
+    },
+    [{ type, data: [record] }],
+  );
+
 /**
- * Every source account a connector's own delivery is about, for erasure to
- * attribute one that processing has not. The same accounts processing would
- * record: the subject, plus the author a Discourse like embeds, and each record
- * of a Bevy batch. Compare with `namesAccount`. Empty for anything else,
- * including a custom mapping, which erasure never interprets.
+ * The vendor ids of the people a connector's own delivery is about, for
+ * erasure to attribute one that processing has not: its subject, the author a
+ * Discourse like or a Slack edit embeds, and everyone in a Bevy batch. Compare
+ * with `namesAccount`. Empty for a custom mapping, which erasure never
+ * interprets, and for a piece whose delivery holds only references (HubSpot),
+ * where an id may be a company's.
  */
 export function inboundAccounts(input: InboundGroupInput): string[] {
-  if (input.adapter !== 'connector') return [];
-  if (input.kind === 'generic' && !String(input.config.connector ?? '').startsWith('piece:'))
-    return [];
+  const { adapter, config, kind } = input;
+  if (adapter !== 'connector') return [];
+  if (kind === 'generic' && !PERSON_PIECES.includes(String(config.connector))) return [];
   let payload: unknown;
   try {
     payload = input.rawPayload ? JSON.parse(input.rawPayload.toString('utf8')) : input.payload;
   } catch {
     return [];
   }
-  const parts =
-    input.kind === 'bevy' && Array.isArray(payload)
-      ? payload.flatMap((batch) => {
-          const { data } = object(batch);
-          return (Array.isArray(data) ? data : [data]).map((record) => [
-            { ...object(batch), data: [record] },
-          ]);
-        })
-      : [payload];
-  const accounts = parts.map((part) =>
-    inboundJobSubject({ ...input, payload: part, rawPayload: null }),
-  );
-  if (input.kind === 'discourse') accounts.push(key(at(payload, '/like/post/user_id')));
+  const accounts =
+    kind === 'bevy'
+      ? bevyAccounts(payload)
+      : [inboundJobSubject({ ...input, payload, rawPayload: null })];
+  if (kind === 'discourse') accounts.push(key(at(payload, '/like/post/user_id')));
+  if (kind === 'vanilla')
+    accounts.push(
+      key(at(payload, '/comment/insertUserID')) ?? key(at(payload, '/discussion/insertUserID')),
+    );
+  if (kind === 'slack')
+    accounts.push(
+      key(at(payload, '/event/message/user')),
+      key(at(payload, '/event/previous_message/user')),
+    );
   return [...new Set(accounts.filter((account) => account !== undefined))];
 }
 
-/** Whether an `inboundAccounts` name is this `identities.external_id`. */
-export function namesAccount(kind: string, name: string, externalId: string): boolean {
-  if (name === externalId) return true;
-  // These prefix the vendor's id with the connection's own site, whose address
-  // can since have been respelled.
-  return ['gradual', 'bettermode'].includes(kind) && externalId.endsWith(`:${name}`);
+/** Whether an `inboundAccounts` id is this `identities.external_id`. */
+export function namesAccount(kind: string, id: string, externalId: string): boolean {
+  // These two put the connection's own site before the vendor's id.
+  const site = { gradual: /^[^:]+:/, bettermode: /^[^:]+:[^:]+:/ }[kind];
+  return id === (site ? externalId.replace(site, '') : externalId);
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { GenericConfig, mapGenericPayload } from '@ocmgr/connector-generic';
+import { LumaConfig, parseLumaWebhook } from '@ocmgr/connector-luma';
 import { schema } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -370,13 +371,13 @@ describe.skipIf(databaseUrl() === null)('inbound erasure fence', () => {
         await s.receive(registered('g1'), { status: 'failed' }),
         // Ingested to nothing: an unanswered invitation makes no account.
         await s.receive(registered('g1'), { status: 'processed' }),
+        // Luma ids are global: another calendar names the same account.
+        await s.receive(registered('g1'), { on: other }),
       ];
       const others = [
         await s.receive(registered('g10')),
         // The id in a name is not the account.
         await s.receive(registered('g2', { user_name: 'usr-g1' })),
-        // The same id on another calendar's connection is another account.
-        await s.receive(registered('g1'), { on: other }),
         await s.receive({ type: 'event.updated', data: eventRow('evt-1') }),
       ];
       for (const id of [...hers, ...others]) expect(await s.kept(id)).toBe(true);
@@ -438,6 +439,44 @@ describe.skipIf(databaseUrl() === null)('inbound erasure fence', () => {
       await s.erase(memberId);
       expect(await s.kept(hers)).toBe(false);
       expect(await s.kept(other)).toBe(true);
+    });
+
+    it('keeps the same id on another forum, which is another account', async () => {
+      const s = await setup('discourse');
+      const other = await s.connect();
+      const { memberId } = await s.person('42');
+      const headers = { 'x-discourse-event': 'user_updated' };
+      const hers = await s.receive({ user: { id: 42 } }, { headers });
+      const theirs = await s.receive({ user: { id: 42 } }, { headers, on: other });
+      await s.erase(memberId);
+      expect(await s.kept(hers)).toBe(false);
+      expect(await s.kept(theirs)).toBe(true);
+    });
+
+    it('stops a delivery that the erasure cleared while it was being prepared', async () => {
+      const s = await setup('luma');
+      const { memberId } = await s.person('usr-g1');
+      const id = await s.receive(registered('g1'));
+      await processInbound(t.db, s.ws, id, async () => {
+        await s.erase(memberId);
+        return {
+          page: parseLumaWebhook(
+            {
+              connectionId: s.connectionId,
+              ingestRunId: randomUUID(),
+              config: LumaConfig.parse({}),
+              credentials: {},
+              now: () => observedAt.toISOString(),
+            },
+            { type: 'event.updated', data: eventRow('evt-late') },
+          ),
+        };
+      });
+      expect(await s.run((tx) => tx.select().from(schema.communityEvents))).toEqual([]);
+      const [row] = await s.run((tx) =>
+        tx.select().from(schema.inboundEvents).where(eq(schema.inboundEvents.id, id)),
+      );
+      expect(row).toMatchObject({ status: 'ignored', payload: null, effects: null });
     });
 
     it('reads a delivery stored as bytes', async () => {

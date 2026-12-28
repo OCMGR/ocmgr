@@ -82,7 +82,7 @@ import {
 import { storedConnectorSettings } from './connector-config.js';
 import { STOPPED_DELIVERY } from './constants.js';
 import { readCredentials } from './credentials.js';
-import { idScopeWhere, notErasedIdentitySql } from './erasedGuard.js';
+import { idScopeWhere, notErasedIdentitySql, scopeConnectionIds } from './erasedGuard.js';
 import {
   ConnectionNotFoundError,
   failureIdentity,
@@ -1372,11 +1372,13 @@ const unattributed = sql`(${e.adapter} = 'connector' and ${e.redactedAt} is null
  * that processing never attributed: still queued, held by a paused source,
  * failed, or ingested to nothing. They have no run and no effects, so nothing
  * else ties them to the person. Matched on the account id the vendor sent,
- * never on a name or an address.
+ * never on a name or an address, and on every connection the id names the same
+ * account on, which is the scope the tombstone holds in.
  *
- * Read as the app role before the erasure takes its locks, because a paused
- * source can hold days of deliveries. One that arrives after this read is
- * checked against the tombstone when it is processed.
+ * Read as the app role before the erasure takes its locks, each connection
+ * once and in small pages, because a paused source can hold days of
+ * deliveries. One that arrives after this read is not looked for: like any
+ * later delivery about an erased person, it is cleared when it is processed.
  */
 export async function findUnattributedInbound(
   db: TenantDb,
@@ -1384,36 +1386,25 @@ export async function findUnattributedInbound(
   accounts: readonly InboundAccount[],
   known: Map<string, readonly string[]>,
 ) {
-  for (const account of accounts) {
-    // The vendor's own id as jsonb prints it, without what some identities put
-    // before it. Only narrows what is read: `inboundAccounts` decides.
-    const ids = [
-      account.externalId.replace(/^(guest:|attendee-|person-|commit-email:|commit-user:)/, ''),
-      account.externalId.replace(/^.*:/, ''),
-    ];
-    const patterns = ids
-      .flatMap((id) => [JSON.stringify(id), `${id},`, `${id}}`])
-      .map((value) => `%: ${value.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`);
-    const candidates = await db.tenant(workspaceId, (tx) =>
+  const wanted = new Map<string, { externalId: string; matched: string[] }[]>();
+  await db.tenant(workspaceId, async (tx) => {
+    for (const account of accounts) {
+      const matched: string[] = [];
+      known.set(accountKey(account), matched);
+      for (const id of await scopeConnectionIds(tx, account.connectionId))
+        wanted.set(id, [...(wanted.get(id) ?? []), { externalId: account.externalId, matched }]);
+    }
+  });
+  for (const [connectionId, people] of wanted) {
+    const waiting = await db.tenant(workspaceId, (tx) =>
       tx
         .select({ id: e.id })
         .from(e)
-        .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
-        .where(
-          and(
-            eq(e.connectionId, account.connectionId),
-            unattributed,
-            sql`(${schema.connections.kind} <> 'generic' or ${schema.connections.config}->>'connector' like 'piece:%')`,
-            // A piece's mapping derives its ids, so only the mapping can match them.
-            sql`(${e.rawPayload} is not null or (${e.payload} is not null and (${schema.connections.kind} = 'generic'
-              or lower(${e.payload}::text) like any (${sql.param(patterns)}::text[]))))`,
-          ),
-        ),
+        .where(and(eq(e.connectionId, connectionId), unattributed)),
     );
-    const matched: string[] = [];
     for (const page of chunk(
-      candidates.map((row) => row.id),
-      8,
+      waiting.map((row) => row.id),
+      50,
     )) {
       const rows = await db.tenant(workspaceId, (tx) =>
         tx
@@ -1431,41 +1422,49 @@ export async function findUnattributedInbound(
           .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
           .where(inArray(e.id, page)),
       );
-      for (const row of rows)
-        if (
-          inboundAccounts(row).some((name) =>
-            namesAccount(row.kind, storableText(name), account.externalId),
-          )
-        )
-          matched.push(row.id);
+      for (const row of rows) {
+        const ids = inboundAccounts(row).map(storableText);
+        for (const { externalId, matched } of people)
+          if (ids.some((id) => namesAccount(row.kind, id, externalId))) matched.push(row.id);
+      }
     }
-    known.set(accountKey(account), matched);
   }
 }
 
-/**
- * The accounts `findUnattributedInbound` still has to read, or what it found.
- * An account whose connection holds no such delivery needs no second pass.
- */
+/** The accounts of these identities whose connections a webhook can deliver to. */
+export async function inboundAccountsOf(
+  tx: TenantTx,
+  ids: readonly string[],
+): Promise<InboundAccount[]> {
+  if (!ids.length) return [];
+  const { rows } = await tx.execute<{ connection_id: string; external_id: string }>(sql`
+    select i.connection_id, i.external_id from identities i
+    join connections c on c.id = i.connection_id
+    where i.id = any(${sql.param(ids)}::uuid[])
+      and (c.kind <> 'generic' or c.config->>'connector' like 'piece:%')`);
+  return rows.map((row) => ({ connectionId: row.connection_id, externalId: row.external_id }));
+}
+
+/** The accounts `findUnattributedInbound` still has to read, or what it found. */
 export async function unattributedInboundScope(
   tx: TenantTx,
   ids: readonly string[],
   known: ReadonlyMap<string, readonly string[]>,
 ): Promise<{ accounts: InboundAccount[] } | { matched: string[] }> {
-  if (!ids.length) return { matched: [] };
-  const { rows } = await tx.execute<{ connection_id: string; external_id: string }>(sql`
-    select i.connection_id, i.external_id from identities i
-    join connections c on c.id = i.connection_id
-    where i.id = any(${sql.param(ids)}::uuid[])
-      and (c.kind <> 'generic' or c.config->>'connector' like 'piece:%')
-      and exists (select 1 from ${e} where ${e.connectionId} = c.id and ${unattributed})`);
-  const all = rows.map((row) => ({
-    connectionId: row.connection_id,
-    externalId: row.external_id,
-  }));
+  const all = await inboundAccountsOf(tx, ids);
   const accounts = all.filter((account) => !known.has(accountKey(account)));
   if (accounts.length) return { accounts };
-  return { matched: all.flatMap((account) => known.get(accountKey(account)) ?? []) };
+  // One processed since the read is attributed by its effects like any other.
+  const matched: string[] = [];
+  const found = new Set(all.flatMap((account) => known.get(accountKey(account)) ?? []));
+  for (const page of chunk([...found])) {
+    const rows = await tx
+      .select({ id: e.id })
+      .from(e)
+      .where(and(inArray(e.id, page), unattributed));
+    for (const row of rows) matched.push(row.id);
+  }
+  return { matched };
 }
 
 /** Resolve only immutable receipt IDs, rechecking the account scope on every locked pass. */
@@ -2166,6 +2165,7 @@ export type InboundPrepare = (input: {
   discard?: string;
 }>;
 class DiscardPreparedDelivery extends Error {}
+const ERASED_DELIVERY = 'Delivery erased on a redaction request.';
 
 /** Durable processing effects and optional, unpersisted dispatch decisions. */
 export interface InboundEffects {
@@ -2522,7 +2522,7 @@ async function processInboundOnce(
         .set({
           status: 'ignored',
           dispatchedAt: now(),
-          error: 'Delivery erased on a redaction request.',
+          error: ERASED_DELIVERY,
         })
         .where(and(eq(e.id, id), isNull(e.dispatchedAt))),
     );
@@ -2664,6 +2664,9 @@ async function processInboundOnce(
           connectionId: row.connectionId,
           ...(dispatch?.deferSuccess ? { successConnectionId: row.connectionId } : {}),
         });
+      // An erasure cleared it while its page was being prepared.
+      if (row.redactedAt && row.payload === null)
+        throw new DiscardPreparedDelivery(ERASED_DELIVERY);
       // SHARE unless this delivery rewrites settings or CRM assertion state: a settings or
       // credential write still waits for this commit, but a webhook receipt for
       // the same connection (SHARE too, `readCredentialsForReceipt`) can

@@ -216,23 +216,72 @@ describe('inbound scheduling groups', () => {
     },
   );
 
-  it('names every account of a connector delivery, and none of a mapped push', () => {
-    const bevy = [
-      { type: 'user', data: [{ id: 1 }, { id: 2 }] },
-      { type: 'attendee', data: [{ id: 3 }] },
-    ];
-    expect(inboundAccounts(input({ kind: 'bevy', payload: bevy }))).toEqual([
-      '1',
-      '2',
-      'attendee-3',
-    ]);
-    // The site a connector puts before the vendor's id.
+  it.each<[string, Partial<InboundGroupInput>, string[]]>([
+    [
+      'everyone in a Bevy batch',
+      {
+        kind: 'bevy',
+        payload: [
+          { type: 'user', data: [{ id: 1 }, { id: 2 }] },
+          { type: 'attendee', data: [{ id: 3 }] },
+          {
+            type: 'event',
+            data: [
+              {
+                id: 4,
+                published_by: { id: 5 },
+                key_persons: [{ person_id: 6 }],
+                chapter: { id: 7, chapter_team: [{ id: 8, user: { id: 9 } }] },
+              },
+            ],
+          },
+        ],
+      },
+      ['1', '2', 'attendee-3', '5', '9', 'person-6'],
+    ],
+    [
+      'the author of a Vanilla comment, not of its discussion',
+      {
+        kind: 'vanilla',
+        payload: { comment: { insertUserID: 99 }, discussion: { insertUserID: 5 } },
+      },
+      ['99'],
+    ],
+    [
+      'the author of an edited Slack message',
+      {
+        kind: 'slack',
+        payload: {
+          event: {
+            type: 'message',
+            subtype: 'message_changed',
+            message: { user: 'U1' },
+            previous_message: { user: 'U1' },
+          },
+        },
+      },
+      ['U1'],
+    ],
+    // An objectId can be a company's, and the delivery holds nothing else.
+    [
+      'nobody in a HubSpot receipt',
+      { config: { connector: 'piece:hubspot' }, payload: [{ objectId: 42 }] },
+      [],
+    ],
+    ['nobody in a mapped push', { payload: { users: [{ id: 'u1' }] } }, []],
+    ['nobody in another adapter', { kind: 'luma', adapter: 'push' }, []],
+  ])('names %s for erasure', (_, overrides, expected) => {
+    expect(inboundAccounts(input(overrides))).toEqual(expected);
+  });
+
+  it('compares an account without the site its connector puts first, and exactly', () => {
     expect(namesAccount('gradual', 'u1', 'example.gradual.com:u1')).toBe(true);
+    expect(namesAccount('gradual', '42', 'example.gradual.com:department:42')).toBe(false);
+    expect(namesAccount('gradual', 'department:42', 'example.gradual.com:department:42')).toBe(
+      true,
+    );
     expect(namesAccount('bettermode', 'u1', 'eu:n1:u1')).toBe(true);
-    expect(namesAccount('gradual', 'u1', 'example.gradual.com:xu1')).toBe(false);
     expect(namesAccount('luma', 'g1', 'guest:g1')).toBe(false);
-    expect(inboundAccounts(input({ payload: { users: [{ id: 'u1' }] } }))).toEqual([]);
-    expect(inboundAccounts(input({ kind: 'bevy', adapter: 'push', payload: bevy }))).toEqual([]);
   });
 
   it('keeps all-form Typeform subjects scoped to their form', () => {

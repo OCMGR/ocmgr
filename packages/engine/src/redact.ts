@@ -100,6 +100,7 @@ import { eraseEphemeralReferences } from './gateway-ephemeral.js';
 import {
   eraseInbound,
   findUnattributedInbound,
+  inboundAccountsOf,
   rawInboundAccountKeys,
   rawInboundErasureScope,
   unattributedInboundScope,
@@ -1252,6 +1253,13 @@ export async function redactMember(
       announced: [...ownIds, ...twinIds],
     };
   };
+  // Read what is waiting before the first locked pass. That pass works the
+  // scope out again, and asks for any account this one did not see.
+  const expected = await db.tenant(workspaceId, async (tx) => {
+    const plan = await erasurePlan(tx, await resolveMemberId(tx, input.memberId));
+    return inboundAccountsOf(tx, [...plan.ownIds, ...plan.twinIds, ...plan.holderIds]);
+  });
+  await findUnattributedInbound(db, workspaceId, expected, namedReceipts);
   let result = await db.redactor(workspaceId, redact);
   while ('inspect' in result || 'accounts' in result) {
     if ('inspect' in result)
