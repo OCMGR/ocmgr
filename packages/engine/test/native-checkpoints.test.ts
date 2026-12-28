@@ -1135,16 +1135,19 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     });
     expect(failed.history.runs[1]).toMatchObject({ id: old.id, status: 'succeeded', pages: 1 });
 
-    // A delivery that arrives in between repairs nothing.
+    // Neither does anything that never reads the saved position: avatar hashes
+    // (`backfill`), an app trigger's poll, or a delivery that arrives in between.
     await t.db.tenant(ws, (tx) =>
-      tx.insert(schema.ingestRuns).values({
-        connectionId: connection.id,
-        kind: 'webhook',
-        status: 'succeeded',
-        startedAt: new Date(Date.now() + 1000),
-        finishedAt: new Date(Date.now() + 1000),
-        counts: { pages: 1 },
-      }),
+      tx.insert(schema.ingestRuns).values(
+        (['backfill', 'poll', 'webhook'] as const).map((kind, i) => ({
+          connectionId: connection.id,
+          kind,
+          status: 'succeeded' as const,
+          startedAt: new Date(Date.now() + 1000 + i),
+          finishedAt: new Date(Date.now() + 1000 + i),
+          counts: { pages: 1 },
+        })),
+      ),
     );
     const delivered = await read();
     expect(delivered.source?.lastRun).toMatchObject({ kind: 'webhook', status: 'succeeded' });

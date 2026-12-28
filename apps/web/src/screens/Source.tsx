@@ -312,8 +312,12 @@ function ConnectionScreen({
     c.lastRun.startedAt !== run.variables?.lastRun?.startedAt
       ? c.lastRun
       : undefined;
+  // A delivery can become the latest run before the refused import is seen.
+  const refused =
+    submitted && c?.restartRequired !== undefined && run.variables?.restartRequired === undefined;
   const followingRun =
     submitted &&
+    !refused &&
     (!observedRun || observedRun.status === 'running' || observedRun.status === 'deferred');
   const { refetch } = connections;
   const { reset: resetRun } = run;

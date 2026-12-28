@@ -656,7 +656,7 @@ export function createFlarumConnector(
       if (new Set(ids).size !== ids.length)
         throw new Error('Flarum returned duplicate resource IDs within a page');
       if (ids.some((id) => cursor.previousIds.includes(id)))
-        throw new Error(
+        throw new ConnectorCheckpointError(
           'Flarum pagination overlaps the previous page; source ordering changed. Explicitly restart with a null cursor and reconcile counts against an export.',
         );
       const boundaryAt =

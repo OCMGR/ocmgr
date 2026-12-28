@@ -1305,9 +1305,11 @@ export async function listConnections(
       : await tx.select().from(schema.ingestRuns).where(inArray(schema.ingestRuns.id, latestIds));
   const latest = new Map(runs.map((run) => [run.connectionId, run]));
   // Whether the latest run that reads the source was refused its saved position.
-  // A webhook delivery after it repairs nothing, so `latest` cannot answer. Only
-  // a source with a position is asked: without one, a retry starts from the
-  // beginning anyway. Polls have no index of their own, hence the week.
+  // Only an import walk (`walk_id`) reads that position: a webhook delivery, an
+  // avatar hash or an app trigger's poll after it repairs nothing, so `latest`
+  // cannot answer. Only a source with a position is asked: without one, a retry
+  // starts from the beginning anyway. Polls have no index of their own, hence
+  // the week.
   const positioned = rows
     .filter((row) => row.backfillCursor !== null && readIds.includes(row.id))
     .map((row) => row.id);
@@ -1319,16 +1321,16 @@ export async function listConnections(
             select c.id, r.status, r.error from unnest(${sql.param(positioned)}::uuid[]) as c(id)
             cross join lateral (
               select * from (
-                (select started_at, status, error from ingest_runs
+                (select id, started_at, status, error from ingest_runs
                   where workspace_id = ${tx.workspaceId}::uuid and connection_id = c.id
-                    and kind in ('backfill', 'import')
-                  order by started_at desc limit 1)
+                    and kind in ('backfill', 'import') and walk_id is not null
+                  order by started_at desc, id desc limit 1)
                 union all
-                (select started_at, status, error from ingest_runs
+                (select id, started_at, status, error from ingest_runs
                   where workspace_id = ${tx.workspaceId}::uuid and connection_id = c.id
-                    and kind = 'poll' and started_at >= ${since}
-                  order by started_at desc limit 1)
-              ) reads order by started_at desc limit 1
+                    and kind = 'poll' and walk_id is not null and started_at >= ${since}
+                  order by started_at desc, id desc limit 1)
+              ) reads order by started_at desc, id desc limit 1
             ) r`)
         ).rows
           .filter((row) => row.status === 'failed' && importRestartRequired(row.error))

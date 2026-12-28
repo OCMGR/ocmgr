@@ -427,11 +427,17 @@ export function backfillPageJob(runtime: BackfillRuntime) {
           // neither a retry nor a dead letter adds to that. The connector's own
           // error arrives wrapped.
           const setup = error instanceof ConnectorError ? error.cause : error;
+          // The same position is refused every time; only a restart recovers.
+          const refusedPosition =
+            setup instanceof ConnectorCheckpointError && importRestartRequired(setup.message);
+          // One the caller named can be refused before a run is recorded, so the
+          // failed job has to say it.
+          if (refusedPosition && payload.cursor != null)
+            throw new BackfillJobError(error, { permanent: true });
           if (
             error instanceof PathOutsideImportRootError ||
             (setup instanceof ConnectorSetupError && setup.permanent) ||
-            // The same position is refused every time; only a restart recovers.
-            (setup instanceof ConnectorCheckpointError && importRestartRequired(setup.message))
+            refusedPosition
           )
             return;
           const delay =
