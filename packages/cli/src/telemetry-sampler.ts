@@ -1,3 +1,4 @@
+import { HELD_UNTIL_ACTIVE_ISO } from '@ocmgr/core';
 import type { TenantDb } from '@ocmgr/db';
 import { type OpsDb, queueCountSnapshot, queueInstalled, queueRunnableSnapshot } from '@ocmgr/jobs';
 import {
@@ -271,8 +272,12 @@ export function createTelemetrySampler(
       });
     await attempt('inbound', async () => {
       const result = await db.sweeper((tx) =>
+        // A delivery held for a paused, disconnected or signed-out source waits
+        // on purpose: it counts as pending, but its age is not a backlog.
         tx.execute(sql`select count(*)::int as pending,
-        coalesce(extract(epoch from now() - min(received_at)), 0)::float8 as oldest
+        coalesce(extract(epoch from now() - min(received_at) filter (
+          where next_attempt_at is null or next_attempt_at < ${HELD_UNTIL_ACTIVE_ISO}::timestamptz
+        )), 0)::float8 as oldest
         from inbound_events where status = 'received'`),
       );
       const row = result.rows[0];
