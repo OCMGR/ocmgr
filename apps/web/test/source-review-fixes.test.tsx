@@ -234,6 +234,46 @@ it('distinguishes a successful scheduled sync from an earlier failed import outs
   expect(runs.getByText('1 failed')).toBeVisible();
 });
 
+it('finds a failed import on a direct Runs visit for an active source and clears it on recovery', async () => {
+  const failed = {
+    kind: 'backfill',
+    status: 'failed',
+    startedAt: '2026-10-21T10:00:00Z',
+    finishedAt: '2026-10-21T10:01:00Z',
+  };
+  const sync = { kind: 'poll', startedAt: at, finishedAt: at, status: 'succeeded' };
+  connection = { ...connection, status: 'active', lastRun: sync };
+  let recovered = false;
+  server.use(
+    http.get('/v1/setup', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            id: connection.id,
+            kind: connection.kind,
+            auth: { configured: true },
+            missing: [],
+            lastImport: recovered
+              ? { kind: 'backfill', status: 'succeeded', startedAt: at, finishedAt: at }
+              : failed,
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/connections/:id/runs', () =>
+      HttpResponse.json({
+        runs: [{ ...sync, id: 'sync', pages: 1, counts: {} }],
+        nextCursor: 'older',
+      }),
+    ),
+  );
+  const { queryClient } = mountAt('/sources/c1?tab=runs');
+  expect(await screen.findByText(/Backfill failed/)).toHaveTextContent('21 Oct 2026 · 10:00 UTC');
+  recovered = true;
+  await act(() => queryClient.invalidateQueries({ queryKey: ['setup-status'] }));
+  await waitFor(() => expect(screen.queryByText(/Backfill failed/)).toBeNull());
+});
+
 it.each([true, false])(
   'only labels a failed verification when the recorded check failed (ok=%s)',
   async (ok) => {

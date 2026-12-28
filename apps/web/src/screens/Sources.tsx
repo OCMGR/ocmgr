@@ -89,6 +89,11 @@ function healthTip(c: Connection): { content: string; docsHref: string } | undef
     };
   }
   if (state !== 'attention') return;
+  if (reason === 'verify_failed' && c.lastVerify?.ok !== false)
+    return {
+      content: 'Open the source to review its latest import and check the connection again.',
+      docsHref,
+    };
   if (
     reason === 'email_scope_missing' ||
     (kind === 'slack' && c.lastVerify?.details.emailScope === false)

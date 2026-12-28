@@ -376,9 +376,10 @@ function ConnectionScreen({
   const setupStatus = useSetupStatus(
     !!c &&
       !archivedJudgment &&
-      (tab === 'overview' ||
-        tab === 'settings' ||
-        (tab === 'runs' && (c.status === 'error' || !!c.restartRequired))),
+      (tab === 'overview' || tab === 'settings' || (tab === 'runs' && c.direction !== 'sink')),
+    // A direct visit needs the last import even after a poll restored the
+    // source to active. Avoid polling workspace-wide setup on idle run lists.
+    tab !== 'runs' || followingRun,
   );
   const readiness = setupStatus.data?.connections.find((row) => row.id === id);
   const setupNeedsAttention =
@@ -1398,7 +1399,7 @@ function ConnectionScreen({
               key={c.id}
               connection={c}
               following={followingRun}
-              lastImport={readiness?.lastImport}
+              lastImport={setupStatus.isError ? undefined : readiness?.lastImport}
             />
           </div>
         )}
