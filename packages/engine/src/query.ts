@@ -18,10 +18,12 @@
  * returned, so an id an agent cached before a merge keeps working.
  */
 import type {
+  FirstCameVia,
   GamificationView,
   LinkSettings,
   LinkVia,
   QuizResultsView,
+  ReportedSource,
   SourceKind,
 } from '@ocmgr/core';
 import { compareInstants, compareStrings, preciseIsoTimestamp } from '@ocmgr/core';
@@ -66,7 +68,7 @@ import { readGamification } from './gamification.js';
 import { parseInstantBound } from './instant.js';
 import { judgmentsForPairs } from './judgment.js';
 import { memberLabels, NO_LABELS } from './labels.js';
-import { activityLinkVia } from './link-reads.js';
+import { activityLinkVia, activityReportedSources, memberFirstCameVia } from './link-reads.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { resolveMemberId } from './member-resolution.js';
 import { memberTagFilter, underestimatedMembership } from './membership-filter.js';
@@ -495,6 +497,8 @@ export interface MemberView extends MemberSummary {
   /** Only with `fields: ['provenance']`: one sentence per Profile row. */
   provenance?: ProvenanceRow[];
   enrichment?: EnrichmentObservation[];
+  /** How they first came: their oldest conversion with a known source (ADR 0046). */
+  firstCameVia?: FirstCameVia;
   /** True when a team domain or the `team` tag says this is one of ours. */
   team: boolean;
 }
@@ -554,6 +558,8 @@ export const TagAssignment = z.object({
 export interface GetMemberOptions {
   /** Field groups to add to the compact projection. */
   fields?: readonly MemberFieldGroup[];
+  /** The tracked-links switch (ADR 0046): `firstCameVia` is read only while it is on. */
+  links?: LinkSettings;
 }
 
 export async function getMember(
@@ -718,6 +724,10 @@ export async function getMember(
     }));
   }
   view.organisations = await organisationsForMember(tx, resolved);
+  if (options.links) {
+    const first = await memberFirstCameVia(tx, resolved, options.links);
+    if (first) view.firstCameVia = first;
+  }
   view.team = (await teamMemberIds(tx, [resolved])).has(resolved);
   if (wanted.has('enrichment')) {
     const rows = await memberEnrichmentRows(tx, resolved);
@@ -854,6 +864,8 @@ export interface ActivityView {
   firstContribution?: boolean;
   /** The tracked link a conversion is credited to (ADR 0046), only while links are on. */
   attribution?: LinkVia;
+  /** Where the source said a conversion came from, when no tracked link is credited. */
+  reportedSource?: ReportedSource;
 }
 
 export interface ListActivityResult {
@@ -2265,9 +2277,16 @@ export async function listActivity(
     page.events.map((e) => e.id),
     links,
   );
+  const reported = await activityReportedSources(
+    tx,
+    page.events.flatMap((e) => (via.has(e.id) ? [] : [e.id])),
+    links,
+  );
   for (const event of page.events) {
     const attribution = via.get(event.id);
     if (attribution) event.attribution = attribution;
+    const reportedSource = reported.get(event.id);
+    if (reportedSource) event.reportedSource = reportedSource;
   }
   return page;
 }

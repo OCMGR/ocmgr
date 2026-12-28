@@ -190,11 +190,10 @@ export const get_member = defineTool({
     if (input.fields?.includes('emails') && !ctx.writeEnabled)
       throw new ToolAccessError('FORBIDDEN', 'fields=emails needs the write scope');
     return ctx.run(async (tx) => {
-      const member = await getMember(
-        tx,
-        input.id,
-        input.fields !== undefined ? { fields: input.fields } : {},
-      );
+      const member = await getMember(tx, input.id, {
+        ...(input.fields !== undefined ? { fields: input.fields } : {}),
+        links: linkSettingsOf(ctx),
+      });
       if (input.fields?.includes('emails'))
         await auditEmailReveal(tx, [member.memberId], ctx.actor, ctx.surface ?? 'mcp');
       return member;

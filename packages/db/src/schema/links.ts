@@ -321,6 +321,8 @@ export const activityAttributions = pgTable(
     utmTerm: text('utm_term'),
     clickToken: text('click_token'),
     referrerHost: text('referrer_host'),
+    /** A network name (`AdNetwork`), never the click ID that named it. */
+    adNetwork: text('ad_network'),
     createdAt: writeStamp('created_at'),
     redactedAt: timestamptz('redacted_at'),
   },
@@ -337,14 +339,17 @@ export const activityAttributions = pgTable(
     index('activity_attributions_utm_idx')
       .on(t.workspaceId, t.utmContent)
       .where(sql`utm_content is not null`),
+    // The sweep finds attribution a later read filled in beside an older activity.
+    index('activity_attributions_created_idx').on(t.workspaceId, t.createdAt),
     check(
       'activity_attributions_present',
-      sql`redacted_at is not null or coalesce(utm_source, utm_medium, utm_campaign, utm_content, utm_term, click_token, referrer_host) is not null`,
+      sql`redacted_at is not null or coalesce(utm_source, utm_medium, utm_campaign, utm_content, utm_term, click_token, referrer_host, ad_network) is not null`,
     ),
     check(
       'activity_attributions_erasure',
       sql`redacted_at is null or (utm_source is null and utm_medium is null and utm_campaign is null
-        and utm_content is null and utm_term is null and click_token is null and referrer_host is null)`,
+        and utm_content is null and utm_term is null and click_token is null and referrer_host is null
+        and ad_network is null)`,
     ),
   ],
 );

@@ -709,6 +709,7 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       utm_link: 1,
       member_time: 1,
       unattributed: 1,
+      reported: 0,
     });
     expect(community.rows[0]).toMatchObject({
       attributed: true,
@@ -1246,7 +1247,7 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       let swept = false;
       const db = createDb(
         recording(t.pool, async (query) => {
-          if (!swept && /ca\.basis, count\(\*\)/.test(query)) {
+          if (!swept && /ca\.basis, i\.source_kind/.test(query)) {
             swept = true;
             await sweep(ws);
           }

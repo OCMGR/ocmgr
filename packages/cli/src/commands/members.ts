@@ -9,7 +9,7 @@ import { terminalActor } from '../actor.js';
  */
 
 import { connectorForConnection, posterFor } from '@ocmgr/connectors';
-import type { ObservationField, SourceKind } from '@ocmgr/core';
+import { linkSettingsFrom, type ObservationField, type SourceKind } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   ActivitySummaryInput,
@@ -265,7 +265,10 @@ export function registerMembers(program: Command): void {
         const h = openHandles();
         try {
           const view = await h.db.tenant(ws, async (tx) => {
-            const member = await getMember(tx, memberId, fields.length > 0 ? { fields } : {});
+            const member = await getMember(tx, memberId, {
+              ...(fields.length > 0 ? { fields } : {}),
+              links: linkSettingsFrom(process.env),
+            });
             if (fields.includes('emails'))
               await auditEmailReveal(tx, [member.memberId], terminalActor(), 'cli');
             return member;

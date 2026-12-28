@@ -121,6 +121,7 @@ function covered(event: CommunityEvent, coverage: readonly SettledCoverage[]): b
 // The digest version requires a successful roster read for an event to count.
 const EMPTY_DIGEST = '0:0:rosters';
 const PASS_START_KEY = 'luma:uses-pass-start';
+const READS_ATTRIBUTION_KEY = 'luma:reads-attribution';
 /**
  * An order-independent count and sum of the listed events' ids.
  * A false mismatch (an event listed twice across a page boundary, say) costs
@@ -504,9 +505,18 @@ export function createLumaConnector(
       const freshListing = c.stream === 'events' && c.after === null && c.cycleStart === null;
       // Without the pass-start marker, marks and coverage may credit the end of
       // a roster read and miss changes during a pass across settlement. Finish
-      // an existing cursor, then rebuild those proofs once from the top.
-      if (freshListing && ctx.pieceStore?.[PASS_START_KEY] !== true) {
-        const pieceStore: Record<string, unknown> = { ...ctx.pieceStore, [PASS_START_KEY]: true };
+      // an existing cursor, then rebuild those proofs once from the top. The
+      // same single re-read fills in where earlier registrations came from.
+      if (
+        freshListing &&
+        (ctx.pieceStore?.[PASS_START_KEY] !== true ||
+          ctx.pieceStore?.[READS_ATTRIBUTION_KEY] !== true)
+      ) {
+        const pieceStore: Record<string, unknown> = {
+          ...ctx.pieceStore,
+          [PASS_START_KEY]: true,
+          [READS_ATTRIBUTION_KEY]: true,
+        };
         for (const key of [STATE_KEY, SETTLED_KEY, PENDING_KEY]) delete pieceStore[key];
         ctx = { ...ctx, pieceStore };
       }

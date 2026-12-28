@@ -43,7 +43,7 @@ import { eventsIncludePersonalData, type RecordEventInput, recordEvents } from '
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
-import { recordActivityAttributions } from './activity-attributions.js';
+import { fillActivityAttributions, recordActivityAttributions } from './activity-attributions.js';
 import { recordActivityContexts } from './activity-contexts.js';
 import { recordAttendance } from './attendance.js';
 import { isProvenanceConnection } from './carriers.js';
@@ -1186,6 +1186,17 @@ export async function ingest(
         return attribution ? [{ id: row.id, attribution }] : [];
       }),
     );
+    // Luma registrations imported before the connector read their UTMs. The key
+    // holds the registration's own time, so a re-read is the same registration.
+    if (connection.kind === 'luma')
+      await fillActivityAttributions(
+        tx,
+        input.connectionId,
+        slice.flatMap(({ externalId, identityId }) => {
+          const attribution = newIds.has(externalId) ? undefined : attributions.get(externalId);
+          return attribution ? [{ externalId, identityId, attribution }] : [];
+        }),
+      );
     result.activityEvents += inserted.length;
     result.activityEventsSkipped += slice.length - inserted.length;
     const live = historical.size

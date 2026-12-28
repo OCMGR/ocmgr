@@ -411,3 +411,25 @@ it('keys the same second at two real precisions apart: the caveat packages/mcp/r
     await webhookKey('2026-09-25T09:30:00Z'),
   );
 });
+
+it('keeps no ad click ID in the stored webhook, and a replay of it reads the same source', () => {
+  const raw = {
+    type: 'guest.registered',
+    data: {
+      ...guestRow('g'),
+      event: eventRow('e'),
+      attribution_params: { utm_source: 'google', utm_term: 'community', wbraid: 'PRIVATE CLICK' },
+    },
+  };
+  const stored = lumaWebhookPayload(raw);
+  expect(JSON.stringify(stored)).not.toContain('PRIVATE');
+  expect(lumaWebhookPayload(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
+  const sent = parseLumaWebhook(ctx, raw).activities[0]?.attribution;
+  expect(sent).toEqual({
+    version: 1,
+    utmSource: 'google',
+    utmTerm: 'community',
+    adNetwork: 'google',
+  });
+  expect(parseLumaWebhook(ctx, stored).activities[0]?.attribution).toEqual(sent);
+});

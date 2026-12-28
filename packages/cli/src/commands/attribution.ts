@@ -17,6 +17,8 @@ type Options = GlobalOptions & {
   by?: string;
   event?: string;
   since?: string;
+  types?: string;
+  source?: string;
   team?: boolean;
   member?: string;
   link?: string;
@@ -66,6 +68,8 @@ export function registerAttribution(program: Command) {
     .option('--by <group>', 'channel (default), source, campaign, content or link')
     .option('--event <id>', 'One community event: its registrations and clicks on links to it')
     .option('--since <instant>', 'Conversions and clicks at or after this date or timestamp')
+    .option('--types <types>', 'all (default), or events_and_forms to leave out joins and sign-ups')
+    .option('--source <kind>', 'Only conversions on this source, such as luma')
     .option(
       '--team',
       'Count staff and classified non-person members. Automated and suspect clicks stay excluded.',
@@ -81,6 +85,8 @@ export function registerAttribution(program: Command) {
                   by: opts.by,
                   event_id: opts.event,
                   since: isoDate(opts.since, '--since'),
+                  types: opts.types,
+                  source: opts.source,
                   team: opts.team,
                 }) as Parameters<typeof getAttributionReport>[1],
                 settings,

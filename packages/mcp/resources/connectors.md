@@ -858,8 +858,9 @@ tracked link:
 ```
 
 The object takes `version` (1), `utmSource`, `utmMedium`, `utmCampaign`,
-`utmContent`, `utmTerm`, `clickToken` (the 16-character `oc_click` value) and
-`referrerHost` (a host name only), and nothing else. Whatever does not conform is
+`utmContent`, `utmTerm`, `clickToken` (the 16-character `oc_click` value),
+`referrerHost` (a host name only) and `adNetwork` (`google`, `linkedin`, `meta`,
+`reddit`, `tiktok`, `x` or `yandex`), and nothing else. Whatever does not conform is
 dropped and the activity is kept: a landing URL, an ad-click id, any other key, an
 untrimmed or over-long value, an email address, or an object that isn't version 1,
 so a key of your own that happens to be called `attribution` costs you nothing.
@@ -1282,6 +1283,14 @@ the earliest ticket check-in (`attendance_basis: checked_in`), otherwise the
 first virtual join-link click (`joined_link`), which is a proxy for attendance.
 Invitations without registration times are not registrations. A declined guest
 in polling does not supply a cancellation timestamp, so none is invented.
+While `OCMGR_LINKS=on`, a registration keeps the UTMs Luma saved with it. Luma
+also saves ad click IDs, such as `gclid`. Datum keeps the name of the ad network
+and drops the ID before it stores anything. `meta` means that the person followed
+a link on Facebook or Instagram, which adds the same ID to ads and ordinary posts.
+After an upgrade to a version that reads these values, Datum reads each guest list
+once more and fills them in for earlier registrations.
+Links > **Where signups came from** shows the totals, and
+`ocmgr attribution report --by link --source luma --json` returns them.
 Each registration is keyed by the guest and Luma's `registered_at`
 (`guest:<id>:<registered_at>:registered`), and a cancellation by the
 registration it cancels (`…:cancelled`). Different source timestamps retain

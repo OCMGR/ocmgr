@@ -248,8 +248,8 @@ export const ActivityEvent = z.object({
   /** Structured source attribution, persisted separately for newly inserted activities. */
   context: ActivityContext.optional(),
   /**
-   * Source-reported conversion attribution (ADR 0046): UTMs, a click token and
-   * a referrer host, persisted insert-only for newly inserted activities while
+   * Source-reported conversion attribution (ADR 0046): UTMs, a click token, a
+   * referrer host and an ad network, persisted insert-only beside the activity while
    * `OCMGR_LINKS=on`, and dropped otherwise.
    */
   attribution: ActivityAttribution.optional(),

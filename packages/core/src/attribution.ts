@@ -66,6 +66,46 @@ export const ClickToken = z
   .string()
   .regex(/^[A-Za-z0-9_-]{16}$/, 'Expected a 16-character click token');
 
+/**
+ * The network whose click a platform saw on the registration URL. Never the
+ * click ID itself: that identifies one person's click to the network, and
+ * nothing here needs it. `meta` means a link on Facebook or Instagram, paid or
+ * not, because Meta tags every outbound link; the others tag their ads.
+ */
+export const AD_NETWORKS = [
+  'google',
+  'linkedin',
+  'meta',
+  'reddit',
+  'tiktok',
+  'x',
+  'yandex',
+] as const;
+export const AdNetwork = z.enum(AD_NETWORKS);
+export type AdNetwork = z.infer<typeof AdNetwork>;
+
+const AD_CLICK_PARAMS: Readonly<Record<string, AdNetwork>> = Object.freeze({
+  gclid: 'google',
+  wbraid: 'google',
+  gbraid: 'google',
+  li_fat_id: 'linkedin',
+  rdt_cid: 'reddit',
+  ttclid: 'tiktok',
+  twclid: 'x',
+  yclid: 'yandex',
+  // Last: an ad's own click ID is the stronger claim when a URL carries both.
+  fbclid: 'meta',
+});
+
+/** The network named by the click ID parameters a URL carried, without keeping any of them. */
+export function adNetworkFrom(params: Readonly<Record<string, unknown>>): AdNetwork | undefined {
+  for (const [name, network] of Object.entries(AD_CLICK_PARAMS)) {
+    const value = params[name];
+    if (typeof value === 'string' && value.trim() !== '') return network;
+  }
+  return undefined;
+}
+
 export const ActivityAttribution = z.strictObject({
   version: z.literal(1),
   utmSource: AttributionLabel.optional(),
@@ -75,6 +115,7 @@ export const ActivityAttribution = z.strictObject({
   utmTerm: AttributionLabel.optional(),
   clickToken: ClickToken.optional(),
   referrerHost: AttributionHostname.optional(),
+  adNetwork: AdNetwork.optional(),
 });
 export type ActivityAttribution = z.infer<typeof ActivityAttribution>;
 
@@ -87,6 +128,7 @@ export interface AttributionValues {
   utmTerm?: unknown;
   clickToken?: unknown;
   referrerHost?: unknown;
+  adNetwork?: unknown;
 }
 
 /**
@@ -102,6 +144,7 @@ export function attributionFrom(values: AttributionValues): ActivityAttribution 
   };
   const token = ClickToken.safeParse(values.clickToken);
   const host = AttributionHostname.safeParse(values.referrerHost);
+  const network = AdNetwork.safeParse(values.adNetwork);
   const fields = {
     utmSource: label(values.utmSource),
     utmMedium: label(values.utmMedium),
@@ -110,6 +153,7 @@ export function attributionFrom(values: AttributionValues): ActivityAttribution 
     utmTerm: label(values.utmTerm),
     clickToken: token.success ? token.data : undefined,
     referrerHost: host.success ? host.data : undefined,
+    adNetwork: network.success ? network.data : undefined,
   };
   const attribution: ActivityAttribution = {
     version: 1,
@@ -124,6 +168,22 @@ export function hasAttribution(attribution: ActivityAttribution | undefined): bo
   const { version: _version, ...fields } = attribution;
   return Object.values(fields).some((value) => value !== undefined);
 }
+
+/**
+ * Where a source said a conversion came from, when no tracked link explains it.
+ * Reported, never inferred, and never credited to a link.
+ */
+export const ReportedSource = z.object({
+  adNetwork: AdNetwork.nullable().describe(
+    'The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.',
+  ),
+  source: z
+    .string()
+    .nullable()
+    .describe('utm_source in lower case, else the referrer host, else utm_medium.'),
+  campaign: z.string().nullable().describe('utm_campaign, else utm_content.'),
+});
+export type ReportedSource = z.infer<typeof ReportedSource>;
 
 /**
  * How a conversion is tied to a link, in strict precedence. The vocabulary is
@@ -173,6 +233,12 @@ export const CONVERSION_TYPES: readonly string[] = Object.freeze([
   'gradual.user_signed_up',
 ]);
 
+/** An event registration or a form: the conversions a platform can report a source for. */
+export const SIGNUP_TYPES: readonly string[] = Object.freeze([
+  ...EVENT_CONVERSION_TYPES,
+  'form_submitted',
+]);
+
 const InstantInput = z.iso.datetime({ offset: true });
 const AttributionCursor = z.string().min(1).max(200).describe('nextCursor from the previous page.');
 export const LinkTeamFilter = z
@@ -204,6 +270,18 @@ export const GetAttributionReportInput = z.strictObject({
   since: InstantInput.optional().describe(
     `Conversions and clicks at or after this instant. Defaults to the last ${ATTRIBUTION_REPORT_DEFAULT_DAYS} days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope.`,
   ),
+  types: z
+    .enum(['all', 'events_and_forms'])
+    .optional()
+    .describe(
+      'all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups.',
+    ),
+  source: z
+    .string()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('Only conversions on this source kind, such as luma. Clicks are not narrowed.'),
   team: LinkTeamFilter,
 });
 export type GetAttributionReportInput = z.infer<typeof GetAttributionReportInput>;
@@ -221,6 +299,19 @@ export const UniqueLinkClicks = z
     'Per link, count anonymous clicks and recipient-token clicks separately. Within each group a browser counts again after a gap longer than 30 minutes or a change of daily hash. Each click without a browser hash counts once.',
   );
 
+export const ConversionSources = z
+  .array(z.object({ source: z.string(), conversions: z.int() }))
+  .describe('The sources these conversions happened on, most first.');
+export type ConversionSources = z.infer<typeof ConversionSources>;
+
+/** How many reported sources a report lists; totals.reported still counts the rest. */
+export const REPORTED_SOURCES_LIMIT = 100;
+export const ReportedSourceRow = ReportedSource.extend({
+  conversions: z.int(),
+  sources: ConversionSources,
+});
+export type ReportedSourceRow = z.infer<typeof ReportedSourceRow>;
+
 export const AttributionReportRow = z.object({
   attributed: z.boolean().describe('False for the one row counting conversions no link explains.'),
   key: z
@@ -230,6 +321,16 @@ export const AttributionReportRow = z.object({
       'The group’s value (a link id for by: link); null for none, and on the unattributed row.',
     ),
   label: z.string().nullable().describe('For by: link, the short URL; otherwise the key.'),
+  link: z
+    .object({
+      channel: z.string(),
+      source: z.string(),
+      campaign: z.string().nullable(),
+      content: z.string().nullable(),
+    })
+    .optional()
+    .describe('For by: link, the link’s labels.'),
+  sources: ConversionSources,
   clicks: z.int(),
   uniqueClicks: UniqueLinkClicks,
   conversions: AttributionBasisCounts.describe(
@@ -249,12 +350,18 @@ export const AttributionReport = z.object({
   team: z.boolean(),
   modelVersion: z.int(),
   rows: z.array(AttributionReportRow),
+  reported: z
+    .array(ReportedSourceRow)
+    .describe(
+      `Where unattributed conversions came from, as their source reported it: UTMs, a referrer host or an ad network. Most first, at most ${REPORTED_SOURCES_LIMIT}.`,
+    ),
   totals: z.object({
     conversions: z.int().describe('Every conversion counted: the three bases plus unattributed.'),
     click_token: z.int(),
     utm_link: z.int(),
     member_time: z.int(),
     unattributed: z.int(),
+    reported: z.int().describe('The unattributed conversions whose source reported where from.'),
   }),
 });
 export type AttributionReport = z.infer<typeof AttributionReport>;
@@ -336,6 +443,7 @@ export const ExplainAttributionOutput = z.object({
       utmTerm: z.string().nullable(),
       clickToken: z.boolean().describe('Whether a click token was reported; never its value.'),
       referrerHost: z.string().nullable(),
+      adNetwork: AdNetwork.nullable(),
     })
     .nullable()
     .describe('What the source reported with the conversion, while OCMGR_LINKS was on.'),
@@ -386,6 +494,17 @@ export const LinkVia = z.object({
     .describe('True for click_token and utm_link; false for member_time, which is inferred.'),
 });
 export type LinkVia = z.infer<typeof LinkVia>;
+
+/** How a member first came: their oldest conversion with a known source. */
+export const FirstCameVia = z.object({
+  occurredAt: z.string(),
+  source: z.string().describe('The source the conversion happened on, which reported it.'),
+  link: LinkVia.optional().describe('The tracked link credited with it.'),
+  reported: ReportedSource.optional().describe(
+    'What the source reported, when no link explains it.',
+  ),
+});
+export type FirstCameVia = z.infer<typeof FirstCameVia>;
 
 /** One of a member's own clicks: personal (a recipient token), never a bot, preview or scanner. */
 export const MemberLinkClick = z.object({

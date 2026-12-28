@@ -12,7 +12,7 @@ import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
 import { deliveryLabel } from '../../lib/messaging.js';
 import { localDayMonth, localFormatter, localHourMinute, monthYear } from '../../lib/since.js';
-import { ViaTag } from '../../ui/LinkVia.js';
+import { ReportedTag, ViaTag } from '../../ui/LinkVia.js';
 import { Segmented } from '../../ui/LogTable.js';
 import { cx } from '../../ui/primitives.js';
 import { usePhone } from '../../ui/Shell.js';
@@ -285,6 +285,11 @@ export function Contributions({
                       {event.attribution && (
                         <div className="mt-1">
                           <ViaTag via={event.attribution} />
+                        </div>
+                      )}
+                      {event.reportedSource && (
+                        <div className="mt-1">
+                          <ReportedTag from={event.reportedSource} on={event.source} />
                         </div>
                       )}
                       {sent.map((d) => (

@@ -56,7 +56,7 @@ import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
-import { ViaTag } from '../ui/LinkVia.js';
+import { ReportedTag, ViaTag } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
@@ -1481,6 +1481,9 @@ function Row({
               </Tooltip>
             )}
             {run.length === 1 && event.attribution && <ViaTag via={event.attribution} />}
+            {run.length === 1 && event.reportedSource && (
+              <ReportedTag from={event.reportedSource} on={event.source} />
+            )}
             {event.tone && (
               <span
                 className="shrink-0"

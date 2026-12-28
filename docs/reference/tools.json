@@ -4813,7 +4813,7 @@
   {
     "name": "get_attribution_report",
     "title": "Report conversions by tracked link",
-    "description": "Which tracked links brought registrations, joins, form submissions and sign-ups, grouped by channel (default), source, campaign, content or link, with clicks and unique clicks beside them. Each row splits its conversions by basis: click_token and utm_link are exact (the source reported them), member_time is inferred (the member's own click shortly before: seven days for an event registration, 24 hours otherwise). One unattributed row counts the conversions no link explains, so the rows always sum to totals.conversions. Anonymous clicks count as clicks and never attribute a conversion. event_id narrows to one event's registrations and clicks on links to it. Click counts always exclude bots, previews, scanners and suspect clicks. Set team to true to include staff and classified non-person members. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.",
+    "description": "Which tracked links brought registrations, joins, form submissions and sign-ups, grouped by channel (default), source, campaign, content or link, with clicks and unique clicks beside them. Each row splits its conversions by basis: click_token and utm_link are exact (the source reported them), member_time is inferred (the member's own click shortly before: seven days for an event registration, 24 hours otherwise). One unattributed row counts the conversions no link explains, so the rows always sum to totals.conversions; reported lists where those came from when their source said so (UTMs, a referrer host or an ad network). types: events_and_forms leaves out community joins and sign-ups. Anonymous clicks count as clicks and never attribute a conversion. event_id narrows to one event's registrations and clicks on links to it. Click counts always exclude bots, previews, scanners and suspect clicks. Set team to true to include staff and classified non-person members. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.",
     "group": "attribution",
     "write": false,
     "scope": "read",
@@ -4865,6 +4865,20 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "types": {
+          "description": "all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups.",
+          "type": "string",
+          "enum": [
+            "all",
+            "events_and_forms"
+          ]
+        },
+        "source": {
+          "description": "Only conversions on this source kind, such as luma. Clicks are not narrowed.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
         },
         "team": {
           "description": "Include staff and classified non-person members. They are excluded by default.",
@@ -4989,7 +5003,7 @@
   {
     "name": "explain_attribution",
     "title": "Explain one conversion’s attribution",
-    "description": "Why one activity is or is not credited to a tracked link: what its source reported (UTMs and referrer host; whether a click token came, never its value), the stored answer, and each basis in precedence order (click_token, utm_link, member_time) with matched, no_key, no_match, ambiguous or not_reached as the resolver would decide it now. A stored answer that differs from today's means the graph moved since; the next sweep or rebuild_attribution settles it. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.",
+    "description": "Why one activity is or is not credited to a tracked link: what its source reported (UTMs, referrer host and ad network; whether a click token came, never its value), the stored answer, and each basis in precedence order (click_token, utm_link, member_time) with matched, no_key, no_match, ambiguous or not_reached as the resolver would decide it now. A stored answer that differs from today's means the graph moved since; the next sweep or rebuild_attribution settles it. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.",
     "group": "attribution",
     "write": false,
     "scope": "read",

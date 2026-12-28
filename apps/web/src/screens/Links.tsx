@@ -4,8 +4,9 @@
  * A plain list of cards — the short link, where it goes, when it was made,
  * how many people clicked — with one search box and one primary button. Each
  * card opens the link's own page; its ⋯ holds Edit, the QR code, Copy and
- * Archive. Everything here is one of the link tools at its REST address, and
- * the whole screen is absent while `OCMGR_LINKS` is off.
+ * Archive. The second tab says where signups came from. Everything here is one
+ * of the link tools at its REST address, and the whole screen is absent while
+ * `OCMGR_LINKS` is off.
  */
 
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
@@ -34,9 +35,11 @@ import { Overlay } from '../ui/Overlay.js';
 import { Control, CopyIcon, cx, FilterToggle } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { Skeleton } from '../ui/Skeleton.js';
+import { TabBar, TabCount, tabClass } from '../ui/Tabs.js';
 import { useToast } from '../ui/Toast.js';
 import { LinksEmpty } from './empty-states.js';
 import { LinkDialog } from './LinkDialog.js';
+import { SignupSources } from './SignupSources.js';
 
 export function Links() {
   // A fresh cache hit can show this view before the first fetch after mount.
@@ -83,6 +86,7 @@ export function Links() {
     links.sort(
       (a, b) => b.counts.conversions - a.counts.conversions || b.counts.clicks - a.counts.clicks,
     );
+  const signups = search.view === 'signups';
   const [editing, setEditing] = useState<TrackedLink | null>(null);
   const [duplicating, setDuplicating] = useState<TrackedLink | null>(null);
   const [qr, setQr] = useState<TrackedLink | null>(null);
@@ -91,8 +95,7 @@ export function Links() {
   const toast = useToast();
 
   const openNew = () => void navigate({ to: '/links', search: { ...search, new: true } });
-  const closeNew = () =>
-    void navigate({ to: '/links', search: archived ? { archived: true } : {} });
+  const closeNew = () => void navigate({ to: '/links', search: { ...search, new: undefined } });
 
   if (!settings.pending && !settings.enabled) {
     return (
@@ -109,7 +112,7 @@ export function Links() {
         title="Links"
         inlinePhoneActions
         summary={
-          phone && !firstRun && list.isSuccess
+          phone && !signups && !firstRun && list.isSuccess
             ? `${grouped(links.reduce((sum, link) => sum + link.counts.conversions, 0))} conversions · ${links.length} loaded links · all time`
             : undefined
         }
@@ -125,7 +128,35 @@ export function Links() {
           )
         }
       />
-      {firstRun ? (
+      <TabBar label="Links views" className="px-4 md:px-6">
+        <Link
+          to="/links"
+          search={{}}
+          activeOptions={{ exact: true, includeSearch: true }}
+          aria-current={signups ? undefined : 'page'}
+          className={tabClass(!signups)}
+        >
+          Links
+          {links.length > 0 && !archived && query === '' && (
+            <TabCount>
+              {grouped(links.length)}
+              {list.hasNextPage ? '+' : ''}
+            </TabCount>
+          )}
+        </Link>
+        <Link
+          to="/links"
+          search={{ view: 'signups' }}
+          activeOptions={{ exact: true, includeSearch: true }}
+          aria-current={signups ? 'page' : undefined}
+          className={tabClass(signups)}
+        >
+          Where signups came from
+        </Link>
+      </TabBar>
+      {signups ? (
+        <SignupSources enabled={settings.enabled} />
+      ) : firstRun ? (
         <div className="flex grow flex-col overflow-y-auto">
           <LinksEmpty onCreate={canWrite ? openNew : undefined} />
         </div>

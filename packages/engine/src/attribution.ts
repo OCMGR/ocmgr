@@ -33,6 +33,7 @@
  * whole workspace, or one member, or a window, at a terminal.
  */
 import {
+  type AdNetwork,
   ATTRIBUTION_MODEL_VERSION,
   ATTRIBUTION_REPORT_DEFAULT_DAYS,
   type AttributionBasis,
@@ -43,6 +44,7 @@ import {
   type AttributionStep,
   CONVERSION_TYPES,
   type ConversionAttributionView,
+  type ConversionSources,
   EVENT_CONVERSION_TYPES,
   type ExplainAttributionInput,
   type ExplainAttributionOutput,
@@ -53,8 +55,11 @@ import {
   type ListConversionAttributionsOutput,
   linkSettingsFrom,
   MEMBER_TIME_WINDOW_MS,
+  REPORTED_SOURCES_LIMIT,
   RebuildAttributionInput,
   type RebuildAttributionOutput,
+  type ReportedSourceRow,
+  SIGNUP_TYPES,
 } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
@@ -69,6 +74,9 @@ import {
   decodeLinkCursor,
   encodeLinkCursor,
   previousLinkClick,
+  type ReportedColumns,
+  reportedColumns,
+  reportedOf,
 } from './link-sql.js';
 import { finalUrl, linkBase } from './links.js';
 import { resolveMemberId } from './member-resolution.js';
@@ -87,7 +95,7 @@ export const ATTRIBUTION_SWEEP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 // ADR 0040: the Circle yes is a registration at its observed activity time,
 // including when a later answer or roster observation records a withdrawal.
-const conversionSql = (types: readonly string[] = CONVERSION_TYPES): SQL =>
+export const conversionSql = (types: readonly string[] = CONVERSION_TYPES): SQL =>
   sql`(a.type in (${sql.join(
     types.map((t) => sql`${t}`),
     sql`, `,
@@ -828,21 +836,35 @@ export async function sweepAttributionPage(
     where model_version < ${ATTRIBUTION_MODEL_VERSION}
     order by model_version, activity_event_id limit ${ATTRIBUTION_PAGE}`);
   const cutoff = new Date(now.getTime() - ATTRIBUTION_SWEEP_LOOKBACK_MS).toISOString();
-  const rows = await tx.execute<{ id: string; created_at: string }>(sql`
-    select a.id, ${cursorInstant(sql`a.created_at`)} as created_at from activity_events a
-    join identities i on i.id = a.identity_id
-    where a.created_at >= ${cutoff}::timestamptz
-      ${after ? sql`and (a.created_at, a.id) > (${after.createdAt}::timestamptz, ${after.id}::uuid)` : sql``}
+  const from = (at: SQL) => sql`${at} >= ${cutoff}::timestamptz
+      ${after ? sql`and (${at}, a.id) > (${after.createdAt}::timestamptz, ${after.id}::uuid)` : sql``}
       and ${conversionSql()}
-      and not exists (select 1 from conversion_attributions ca where ca.activity_event_id = a.id)
-      and (exists (select 1 from activity_attributions aa
-                   where aa.activity_event_id = a.id and aa.redacted_at is null)
-        or exists (select 1 from identities pi
-                   join link_clicks c on c.identity_id = pi.id and ${personalClick(sql`c`)}
-                     and c.clicked_at <= a.occurred_at
-                     and c.clicked_at > a.occurred_at - ${EVENT_WINDOW}
-                   where pi.member_id = i.member_id))
-    order by a.created_at, a.id
+      and not exists (select 1 from conversion_attributions ca where ca.activity_event_id = a.id)`;
+  // The second arm is attribution a later read filled in beside an activity
+  // older than the window: it is new evidence, so it is walked by its own time.
+  const rows = await tx.execute<{ id: string; created_at: string }>(sql`
+    select id, ${cursorInstant(sql`at`)} as created_at from (
+      (select a.id, a.created_at as at from activity_events a
+      join identities i on i.id = a.identity_id
+      where ${from(sql`a.created_at`)}
+        and (exists (select 1 from activity_attributions aa
+                     where aa.activity_event_id = a.id and aa.redacted_at is null)
+          or exists (select 1 from identities pi
+                     join link_clicks c on c.identity_id = pi.id and ${personalClick(sql`c`)}
+                       and c.clicked_at <= a.occurred_at
+                       and c.clicked_at > a.occurred_at - ${EVENT_WINDOW}
+                     where pi.member_id = i.member_id))
+      order by a.created_at, a.id
+      limit ${ATTRIBUTION_PAGE})
+      union all
+      (select a.id, aa.created_at as at from activity_attributions aa
+      join activity_events a on a.id = aa.activity_event_id
+      join identities i on i.id = a.identity_id
+      where ${from(sql`aa.created_at`)}
+        and aa.redacted_at is null and a.created_at < ${cutoff}::timestamptz
+      order by aa.created_at, a.id
+      limit ${ATTRIBUTION_PAGE})
+    ) x order by at, id
     limit ${ATTRIBUTION_PAGE}`);
   const counts = emptyCounts();
   await resolveAndWrite(
@@ -1043,7 +1065,9 @@ export async function getAttributionReport(
       ? new Date(Date.now() - ATTRIBUTION_REPORT_DEFAULT_DAYS * 24 * 60 * 60 * 1000).toISOString()
       : undefined);
   const cutoff = since === undefined ? null : parseInstantBound('since', since);
-  const inWindow = sql`${conversionSql()}
+  const types = input.types === 'events_and_forms' ? SIGNUP_TYPES : CONVERSION_TYPES;
+  const inWindow = sql`${conversionSql(types)}
+      ${input.source ? sql`and i.source_kind::text = ${input.source}` : sql``}
       ${cutoff ? sql`and a.occurred_at >= ${cutoff}::timestamptz` : sql``}
       ${eventFilter}
       and ${notErasedIdentitySql(sql`a.identity_id`)}
@@ -1055,25 +1079,31 @@ export async function getAttributionReport(
   const { conversions, clicks } = await withPlanRecovery(tx, recovery && 'joins', async () => {
     // A sweep or rebuild can transfer a conversion between these groups.
     // Both counts need the same statement snapshot to count it once.
-    const conversions = await tx.execute<{
-      key: string | null;
-      basis: AttributionBasis | null;
-      n: number;
-    }>(sql`
-        select ${key} as key, ca.basis, count(*)::int as n
+    const conversions = await tx.execute<
+      {
+        key: string | null;
+        basis: AttributionBasis | null;
+        on_source: string;
+        n: number;
+      } & ReportedColumns
+    >(sql`
+        select ${key} as key, ca.basis, i.source_kind::text as on_source, null as reported_network,
+          null as reported_source, null as reported_campaign, count(*)::int as n
         from conversion_attributions ca
         join activity_events a on a.workspace_id = ca.workspace_id and a.id = ca.activity_event_id
         join identities i on i.id = a.identity_id
         join tracked_links l on l.id = ca.link_id
         where ${inWindow}
-        group by 1, 2
+        group by 1, 2, 3
         union all
-        select null, null, count(*)::int
+        select null, null, i.source_kind::text, ${reportedColumns}, count(*)::int
         from activity_events a
         join identities i on i.id = a.identity_id
+        left join activity_attributions aa on aa.activity_event_id = a.id and aa.redacted_at is null
         where ${inWindow}
           and not exists (select 1 from conversion_attributions ca
-            where ca.activity_event_id = a.id)`);
+            where ca.activity_event_id = a.id)
+        group by 3, 4, 5, 6`);
     // Read both sides of a compaction in the same snapshot. Only daily totals
     // survive for anonymous clicks older than 13 months.
     const clicks = await tx.execute<{
@@ -1117,6 +1147,7 @@ export async function getAttributionReport(
         clicks: 0,
         uniqueClicks: 0,
         conversions: { click_token: 0, utm_link: 0, member_time: 0 },
+        sources: [],
         unattributed: 0,
       };
       rows.set(id, r);
@@ -1130,6 +1161,7 @@ export async function getAttributionReport(
     clicks: 0,
     uniqueClicks: 0,
     conversions: { click_token: 0, utm_link: 0, member_time: 0 },
+    sources: [],
     unattributed: 0,
   };
   for (const c of clicks.rows) {
@@ -1143,25 +1175,68 @@ export async function getAttributionReport(
     r.clicks += c.clicks;
     r.uniqueClicks += c.unique_clicks;
   }
-  const totals = { conversions: 0, click_token: 0, utm_link: 0, member_time: 0, unattributed: 0 };
+  const totals = {
+    conversions: 0,
+    click_token: 0,
+    utm_link: 0,
+    member_time: 0,
+    unattributed: 0,
+    reported: 0,
+  };
+  const addSource = (list: ConversionSources, source: string, n: number) => {
+    const held = list.find((s) => s.source === source);
+    if (held) held.conversions += n;
+    else list.push({ source, conversions: n });
+  };
+  const reportedRows = new Map<string, ReportedSourceRow>();
   for (const c of conversions.rows) {
     totals.conversions += c.n;
-    if (c.basis === null) {
-      totals.unattributed = c.n;
-      unattributedRow.unattributed = c.n;
-    } else {
-      row(c.key).conversions[c.basis] += c.n;
+    if (c.basis !== null) {
+      const r = row(c.key);
+      r.conversions[c.basis] += c.n;
       totals[c.basis] += c.n;
+      addSource(r.sources, c.on_source, c.n);
+      continue;
     }
+    totals.unattributed += c.n;
+    unattributedRow.unattributed += c.n;
+    addSource(unattributedRow.sources, c.on_source, c.n);
+    const reported = reportedOf(c);
+    if (!reported) continue;
+    totals.reported += c.n;
+    const id = JSON.stringify([reported.adNetwork, reported.source, reported.campaign]);
+    const held = reportedRows.get(id) ?? { ...reported, conversions: 0, sources: [] };
+    held.conversions += c.n;
+    addSource(held.sources, c.on_source, c.n);
+    reportedRows.set(id, held);
   }
+  const reported = [...reportedRows.entries()]
+    .sort(([a, x], [b, y]) => y.conversions - x.conversions || (a < b ? -1 : 1))
+    .slice(0, REPORTED_SOURCES_LIMIT)
+    .map(([, r]) => r);
+  for (const r of [...rows.values(), unattributedRow, ...reported])
+    r.sources.sort((a, b) => b.conversions - a.conversions || a.source.localeCompare(b.source));
   if (by === 'link') {
     const ids = [...rows.values()].flatMap((r) => (r.key === null ? [] : [r.key]));
     const links = ids.length
-      ? await tx.execute<{ id: string; host: string; slug: string }>(sql`
-          select id, host, slug from tracked_links where id = any(${sql.param(ids)}::uuid[])`)
+      ? await tx.execute<{
+          id: string;
+          host: string;
+          slug: string;
+          channel: string;
+          source: string;
+          campaign: string | null;
+          content: string | null;
+        }>(sql`
+          select id, host, slug, channel, source, campaign, content from tracked_links where id = any(${sql.param(ids)}::uuid[])`)
       : { rows: [] };
-    const urls = new Map(links.rows.map((l) => [l.id, linkBase(settings, l.host, l.slug)]));
-    for (const r of rows.values()) r.label = r.key === null ? null : (urls.get(r.key) ?? r.key);
+    const byId = new Map(links.rows.map((l) => [l.id, l]));
+    for (const r of rows.values()) {
+      const l = r.key === null ? undefined : byId.get(r.key);
+      if (!l) continue;
+      r.label = linkBase(settings, l.host, l.slug);
+      r.link = { channel: l.channel, source: l.source, campaign: l.campaign, content: l.content };
+    }
   }
   const converted = (r: AttributionReportRow) =>
     r.conversions.click_token + r.conversions.utm_link + r.conversions.member_time;
@@ -1178,6 +1253,7 @@ export async function getAttributionReport(
     team,
     modelVersion: ATTRIBUTION_MODEL_VERSION,
     rows: [...ordered, unattributedRow],
+    reported,
     totals,
   };
 }
@@ -1318,8 +1394,9 @@ export async function explainAttribution(
     utm_term: string | null;
     click_token: string | null;
     referrer_host: string | null;
+    ad_network: string | null;
   }>(sql`select utm_source, utm_medium, utm_campaign, utm_content, utm_term, click_token,
-      referrer_host from activity_attributions
+      referrer_host, ad_network from activity_attributions
     where activity_event_id = ${activity.id}::uuid and redacted_at is null`);
   const reported = reportedRows.rows[0];
   return {
@@ -1338,6 +1415,8 @@ export async function explainAttribution(
           utmTerm: reported.utm_term,
           clickToken: reported.click_token !== null,
           referrerHost: reported.referrer_host,
+          // Written only from the closed vocabulary (`AdNetwork`).
+          adNetwork: reported.ad_network as AdNetwork | null,
         }
       : null,
     stored: stored.rows[0] ? storedView(settings, stored.rows[0]) : null,

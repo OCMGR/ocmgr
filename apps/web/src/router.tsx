@@ -616,16 +616,25 @@ const tagsRoute = createRoute({
 
 /**
  * Tracked links (ADR 0046). `?new` opens the create dialog, as it does for
- * tags; `?archived` lists archived links beside the live ones.
+ * tags; `?archived` lists archived links beside the live ones. `?view=signups`
+ * is where signups came from, on one source (`on`) or all, over `days`.
  */
 const linksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/links',
   component: screen(() => import('./screens/Links.js').then((m) => m.Links)),
-  validateSearch: discarding(['archived', 'new'], (search: Record<string, unknown>) => ({
-    ...(search.archived === true || search.archived === 'true' ? { archived: true as const } : {}),
-    ...(search.new === true || search.new === 'true' ? { new: true as const } : {}),
-  })),
+  validateSearch: discarding(
+    ['archived', 'new', 'view', 'on', 'days'],
+    (search: Record<string, unknown>) => ({
+      ...(search.archived === true || search.archived === 'true'
+        ? { archived: true as const }
+        : {}),
+      ...(search.new === true || search.new === 'true' ? { new: true as const } : {}),
+      ...(search.view === 'signups' ? { view: 'signups' as const } : {}),
+      ...(typeof search.on === 'string' && search.on !== '' ? { on: search.on } : {}),
+      ...([30, 365].includes(Number(search.days)) ? { days: Number(search.days) } : {}),
+    }),
+  ),
 });
 
 const linkRoute = createRoute({

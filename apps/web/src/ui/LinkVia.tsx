@@ -7,6 +7,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ActivityEvent } from '../api/client.js';
 import { bare, channelLabel } from '../api/links.js';
+import { sourceName } from '../lib/language.js';
 
 export type LinkVia = NonNullable<ActivityEvent['attribution']>;
 type Labelled = Pick<LinkVia, 'url' | 'channel' | 'campaign' | 'content'>;
@@ -31,5 +32,53 @@ export function ViaTag({ via }: { via: LinkVia }) {
       via {viaLabel(via)}
       {via.exact ? '' : ' (likely)'}
     </Link>
+  );
+}
+
+export type ReportedSource = NonNullable<ActivityEvent['reportedSource']>;
+
+const NETWORKS: Record<NonNullable<ReportedSource['adNetwork']>, string> = {
+  google: 'Google Ads',
+  linkedin: 'LinkedIn Ads',
+  // Meta marks every link on Facebook and Instagram, so this may not be an ad.
+  meta: 'Facebook or Instagram',
+  reddit: 'Reddit Ads',
+  tiktok: 'TikTok Ads',
+  x: 'X Ads',
+  yandex: 'Yandex Ads',
+};
+
+/** `utm_source` values whose own spelling is not just a capital letter. */
+const SOURCES: Record<string, string> = {
+  github: 'GitHub',
+  linkedin: 'LinkedIn',
+  tiktok: 'TikTok',
+  twitter: 'X',
+  whatsapp: 'WhatsApp',
+  youtube: 'YouTube',
+};
+
+function sourceLabel(source: string): string {
+  if (Object.hasOwn(SOURCES, source)) return SOURCES[source] as string;
+  return source.includes('.') ? source : source.charAt(0).toUpperCase() + source.slice(1);
+}
+
+/** "LinkedIn · spring-launch": the ad network or the UTM source, then the campaign. */
+export function reportedLabel({ adNetwork, source, campaign }: ReportedSource): string {
+  const from =
+    adNetwork !== null && (adNetwork !== 'meta' || source === null)
+      ? NETWORKS[adNetwork]
+      : source === null
+        ? null
+        : sourceLabel(source);
+  return [from, campaign].filter((part) => part !== null).join(' · ');
+}
+
+/** The same small tag for a source no tracked link stands behind, so it links nowhere. */
+export function ReportedTag({ from, on }: { from: ReportedSource; on: string }) {
+  return (
+    <span className="text-cap text-muted" title={`Reported by ${sourceName(on)}`}>
+      via {reportedLabel(from)}
+    </span>
   );
 }

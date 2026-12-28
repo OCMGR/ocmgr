@@ -2,13 +2,14 @@ import { ActivityAttribution, hasAttribution } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
+import { notErasedIdentitySql } from './erasedGuard.js';
 
 /**
  * Persist source-reported attribution beside newly inserted activities (ADR
- * 0046), the twin of `recordActivityContexts`. Only pass rows the activity
- * INSERT returned: a replay never retrofits an existing activity, and turning
- * `OCMGR_LINKS` on later captures new activity only. The caller decides the
- * switch; with it off, nothing reaches this function.
+ * 0046), the twin of `recordActivityContexts`. Pass rows the activity INSERT
+ * returned: a replay does not retrofit an existing activity, except through
+ * {@link fillActivityAttributions}. The caller decides the switch; with it off,
+ * nothing reaches this function.
  */
 export async function recordActivityAttributions(
   tx: TenantTx,
@@ -27,12 +28,46 @@ export async function recordActivityAttributions(
         utmTerm: a.utmTerm ?? null,
         clickToken: a.clickToken ?? null,
         referrerHost: a.referrerHost ?? null,
+        adNetwork: a.adNetwork ?? null,
       },
     ];
   });
   for (const slice of chunk(values))
     await tx.insert(schema.activityAttributions).values(slice).onConflictDoNothing();
   return values.length;
+}
+
+/**
+ * Attribution for activities an earlier read stored without it, because the
+ * connector did not read it yet. Only where none is stored, on the same
+ * account, and never for an erased one, so the first answer stands.
+ */
+export async function fillActivityAttributions(
+  tx: TenantTx,
+  connectionId: string,
+  rows: { externalId: string; identityId: string; attribution: ActivityAttribution }[],
+): Promise<number> {
+  let filled = 0;
+  for (const slice of chunk(rows)) {
+    if (slice.length === 0) continue;
+    const found = await tx.execute<{ id: string; external_id: string }>(sql`
+      select a.id, a.external_id
+      from unnest(${sql.param(slice.map((r) => r.externalId))}::text[],
+                  ${sql.param(slice.map((r) => r.identityId))}::uuid[]) as v(external_id, identity_id)
+      join activity_events a on a.connection_id = ${connectionId}::uuid
+        and a.external_id = v.external_id and a.identity_id = v.identity_id
+      where ${notErasedIdentitySql(sql`a.identity_id`)}
+        and not exists (select 1 from activity_attributions aa where aa.activity_event_id = a.id)`);
+    const attributions = new Map(slice.map((r) => [r.externalId, r.attribution]));
+    filled += await recordActivityAttributions(
+      tx,
+      found.rows.flatMap((row) => {
+        const attribution = attributions.get(row.external_id);
+        return attribution ? [{ id: row.id, attribution }] : [];
+      }),
+    );
+  }
+  return filled;
 }
 
 /**
@@ -50,7 +85,7 @@ export async function eraseActivityAttributions(
     const ids = sql`(select id from activity_events where identity_id = any(${sql.param(slice)}::uuid[]))`;
     await tx.execute(sql`update activity_attributions set utm_source = null, utm_medium = null,
       utm_campaign = null, utm_content = null, utm_term = null, click_token = null,
-      referrer_host = null, redacted_at = ${now}::timestamptz
+      referrer_host = null, ad_network = null, redacted_at = ${now}::timestamptz
       where redacted_at is null and activity_event_id in ${ids}`);
     await tx.execute(sql`delete from conversion_attributions where activity_event_id in ${ids}`);
   }
