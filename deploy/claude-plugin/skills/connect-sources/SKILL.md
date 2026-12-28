@@ -546,9 +546,9 @@ useless one:
 
 > Admin → Advanced → API keys → "Add API key" (older forums: Admin → API →
 > Keys → "New API Key"). Description `ocmgr`, **User level "All users"**, Scope
-> "Global" (or Granular with read access to Users, Topics and Posts, which
-> cannot read badges). If the form has **Expires**, it starts at six months:
-> choose "Never", or replace the key before that date. Copy the key.
+> "Global" ("Read-only" also covers what the connector reads; "Granular" does
+> not). If the form has **Expires**, it starts at six months: choose "Never", or
+> replace the key before that date. Save, then copy the key.
 
 Then, in `deploy/.env` — both lines, because a Discourse key *impersonates* the
 account named beside it and a key with no username reads as the anonymous user:
@@ -567,7 +567,7 @@ $CF connection verify <id> --json
 
 **Check**: `"ok": true`, and then read three fields before going further.
 
-- `details.adminApi` — `false` means the key is not "All Users", or the username
+- `details.adminApi` — `false` means the key is not "All users", or the username
   it acts as is not staff. The connection still works and still reads topics and
   posts, but it reads **no member list, no email addresses and no linked login
   accounts**, which removes every automatic link between this forum and your

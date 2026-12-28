@@ -108,13 +108,13 @@ export const POSTS_PAGE_SIZE = 50;
 export const BADGES_PAGE_SIZE = 96;
 
 const NOT_ADMIN_WARNING =
-  'Discourse: the member list is unavailable — this API key is not an admin key, or its Api-Username is not staff. Topics and posts were still read, so members appear only where they posted, with no email addresses and no linked login accounts. Create an "All Users"/admin key at <base>/admin/api/keys.';
+  'Discourse: the member list is unavailable — this API key is not an admin key, or its Api-Username is not staff. Topics and posts were still read, so members appear only where they posted, with no email addresses and no linked login accounts. Create an "All users" key at <base>/admin/api/keys.';
 
 const POSTS_UNAVAILABLE_WARNING =
   "Discourse: the site-wide post stream (/posts.json) was refused, so no post activity was read. The forum may have `login_required` set, or the key's granular scope may not cover posts. Members and topics are unaffected.";
 
 const BADGES_UNAVAILABLE_WARNING =
-  'Discourse: the badges were refused, so some or all are missing. Reading them needs a key with Global scope, and badges turned on at the forum. Set `badges` to false on this source if you do not want them. Members, topics and posts are unaffected.';
+  'Discourse: the badges were refused, so some or all are missing. Reading them needs a key with Global or Read-only scope, and badges turned on at the forum. Set `badges` to false on this source if you do not want them. Members, topics and posts are unaffected.';
 
 const NO_EMAIL_WARNING =
   'Discourse: the member list returned no email addresses. The key can list users but not read their emails, so this connector cannot link forum members to other sources on a verified address.';
@@ -143,7 +143,7 @@ export const discourseSetup: ConnectorSetup = {
       label: 'Forum URL',
       kind: 'url',
       required: true,
-      description: 'The forum root, e.g. https://forum.example.com — no trailing path.',
+      description: 'The forum home page, e.g. https://forum.example.com. Include the subdirectory if the forum is in one.',
     },
     {
       name: 'apiKey',
@@ -170,7 +170,7 @@ export const discourseSetup: ConnectorSetup = {
       required: false,
       env: 'DISCOURSE_WEBHOOK_SECRET',
       description:
-        'The secret from Admin → Advanced → Webhooks. Only needed to receive webhooks; a backfill-only install does not use it.',
+        'A random secret that you also enter in the Discourse webhook. Only needed to receive webhooks; a backfill-only install does not use it.',
     },
     {
       name: 'webhookUrlSecret',
@@ -225,19 +225,19 @@ export const discourseSetup: ConnectorSetup = {
       kind: 'boolean',
       required: false,
       description:
-        'On by default. Reads who was granted each badge the forum lists and shows it in Milestones & events. Requires Global scope. Webhooks skip unlisted badges and grants when the forum refuses the list. Temporary failures are retried. Badges are not counted as contributions.',
+        'On by default. Reads who was granted each badge the forum lists and shows it in Milestones & events. Requires a key with Global or Read-only scope. Webhooks skip unlisted badges and grants when the forum refuses the list. Temporary failures are retried. Badges are not counted as contributions.',
     },
   ],
   humanSteps: [
     {
       human_url: '<base>/admin/api/keys',
       what_to_say:
-        'Open Admin → Advanced → API keys on your forum and click "Add API key". Set the description to "ocmgr", User level to "All users" (this is what makes it an admin key), and Scope to "Global" (or Granular with read access to Users, Topics and Posts, which cannot read badges). If the form has Expires, it starts at six months: choose "Never", or replace the key before that date, because the source stops working when the key expires. Store the key with update_connection credentials.apiKey and the admin username it acts as with credentials.apiUsername (`system` is fine). A key that is not "All users" reads no member list and no email addresses, so the forum cannot be linked to your other sources automatically. Older forums keep this page under Admin → API and call the button "New API Key".',
+        'Open Admin → Advanced → API keys on your forum and click "Add API key". Set the description to "ocmgr", User level to "All users" and Scope to "Global". "Read-only" also covers everything this source reads; "Granular" does not. If the form has Expires, it starts at six months: choose "Never", or replace the key before that date, because the source stops working when the key expires. Click "Save" and copy the key. Store the key with update_connection credentials.apiKey and the admin username it acts as with credentials.apiUsername (`system` is fine). That account must be an administrator: otherwise the source reads no member list and no email addresses, and the forum cannot be linked to your other sources automatically. Older forums keep this page under Admin → API and call the button "New API Key".',
     },
     {
       human_url: '<base>/admin/api/web_hooks',
       what_to_say:
-        'Optional, for live updates: choose a random secret of at least 12 characters and store it with update_connection credentials.webhookSecret, then call prepare_connection_webhook. On your forum, open Admin → Advanced → Webhooks and click "Add webhook". Enter the complete private URL as the Payload URL and the same secret as the Secret, and set the content type to application/json. Under "Select individual events", tick "User is created" and "User is updated" (User Events), "Topic is created" (Topic Events), "Post is created" (Post Events), "When a user likes a post." (Like Events) and "User badge is granted" (Badge Events). Older forums keep this page under Admin → API, call the button "New Webhook" and may show one checkbox for each group, such as "Badge Event". Datum requires both the provider signature and the connection-specific URL secret.',
+        'Optional, for live updates: choose a random secret of at least 12 characters and store it with update_connection credentials.webhookSecret, then call prepare_connection_webhook. On your forum, open Admin → Advanced → Webhooks and click "Add webhook". Enter the complete private URL as the Payload URL and the same secret as the Secret, and set Content Type to application/json. Under "Select individual events", tick "User is created" and "User is updated" (User Events), "Topic is created" (Topic Events), "Post is created" (Post Events), "When a user likes a post." (Like Events) and "User badge is granted" (Badge Events). Other events are ignored, so clear the ones Discourse ticks for you. Tick "Active", or Discourse sends nothing, then click "Create". Older forums keep this page under Admin → API, call the button "New Webhook" and may show one checkbox for each group, such as "Badge Event". Datum requires both the provider signature and the connection-specific URL secret.',
     },
   ],
   verify: {
@@ -985,11 +985,11 @@ export function createDiscourseConnector(
         const notes: string[] = [];
         if (!adminApi) {
           notes.push(
-            `WARNING: this key cannot read /admin/users — it is not an "All Users" key, or ${me.username ?? 'its Api-Username'} is not staff. Datum will still read topics and posts, but members will have no email addresses and no linked login accounts, so nothing can link to your other sources automatically. Create an admin key at ${client.baseUrl}/admin/api/keys.`,
+            `WARNING: this key cannot read /admin/users — it is not an "All users" key, or ${me.username ?? 'its Api-Username'} is not staff. Datum will still read topics and posts, but members will have no email addresses and no linked login accounts, so nothing can link to your other sources automatically. Create an admin key at ${client.baseUrl}/admin/api/keys.`,
           );
         } else if (others.length > 0 && !emailAccess) {
           notes.push(
-            'WARNING: the member list came back without email addresses. The key can list users but not read their emails; check that it is an "All Users" key with Global (or Users-read) scope.',
+            'WARNING: the member list came back without email addresses. The key can list users but not read their emails; check that it is an "All users" key with Global or Read-only scope.',
           );
         }
         return {

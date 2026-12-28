@@ -292,7 +292,7 @@ describe('verify', () => {
     // posts produce identities — so this is a shout, not a failure.
     expect(result.ok).toBe(true);
     expect(result.details).toMatchObject({ adminApi: false, emailAccess: null });
-    expect(result.message).toContain('not an "All Users" key');
+    expect(result.message).toContain('not an "All users" key');
   });
 
   it('reports a key that can list users but not read their addresses', async () => {
@@ -731,7 +731,7 @@ describe('degradations', () => {
   it.each(['/badges.json', '/user_badges.json'])('warns when %s is refused', async (path) => {
     const { connector } = harness({ forbid: [path] });
     const pages = await walk(connector, ctxFor());
-    expect(pages.at(-1)?.warnings?.join(' ')).toContain('Global scope');
+    expect(pages.at(-1)?.warnings?.join(' ')).toContain('Global or Read-only scope');
     expect(total(pages, 'badges')).toBe(0);
     expect(total(pages, 'posts')).toBeGreaterThan(0);
   });
