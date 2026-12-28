@@ -5,6 +5,7 @@
  * appears while the switch is off.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { ATTRIBUTION_MODEL_VERSION } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,16 +16,24 @@ import {
   memberOf,
   seedConnection,
   seedIdentity,
+  seedIngestRun,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { listConversionAttributions, sweepAttributionPage } from '../src/attribution.js';
+import {
+  explainAttribution,
+  getAttributionReport,
+  listConversionAttributions,
+  sweepAttributionPage,
+} from '../src/attribution.js';
 import { RequestRefusedError } from '../src/errors.js';
+import { ingest } from '../src/ingest.js';
 import { tagMember } from '../src/labels.js';
 import { listMemberLinkClicks } from '../src/link-reads.js';
 import { createTrackedLink, type LinkRuntime, linkRuntime } from '../src/links.js';
 import { getOrganisation } from '../src/organisations.js';
-import { listActivity } from '../src/query.js';
+import { getMember, listActivity } from '../src/query.js';
+import { redactMember } from '../src/redact.js';
 
 const user = { type: 'user', id: 'u1' } as const;
 const ON = {
@@ -318,6 +327,249 @@ describe.skipIf(databaseUrl() === null)(
       expect(page.events.map((e) => e.id).sort()).toEqual(
         [s.exact as string, s.inferred, s.plain].sort(),
       );
+    });
+
+    it('says where a source reported a signup came from, when no link explains it', async () => {
+      const s = await seed();
+      const now = Date.now();
+      const ids = await t.db.tenant(s.ws, async (tx) => {
+        const luma = await seedConnection(tx, 'luma');
+        const guest = await seedIdentity(tx, luma);
+        const at = (days: number) => new Date(now - days * DAY);
+        const registered = (days: number, reported?: Record<string, string>) =>
+          conversion(tx, luma, guest.id, {
+            type: 'event_registered',
+            at: at(days),
+            ...(reported ? { reported } : {}),
+          });
+        // Neither says anything a person could read, so neither is a source.
+        await registered(9);
+        await registered(8, { utmTerm: 'community' });
+        const first = await registered(7, { utmSource: 'LinkedIn', utmCampaign: 'spring-launch' });
+        await registered(6, { utmSource: 'linkedin', utmCampaign: 'spring-launch' });
+        const ad = await registered(5, { adNetwork: 'google', utmCampaign: 'community-night' });
+        await registered(4, { referrerHost: 'news.example' });
+        return { guest, first, ad };
+      });
+      await t.superuser.query("update identities set source_kind = 'luma' where id = $1", [
+        ids.guest.id,
+      ]);
+      await t.db.tenant(s.ws, (tx) => sweepAttributionPage(tx, new Date()));
+      await t.db.tenant(s.ws, async (tx) => {
+        const report = await getAttributionReport(tx, { by: 'link' }, on.settings);
+        const none = { adNetwork: null, source: null, campaign: null };
+        const luma = (conversions: number) => ({
+          conversions,
+          sources: [{ source: 'luma', conversions }],
+        });
+        expect(report.reported).toEqual([
+          { ...none, source: 'linkedin', campaign: 'spring-launch', ...luma(2) },
+          { ...none, adNetwork: 'google', campaign: 'community-night', ...luma(1) },
+          { ...none, source: 'news.example', ...luma(1) },
+        ]);
+        expect(report.totals).toMatchObject({ conversions: 8, unattributed: 7, reported: 4 });
+        expect(report.rows[0]).toMatchObject({
+          key: s.link.id,
+          label: s.link.url,
+          link: { channel: 'newsletter', campaign: 'october', content: 'issue-12' },
+          sources: [{ source: 'github', conversions: 1 }],
+        });
+        expect(report.rows.at(-1)).toMatchObject({
+          attributed: false,
+          sources: [
+            { source: 'luma', conversions: 6 },
+            { source: 'github', conversions: 1 },
+          ],
+        });
+        // The one credited conversion is a join, which this scope leaves out.
+        const signups = await getAttributionReport(
+          tx,
+          { by: 'link', types: 'events_and_forms' },
+          on.settings,
+        );
+        expect(signups.totals).toMatchObject({ conversions: 7, utm_link: 0, reported: 4 });
+        const github = await getAttributionReport(tx, { source: 'github' }, on.settings);
+        expect(github.totals).toMatchObject({ conversions: 2, utm_link: 1, reported: 0 });
+        const nowhere = await getAttributionReport(tx, { source: 'no-such' }, on.settings);
+        expect(nowhere.totals.conversions).toBe(0);
+
+        const member = await getMember(tx, ids.guest.memberId, { links: on.settings });
+        expect(member.firstCameVia).toMatchObject({
+          source: 'luma',
+          reported: { ...none, source: 'linkedin', campaign: 'spring-launch' },
+        });
+        expect(member.firstCameVia).not.toHaveProperty('link');
+        const clicked = await getMember(tx, s.form.memberId, { links: on.settings });
+        expect(clicked.firstCameVia).toMatchObject({
+          source: 'github',
+          link: { linkId: s.link.id, basis: 'utm_link', exact: true },
+        });
+        expect(clicked.firstCameVia).not.toHaveProperty('reported');
+        for (const options of [{}, { links: off.settings }])
+          expect(await getMember(tx, ids.guest.memberId, options)).not.toHaveProperty(
+            'firstCameVia',
+          );
+
+        const page = await listActivity(tx, { memberId: ids.guest.memberId, links: on.settings });
+        const rows = new Map(page.events.map((e) => [e.id, e]));
+        expect(page.events.filter((e) => e.reportedSource)).toHaveLength(4);
+        expect(rows.get(ids.ad)?.reportedSource).toEqual({
+          ...none,
+          adNetwork: 'google',
+          campaign: 'community-night',
+        });
+        const why = await explainAttribution(tx, { id: ids.ad }, on.settings);
+        expect(why.reported).toMatchObject({ adNetwork: 'google', utmCampaign: 'community-night' });
+      });
+      // Erasure takes the network with the UTMs.
+      await redactMember(t.db, s.ws, {
+        memberId: ids.guest.memberId,
+        actor: { type: 'system' },
+        reason: 'erasure test',
+      });
+      const left = await t.superuser.query(
+        'select 1 from activity_attributions where activity_event_id = $1 and (ad_network is not null or redacted_at is null)',
+        [ids.ad],
+      );
+      expect(left.rowCount).toBe(0);
+    });
+
+    it('fills in an earlier Luma registration once, credits its link, and never an erased one', async () => {
+      const s = await seed(false);
+      const luma = await t.db.tenant(s.ws, (tx) => seedConnection(tx, 'luma'));
+      const read = async (who: string, attribution?: Record<string, string>) => {
+        const at = new Date(Date.now() - DAY).toISOString();
+        return t.db.tenant(s.ws, async (tx) => {
+          const ingestRunId = await seedIngestRun(tx, luma);
+          return ingest(tx, {
+            connectionId: luma,
+            ingestRunId,
+            fragments: [
+              {
+                source: 'luma',
+                connectionId: luma,
+                ingestRunId,
+                externalId: who,
+                field: 'name',
+                value: `Guest ${who}`,
+                observedAt: at,
+                verified: false,
+              },
+            ],
+            activities: [
+              {
+                source: 'luma',
+                connectionId: luma,
+                ingestRunId,
+                externalId: `guest:${who}:registered`,
+                identityExternalId: who,
+                type: 'event_registered',
+                occurredAt: at,
+                payload: {},
+                ...(attribution ? { attribution: { version: 1 as const, ...attribution } } : {}),
+              },
+            ],
+          });
+        });
+      };
+      const stored = async (who: string) =>
+        (
+          await t.superuser.query(
+            `select a.id, i.member_id, aa.utm_campaign, aa.redacted_at from activity_events a
+             join identities i on i.id = a.identity_id
+             left join activity_attributions aa on aa.activity_event_id = a.id
+             where a.connection_id = $1 and a.external_id = $2`,
+            [luma, `guest:${who}:registered`],
+          )
+        ).rows[0];
+      await read('ada');
+      await read('eve');
+      await read('grace');
+      await redactMember(t.db, s.ws, {
+        memberId: (await stored('grace')).member_id,
+        actor: { type: 'system' },
+        reason: 'erasure test',
+      });
+      expect((await stored('ada')).utm_campaign).toBeNull();
+      // Imported long before the sweep's window.
+      await t.superuser.query(
+        "alter table activity_events disable trigger user; update activity_events set created_at = now() - interval '60 days' where connection_id = '" +
+          luma +
+          "'; alter table activity_events enable trigger user",
+      );
+      const again = await read('ada', utmsOf(s.link.finalUrl));
+      expect(again.activityEvents).toBe(0);
+      await read('grace', utmsOf(s.link.finalUrl));
+      await read('ada', { utmSource: 'later', utmCampaign: 'later' });
+      // Eve's registration was already credited, by inference, to another link.
+      const other = await createTrackedLink(
+        t.db,
+        s.ws,
+        { target_url: 'https://example.com/other', channel: 'print' },
+        user,
+        on,
+      );
+      await t.superuser.query(
+        `insert into conversion_attributions (workspace_id, activity_event_id, link_id, basis, window_ms, model_version)
+         select workspace_id, id, $2, 'member_time', 1000, $3 from activity_events where external_id = $1`,
+        ['guest:eve:registered', other.id, ATTRIBUTION_MODEL_VERSION],
+      );
+      await read('eve', utmsOf(s.link.finalUrl));
+      expect((await stored('ada')).utm_campaign).toBe('october');
+      expect((await stored('grace'))?.utm_campaign ?? null).toBeNull();
+      const swept = await t.db.tenant(s.ws, (tx) => sweepAttributionPage(tx, new Date()));
+      expect(swept).toMatchObject({ resolved: 2, attributed: 2 });
+      const eve = await t.superuser.query(
+        'select link_id, basis from conversion_attributions where activity_event_id = $1',
+        [(await stored('eve')).id],
+      );
+      expect(eve.rows).toEqual([{ link_id: s.link.id, basis: 'utm_link' }]);
+      const ada = await stored('ada');
+      const member = await t.db.tenant(s.ws, (tx) =>
+        getMember(tx, ada.member_id, { links: on.settings }),
+      );
+      expect(member.firstCameVia).toMatchObject({ source: 'luma', link: { linkId: s.link.id } });
+    });
+
+    it('names a mapped source by its connection, leaves out cancellations and lists at most 100', async () => {
+      const s = await seed(false);
+      const calendly = await t.db.tenant(s.ws, async (tx) => {
+        const connectionId = await seedConnection(tx, 'generic');
+        await tx.execute(sql`update connections set config = '{"connector": "piece:calendly"}'
+          where id = ${connectionId}`);
+        const guest = await seedIdentity(tx, connectionId);
+        const add = (type: string, utmCampaign: string) =>
+          conversion(tx, connectionId, guest.id, {
+            type,
+            at: new Date(Date.now() - HOUR),
+            reported: { utmSource: 'x', utmCampaign },
+          });
+        for (let n = 0; n < 103; n += 1) await add('event_registered', `c${n}`);
+        return { guest, cancelled: await add('event_registration_cancelled', 'gone') };
+      });
+      await t.superuser.query("update identities set source_kind = 'generic' where id = $1", [
+        calendly.guest.id,
+      ]);
+      await t.db.tenant(s.ws, async (tx) => {
+        const report = await getAttributionReport(
+          tx,
+          { by: 'link', source: 'piece:calendly' },
+          on.settings,
+        );
+        expect(report.totals).toMatchObject({ conversions: 103, unattributed: 103, reported: 103 });
+        expect(report.reported).toHaveLength(100);
+        expect(report.rows.at(-1)?.sources).toEqual([
+          { source: 'piece:calendly', conversions: 103 },
+        ]);
+        const page = await listActivity(tx, {
+          memberId: calendly.guest.memberId,
+          limit: 200,
+          links: on.settings,
+        });
+        const byId = new Map(page.events.map((e) => [e.id, e]));
+        expect(page.events.filter((e) => e.reportedSource).length).toBeGreaterThan(90);
+        expect(byId.get(calendly.cancelled) ?? {}).not.toHaveProperty('reportedSource');
+      });
     });
 
     it("rolls up an organisation's links with the team left out unless team: true", async () => {

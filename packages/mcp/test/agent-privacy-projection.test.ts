@@ -305,6 +305,43 @@ describe('graph-aware projection', () => {
       );
     }
   });
+  it('treats text a source reported off a URL as text, not as a source name', async () => {
+    const reported = { adNetwork: 'google', source: 'ada example', campaign: 'for Ada Example' };
+    const member = (await project('get_member', {
+      memberId: id,
+      firstCameVia: { occurredAt: '2026-10-02T09:00:00Z', source: 'luma', reported },
+    })) as { firstCameVia: { source: string; reported: Record<string, string> } };
+    expect(member.firstCameVia.source).toBe('luma');
+    expect(member.firstCameVia.reported.adNetwork).toBe('google');
+    expect(JSON.stringify(member.firstCameVia)).not.toMatch(/ada example/i);
+    const activity = await project('list_activity', {
+      events: [{ id: identity, memberId: id, source: 'luma', reportedSource: reported }],
+    });
+    expect(JSON.stringify(activity)).not.toMatch(/ada example/i);
+    const why = await project('explain_attribution', {
+      id: identity,
+      memberId: id,
+      reported: { utmSource: 'Ada Example', utmMedium: 'email' },
+    });
+    expect(JSON.stringify(why)).not.toMatch(/ada example/i);
+    // A report has no member to scrub against, so only the network and the counts stay.
+    expect(
+      await project('get_attribution_report', {
+        reported: [{ ...reported, conversions: 3, sources: [{ source: 'luma', conversions: 3 }] }],
+      }),
+    ).toEqual({
+      reported: [
+        {
+          adNetwork: 'google',
+          source: null,
+          campaign: null,
+          conversions: 3,
+          sources: [{ source: 'luma', conversions: 3 }],
+        },
+      ],
+    });
+  });
+
   it('withholds small organisation identities and retains larger ones', async () => {
     const large = 'cccc0000-0000-4000-8000-000000000001';
     expect(

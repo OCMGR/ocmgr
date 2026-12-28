@@ -316,7 +316,7 @@ function MemberScreen() {
                         <p className="text-base text-muted">
                           {data.team ? 'Team member' : 'Community member'}
                         </p>
-                        <FirstVia memberId={data.memberId} />
+                        <FirstVia first={data.firstCameVia} />
                       </>
                     )}
                   </div>

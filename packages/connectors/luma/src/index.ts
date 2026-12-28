@@ -8,6 +8,7 @@ import {
   compareInstants,
   DiscoveryOptions,
   instantMillis,
+  linkSettingsFrom,
   preciseIsoTimestamp,
   subMillisecondDigits,
   verificationFailure,
@@ -121,6 +122,8 @@ function covered(event: CommunityEvent, coverage: readonly SettledCoverage[]): b
 // The digest version requires a successful roster read for an event to count.
 const EMPTY_DIGEST = '0:0:rosters';
 const PASS_START_KEY = 'luma:uses-pass-start';
+/** `started` while the re-read that fills in attribution walks, `true` once it has finished. */
+const READS_ATTRIBUTION_KEY = 'luma:reads-attribution';
 /**
  * An order-independent count and sum of the listed events' ids.
  * A false mismatch (an event listed twice across a page boundary, say) costs
@@ -504,12 +507,32 @@ export function createLumaConnector(
       const freshListing = c.stream === 'events' && c.after === null && c.cycleStart === null;
       // Without the pass-start marker, marks and coverage may credit the end of
       // a roster read and miss changes during a pass across settlement. Finish
-      // an existing cursor, then rebuild those proofs once from the top.
-      if (freshListing && ctx.pieceStore?.[PASS_START_KEY] !== true) {
-        const pieceStore: Record<string, unknown> = { ...ctx.pieceStore, [PASS_START_KEY]: true };
+      // an existing cursor, then rebuild those proofs once from the top. The
+      // same single re-read fills in where earlier registrations came from. It
+      // waits until tracked links are on, because ingest drops attribution
+      // while they are off. A page read while they are off, or a walk that
+      // another version finished, leaves the re-read owed.
+      const readsAttribution = linkSettingsFrom(process.env).enabled;
+      if (
+        freshListing &&
+        (ctx.pieceStore?.[PASS_START_KEY] !== true ||
+          (readsAttribution && ctx.pieceStore?.[READS_ATTRIBUTION_KEY] !== true))
+      ) {
+        const pieceStore: Record<string, unknown> = {
+          ...ctx.pieceStore,
+          [PASS_START_KEY]: true,
+          [READS_ATTRIBUTION_KEY]: 'started',
+        };
         for (const key of [STATE_KEY, SETTLED_KEY, PENDING_KEY]) delete pieceStore[key];
         ctx = { ...ctx, pieceStore };
       }
+      const save = () => {
+        const store = storeFor(ctx, marks, coverage);
+        if (!readsAttribution) delete store[READS_ATTRIBUTION_KEY];
+        else if (page.nextCursor === null && store[READS_ATTRIBUTION_KEY] === 'started')
+          store[READS_ATTRIBUTION_KEY] = true;
+        page.pieceStore = store;
+      };
       const marks = Watermarks.parse(ctx.pieceStore?.[STATE_KEY] ?? {});
       const stored = SettledCoverage.optional().safeParse(ctx.pieceStore?.[SETTLED_KEY]);
       const pending = PendingCoverage.optional().safeParse(ctx.pieceStore?.[PENDING_KEY]);
@@ -580,7 +603,7 @@ export function createLumaConnector(
             ? { ...c, after }
             : null;
         if (page.nextCursor === null) coverage = completedCoverage(ctx, c, coverage, marks);
-        page.pieceStore = storeFor(ctx, marks, coverage);
+        save();
         return page;
       }
       const listed = c.events[c.eventIndex];
@@ -617,7 +640,7 @@ export function createLumaConnector(
         nextEvent();
         page.warnings = [warning];
         page.stats.skippedEvents = 1;
-        page.pieceStore = storeFor(ctx, marks, coverage);
+        save();
         return page;
       };
       const api = client(ctx);
@@ -698,7 +721,7 @@ export function createLumaConnector(
         else nextEvent();
       }
       page.stats.guests = data.entries.length;
-      page.pieceStore = storeFor(ctx, marks, coverage);
+      save();
       return page;
     },
   };

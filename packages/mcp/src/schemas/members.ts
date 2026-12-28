@@ -1,4 +1,4 @@
-import { ActivityWhere, LinkVia } from '@ocmgr/core';
+import { ActivityWhere, FirstCameVia, LinkVia, ReportedSource } from '@ocmgr/core';
 import {
   ACTIVITY_RANGE_ERROR,
   ActivityReadControls,
@@ -234,6 +234,9 @@ export const GetMemberInput = z.strictObject({
 });
 
 export const GetMemberOutput = MemberSummary.extend({
+  firstCameVia: FirstCameVia.optional().describe(
+    'Their oldest registration, join, form or sign-up with a known source: the tracked link credited, or what the source reported. Only while OCMGR_LINKS=on.',
+  ),
   erasedAt: z
     .string()
     .optional()
@@ -504,6 +507,9 @@ export const ListActivityOutput = z.object({
       ActivityView.extend({
         attribution: LinkVia.optional().describe(
           'On a conversion a tracked link is credited with: the link and the basis (exact false means inferred from the member’s own click). Only while OCMGR_LINKS=on.',
+        ),
+        reportedSource: ReportedSource.optional().describe(
+          'Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on.',
         ),
       }),
     )

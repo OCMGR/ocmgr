@@ -742,6 +742,7 @@ it('drops missing roster marks only after the whole listing and reads a returnin
     config: LumaConfig.parse({ since: '2015-01-01', pageSize: 1 }),
     pieceStore: {
       'luma:uses-pass-start': true,
+      'luma:reads-attribution': true,
       'luma:watermarks': {
         'removed:complete': previous,
         'removed:registered_at': previous,
@@ -994,6 +995,7 @@ it('does not count a guest pass just before settlement as the final one', async 
     now: () => '2026-10-05T20:30:00Z',
     pieceStore: {
       'luma:uses-pass-start': true,
+      'luma:reads-attribution': true,
       'luma:watermarks': { 'meeting:complete': '2026-10-05T20:00:00.000Z' },
     },
   };
@@ -1004,4 +1006,113 @@ it('does not count a guest pass just before settlement as the final one', async 
   });
   const page = await connector.backfill(context, null);
   expect(page.nextCursor?.stream).toBe('registered_at');
+});
+
+it('reads where a registration came from: its UTMs and an ad network, never the click ID', () => {
+  const event = communityEvent(eventRow('evt'));
+  const from = (attribution_params: unknown) =>
+    parseGuest(ctx(), event, guestRow('g', { attribution_params }));
+  const { activities } = from({
+    utm_source: ' LinkedIn ',
+    utm_campaign: 'spring-launch',
+    utm_content: 'ada@example.com',
+    gclid: 'PRIVATE CLICK',
+    fbclid: 'PRIVATE CLICK',
+    // A template that copied the click ID into a UTM.
+    utm_term: 'google-PRIVATE CLICK',
+  });
+  expect(activities.map((a) => [a.type, a.attribution])).toEqual([
+    [
+      'event_registered',
+      {
+        version: 1,
+        utmSource: 'LinkedIn',
+        utmCampaign: 'spring-launch',
+        // An ad's own click ID wins over the one Meta puts on every link.
+        adNetwork: 'google',
+      },
+    ],
+    ['event_attended', undefined],
+  ]);
+  expect(JSON.stringify(activities)).not.toContain('PRIVATE');
+  expect(from({ fbclid: 'x' }).activities[0]?.attribution).toEqual({
+    version: 1,
+    adNetwork: 'meta',
+  });
+  expect(
+    from({
+      gclid: 'Private/Click',
+      GCLID: 'another-click',
+      utm_source: 'google',
+      utm_term: 'Private%2FClick',
+      utm_campaign: 'spring-private/click',
+    }).activities[0]?.attribution,
+  ).toEqual({ version: 1, utmSource: 'google', adNetwork: 'google' });
+  // Nothing captured, or a shape Luma does not document, never costs the guest.
+  for (const odd of [null, undefined, {}, 'utm', [], { utm_source: 5, gclid: '' }])
+    expect(from(odd).activities[0]).not.toHaveProperty('attribution');
+});
+
+it('re-reads settled guest lists once links are on, to fill in where registrations came from', async () => {
+  const guestReads: string[] = [];
+  const event = { ...eventRow('old'), start_at: '2026-01-10T18:00:00Z', end_at: null };
+  const connector = createLumaConnector({
+    sleep,
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      const metadata = calendarMetadata(url, [event]);
+      if (metadata) return metadata;
+      if (url.pathname === '/v1/events/guests/list') {
+        guestReads.push(url.searchParams.get('sort_column') ?? '');
+        return Response.json({
+          entries: [guestRow('g', { attribution_params: { utm_source: 'linkedin' } })],
+          has_more: false,
+        });
+      }
+      return Response.json({ entries: [event], has_more: false });
+    },
+  });
+  const context: ConnectorContext<LumaConfig> = {
+    ...ctx(),
+    pieceStore: {
+      'luma:uses-pass-start': true,
+      'luma:watermarks': { 'old:complete': '2026-09-01T12:00:00Z' },
+    },
+  };
+  const sources = new Set<unknown>();
+  const walk = async (afterPage?: (page: number) => unknown) => {
+    let cursor: LumaCursor | null = null;
+    let pages = 0;
+    do {
+      const page = await connector.backfill(context, cursor);
+      pages += 1;
+      afterPage?.(pages);
+      for (const a of page.activities) sources.add(a.attribution?.utmSource);
+      context.pieceStore = page.pieceStore ?? {};
+      cursor = page.nextCursor;
+    } while (cursor);
+  };
+  // Ingest drops attribution while links are off, so the re-read waits for them.
+  vi.stubEnv('OCMGR_LINKS', 'off');
+  await walk();
+  expect(guestReads).toEqual([]);
+  vi.stubEnv('OCMGR_LINKS', 'on');
+  await walk();
+  expect(guestReads).toEqual(['registered_at', 'checked_in_at']);
+  expect(sources).toContain('linkedin');
+  await walk();
+  expect(guestReads).toHaveLength(2);
+  // Registrations read while links were off lost theirs, so they are read again.
+  vi.stubEnv('OCMGR_LINKS', 'off');
+  await walk();
+  vi.stubEnv('OCMGR_LINKS', 'on');
+  // Turned off part way: the walk ends, and the re-read is still owed.
+  await walk((page) => page === 1 && vi.stubEnv('OCMGR_LINKS', 'off'));
+  expect(guestReads).toHaveLength(4);
+  vi.stubEnv('OCMGR_LINKS', 'on');
+  await walk();
+  expect(guestReads).toHaveLength(6);
+  await walk();
+  expect(guestReads).toHaveLength(6);
+  vi.unstubAllEnvs();
 });

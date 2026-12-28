@@ -1,22 +1,23 @@
 /**
  * Attribution where people already look (ADR 0046):
  *
- * 1. **The member** gets one line naming the link behind their first
- *    conversion, exact or likely, and their own clicks in the history panel —
+ * 1. **The member** gets one line saying how they first came — a link,
+ *    exact or likely, or what the source reported — and their own clicks in the history panel —
  *    beside the contributions, never as one of them.
  * 2. **The organisation** gets a compact table of the links that brought its
  *    people in.
- * 3. **A conversion row** in the feed says which link it came via.
+ * 3. **A conversion row** in the feed says which link it came via, or
+ *    what its source reported.
  *
- * The organisation and the feed carry it on reads they already make; the
- * member page asks two link reads, and only while links are on. Nothing
+ * The organisation, the feed and the member carry it on reads they already
+ * make; the member page asks one link read, and only while links are on. Nothing
  * renders while they are off.
  */
 import { screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { ACTIVITY, ORGANISATIONS, STATS, server } from './server.js';
+import { ACTIVITY, MEMBER, ORGANISATIONS, STATS, server } from './server.js';
 
 const LINK_ID = '11111111-1111-4111-8111-111111111111';
 const VIA = {
@@ -38,34 +39,20 @@ function linksOn() {
   );
 }
 
-const conversion = (basis: 'utm_link' | 'member_time') => ({
-  activityId: '22222222-2222-4222-8222-222222222222',
-  type: 'joined_community',
-  occurredAt: '2026-10-02T09:00:00Z',
-  memberId: '44444444-4444-4444-8444-444444444444',
-  communityEventId: null,
-  linkId: LINK_ID,
-  linkUrl: VIA.url,
-  channel: 'newsletter',
-  source: 'newsletter',
-  campaign: 'october',
-  content: 'October issue',
-  basis,
-  exact: basis !== 'member_time',
-  clickId: null,
-  windowMs: null,
-  modelVersion: 1,
-  resolvedAt: '2026-10-02T09:05:00Z',
-});
+function cameVia(firstCameVia: unknown) {
+  server.use(
+    http.get('/v1/members/:id', () => HttpResponse.json({ ...MEMBER, firstCameVia })),
+    http.get('/v1/members/:id/link-clicks', () =>
+      HttpResponse.json({ clicks: [], nextCursor: null }),
+    ),
+  );
+}
+const FIRST = { occurredAt: '2026-10-02T09:00:00Z', source: 'luma' };
 
 it('names the first link and lists own clicks beside, not inside, the history', async () => {
   linksOn();
-  const asked: URL[] = [];
+  cameVia({ ...FIRST, link: VIA });
   server.use(
-    http.get('/v1/attribution/conversions', ({ request }) => {
-      asked.push(new URL(request.url));
-      return HttpResponse.json({ conversions: [conversion('utm_link')], nextCursor: null });
-    }),
     http.get('/v1/members/:id/link-clicks', () =>
       HttpResponse.json({
         clicks: [
@@ -90,9 +77,6 @@ it('names the first link and lists own clicks beside, not inside, the history', 
   const line = await screen.findByTestId('first-via');
   expect(line).toHaveTextContent('First came via Newsletter · October issue (exact)');
   expect(within(line).getByRole('link')).toHaveAttribute('href', `/links/${LINK_ID}`);
-  expect(asked[0]?.searchParams.get('member_id')).toBe('mem-1');
-  expect(asked[0]?.searchParams.get('sort')).toBe('oldest');
-  expect(asked[0]?.searchParams.get('limit')).toBe('1');
   const clicks = await screen.findByRole('region', { name: 'Link clicks' });
   expect(clicks).toHaveTextContent('Print · goto.community/october-issue');
   expect(clicks).toHaveTextContent('QR scan');
@@ -103,14 +87,7 @@ it('names the first link and lists own clicks beside, not inside, the history', 
 
 it('labels an inferred first link as likely', async () => {
   linksOn();
-  server.use(
-    http.get('/v1/attribution/conversions', () =>
-      HttpResponse.json({ conversions: [conversion('member_time')], nextCursor: null }),
-    ),
-    http.get('/v1/members/:id/link-clicks', () =>
-      HttpResponse.json({ clicks: [], nextCursor: null }),
-    ),
-  );
+  cameVia({ ...FIRST, link: { ...VIA, basis: 'member_time', exact: false } });
   mountAt('/members/mem-1');
   expect(await screen.findByTestId('first-via')).toHaveTextContent(
     'First came via Newsletter · October issue (likely)',
@@ -118,13 +95,25 @@ it('labels an inferred first link as likely', async () => {
   expect(screen.queryByRole('region', { name: 'Link clicks' })).toBeNull();
 });
 
+it.each([
+  [{ adNetwork: null, source: 'linkedin', campaign: 'autumn-meetup' }, 'LinkedIn · autumn-meetup'],
+  [{ adNetwork: 'google', source: 'google', campaign: null }, 'Google Ads'],
+  // Meta marks ordinary Facebook and Instagram links too, so a named source wins.
+  [{ adNetwork: 'meta', source: 'instagram', campaign: null }, 'Instagram'],
+  [{ adNetwork: 'meta', source: null, campaign: 'spring' }, 'Facebook or Instagram · spring'],
+  [{ adNetwork: null, source: 'news.example', campaign: null }, 'news.example'],
+])('says what the source reported when no link explains them: %o', async (reported, label) => {
+  linksOn();
+  cameVia({ ...FIRST, reported });
+  mountAt('/members/mem-1');
+  const line = await screen.findByTestId('first-via');
+  expect(line).toHaveTextContent(`First came via ${label}, reported by Luma`);
+  expect(within(line).queryByRole('link')).toBeNull();
+});
+
 it('asks nothing about links on a member while links are off', async () => {
   const asked: string[] = [];
   server.use(
-    http.get('/v1/attribution/conversions', ({ request }) => {
-      asked.push(request.url);
-      return HttpResponse.json({ conversions: [], nextCursor: null });
-    }),
     http.get('/v1/members/:id/link-clicks', ({ request }) => {
       asked.push(request.url);
       return HttpResponse.json({ clicks: [], nextCursor: null });
@@ -197,4 +186,26 @@ it('tags a conversion row in the feed with the link it came via, and no other ro
   const tag = await screen.findByRole('link', { name: 'via Newsletter · October issue (likely)' });
   expect(tag).toHaveAttribute('href', `/links/${LINK_ID}`);
   expect(screen.getAllByRole('link', { name: /^via / })).toHaveLength(1);
+});
+
+it('tags a conversion row with the source it reported, which links nowhere', async () => {
+  const registration = {
+    ...ACTIVITY[0],
+    id: 'act-reported',
+    source: 'luma',
+    type: 'event_registered',
+    title: 'Berlin meetup',
+    ref: 'luma:berlin',
+    url: undefined,
+    reportedSource: { adNetwork: 'google', source: null, campaign: 'community-night' },
+  };
+  server.use(
+    http.get('/v1/activity', () =>
+      HttpResponse.json({ events: [registration, ACTIVITY[1]], limit: 25, total: 2 }),
+    ),
+  );
+  mountAt('/activity?view=all');
+  const tag = await screen.findByText('via Google Ads · community-night');
+  expect(tag).toHaveAttribute('title', 'Reported by Luma');
+  expect(screen.queryByRole('link', { name: /^via / })).toBeNull();
 });

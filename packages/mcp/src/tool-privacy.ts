@@ -185,13 +185,15 @@ export const TOOL_PRIVACY = {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
   get_attribution_report: {
-    none: 'Configuration, operational metadata or aggregate counts; no community member values.',
+    // Text off a URL somebody opened, with no member here to scrub it against.
+    withhold: ['reported[].source', 'reported[].campaign'],
   },
   list_conversion_attributions: {
     members: ['conversions[]'],
   },
   explain_attribution: {
     members: ['', 'stored'],
+    freeText: ['reported.utmSource'],
   },
   list_member_link_clicks: {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
@@ -509,7 +511,11 @@ export const TOOL_PRIVACY = {
     customFields: ['customFields'],
     identities: ['identities[]'],
     organisations: ['organisations[]'],
-    freeText: ['provenance[].sentence'],
+    freeText: [
+      'provenance[].sentence',
+      'firstCameVia.reported.source',
+      'firstCameVia.reported.campaign',
+    ],
   },
   list_member_review: {
     members: [
@@ -530,7 +536,12 @@ export const TOOL_PRIVACY = {
   },
   list_activity: {
     members: ['events[]'],
-    freeText: ['events[].title', 'events[].sourceEventId'],
+    freeText: [
+      'events[].title',
+      'events[].sourceEventId',
+      'events[].reportedSource.source',
+      'events[].reportedSource.campaign',
+    ],
     preserve: ['title'],
   },
   get_review_queue: {

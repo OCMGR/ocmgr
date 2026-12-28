@@ -1,8 +1,11 @@
 import {
   type ActivityEvent,
+  adNetworkFrom,
+  attributionFrom,
   type CommunityEvent,
   type ConnectorContext,
   compareInstants,
+  copiesClickId,
   type IdentityFragment,
   instantMillis,
 } from '@ocmgr/core';
@@ -24,6 +27,39 @@ export const VendorEvent = z.object({
   // same reason: a null must not fail the page either.
   location_type: z.string().nullish(),
 });
+/**
+ * The marketing parameters Luma saw on the registration URL, kept as the closed
+ * attribution vocabulary. An ad click ID becomes its network's name here, before
+ * any stored webhook copy exists. Reading its own output gives the same answer,
+ * because a stored webhook is parsed again on replay. Never fails the guest.
+ */
+function marketing(raw: unknown) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const params = raw as Record<string, unknown>;
+  const trimmed = (key: string) => {
+    const value = params[key];
+    return typeof value === 'string' && !copiesClickId(value.trim(), params)
+      ? value.trim()
+      : undefined;
+  };
+  const read = attributionFrom({
+    utmSource: trimmed('utm_source'),
+    utmMedium: trimmed('utm_medium'),
+    utmCampaign: trimmed('utm_campaign'),
+    utmContent: trimmed('utm_content'),
+    utmTerm: trimmed('utm_term'),
+    adNetwork: adNetworkFrom(params) ?? params.ad_network,
+  });
+  if (!read) return null;
+  return {
+    ...(read.utmSource ? { utm_source: read.utmSource } : {}),
+    ...(read.utmMedium ? { utm_medium: read.utmMedium } : {}),
+    ...(read.utmCampaign ? { utm_campaign: read.utmCampaign } : {}),
+    ...(read.utmContent ? { utm_content: read.utmContent } : {}),
+    ...(read.utmTerm ? { utm_term: read.utmTerm } : {}),
+    ...(read.adNetwork ? { ad_network: read.adNetwork } : {}),
+  };
+}
 export const Guest = z.object({
   id: z.string().min(1),
   user_id: z.string().nullish(),
@@ -38,6 +74,7 @@ export const Guest = z.object({
   invited_at: time.nullable(),
   joined_at: time.nullable(),
   event_tickets: z.array(z.object({ checked_in_at: time.nullable() })),
+  attribution_params: z.unknown().transform(marketing).optional(),
 });
 export type Guest = z.infer<typeof Guest>;
 /** Luma's documented online platforms, `unknown` (an unrecognised link) included. */
@@ -131,6 +168,17 @@ export function parseGuest(
   }
   const activities: ActivityEvent[] = [];
   const registration = registrationKey(g);
+  const from = g.attribution_params;
+  const attribution = from
+    ? attributionFrom({
+        utmSource: from.utm_source,
+        utmMedium: from.utm_medium,
+        utmCampaign: from.utm_campaign,
+        utmContent: from.utm_content,
+        utmTerm: from.utm_term,
+        adNetwork: from.ad_network,
+      })
+    : undefined;
   const add = (kind: 'registered' | 'attended', occurredAt: string, extra = {}) =>
     activities.push({
       source: 'luma',
@@ -146,6 +194,7 @@ export function parseGuest(
       type: `event_${kind}`,
       occurredAt,
       ...(event.url ? { ref: event.url } : {}),
+      ...(kind === 'registered' && attribution ? { attribution } : {}),
       payload: {
         title: event.title,
         event_id: event.externalId,

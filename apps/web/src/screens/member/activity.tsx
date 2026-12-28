@@ -6,7 +6,7 @@ import { activityHref, displayUrl } from '../../lib/href.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
 import { localMidnight } from '../../lib/since.js';
 import { DateFilterInput } from '../../ui/Field.js';
-import { ViaTag } from '../../ui/LinkVia.js';
+import { ReportedTag, ViaTag } from '../../ui/LinkVia.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { Control, cx, FilterChip, Lane, Menu, MenuItem, Panel } from '../../ui/primitives.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
@@ -128,6 +128,9 @@ export function ActivityTab({ memberId, erased }: { memberId: string; erased: bo
                 {event.title ?? ''}
               </span>
               {event.attribution && <ViaTag via={event.attribution} />}
+              {event.reportedSource && (
+                <ReportedTag from={event.reportedSource} on={event.source} />
+              )}
               <span className="shrink-0 font-mono text-fine text-muted">
                 <SourceIcon decorative kind={event.source} size={12} /> {sourceName(event.source)}
                 {event.ref !== undefined &&

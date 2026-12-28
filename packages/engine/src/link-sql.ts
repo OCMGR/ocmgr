@@ -1,6 +1,7 @@
 /**
  * Shared SQL for tracked-link reads (ADR 0046).
  */
+import type { AdNetwork, ReportedSource } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -36,6 +37,48 @@ export function decodeLinkCursor(cursor: string, order: Order = 'newest'): [stri
   } catch {
     throw new RequestRefusedError('USAGE', 'cursor is not one this list returned.');
   }
+}
+
+/**
+ * `ReportedSource` read off an `activity_attributions` row, `aa`. A click token
+ * or a lone `utm_term` says nothing a person could read, so neither counts.
+ */
+const REPORTED = {
+  source: sql`lower(coalesce(aa.utm_source, aa.referrer_host, aa.utm_medium))`,
+  campaign: sql`coalesce(aa.utm_campaign, aa.utm_content)`,
+};
+export const reportedColumns = sql`aa.ad_network as reported_network,
+  ${REPORTED.source} as reported_source, ${REPORTED.campaign} as reported_campaign`;
+/** Whether the row says where from. Null when `aa` is an outer join's missing row. */
+export const reportedKnown = sql`(aa.redacted_at is null
+  and coalesce(aa.ad_network, ${REPORTED.source}, ${REPORTED.campaign}) is not null)`;
+
+/**
+ * What a conversion happened on, for an identity `i`: its source, or for a
+ * mapped or pushed one the connector its connection was created with, so a
+ * Calendly booking reads as Calendly and not as a generic push.
+ */
+export const conversionSource = sql`(case when i.source_kind = 'generic'
+  then (select coalesce(nullif(cn.config->>'connector', ''), cn.kind::text)
+    from connections cn where cn.id = i.connection_id)
+  else i.source_kind::text end)`;
+
+export type ReportedColumns = {
+  reported_network: string | null;
+  reported_source: string | null;
+  reported_campaign: string | null;
+};
+
+/** Absent when nothing was reported. */
+export function reportedOf(row: ReportedColumns): ReportedSource | undefined {
+  if (row.reported_network ?? row.reported_source ?? row.reported_campaign ?? null)
+    return {
+      // Written only from the closed vocabulary (`AdNetwork`).
+      adNetwork: row.reported_network as AdNetwork | null,
+      source: row.reported_source,
+      campaign: row.reported_campaign,
+    };
+  return undefined;
 }
 
 /** Retention folds only clicks without a recipient. Keep that cohort separate

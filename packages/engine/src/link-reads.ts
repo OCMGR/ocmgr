@@ -9,7 +9,7 @@
  * have to find it. The two that ride on reads existing without links (the
  * feed and an organisation) answer nothing while the switch is off rather than
  * refusing; the member's clicks, a read of its own, refuse as every link tool
- * does. The member's first link is `list_conversion_attributions` oldest first.
+ * does.
  *
  * Clicks are a person's browser only — bots, previews, scanners and suspect
  * rows are never read — and only personal ones (through a recipient token),
@@ -18,22 +18,30 @@
  */
 import {
   type AttributionBasis,
+  type FirstCameVia,
   type LinkSettings,
   type LinkVia,
   ListMemberLinkClicksInput,
   type ListMemberLinkClicksOutput,
   ORGANISATION_LINKS_LIMIT,
   type OrganisationLinkRow,
+  type ReportedSource,
 } from '@ocmgr/core';
 import { type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
+import { conversionSql } from './attribution.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import {
   attributionPlanRecovery,
+  conversionSource,
   cursorInstant,
   decodeLinkCursor,
   encodeLinkCursor,
+  type ReportedColumns,
+  reportedColumns,
+  reportedKnown,
+  reportedOf,
 } from './link-sql.js';
 import { linkBase, requireLinks } from './links.js';
 import { resolveMemberId } from './member-resolution.js';
@@ -84,6 +92,67 @@ export async function activityLinkVia(
     join tracked_links l on l.id = ca.link_id
     where ca.activity_event_id = any(${sql.param([...activityIds])}::uuid[])`);
   return new Map(rows.rows.map((r) => [r.activity_id, viaOf(settings, r)]));
+}
+
+/** Where the source said each of these conversions came from, by activity id. */
+export async function activityReportedSources(
+  tx: TenantTx,
+  activityIds: readonly string[],
+  settings: LinkSettings,
+): Promise<Map<string, ReportedSource>> {
+  if (!settings.enabled || activityIds.length === 0) return new Map();
+  const rows = await tx.execute<ReportedColumns & { activity_id: string }>(sql`
+    select aa.activity_event_id as activity_id, ${reportedColumns}
+    from activity_attributions aa
+    join activity_events a on a.id = aa.activity_event_id
+    join identities i on i.id = a.identity_id
+    where aa.activity_event_id = any(${sql.param([...activityIds])}::uuid[])
+      and ${reportedKnown} and ${conversionSql()}`);
+  return new Map(
+    rows.rows.flatMap((r) => {
+      const reported = reportedOf(r);
+      return reported ? [[r.activity_id, reported] as const] : [];
+    }),
+  );
+}
+
+/**
+ * The member's oldest conversion with a known source, across every current
+ * account: the tracked link credited with it, or what its source reported.
+ */
+export async function memberFirstCameVia(
+  tx: TenantTx,
+  memberId: string,
+  settings: LinkSettings,
+): Promise<FirstCameVia | undefined> {
+  if (!settings.enabled) return undefined;
+  const rows = await tx.execute<
+    ReportedColumns & { occurred_at: string; on_source: string } & (
+        | ViaRow
+        | { [K in keyof ViaRow]: null }
+      )
+  >(sql`
+    select ${cursorInstant(sql`a.occurred_at`)} as occurred_at, ${conversionSource} as on_source,
+      ${reportedColumns}, ca.link_id, l.host, l.slug, l.channel, l.source, l.campaign, l.content, ca.basis
+    from identities i
+    join activity_events a on a.identity_id = i.id
+    left join conversion_attributions ca on ca.activity_event_id = a.id
+    left join tracked_links l on l.id = ca.link_id
+    left join activity_attributions aa on aa.activity_event_id = a.id
+    where i.member_id = ${memberId}::uuid and ${conversionSql()}
+      and ${notErasedIdentitySql(sql`a.identity_id`)}
+      and (ca.link_id is not null or ${reportedKnown})
+    order by a.occurred_at, a.id
+    limit 1`);
+  const row = rows.rows[0];
+  if (!row) return undefined;
+  const reported = row.link_id === null ? reportedOf(row) : undefined;
+  return {
+    occurredAt: row.occurred_at.replace(/000Z$/, 'Z'),
+    source: row.on_source,
+    ...(row.link_id === null ? {} : { link: viaOf(settings, row) }),
+    ...(reported ? { reported } : {}),
+  };
 }
 
 /**

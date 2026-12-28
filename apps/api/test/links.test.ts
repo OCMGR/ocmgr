@@ -84,6 +84,19 @@ describe.skipIf(databaseUrl() === null)('tracked links over REST', () => {
     expect(audit.events.map((event) => event.action)).toContain('tracked_link.taken_down');
   });
 
+  it('reads the attribution report with each filter the app sends', async () => {
+    vi.stubEnv('OCMGR_LINKS', 'on');
+    const since = new Date(Date.now() - 86_400_000).toISOString().replace(/T.*/, 'T00:00:00Z');
+    const report = (query: string) =>
+      h.request(`/v1/attribution/report?by=link&since=${since}${query}`, { token: h.readToken });
+    for (const query of ['', '&types=events_and_forms', '&types=events_and_forms&source=luma']) {
+      const response = await report(query);
+      expect(response.status, query).toBe(200);
+      expect(await response.json()).toMatchObject({ by: 'link', reported: [] });
+    }
+    expect((await report('&types=joins')).status).toBe(400);
+  });
+
   it('creates, reads, checks and renders a link once the switch is on', async () => {
     vi.stubEnv('OCMGR_LINKS', 'on');
     vi.stubEnv('OCMGR_LINK_POOL_HOSTS', 'goto.community');

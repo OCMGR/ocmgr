@@ -4816,7 +4816,7 @@
       "get": {
         "operationId": "get_attribution_report",
         "summary": "Report conversions by tracked link",
-        "description": "Which tracked links brought registrations, joins, form submissions and sign-ups, grouped by channel (default), source, campaign, content or link, with clicks and unique clicks beside them. Each row splits its conversions by basis: click_token and utm_link are exact (the source reported them), member_time is inferred (the member's own click shortly before: seven days for an event registration, 24 hours otherwise). One unattributed row counts the conversions no link explains, so the rows always sum to totals.conversions. Anonymous clicks count as clicks and never attribute a conversion. event_id narrows to one event's registrations and clicks on links to it. Click counts always exclude bots, previews, scanners and suspect clicks. Set team to true to include staff and classified non-person members. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.\n\nNeeds the `read` scope. The same capability is `get_attribution_report` over MCP and `ocmgr attribution report` at a terminal.",
+        "description": "Which tracked links brought registrations, joins, form submissions and sign-ups, grouped by channel (default), source, campaign, content or link, with clicks and unique clicks beside them. Each row splits its conversions by basis: click_token and utm_link are exact (the source reported them), member_time is inferred (the member's own click shortly before: seven days for an event registration, 24 hours otherwise). One unattributed row counts the conversions no link explains, so the rows always sum to totals.conversions; reported lists where those came from when their source said so (UTMs, a referrer host or an ad network). types: events_and_forms leaves out community joins and sign-ups. Anonymous clicks count as clicks and never attribute a conversion. event_id narrows to one event's registrations and clicks on links to it. Click counts always exclude bots, previews, scanners and suspect clicks. Set team to true to include staff and classified non-person members. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.\n\nNeeds the `read` scope. The same capability is `get_attribution_report` over MCP and `ocmgr attribution report` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -4863,6 +4863,32 @@
             "required": false,
             "description": "Conversions and clicks at or after this instant. Defaults to the last 90 days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope.",
             "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "events_and_forms"
+              ],
+              "description": "all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups."
+            },
+            "required": false,
+            "description": "all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups.",
+            "name": "types",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed."
+            },
+            "required": false,
+            "description": "Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed.",
+            "name": "source",
             "in": "query"
           },
           {
@@ -4951,6 +4977,55 @@
                             ],
                             "description": "For by: link, the short URL; otherwise the key."
                           },
+                          "link": {
+                            "type": "object",
+                            "properties": {
+                              "channel": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "type": "string"
+                              },
+                              "campaign": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "content": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "channel",
+                              "source",
+                              "campaign",
+                              "content"
+                            ],
+                            "description": "For by: link, the link’s labels."
+                          },
+                          "sources": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "source": {
+                                  "type": "string"
+                                },
+                                "conversions": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "source",
+                                "conversions"
+                              ]
+                            },
+                            "description": "The sources these conversions happened on, most first."
+                          },
                           "clicks": {
                             "type": "integer"
                           },
@@ -4986,10 +5061,75 @@
                           "attributed",
                           "key",
                           "label",
+                          "sources",
                           "clicks",
                           "uniqueClicks",
                           "conversions",
                           "unattributed"
+                        ]
+                      }
+                    },
+                    "reported": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "adNetwork": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "google",
+                              "linkedin",
+                              "meta",
+                              "reddit",
+                              "tiktok",
+                              "x",
+                              "yandex",
+                              null
+                            ],
+                            "description": "The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID."
+                          },
+                          "source": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "campaign": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "conversions": {
+                            "type": "integer"
+                          },
+                          "sources": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "source": {
+                                  "type": "string"
+                                },
+                                "conversions": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "source",
+                                "conversions"
+                              ]
+                            },
+                            "description": "The sources these conversions happened on, most first."
+                          }
+                        },
+                        "required": [
+                          "adNetwork",
+                          "conversions",
+                          "sources"
                         ]
                       }
                     },
@@ -5011,6 +5151,10 @@
                         },
                         "unattributed": {
                           "type": "integer"
+                        },
+                        "reported": {
+                          "type": "integer",
+                          "description": "The unattributed conversions whose source reported where from."
                         }
                       },
                       "required": [
@@ -5018,7 +5162,8 @@
                         "click_token",
                         "utm_link",
                         "member_time",
-                        "unattributed"
+                        "unattributed",
+                        "reported"
                       ]
                     }
                   },
@@ -5029,6 +5174,7 @@
                     "team",
                     "modelVersion",
                     "rows",
+                    "reported",
                     "totals"
                   ]
                 }
@@ -5568,7 +5714,7 @@
       "get": {
         "operationId": "explain_attribution",
         "summary": "Explain one conversion’s attribution",
-        "description": "Why one activity is or is not credited to a tracked link: what its source reported (UTMs and referrer host; whether a click token came, never its value), the stored answer, and each basis in precedence order (click_token, utm_link, member_time) with matched, no_key, no_match, ambiguous or not_reached as the resolver would decide it now. A stored answer that differs from today's means the graph moved since; the next sweep or rebuild_attribution settles it. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.\n\nNeeds the `read` scope. The same capability is `explain_attribution` over MCP and `ocmgr attribution explain` at a terminal.",
+        "description": "Why one activity is or is not credited to a tracked link: what its source reported (UTMs, referrer host and ad network; whether a click token came, never its value), the stored answer, and each basis in precedence order (click_token, utm_link, member_time) with matched, no_key, no_match, ambiguous or not_reached as the resolver would decide it now. A stored answer that differs from today's means the graph moved since; the next sweep or rebuild_attribution settles it. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.\n\nNeeds the `read` scope. The same capability is `explain_attribution` over MCP and `ocmgr attribution explain` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -5682,6 +5828,22 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "adNetwork": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "google",
+                            "linkedin",
+                            "meta",
+                            "reddit",
+                            "tiktok",
+                            "x",
+                            "yandex",
+                            null
+                          ]
                         }
                       },
                       "required": [
@@ -5691,7 +5853,8 @@
                         "utmContent",
                         "utmTerm",
                         "clickToken",
-                        "referrerHost"
+                        "referrerHost",
+                        "adNetwork"
                       ],
                       "description": "What the source reported with the conversion, while OCMGR_LINKS was on."
                     },
@@ -38066,6 +38229,120 @@
                       "format": "date-time",
                       "description": "Latest last-seen across the member’s identities (ISO 8601)."
                     },
+                    "firstCameVia": {
+                      "type": "object",
+                      "properties": {
+                        "occurredAt": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "description": "The source the conversion happened on, which reported it."
+                        },
+                        "link": {
+                          "type": "object",
+                          "properties": {
+                            "linkId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "url": {
+                              "type": "string",
+                              "description": "The short link, at its current slug."
+                            },
+                            "channel": {
+                              "type": "string"
+                            },
+                            "source": {
+                              "type": "string"
+                            },
+                            "campaign": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "content": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The item: which issue, post or poster."
+                            },
+                            "basis": {
+                              "type": "string",
+                              "enum": [
+                                "click_token",
+                                "utm_link",
+                                "member_time"
+                              ]
+                            },
+                            "exact": {
+                              "type": "boolean",
+                              "description": "True for click_token and utm_link; false for member_time, which is inferred."
+                            }
+                          },
+                          "required": [
+                            "linkId",
+                            "url",
+                            "channel",
+                            "source",
+                            "campaign",
+                            "content",
+                            "basis",
+                            "exact"
+                          ],
+                          "description": "The tracked link credited with it."
+                        },
+                        "reported": {
+                          "type": "object",
+                          "properties": {
+                            "adNetwork": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "google",
+                                "linkedin",
+                                "meta",
+                                "reddit",
+                                "tiktok",
+                                "x",
+                                "yandex",
+                                null
+                              ],
+                              "description": "The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID."
+                            },
+                            "source": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "utm_source in lower case, else the referrer host, else utm_medium."
+                            },
+                            "campaign": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "utm_campaign, else utm_content."
+                            }
+                          },
+                          "required": [
+                            "adNetwork",
+                            "source",
+                            "campaign"
+                          ],
+                          "description": "What the source reported, when no link explains it."
+                        }
+                      },
+                      "required": [
+                        "occurredAt",
+                        "source"
+                      ],
+                      "description": "Their oldest registration, join, form or sign-up with a known source: the tracked link credited, or what the source reported. Only while OCMGR_LINKS=on."
+                    },
                     "erasedAt": {
                       "type": "string",
                       "description": "When personal data was erased (ISO 8601); else absent."
@@ -40027,6 +40304,48 @@
                             ],
                             "description": "On a conversion a tracked link is credited with: the link and the basis (exact false means inferred from the member’s own click). Only while OCMGR_LINKS=on."
                           },
+                          "reportedSource": {
+                            "type": "object",
+                            "properties": {
+                              "adNetwork": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "google",
+                                  "linkedin",
+                                  "meta",
+                                  "reddit",
+                                  "tiktok",
+                                  "x",
+                                  "yandex",
+                                  null
+                                ],
+                                "description": "The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID."
+                              },
+                              "source": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "utm_source in lower case, else the referrer host, else utm_medium."
+                              },
+                              "campaign": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "utm_campaign, else utm_content."
+                              }
+                            },
+                            "required": [
+                              "adNetwork",
+                              "source",
+                              "campaign"
+                            ],
+                            "description": "Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on."
+                          },
                           "memberRef": {
                             "type": "string",
                             "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
@@ -40845,6 +41164,48 @@
                               "exact"
                             ],
                             "description": "On a conversion a tracked link is credited with: the link and the basis (exact false means inferred from the member’s own click). Only while OCMGR_LINKS=on."
+                          },
+                          "reportedSource": {
+                            "type": "object",
+                            "properties": {
+                              "adNetwork": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "google",
+                                  "linkedin",
+                                  "meta",
+                                  "reddit",
+                                  "tiktok",
+                                  "x",
+                                  "yandex",
+                                  null
+                                ],
+                                "description": "The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID."
+                              },
+                              "source": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "utm_source in lower case, else the referrer host, else utm_medium."
+                              },
+                              "campaign": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "utm_campaign, else utm_content."
+                              }
+                            },
+                            "required": [
+                              "adNetwork",
+                              "source",
+                              "campaign"
+                            ],
+                            "description": "Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on."
                           },
                           "memberRef": {
                             "type": "string",
@@ -54421,6 +54782,48 @@
                                   "exact"
                                 ],
                                 "description": "On a conversion a tracked link is credited with: the link and the basis (exact false means inferred from the member’s own click). Only while OCMGR_LINKS=on."
+                              },
+                              "reportedSource": {
+                                "type": "object",
+                                "properties": {
+                                  "adNetwork": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "enum": [
+                                      "google",
+                                      "linkedin",
+                                      "meta",
+                                      "reddit",
+                                      "tiktok",
+                                      "x",
+                                      "yandex",
+                                      null
+                                    ],
+                                    "description": "The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID."
+                                  },
+                                  "source": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "description": "utm_source in lower case, else the referrer host, else utm_medium."
+                                  },
+                                  "campaign": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "description": "utm_campaign, else utm_content."
+                                  }
+                                },
+                                "required": [
+                                  "adNetwork",
+                                  "source",
+                                  "campaign"
+                                ],
+                                "description": "Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on."
                               }
                             },
                             "required": [

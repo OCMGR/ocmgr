@@ -338,7 +338,7 @@ export interface paths {
     };
     /**
      * Report conversions by tracked link
-     * @description Which tracked links brought registrations, joins, form submissions and sign-ups, grouped by channel (default), source, campaign, content or link, with clicks and unique clicks beside them. Each row splits its conversions by basis: click_token and utm_link are exact (the source reported them), member_time is inferred (the member's own click shortly before: seven days for an event registration, 24 hours otherwise). One unattributed row counts the conversions no link explains, so the rows always sum to totals.conversions. Anonymous clicks count as clicks and never attribute a conversion. event_id narrows to one event's registrations and clicks on links to it. Click counts always exclude bots, previews, scanners and suspect clicks. Set team to true to include staff and classified non-person members. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
+     * @description Which tracked links brought registrations, joins, form submissions and sign-ups, grouped by channel (default), source, campaign, content or link, with clicks and unique clicks beside them. Each row splits its conversions by basis: click_token and utm_link are exact (the source reported them), member_time is inferred (the member's own click shortly before: seven days for an event registration, 24 hours otherwise). One unattributed row counts the conversions no link explains, so the rows always sum to totals.conversions; reported lists where those came from when their source said so (UTMs, a referrer host or an ad network). types: events_and_forms leaves out community joins and sign-ups. Anonymous clicks count as clicks and never attribute a conversion. event_id narrows to one event's registrations and clicks on links to it. Click counts always exclude bots, previews, scanners and suspect clicks. Set team to true to include staff and classified non-person members. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
      *     Needs the `read` scope. The same capability is `get_attribution_report` over MCP and `ocmgr attribution report` at a terminal.
      */
@@ -404,7 +404,7 @@ export interface paths {
     };
     /**
      * Explain one conversion’s attribution
-     * @description Why one activity is or is not credited to a tracked link: what its source reported (UTMs and referrer host; whether a click token came, never its value), the stored answer, and each basis in precedence order (click_token, utm_link, member_time) with matched, no_key, no_match, ambiguous or not_reached as the resolver would decide it now. A stored answer that differs from today's means the graph moved since; the next sweep or rebuild_attribution settles it. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
+     * @description Why one activity is or is not credited to a tracked link: what its source reported (UTMs, referrer host and ad network; whether a click token came, never its value), the stored answer, and each basis in precedence order (click_token, utm_link, member_time) with matched, no_key, no_match, ambiguous or not_reached as the resolver would decide it now. A stored answer that differs from today's means the graph moved since; the next sweep or rebuild_attribution settles it. Refuses with CONFIG unless the operator sets OCMGR_LINKS=on.
      *
      *     Needs the `read` scope. The same capability is `explain_attribution` over MCP and `ocmgr attribution explain` at a terminal.
      */
@@ -7564,6 +7564,10 @@ export interface operations {
         event_id?: string;
         /** @description Conversions and clicks at or after this instant. Defaults to the last 90 days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope. */
         since?: string;
+        /** @description all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups. */
+        types?: 'all' | 'events_and_forms';
+        /** @description Only conversions on this source, as `sources` names it, such as luma or piece:calendly. Clicks are not narrowed. */
+        source?: string;
         /** @description Include staff and classified non-person members. They are excluded by default. */
         team?: boolean;
       };
@@ -7599,6 +7603,18 @@ export interface operations {
               key: string | null;
               /** @description For by: link, the short URL; otherwise the key. */
               label: string | null;
+              /** @description For by: link, the link’s labels. */
+              link?: {
+                channel: string;
+                source: string;
+                campaign: string | null;
+                content: string | null;
+              };
+              /** @description The sources these conversions happened on, most first. */
+              sources: {
+                source: string;
+                conversions: number;
+              }[];
               clicks: number;
               /** @description Per link, count anonymous clicks and recipient-token clicks separately. Within each group a browser counts again after a gap longer than 30 minutes or a change of daily hash. Each click without a browser hash counts once. */
               uniqueClicks: number;
@@ -7610,6 +7626,29 @@ export interface operations {
               };
               unattributed: number;
             }[];
+            reported: {
+              /**
+               * @description The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.
+               * @enum {string|null}
+               */
+              adNetwork:
+                | 'google'
+                | 'linkedin'
+                | 'meta'
+                | 'reddit'
+                | 'tiktok'
+                | 'x'
+                | 'yandex'
+                | null;
+              source?: string | null;
+              campaign?: string | null;
+              conversions: number;
+              /** @description The sources these conversions happened on, most first. */
+              sources: {
+                source: string;
+                conversions: number;
+              }[];
+            }[];
             totals: {
               /** @description Every conversion counted: the three bases plus unattributed. */
               conversions: number;
@@ -7617,6 +7656,8 @@ export interface operations {
               utm_link: number;
               member_time: number;
               unattributed: number;
+              /** @description The unattributed conversions whose source reported where from. */
+              reported: number;
             };
           };
         };
@@ -7818,6 +7859,16 @@ export interface operations {
               /** @description Whether a click token was reported; never its value. */
               clickToken: boolean;
               referrerHost: string | null;
+              /** @enum {string|null} */
+              adNetwork:
+                | 'google'
+                | 'linkedin'
+                | 'meta'
+                | 'reddit'
+                | 'tiktok'
+                | 'x'
+                | 'yandex'
+                | null;
             } | null;
             stored: {
               /** Format: uuid */
@@ -19107,6 +19158,48 @@ export interface operations {
              * @description Latest last-seen across the member’s identities (ISO 8601).
              */
             lastSeen?: string;
+            /** @description Their oldest registration, join, form or sign-up with a known source: the tracked link credited, or what the source reported. Only while OCMGR_LINKS=on. */
+            firstCameVia?: {
+              occurredAt: string;
+              /** @description The source the conversion happened on, which reported it. */
+              source: string;
+              /** @description The tracked link credited with it. */
+              link?: {
+                /** Format: uuid */
+                linkId: string;
+                /** @description The short link, at its current slug. */
+                url: string;
+                channel: string;
+                source: string;
+                campaign: string | null;
+                /** @description The item: which issue, post or poster. */
+                content: string | null;
+                /** @enum {string} */
+                basis: 'click_token' | 'utm_link' | 'member_time';
+                /** @description True for click_token and utm_link; false for member_time, which is inferred. */
+                exact: boolean;
+              };
+              /** @description What the source reported, when no link explains it. */
+              reported?: {
+                /**
+                 * @description The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.
+                 * @enum {string|null}
+                 */
+                adNetwork:
+                  | 'google'
+                  | 'linkedin'
+                  | 'meta'
+                  | 'reddit'
+                  | 'tiktok'
+                  | 'x'
+                  | 'yandex'
+                  | null;
+                /** @description utm_source in lower case, else the referrer host, else utm_medium. */
+                source: string | null;
+                /** @description utm_campaign, else utm_content. */
+                campaign: string | null;
+              };
+            };
             /** @description When personal data was erased (ISO 8601); else absent. */
             erasedAt?: string;
             /** @description Original requested ID after a merge; memberId identifies the survivor holding the accounts. */
@@ -19778,6 +19871,26 @@ export interface operations {
                 /** @description True for click_token and utm_link; false for member_time, which is inferred. */
                 exact: boolean;
               };
+              /** @description Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on. */
+              reportedSource?: {
+                /**
+                 * @description The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.
+                 * @enum {string|null}
+                 */
+                adNetwork:
+                  | 'google'
+                  | 'linkedin'
+                  | 'meta'
+                  | 'reddit'
+                  | 'tiktok'
+                  | 'x'
+                  | 'yandex'
+                  | null;
+                /** @description utm_source in lower case, else the referrer host, else utm_medium. */
+                source: string | null;
+                /** @description utm_campaign, else utm_content. */
+                campaign: string | null;
+              };
               memberRef?: string;
               memberLabel?: string;
               memberResolvable?: string[];
@@ -20060,6 +20173,26 @@ export interface operations {
                 basis: 'click_token' | 'utm_link' | 'member_time';
                 /** @description True for click_token and utm_link; false for member_time, which is inferred. */
                 exact: boolean;
+              };
+              /** @description Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on. */
+              reportedSource?: {
+                /**
+                 * @description The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.
+                 * @enum {string|null}
+                 */
+                adNetwork:
+                  | 'google'
+                  | 'linkedin'
+                  | 'meta'
+                  | 'reddit'
+                  | 'tiktok'
+                  | 'x'
+                  | 'yandex'
+                  | null;
+                /** @description utm_source in lower case, else the referrer host, else utm_medium. */
+                source: string | null;
+                /** @description utm_campaign, else utm_content. */
+                campaign: string | null;
               };
               memberRef?: string;
               memberLabel?: string;
@@ -25419,6 +25552,26 @@ export interface operations {
                     basis: 'click_token' | 'utm_link' | 'member_time';
                     /** @description True for click_token and utm_link; false for member_time, which is inferred. */
                     exact: boolean;
+                  };
+                  /** @description Where the source said a conversion came from, when no tracked link is credited: UTMs, a referrer host or an ad network. Only while OCMGR_LINKS=on. */
+                  reportedSource?: {
+                    /**
+                     * @description The network whose click the URL carried. meta means Facebook or Instagram, paid or not. Never the click ID.
+                     * @enum {string|null}
+                     */
+                    adNetwork:
+                      | 'google'
+                      | 'linkedin'
+                      | 'meta'
+                      | 'reddit'
+                      | 'tiktok'
+                      | 'x'
+                      | 'yandex'
+                      | null;
+                    /** @description utm_source in lower case, else the referrer host, else utm_medium. */
+                    source: string | null;
+                    /** @description utm_campaign, else utm_content. */
+                    campaign: string | null;
                   };
                 }[];
               };

@@ -858,11 +858,13 @@ tracked link:
 ```
 
 The object takes `version` (1), `utmSource`, `utmMedium`, `utmCampaign`,
-`utmContent`, `utmTerm`, `clickToken` (the 16-character `oc_click` value) and
-`referrerHost` (a host name only), and nothing else. Whatever does not conform is
-dropped and the activity is kept: a landing URL, an ad-click id, any other key, an
-untrimmed or over-long value, an email address, or an object that isn't version 1,
-so a key of your own that happens to be called `attribution` costs you nothing.
+`utmContent`, `utmTerm`, `clickToken` (the 16-character `oc_click` value),
+`referrerHost` (a host name only) and `adNetwork` (`google`, `linkedin`, `meta`,
+`reddit`, `tiktok`, `x` or `yandex`), and nothing else. Whatever does not conform is
+dropped and the activity is kept: a landing URL, an ad-click id (also inside a UTM,
+as in `gclid=…`), any other key, an untrimmed or over-long value, an email address,
+or an object that isn't version 1, so a key of your own that happens to be called
+`attribution` costs you nothing.
 
 API-key clients may POST this JSON directly to `/v1/sources/<connectionId>/push`.
 A push is history for tag-filtered routing unless it says it is live: add
@@ -1282,6 +1284,16 @@ the earliest ticket check-in (`attendance_basis: checked_in`), otherwise the
 first virtual join-link click (`joined_link`), which is a proxy for attendance.
 Invitations without registration times are not registrations. A declined guest
 in polling does not supply a cancellation timestamp, so none is invented.
+While `OCMGR_LINKS=on`, a registration keeps the UTMs Luma saved with it. Luma
+also saves ad click IDs, such as `gclid`. Datum keeps the name of the ad network
+and never stores the ID or a UTM that repeats it. `meta` means that the person
+followed a link on Facebook or Instagram, which adds the same ID to ads and
+ordinary posts.
+The first complete poll with `OCMGR_LINKS=on` reads each guest list once more and
+fills these values in for earlier registrations. It does so again if you turn links
+off and then on.
+Links > **Where signups came from** shows the totals, and
+`ocmgr attribution report --by link --source luma --json` returns them.
 Each registration is keyed by the guest and Luma's `registered_at`
 (`guest:<id>:<registered_at>:registered`), and a cancellation by the
 registration it cancels (`…:cancelled`). Different source timestamps retain
@@ -1321,8 +1333,8 @@ Datum converts poll and webhook timestamps to UTC milliseconds and records one `
 Email fragments default to unverified. `trustEmails: true` verifies only guests
 with a Luma account ID and no invitation time; host-added guests remain
 unverified. With the default, registrants may stay separate from their Slack
-accounts or require human review. No phone, wallet, registration answers,
-marketing attribution, ticket amounts or event descriptions enter the graph.
+accounts or require human review. No phone, wallet, registration answers, ad
+click IDs, ticket amounts or event descriptions enter the graph.
 Event metadata updates on reschedule and rename; personal activities stay
 append-only. Event and guest webhooks can carry an older event snapshot,
 so the authenticated worker checks `/v1/calendars/get` and `/v1/events/get`
