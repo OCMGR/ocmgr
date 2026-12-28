@@ -49,6 +49,26 @@ import { ensureBackupToolsOnPath, hasPostQuantumAge, pqRecipient } from './backu
 const BASE = 'postgres://u:p@localhost:5432/db';
 
 describe('the environment schema', () => {
+  it('checks HubSpot app settings on web and isolated workers without printing credentials', () => {
+    const client = {
+      DATABASE_URL: BASE,
+      OCMGR_HUBSPOT_APP_ID: '123',
+      OCMGR_HUBSPOT_APP_CLIENT_ID: 'client',
+      OCMGR_HUBSPOT_APP_CLIENT_SECRET: 'hubspot-secret',
+    };
+    const worker = { ...client, OCMGR_HUBSPOT_APP_GRANT_KEY: 'b'.repeat(64) };
+    expect(checkEnv(worker).ok).toBe(true);
+    expect(checkEnv({ ...client, OCMGR_AUTH_SECRET: 'a'.repeat(32) }).ok).toBe(true);
+    expect(checkEnv(client).ok).toBe(false);
+    for (const key of Object.keys(worker).filter((name) => name.startsWith('OCMGR_'))) {
+      const report = checkEnv({ ...worker, [key]: '' });
+      expect(report.ok).toBe(false);
+      expect(JSON.stringify(report)).not.toContain('hubspot-secret');
+      expect(JSON.stringify(report)).not.toContain(worker.OCMGR_HUBSPOT_APP_GRANT_KEY);
+    }
+    expect(checkEnv({ ...worker, OCMGR_HUBSPOT_APP_GRANT_KEY: 'bad' }).ok).toBe(false);
+  });
+
   it('reports incomplete Google Sheets app settings without disclosing their values', () => {
     const settings = {
       OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'sheets-client',

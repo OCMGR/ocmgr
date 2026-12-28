@@ -373,6 +373,10 @@ export const EnvSchema = z.object({
     .optional(),
   OCMGR_HUBSPOT_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_HUBSPOT_APP_CLIENT_SECRET: z.string().min(1).optional(),
+  OCMGR_HUBSPOT_APP_GRANT_KEY: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   // The instance's own Typeform app: both variables, or neither.
   OCMGR_TYPEFORM_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_TYPEFORM_APP_CLIENT_SECRET: z.string().min(1).optional(),
@@ -555,12 +559,15 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
     );
     if (problem) issues.push(problem);
   }
-  const sheets = OAUTH_INSTANCE_APP_ENV['piece:google-sheets'];
-  const workerKey = subject.OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY;
-  if (workerKey || sheets.some((key) => subject[key] !== undefined)) {
-    for (const key of workerKey ? sheets : [...sheets, 'OCMGR_AUTH_SECRET'])
+  for (const [kind, name, grantKey] of [
+    ['piece:google-sheets', 'Google Sheets', 'OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY'],
+    ['piece:hubspot', 'HubSpot', 'OCMGR_HUBSPOT_APP_GRANT_KEY'],
+  ] as const) {
+    const inputs = OAUTH_INSTANCE_APP_ENV[kind];
+    if (!subject[grantKey] && !inputs.some((key) => subject[key] !== undefined)) continue;
+    for (const key of subject[grantKey] ? inputs : [...inputs, 'OCMGR_AUTH_SECRET'])
       if (!subject[key]?.trim() && !issues.some((issue) => issue.key === key))
-        issues.push({ key, message: 'is required for the Google Sheets instance app' });
+        issues.push({ key, message: `is required for the ${name} instance app` });
   }
   if (!!subject.OCMGR_OAUTH_RELAY_URL !== !!subject.OCMGR_CELL_SLUG)
     issues.push({

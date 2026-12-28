@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { signForward } from '@ocmgr/auth/polar-webhook';
+import { oauthInstanceApp } from '@ocmgr/connector-oauth';
 import { CONNECTORS, connectorForConnection } from '@ocmgr/connectors';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
@@ -184,6 +185,36 @@ describe.skipIf(databaseUrl() === null)('the instance HubSpot app (ADR 0026 amen
         .where(eq(schema.auditEvents.action, 'connection.connected')),
     );
     expect(audit?.subjects).toMatchObject({ connectionId: id, app: 'instance' });
+  });
+
+  it('refreshes web consent on the pieces worker without storing app credentials or the worker key', async () => {
+    const id = await create(h.workspaceId);
+    expect((await connect(owner, id, 1077)).status).toBe(302);
+    const run = <T>(fn: Parameters<typeof h.t.db.tenant<T>>[1]) => h.t.db.tenant(h.workspaceId, fn);
+    const stored = await run((tx) => readCredentials(tx, id));
+    await run((tx) => setCredentials(tx, id, { ...stored, expires_at: new Date(0).toISOString() }));
+    const app = oauthInstanceApp('piece:hubspot');
+    if (!app) throw new Error('Missing HubSpot app');
+    const auth = process.env.OCMGR_AUTH_SECRET;
+    const key = process.env.OCMGR_HUBSPOT_APP_GRANT_KEY;
+    vi.stubEnv('OCMGR_AUTH_SECRET', undefined);
+    vi.stubEnv('OCMGR_HUBSPOT_APP_GRANT_KEY', app.grantKey.toString('hex'));
+    provider.mockReset().mockImplementation(hubspot(1077));
+    try {
+      const row = await connection(h.workspaceId, id);
+      const refreshed = await resolveConnectionCredentials(run, row, connectorForConnection);
+      expect(refreshed.accessToken).toBe('access-1077-refresh_token');
+      expect(refreshed.clientSecret).toBeUndefined();
+    } finally {
+      vi.stubEnv('OCMGR_AUTH_SECRET', auth);
+      vi.stubEnv('OCMGR_HUBSPOT_APP_GRANT_KEY', key);
+    }
+    expect(provider).toHaveBeenCalledTimes(1);
+    const saved = await run((tx) => readCredentials(tx, id));
+    expect(saved.instance_grant).toBe(stored.instance_grant);
+    expect(saved.clientId).toBeUndefined();
+    expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
+    expect(JSON.stringify(saved)).not.toContain(app.grantKey.toString('hex'));
   });
 
   it('refreshes with the instance credentials, never stores them, and releases on uninstall', async () => {
