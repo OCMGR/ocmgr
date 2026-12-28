@@ -1039,6 +1039,14 @@ it('reads where a registration came from: its UTMs and an ad network, never the 
     version: 1,
     adNetwork: 'meta',
   });
+  expect(
+    from({
+      GCLID: 'Private/Click',
+      utm_source: 'google',
+      utm_term: 'Private%2FClick',
+      utm_campaign: 'spring-private/click',
+    }).activities[0]?.attribution,
+  ).toEqual({ version: 1, utmSource: 'google', adNetwork: 'google' });
   // Nothing captured, or a shape Luma does not document, never costs the guest.
   for (const odd of [null, undefined, {}, 'utm', [], { utm_source: 5, gclid: '' }])
     expect(from(odd).activities[0]).not.toHaveProperty('attribution');
@@ -1071,10 +1079,13 @@ it('re-reads settled guest lists once links are on, to fill in where registratio
     },
   };
   const sources = new Set<unknown>();
-  const walk = async () => {
+  const walk = async (afterPage?: (page: number) => unknown) => {
     let cursor: LumaCursor | null = null;
+    let pages = 0;
     do {
       const page = await connector.backfill(context, cursor);
+      pages += 1;
+      afterPage?.(pages);
       for (const a of page.activities) sources.add(a.attribution?.utmSource);
       context.pieceStore = page.pieceStore ?? {};
       cursor = page.nextCursor;
@@ -1090,5 +1101,17 @@ it('re-reads settled guest lists once links are on, to fill in where registratio
   expect(sources).toContain('linkedin');
   await walk();
   expect(guestReads).toHaveLength(2);
+  // Registrations read while links were off lost theirs, so they are read again.
+  vi.stubEnv('OCMGR_LINKS', 'off');
+  await walk();
+  vi.stubEnv('OCMGR_LINKS', 'on');
+  // Turned off part way: the walk ends, and the re-read is still owed.
+  await walk((page) => page === 1 && vi.stubEnv('OCMGR_LINKS', 'off'));
+  expect(guestReads).toHaveLength(4);
+  vi.stubEnv('OCMGR_LINKS', 'on');
+  await walk();
+  expect(guestReads).toHaveLength(6);
+  await walk();
+  expect(guestReads).toHaveLength(6);
   vi.unstubAllEnvs();
 });

@@ -1285,10 +1285,11 @@ Invitations without registration times are not registrations. A declined guest
 in polling does not supply a cancellation timestamp, so none is invented.
 While `OCMGR_LINKS=on`, a registration keeps the UTMs Luma saved with it. Luma
 also saves ad click IDs, such as `gclid`. Datum keeps the name of the ad network
-and drops the ID before it stores anything. `meta` means that the person followed
+and never stores the ID or a UTM that repeats it. `meta` means that the person followed
 a link on Facebook or Instagram, which adds the same ID to ads and ordinary posts.
 The first complete poll with `OCMGR_LINKS=on` reads each guest list once more and
-fills these values in for earlier registrations.
+fills these values in for earlier registrations. It does so again if you turn links
+off and then on.
 Links > **Where signups came from** shows the totals, and
 `ocmgr attribution report --by link --source luma --json` returns them.
 Each registration is keyed by the guest and Luma's `registered_at`

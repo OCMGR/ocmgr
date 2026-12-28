@@ -193,6 +193,7 @@ export const TOOL_PRIVACY = {
   },
   explain_attribution: {
     members: ['', 'stored'],
+    freeText: ['reported.utmSource'],
   },
   list_member_link_clicks: {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',

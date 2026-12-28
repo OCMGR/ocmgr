@@ -318,6 +318,12 @@ describe('graph-aware projection', () => {
       events: [{ id: identity, memberId: id, source: 'luma', reportedSource: reported }],
     });
     expect(JSON.stringify(activity)).not.toMatch(/ada example/i);
+    const why = await project('explain_attribution', {
+      id: identity,
+      memberId: id,
+      reported: { utmSource: 'Ada Example', utmMedium: 'email' },
+    });
+    expect(JSON.stringify(why)).not.toMatch(/ada example/i);
     // A report has no member to scrub against, so only the network and the counts stay.
     expect(
       await project('get_attribution_report', {

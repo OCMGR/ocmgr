@@ -16,15 +16,26 @@ import { looksLikeEmail } from './looks-like-email.js';
 /** Rounds of percent-decoding worth reading: a value still encoded past this is refused. */
 const DECODE_ROUNDS = 4;
 
-/** The label with its ASCII characters percent-decoded to a fixed point, or null if it never settles. */
-function decodedLabel(value: string): string | null {
-  let current = value;
+function percentDecoded(value: string): string {
+  return value.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      );
+    }
+  });
+}
+
+/** The label as written and after each round of decoding, or null if it never settles. */
+function labelForms(value: string): string[] | null {
+  const forms = [value];
   for (let round = 0; round < DECODE_ROUNDS; round += 1) {
-    const next = current.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)),
-    );
-    if (next === current) return current;
-    current = next;
+    const current = forms[round] as string;
+    const next = percentDecoded(current);
+    if (next === current) return forms;
+    forms.push(next);
   }
   return null;
 }
@@ -46,8 +57,9 @@ export const AttributionLabel = z
   .refine(
     (value) => {
       if (value.trim() !== value || /\p{Cc}/u.test(value)) return false;
-      const decoded = decodedLabel(value);
-      return decoded !== null && !looksLikeEmail(decoded) && !holdsClickId(decoded);
+      // Every form, because decoding can break up an address as well as reveal one.
+      const forms = labelForms(value);
+      return forms !== null && !forms.some((form) => looksLikeEmail(form) || holdsClickId(form));
     },
     {
       message:
@@ -101,29 +113,42 @@ const AD_CLICK_PARAMS: Readonly<Record<string, AdNetwork>> = Object.freeze({
   fbclid: 'meta',
 });
 
-const CLICK_ID_IN_TEXT = new RegExp(
-  `(?:^|[^a-z0-9_])(?:${Object.keys(AD_CLICK_PARAMS).join('|')})=`,
-  'i',
-);
+/** Every click ID name to keep out of a label, including two whose network is not reported. */
+const CLICK_ID_NAMES = [...Object.keys(AD_CLICK_PARAMS), 'dclid', 'msclkid'];
+/** A name with a value as long as a real ID, so that "gclid=off" in a campaign name stays. */
+const CLICK_ID_IN_TEXT = new RegExp(`(?:${CLICK_ID_NAMES.join('|')})\\s*[=:]\\s*[\\w.-]{10}`, 'i');
 function holdsClickId(text: string): boolean {
   return CLICK_ID_IN_TEXT.test(text);
 }
 
-/** The click IDs themselves, only to keep them out of the values stored beside them. */
-export function adClickIds(params: Readonly<Record<string, unknown>>): string[] {
-  return Object.keys(AD_CLICK_PARAMS).flatMap((name) => {
-    const value = params[name];
-    return typeof value === 'string' && value.trim() !== '' ? [value.trim()] : [];
-  });
+/** The click IDs a URL carried, by lower-case name. */
+function clickIdsIn(params: Readonly<Record<string, unknown>>): Map<string, string> {
+  return new Map(
+    Object.entries(params).flatMap(([key, value]) => {
+      const name = key.toLowerCase();
+      const id = typeof value === 'string' ? value.trim() : '';
+      return id !== '' && CLICK_ID_NAMES.includes(name) ? [[name, id] as const] : [];
+    }),
+  );
+}
+
+/**
+ * Whether a label repeats a click ID that came beside it, because a template can
+ * copy one into a UTM. A short value counts only when it is the whole label: no
+ * real ID is under 8 characters, and "1" is in many campaign names.
+ */
+export function copiesClickId(label: string, params: Readonly<Record<string, unknown>>): boolean {
+  const lower = (value: string) => (labelForms(value) ?? [value]).map((form) => form.toLowerCase());
+  const ids = [...clickIdsIn(params).values()].flatMap(lower);
+  return lower(label).some((form) =>
+    ids.some((id) => form === id || (id.length >= 8 && form.includes(id))),
+  );
 }
 
 /** The network named by the click ID parameters a URL carried, without keeping any of them. */
 export function adNetworkFrom(params: Readonly<Record<string, unknown>>): AdNetwork | undefined {
-  for (const [name, network] of Object.entries(AD_CLICK_PARAMS)) {
-    const value = params[name];
-    if (typeof value === 'string' && value.trim() !== '') return network;
-  }
-  return undefined;
+  const ids = clickIdsIn(params);
+  return Object.entries(AD_CLICK_PARAMS).find(([name]) => ids.has(name))?.[1];
 }
 
 export const ActivityAttribution = z.strictObject({

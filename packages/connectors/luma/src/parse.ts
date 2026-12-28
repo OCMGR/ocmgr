@@ -1,11 +1,11 @@
 import {
   type ActivityEvent,
-  adClickIds,
   adNetworkFrom,
   attributionFrom,
   type CommunityEvent,
   type ConnectorContext,
   compareInstants,
+  copiesClickId,
   type IdentityFragment,
   instantMillis,
 } from '@ocmgr/core';
@@ -36,14 +36,11 @@ export const VendorEvent = z.object({
 function marketing(raw: unknown) {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const params = raw as Record<string, unknown>;
-  const clickIds = adClickIds(params);
   const trimmed = (key: string) => {
     const value = params[key];
-    // A template can copy the click ID into a UTM. That one is dropped too.
-    if (typeof value !== 'string') return undefined;
-    const label = value.trim();
-    const copied = clickIds.some((id) => label === id || (id.length >= 8 && label.includes(id)));
-    return copied ? undefined : label;
+    return typeof value === 'string' && !copiesClickId(value.trim(), params)
+      ? value.trim()
+      : undefined;
   };
   const read = attributionFrom({
     utmSource: trimmed('utm_source'),
