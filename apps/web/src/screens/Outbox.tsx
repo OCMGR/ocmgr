@@ -527,14 +527,20 @@ function Deliveries({
 
   const destination = destinations.data?.destinations.find((d) => d.id === query.destinationId);
   // Destination workflow results are owner-only even when a demo shares its runs.
+  // A webhook can report too, so explain it once someone filters by workflow.
   // Agent subscriptions have their own visibility rules.
   const ownerOnlyResults =
     enabled &&
     !owner &&
     destination &&
-    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier', 'discourse_workflows'].includes(
-      destination.type,
-    );
+    (!!query.workflow ||
+      [
+        'claude_routine',
+        'chatgpt_workspace_agent',
+        'n8n',
+        'zapier',
+        'discourse_workflows',
+      ].includes(destination.type));
   const detail = active && (
     <Receipt
       key={active.id}
@@ -918,10 +924,12 @@ function Deliveries({
       )}
       {ownerOnlyResults && (
         <p className="border-b border-rule px-4 py-2 text-fine text-muted md:px-6">
-          Only owners can see workflow results for this destination in Outbox.{' '}
+          Only owners can see workflow results for this destination in Outbox. Runs shared with you
+          appear in{' '}
           <Link className={textLink} to="/automations">
-            View runs in Automations
+            Automations
           </Link>
+          .
         </p>
       )}
       {lagging && (

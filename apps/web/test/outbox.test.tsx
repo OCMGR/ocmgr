@@ -894,7 +894,8 @@ it.each(['viewer', 'member', 'owner'] as const)(
       expect(screen.queryByText(/Only owners can see/)).toBeNull();
     } else {
       expect(screen.getByText(/Only owners can see/)).toBeVisible();
-      expect(screen.getByRole('link', { name: 'View runs in Automations' })).toHaveAttribute(
+      const notice = within(screen.getByText(/Only owners can see/));
+      expect(notice.getByRole('link', { name: 'Automations' })).toHaveAttribute(
         'href',
         '/automations',
       );
@@ -903,6 +904,9 @@ it.each(['viewer', 'member', 'owner'] as const)(
       expect(screen.getByLabelText('Destination')).toHaveValue('d');
       await user.selectOptions(screen.getByLabelText('Destination'), 'wh');
       expect(screen.queryByText(/Only owners can see/)).toBeNull();
+      // A webhook may never report, so it says so only when results are asked for.
+      await user.selectOptions(screen.getByLabelText('Workflow'), 'completed');
+      expect(screen.getByText(/Only owners can see/)).toBeVisible();
     }
   },
 );
