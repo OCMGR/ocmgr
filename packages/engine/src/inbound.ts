@@ -97,7 +97,7 @@ import {
   inboundAccounts,
   inboundJobSubject,
   memberJobGroup,
-  namesAccount,
+  PERSON_PIECES,
 } from './inbound-job-group.js';
 import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
@@ -1378,7 +1378,7 @@ const unattributed = sql`(${e.adapter} = 'connector' and ${e.redactedAt} is null
  * Read as the app role before the erasure takes its locks, each connection
  * once and in small pages, because a paused source can hold days of
  * deliveries. One that arrives after this read is not looked for: like any
- * later delivery about an erased person, it is cleared when it is processed.
+ * later delivery, processing it drops the erased person's records.
  */
 export async function findUnattributedInbound(
   db: TenantDb,
@@ -1423,15 +1423,15 @@ export async function findUnattributedInbound(
           .where(inArray(e.id, page)),
       );
       for (const row of rows) {
-        const ids = inboundAccounts(row).map(storableText);
-        for (const { externalId, matched } of people)
-          if (ids.some((id) => namesAccount(row.kind, id, externalId))) matched.push(row.id);
+        const ids = new Set(inboundAccounts(row).map(storableText));
+        for (const { externalId, matched } of people) if (ids.has(externalId)) matched.push(row.id);
       }
     }
   }
 }
 
-/** The accounts of these identities whose connections a webhook can deliver to. */
+/** The accounts of these identities that `inboundAccounts` can name. Circle and
+ * most pieces send only references, so their backlogs are not worth reading. */
 export async function inboundAccountsOf(
   tx: TenantTx,
   ids: readonly string[],
@@ -1441,7 +1441,8 @@ export async function inboundAccountsOf(
     select i.connection_id, i.external_id from identities i
     join connections c on c.id = i.connection_id
     where i.id = any(${sql.param(ids)}::uuid[])
-      and (c.kind <> 'generic' or c.config->>'connector' like 'piece:%')`);
+      and c.kind <> 'circle'
+      and (c.kind <> 'generic' or c.config->>'connector' = any(${sql.param(PERSON_PIECES)}::text[]))`);
   return rows.map((row) => ({ connectionId: row.connection_id, externalId: row.external_id }));
 }
 
@@ -2658,15 +2659,15 @@ async function processInboundOnce(
             );
       const [row] = await tx.select().from(e).where(eq(e.id, id)).for('update');
       if (!row || row.dispatchedAt || row.status === 'failed') return null;
-      if (row.effects)
+      // An erasure may have cleared it while its page was being prepared.
+      const cleared = row.redactedAt && row.payload === null;
+      const saved = row.effects && { ...row.effects, connectionId: row.connectionId };
+      if (saved && (!cleared || (await canRecoverClearedEffects(tx, saved))))
         return inspect(tx, {
-          ...row.effects,
-          connectionId: row.connectionId,
+          ...saved,
           ...(dispatch?.deferSuccess ? { successConnectionId: row.connectionId } : {}),
         });
-      // An erasure cleared it while its page was being prepared.
-      if (row.redactedAt && row.payload === null)
-        throw new DiscardPreparedDelivery(ERASED_DELIVERY);
+      if (cleared) throw new DiscardPreparedDelivery(ERASED_DELIVERY);
       // SHARE unless this delivery rewrites settings or CRM assertion state: a settings or
       // credential write still waits for this commit, but a webhook receipt for
       // the same connection (SHARE too, `readCredentialsForReceipt`) can

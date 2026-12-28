@@ -5,7 +5,6 @@ import {
   type InboundGroupInput,
   inboundAccounts,
   inboundJobGroup,
-  namesAccount,
 } from '../src/inbound-job-group.js';
 import { InboundJobPayload, inboundJobs } from '../src/inbound-jobs.js';
 
@@ -240,6 +239,59 @@ describe('inbound scheduling groups', () => {
       ['1', '2', 'attendee-3', '5', '9', 'person-6'],
     ],
     [
+      'a Bevy record without its array',
+      { kind: 'bevy', payload: [{ type: 'chaptermember', data: { id: 8, user_id: 42 } }] },
+      ['42'],
+    ],
+    [
+      'Bevy accounts as the connector stores them',
+      {
+        kind: 'bevy',
+        payload: [
+          { type: 'user', data: [{ id: ' 0042 ' }] },
+          { type: 'attendee', data: [{ id: 3, user_id: '0' }] },
+        ],
+      },
+      ['42', 'attendee-3'],
+    ],
+    [
+      'the author of a Discourse post in an event Datum ignores',
+      {
+        kind: 'discourse',
+        headers: { 'x-discourse-event': 'post_edited' },
+        payload: { post: { user_id: 7 } },
+      },
+      ['7'],
+    ],
+    [
+      'a Gradual account after its site and port',
+      {
+        kind: 'gradual',
+        config: { baseUrl: 'https://example.com:8443/hub' },
+        payload: { userId: '42' },
+      },
+      ['example.com:8443:42'],
+    ],
+    [
+      'a Bettermode account after its region and network',
+      {
+        kind: 'bettermode',
+        config: { networkId: 'n:1' },
+        payload: { data: { name: 'member.created', object: { id: 'u1' } } },
+      },
+      ['us:n:1:u1'],
+    ],
+    [
+      'nobody when a Vanilla comment does not say who wrote it',
+      { kind: 'vanilla', payload: { comment: { commentID: 1 }, discussion: { insertUserID: 5 } } },
+      [],
+    ],
+    [
+      'the author of a flat Vanilla comment',
+      { kind: 'vanilla', payload: { commentID: 20, insertUserID: 99 } },
+      ['99'],
+    ],
+    [
       'the author of a Vanilla comment, not of its discussion',
       {
         kind: 'vanilla',
@@ -272,16 +324,6 @@ describe('inbound scheduling groups', () => {
     ['nobody in another adapter', { kind: 'luma', adapter: 'push' }, []],
   ])('names %s for erasure', (_, overrides, expected) => {
     expect(inboundAccounts(input(overrides))).toEqual(expected);
-  });
-
-  it('compares an account without the site its connector puts first, and exactly', () => {
-    expect(namesAccount('gradual', 'u1', 'example.gradual.com:u1')).toBe(true);
-    expect(namesAccount('gradual', '42', 'example.gradual.com:department:42')).toBe(false);
-    expect(namesAccount('gradual', 'department:42', 'example.gradual.com:department:42')).toBe(
-      true,
-    );
-    expect(namesAccount('bettermode', 'u1', 'eu:n1:u1')).toBe(true);
-    expect(namesAccount('luma', 'g1', 'guest:g1')).toBe(false);
   });
 
   it('keeps all-form Typeform subjects scoped to their form', () => {
