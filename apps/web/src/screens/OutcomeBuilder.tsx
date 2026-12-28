@@ -46,6 +46,7 @@ import {
   letter,
   type Option,
   type Options,
+  outcomeSource,
   type Plan,
   preset,
   question,
@@ -476,7 +477,7 @@ export function Builder({
     (d.startSegment && d.startSegment === d.goalSegment) ||
     d.audience.some((a) => a.id === d.startSegment || (a.id === d.goalSegment && !a.exclude));
   const badHours = !(d.hours > 0 && d.hours <= 8760 && Number.isInteger(d.hours));
-  const ready =
+  const questionReady =
     !conflict &&
     !sameMilestone &&
     (d.start !== 'milestone' || !!d.startMilestone) &&
@@ -489,8 +490,8 @@ export function Builder({
     (d.start !== 'question' || !!d.rule) &&
     (d.start !== 'activity' || !!d.startActivity) &&
     (d.goal !== 'segment' || !!d.goalSegment) &&
-    (d.goal !== 'activity' || !!d.goalActivity) &&
-    !d.groups?.some((g) => g.workflow === '');
+    (d.goal !== 'activity' || !!d.goalActivity);
+  const ready = questionReady && !d.groups?.some((g) => g.workflow === '');
   const test = isTest(d);
   // The size of change to look for does not change who would have qualified.
   const { change: _change, people: _people, ...matching } = d;
@@ -567,7 +568,9 @@ export function Builder({
         <option value="">{empty}</option>
         {d[key] && !list.some((a) => a.id === d[key]) && (
           <option value={d[key]} disabled>
-            Unavailable
+            {key === 'source' || key === 'startSource'
+              ? `${sourceName(d[key])} (unavailable)`
+              : 'Unavailable'}
           </option>
         )}
         {list.map((v) => (
@@ -625,7 +628,7 @@ export function Builder({
   }
 
   const review = () => stage(base);
-  const summary = ready
+  const summary = questionReady
     ? question(d, o)
     : chosen && target && badHours
       ? 'Enter a whole number of hours, from 1 to 8,760.'
@@ -873,7 +876,11 @@ export function Builder({
                 ? 'Choose different start, audience and target segments.'
                 : chosen && target && badHours
                   ? 'Enter a whole number of hours, from 1 to 8,760.'
-                  : 'Complete your choices to preview recent matches.'}
+                  : questionReady
+                    ? o.starts.length
+                      ? 'Choose an action for each group to preview recent matches.'
+                      : 'Connect a workflow to preview recent matches.'
+                    : 'Complete your choices to preview recent matches.'}
         </p>
       )}
       {ready && (!preview.data || preview.isError) && (
@@ -926,7 +933,7 @@ export function Builder({
         ? `Ada enters ${label(o.segments, d.goalSegment)}`
         : d.start === 'segment' && d.goal === 'reply'
           ? 'Jo replies to another member’s question' +
-            (d.source ? ` on ${label(o.sources, d.source)}` : '')
+            (d.source ? ` on ${outcomeSource(o, d.source)}` : '')
           : success(d, o),
     ],
   ];

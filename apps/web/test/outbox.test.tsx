@@ -864,6 +864,40 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   expect(document.body.textContent).not.toContain(fire);
 });
 
+it.each(['viewer', 'owner'] as const)(
+  'explains destination run visibility for a %s',
+  async (role) => {
+    setAuth({ role, workflows: true });
+    server.use(
+      http.get('/v1/destinations', () =>
+        HttpResponse.json({
+          configured: true,
+          destinations: [{ id: 'd', type: 'discourse_workflows', config: { workflow: 'Welcome' } }],
+        }),
+      ),
+      http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [] })),
+    );
+    const { user } = mountAt('/outbox?destination=d');
+    await screen.findByRole('option', { name: /Discourse.*Welcome/ });
+    await user.selectOptions(screen.getByLabelText('Workflow'), 'completed');
+    if (role === 'owner') {
+      await screen.findByText(/No deliveries in this view/);
+      expect(screen.queryByText(/Only owners can see/)).toBeNull();
+    } else {
+      expect(screen.getByText(/Only owners can see/)).toBeVisible();
+      expect(screen.getByRole('link', { name: 'View runs in Automations' })).toHaveAttribute(
+        'href',
+        '/automations',
+      );
+      await user.click(await screen.findByRole('button', { name: 'Clear workflow filter' }));
+      expect(screen.getByLabelText('Workflow')).toHaveValue('');
+      expect(screen.getByLabelText('Destination')).toHaveValue('d');
+      await user.click(screen.getByRole('button', { name: 'Clear destination filter' }));
+      expect(screen.queryByText(/Only owners can see/)).toBeNull();
+    }
+  },
+);
+
 it('links a Discourse receipt to its execution', async () => {
   setAuth({ workflows: true });
   const runId = '00000000-0000-4000-8000-000000000003';

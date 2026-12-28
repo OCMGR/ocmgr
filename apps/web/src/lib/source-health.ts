@@ -40,11 +40,11 @@ export function sourceName(connection: Connection): string {
   return { pdl: 'People Data Labs', apollo: 'Apollo' }[connection.provider];
 }
 
-// For a one-off CSV, this server state means the import finished and no newer file is staged.
-export function isCompletedCsv(connection: Connection): boolean {
+// For a one-off CSV or Slack export, this server state means the import finished and no newer file is staged.
+export function isCompletedImport(connection: Connection): boolean {
+  const kind = connection.connector ?? connection.kind;
   return (
-    (connection.connector ?? connection.kind) === 'csv' &&
-    connection.health?.state === 'no_recent_data'
+    (kind === 'csv' || kind === 'slack-export') && connection.health?.state === 'no_recent_data'
   );
 }
 
@@ -52,7 +52,7 @@ export function isCompletedCsv(connection: Connection): boolean {
 export function sourceHealth(connection: Connection): { state: SourceState; sentence: string } {
   if (!connection.health) return legacySourceHealth(connection);
   const state = connection.health.state;
-  if (isCompletedCsv(connection)) {
+  if (isCompletedImport(connection)) {
     const { lastRun, lastSuccessAt } = connection;
     // Inbound uploads throttle updates to lastSuccessAt. The run records each batch's finish.
     const at = (lastRun?.status === 'succeeded' ? lastRun.finishedAt : undefined) ?? lastSuccessAt;

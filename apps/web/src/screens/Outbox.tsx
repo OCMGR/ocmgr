@@ -526,6 +526,15 @@ function Deliveries({
   const sink = sinks.data?.sinks.find((s) => s.id === query.destinationId);
 
   const destination = destinations.data?.destinations.find((d) => d.id === query.destinationId);
+  // Destination workflow results are owner-only even when a demo shares its runs.
+  // Agent subscriptions have their own visibility rules.
+  const ownerOnlyResults =
+    enabled &&
+    !owner &&
+    destination &&
+    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier', 'discourse_workflows'].includes(
+      destination.type,
+    );
   const detail = active && (
     <Receipt
       key={active.id}
@@ -907,6 +916,14 @@ function Deliveries({
           )}
         </div>
       )}
+      {ownerOnlyResults && (
+        <p className="border-b border-rule px-4 py-2 text-fine text-muted md:px-6">
+          Only owners can see workflow results for this destination in Outbox.{' '}
+          <Link className={textLink} to="/automations">
+            View runs in Automations
+          </Link>
+        </p>
+      )}
       {lagging && (
         <p role="status" className="border-b border-rule px-4 py-2 text-fine text-muted md:px-6">
           {through
@@ -955,6 +972,10 @@ function Deliveries({
                   <LoadError what="deliveries" onRetry={() => void list.refetch()} />
                 ) : list.isPending ? (
                   <span role="status">Loading deliveries…</span>
+                ) : ownerOnlyResults && query.workflow ? (
+                  <Control onClick={() => filter({ workflow: undefined })}>
+                    Clear workflow filter
+                  </Control>
                 ) : (
                   'No deliveries in this view. Try another time range or clear the filters.'
                 )}

@@ -51,6 +51,18 @@ describe('routing source options', () => {
     ]);
   });
 
+  it('marks a routing option paused only when all of its feeds are paused', () => {
+    const paused = conn('luma', 'Events', { status: 'paused' });
+    const other = conn('luma', 'Meetups');
+    expect(routingSourceGroups([paused], 'luma').connected).toEqual([
+      { value: 'luma', label: 'Luma (Events) · Paused' },
+    ]);
+    expect(connectedSources([paused])[0]?.label).toBe('Luma (Events)');
+    expect(routingSourceGroups([paused, other], '').connected[0]?.label).toBe(
+      'Luma (Events, Meetups)',
+    );
+  });
+
   it('defaults to the busiest connected source, and to GitHub with none', () => {
     expect(defaultRoutingSource([conn('generic', 'Webhooks')])).toBe('generic');
     expect(defaultRoutingSource([])).toBe('github');

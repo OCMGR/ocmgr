@@ -812,13 +812,14 @@ function Detail({
    * list. Wait for a complete condition so the preview does not report a 400
    * while somebody is still typing.
    */
-  const ready = filterIsReady(debounced);
+  const ready = filterIsReady(filter);
+  const settled = JSON.stringify(filter) === JSON.stringify(debounced);
   // The preview API's team flag includes staff. The saved filter itself
   // restricts matches to staff when Team only was selected in Members.
   const staffOnly = requiresTeam(filter);
   const includeTeam = staffOnly || scope !== 'community';
   const previewTeam = scopeSearch(staffOnly ? 'team' : includeTeam ? 'everyone' : 'community');
-  const preview = useSegmentPreview(debounced, editing && loaded && ready, includeTeam);
+  const preview = useSegmentPreview(debounced, editing && loaded && ready && settled, includeTeam);
 
   const legacy = legacyRows(definition, referenceLabels);
   const membersFilter = segmentMembersFilter(id, view);
@@ -840,8 +841,6 @@ function Detail({
       (current.pathname !== next.pathname ||
         JSON.stringify(current.search) !== JSON.stringify(next.search)),
   });
-  const lastGood = useRef(preview.data);
-  if (preview.data && !preview.isPlaceholderData) lastGood.current = preview.data;
   /*
    * The server has refused this filter. Its last good count belongs to a
    * different filter, so hide that list and block Save until the filter changes.
@@ -850,17 +849,15 @@ function Detail({
     (preview.isError &&
       preview.error instanceof ApiError &&
       preview.error.code === 'USAGE' &&
-      JSON.stringify(filter) === JSON.stringify(debounced)) ||
+      settled) ||
     (save.error instanceof ApiError &&
       save.error.code === 'USAGE' &&
       problemsOnTheRows(save.error.message, root));
+  // The sample and its Members link must describe the same filter and team scope.
+  const waitingForPreview = !settled || preview.isPlaceholderData || preview.isPending;
   const shownPreview =
-    filter === null || filterRefused ? undefined : (preview.data ?? lastGood.current);
-  const stalePreview =
-    !ready ||
-    preview.isFetching ||
-    preview.isError ||
-    JSON.stringify(filter) !== JSON.stringify(debounced);
+    filter !== null && ready && !waitingForPreview && !filterRefused ? preview.data : undefined;
+  const stalePreview = !ready || waitingForPreview || preview.isFetching || preview.isError;
   const community = stats.data?.members.community;
   const share =
     !includeTeam && shownPreview && community !== undefined
@@ -984,13 +981,7 @@ function Detail({
               </Control>
               <Control
                 variant="accent"
-                disabled={
-                  !loaded ||
-                  save.isPending ||
-                  !name.trim() ||
-                  !filterIsReady(filter) ||
-                  filterRefused
-                }
+                disabled={!loaded || save.isPending || !name.trim() || !ready || filterRefused}
                 onClick={submit}
               >
                 {save.isPending ? 'Saving…' : 'Save'}
@@ -1024,11 +1015,15 @@ function Detail({
               <span>
                 {filter === null
                   ? 'Added by hand'
-                  : stalePreview
-                    ? 'Updating preview…'
-                    : shownPreview
-                      ? `${grouped(shownPreview.count)} match now`
-                      : 'Preview unavailable'}
+                  : !ready
+                    ? 'Complete every condition'
+                    : filterRefused || preview.isError
+                      ? 'Preview unavailable'
+                      : stalePreview
+                        ? 'Updating preview…'
+                        : shownPreview
+                          ? `${grouped(shownPreview.count)} match now`
+                          : 'Preview unavailable'}
               </span>
               {!creating && status.data && (
                 <span className="text-fine text-muted">
@@ -1044,9 +1039,7 @@ function Detail({
               variant="accent"
               className="h-12 w-full justify-center rounded-sheet"
               onClick={submit}
-              disabled={
-                !loaded || save.isPending || !name.trim() || !filterIsReady(filter) || filterRefused
-              }
+              disabled={!loaded || save.isPending || !name.trim() || !ready || filterRefused}
             >
               {save.isPending ? 'Saving…' : creating ? 'Create segment' : 'Save rules'}
             </Control>
@@ -1251,7 +1244,7 @@ function Detail({
                         '—'
                       ) : shownPreview ? (
                         grouped(shownPreview.count)
-                      ) : preview.isPending && ready ? (
+                      ) : waitingForPreview && ready ? (
                         <span role="status" aria-label="Loading preview">
                           <Skeleton className="h-12 w-24" />
                         </span>
@@ -1285,7 +1278,7 @@ function Detail({
                     </div>
                   )}
                 </div>
-                {filter !== null && (
+                {filter !== null && ready && (
                   <div className={stalePreview ? 'text-muted' : 'text-ink'}>
                     <div className="flex justify-between border-b border-rule py-2 text-fine text-muted">
                       <Tooltip content="The ten most recently seen. Names and organizations only, never email addresses.">
@@ -1296,8 +1289,7 @@ function Detail({
                       <span>Organization</span>
                     </div>
                     {!shownPreview &&
-                      preview.isPending &&
-                      ready &&
+                      waitingForPreview &&
                       ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((i) => (
                         <div key={`preview-${i}`} className="h-8 border-b border-wash py-2">
                           <Skeleton className="h-4" />

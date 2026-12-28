@@ -33,13 +33,17 @@ function labelFor(kind: string, names: readonly string[]): string {
  * both arrive as `generic`, so they share one option, labelled with the
  * connections' names: a rule on `generic` watches all of them.
  */
-export function connectedSources(connections: readonly Connection[]): SourceOption[] {
-  const byKind = new Map<string, { names: string[]; accounts: number }>();
+export function connectedSources(
+  connections: readonly Connection[],
+  showPaused = false,
+): SourceOption[] {
+  const byKind = new Map<string, { names: string[]; accounts: number; allPaused: boolean }>();
   for (const c of connections) {
     if (c.internal || c.direction === 'sink' || (c.connector ?? c.kind) === 'teams') continue;
     const kind = connectionActivitySource(c.kind);
     if (!ROUTABLE_SOURCES.includes(kind)) continue;
-    const entry = byKind.get(kind) ?? { names: [], accounts: 0 };
+    const entry = byKind.get(kind) ?? { names: [], accounts: 0, allPaused: true };
+    entry.allPaused &&= c.status === 'paused' || c.health?.state === 'paused';
     entry.names.push(c.name);
     entry.accounts += c.identityCount ?? 0;
     byKind.set(kind, entry);
@@ -49,7 +53,10 @@ export function connectedSources(connections: readonly Connection[]): SourceOpti
       ([a, x], [b, y]) =>
         y.accounts - x.accounts || ROUTABLE_SOURCES.indexOf(a) - ROUTABLE_SOURCES.indexOf(b),
     )
-    .map(([kind, { names }]) => ({ value: kind, label: labelFor(kind, names) }));
+    .map(([kind, { names, allPaused }]) => ({
+      value: kind,
+      label: labelFor(kind, names) + (showPaused && allPaused ? ' · Paused' : ''),
+    }));
 }
 
 /**
@@ -62,7 +69,7 @@ export function routingSourceGroups(
   connections: readonly Connection[],
   held: string,
 ): { connected: SourceOption[]; other: SourceOption[] } {
-  const connected = connectedSources(connections);
+  const connected = connectedSources(connections, true);
   const known = new Set(connected.map((o) => o.value));
   const other = ROUTABLE_SOURCES.filter((kind) => !known.has(kind)).map((kind) => ({
     value: kind,

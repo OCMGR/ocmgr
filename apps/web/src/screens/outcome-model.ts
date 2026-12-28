@@ -218,6 +218,9 @@ export function preset(t: Template, o: Options): Definition {
 }
 export const label = (list: Option[], id?: string) =>
   list.find((v) => v.id === id)?.name ?? 'Unavailable';
+// Saved rules keep their source kind after a connection leaves the active picker.
+export const outcomeSource = (o: Options, kind: string) =>
+  o.sources.find((v) => v.id === kind)?.name ?? sourceName(kind);
 export function audience(d: Definition, o: Options) {
   return (
     d.audience
@@ -250,7 +253,7 @@ export function startText(d: Definition, o: Options) {
     case 'activity':
       return (
         (d.startActivity ? activityName(o, d.startActivity) : starts.activity) +
-        (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
+        (d.startSource ? ` on ${outcomeSource(o, d.startSource)}` : '')
       );
   }
 }
@@ -270,7 +273,7 @@ export function startPoint(d: Definition, o: Options) {
     case 'activity':
       return (
         (d.startActivity ? `“${activityName(o, d.startActivity)}”` : 'the activity') +
-        (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
+        (d.startSource ? ` on ${outcomeSource(o, d.startSource)}` : '')
       );
   }
 }
@@ -286,7 +289,7 @@ export function success(d: Definition, o: Options) {
         : d.goal === 'contribution' && d.start === 'first'
           ? 'Contribute again'
           : goals[d.goal];
-  return verb + (d.source ? ` on ${label(o.sources, d.source)}` : '');
+  return verb + (d.source ? ` on ${outcomeSource(o, d.source)}` : '');
 }
 export function question(d: Definition, o: Options) {
   const when = ` within ${duration(d.hours)} of ${startPoint(d, o)}?`;
@@ -294,7 +297,7 @@ export function question(d: Definition, o: Options) {
   const goal =
     d.goal === 'activity' && d.goalActivity
       ? `record “${activityName(o, d.goalActivity)}”` +
-        (d.source ? ` on ${label(o.sources, d.source)}` : '')
+        (d.source ? ` on ${outcomeSource(o, d.source)}` : '')
       : success(d, o).replace(/^./, (c) => c.toLowerCase());
   if (!d.groups || !isTest(d)) return `Do members ${goal}${when}`;
   const actions = d.groups.filter((g) => g.workflow);
