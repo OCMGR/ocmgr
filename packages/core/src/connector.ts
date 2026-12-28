@@ -835,6 +835,12 @@ export const ConnectionHealth = z.object({
    */
   browserUpload: z.literal(true).optional(),
   lastVerify: VerifyResult.extend({ checkedAt: z.iso.datetime() }).optional(),
+  restartRequired: z
+    .string()
+    .optional()
+    .describe(
+      'Why the import cannot resume: its saved position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null.',
+    ),
   lastRun: z
     .object({
       kind: z.string(),
@@ -842,12 +848,6 @@ export const ConnectionHealth = z.object({
       startedAt: z.iso.datetime(),
       finishedAt: z.iso.datetime().optional(),
       error: z.string().optional(),
-      restartRequired: z
-        .literal(true)
-        .optional()
-        .describe(
-          'The saved import position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null.',
-        ),
       progress: z
         .object({ done: z.number().nonnegative(), estimated: z.number().nonnegative().optional() })
         .optional(),

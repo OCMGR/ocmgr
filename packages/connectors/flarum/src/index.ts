@@ -11,6 +11,7 @@ import {
   type ActivityEvent,
   type BackfillPage,
   type Connector,
+  ConnectorCheckpointError,
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorSetupError,
@@ -575,7 +576,9 @@ export function createFlarumConnector(
         ? FlarumCursor.parse(input)
         : FlarumCursor.parse({ scope: key, stream: 'users', offset: 0 });
       if (cursor.scope !== key)
-        throw new Error('Flarum page scope changed; explicitly restart the cursor');
+        throw new ConnectorCheckpointError(
+          'Flarum page scope changed; explicitly restart with a null cursor.',
+        );
       const counter = { requests: 0 };
       if (cursor.stream === 'users' && cursor.offset === 0)
         validateForum(ctx, await request(ctx, '', { include: 'actor' }, counter));

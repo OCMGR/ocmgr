@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isOAuthBusyError } from '@ocmgr/connector-oauth';
 import {
   type Connector,
+  ConnectorCheckpointError,
   ConnectorSetupError,
   connectorPollIntervalMs,
   connectorPollingEnabled,
@@ -39,6 +40,7 @@ import {
   safeFailureReason,
 } from './errors.js';
 import { validateExternalCheckpoint } from './piece-checkpoint.js';
+import { importRestartRequired } from './run-error.js';
 
 export const BackfillRequest = z.strictObject({
   id: z.uuid(),
@@ -54,7 +56,7 @@ export const BackfillRequest = z.strictObject({
     .preprocess((value) => (value === 'null' ? null : value), z.unknown())
     .optional()
     .describe(
-      'Leave out to resume from the saved position. Pass null to restart from the beginning; records already imported are not added twice.',
+      'Leave out to resume from the saved position. Pass null to discard that position and start a new import; records already imported are not added twice. After a completed import, some sources read only what is new.',
     ),
 });
 export type BackfillRequest = z.infer<typeof BackfillRequest>;
@@ -220,7 +222,7 @@ async function receipts(db: TenantDb, payload: BackfillPagePayload, ...jobIds: s
 }
 
 async function closeStoppedAttempt(db: TenantDb, payload: BackfillPagePayload) {
-  if (!payload.scheduled || !payload.retryWalkId) return;
+  if (!payload.retryWalkId || (!payload.scheduled && !payload.deferredRunId)) return;
   const runs = schema.ingestRuns;
   const walk = payload.retryWalkId.toLowerCase();
   // Legacy retries identify a walk, not an attempt. Its single run is
@@ -427,7 +429,9 @@ export function backfillPageJob(runtime: BackfillRuntime) {
           const setup = error instanceof ConnectorError ? error.cause : error;
           if (
             error instanceof PathOutsideImportRootError ||
-            (setup instanceof ConnectorSetupError && setup.permanent)
+            (setup instanceof ConnectorSetupError && setup.permanent) ||
+            // The same position is refused every time; only a restart recovers.
+            (setup instanceof ConnectorCheckpointError && importRestartRequired(setup.message))
           )
             return;
           const delay =
@@ -455,7 +459,7 @@ export function backfillPageJob(runtime: BackfillRuntime) {
                   ...(typeof heldAt === 'number' ? { budgetHeldAt: heldAt } : {}),
                   deferrals: payload.deferrals + (providerDeferral ? 1 : 0),
                   retryWalkId: payload.retryWalkId ?? pageId,
-                  ...(payload.scheduled && error instanceof DeferredBackfillError
+                  ...(error instanceof DeferredBackfillError
                     ? { deferredRunId: error.ingestRunId }
                     : {}),
                 },

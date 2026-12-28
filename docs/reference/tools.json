@@ -9363,7 +9363,7 @@
           "maximum": 100000
         },
         "cursor": {
-          "description": "Leave out to resume from the saved position. Pass null to restart from the beginning; records already imported are not added twice."
+          "description": "Leave out to resume from the saved position. Pass null to discard that position and start a new import; records already imported are not added twice. After a completed import, some sources read only what is new."
         }
       },
       "required": [

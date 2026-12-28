@@ -134,6 +134,7 @@ const EMITTED: ReadonlyArray<readonly [source: string, type: string, kind: Kind]
   ['piece:calendly', 'event_registered', 'event'],
   ['piece:calendly', 'event_registration_cancelled', 'event'],
   ['piece:zoom', 'event_attended', 'event'],
+  ['piece:zoom', 'session_attended', 'event'],
   ['piece:typeform', 'form_submitted', 'other'],
   ['piece:youtube', 'comment', 'contribution'],
   ['piece:reddit', 'post', 'contribution'],

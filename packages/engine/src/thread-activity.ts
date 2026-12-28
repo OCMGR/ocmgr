@@ -25,10 +25,8 @@ const NON_CONVERSATION_TYPES = [
 
 /** Whether an event of this type says something in its thread. */
 export function conversationTypeSql(type: SQL): SQL {
-  return sql`${type} not in (${sql.join(
-    NON_CONVERSATION_TYPES.map((value) => sql`${value}`),
-    sql`, `,
-  )})`;
+  // One array parameter: a filter can repeat this many times in one statement.
+  return sql`${type} <> all(${sql.param(NON_CONVERSATION_TYPES)}::text[])`;
 }
 
 /** Discord exposes a thread twice: its metadata and its opening message.

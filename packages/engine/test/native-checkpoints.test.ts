@@ -473,7 +473,12 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
           });
         const [held] = await ownJobs();
         if (!held) throw new Error('expected a budget hold');
-        expect(held.data).toEqual({ ...request, budgetHeldAt: 100, retryWalkId: ctx.jobId });
+        expect(held.data).toEqual({
+          ...request,
+          budgetHeldAt: 100,
+          retryWalkId: ctx.jobId,
+          deferredRunId: expect.any(String),
+        });
         expect(held.startAfter.getTime()).toBeGreaterThan(now.getTime());
         const httpId = await worker.enqueue(
           job,
@@ -1115,11 +1120,12 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
         history: await listConnectionRuns(tx, { id: connection.id }),
       }));
 
-    await expect(run({})).rejects.toThrow();
+    // Every retry would be refused too, so the job ends here.
+    await run({});
     const failed = await read();
+    expect(failed.source?.restartRequired).toContain('Restart the import');
     expect(failed.source?.lastRun).toMatchObject({
       status: 'failed',
-      restartRequired: true,
       error: expect.stringContaining('Restart the import'),
     });
     expect(failed.history.runs).toHaveLength(2);
@@ -1129,11 +1135,25 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     });
     expect(failed.history.runs[1]).toMatchObject({ id: old.id, status: 'succeeded', pages: 1 });
 
+    // A delivery that arrives in between repairs nothing.
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.ingestRuns).values({
+        connectionId: connection.id,
+        kind: 'webhook',
+        status: 'succeeded',
+        startedAt: new Date(Date.now() + 1000),
+        finishedAt: new Date(Date.now() + 1000),
+        counts: { pages: 1 },
+      }),
+    );
+    const delivered = await read();
+    expect(delivered.source?.lastRun).toMatchObject({ kind: 'webhook', status: 'succeeded' });
+    expect(delivered.source?.restartRequired).toContain('Restart the import');
+
     // An MCP client sends the null in the hint as text.
     await run({ cursor: 'null' });
     const restarted = await read();
-    expect(restarted.source?.lastRun).toMatchObject({ status: 'succeeded' });
-    expect(restarted.source?.lastRun).not.toHaveProperty('restartRequired');
+    expect(restarted.source).not.toHaveProperty('restartRequired');
     expect(restarted.source?.health.state).not.toBe('attention');
   });
 
@@ -1225,6 +1245,30 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
         }
       },
     );
+
+    it('closes a hand-queued wait once another run has finished the import', async () => {
+      let refuse = false;
+      const f = await setup(async (_ctx, cursor) => {
+        if (refuse) throw limited();
+        return {
+          fragments: [],
+          activities: [],
+          stats: {},
+          nextCursor: cursor === null ? { page: 2 } : null,
+        };
+      });
+      const request = { workspaceId: f.ws, connectionId: f.connection.id, deferrals: 0 };
+      await f.run(request);
+      refuse = true;
+      await f.next();
+      const waiting = (await f.runs()).find((run) => run.status === 'deferred');
+      const retry = BackfillPagePayload.parse(f.queued.shift());
+      expect(retry.deferredRunId).toBe(waiting?.id);
+      refuse = false;
+      await f.run(request); // Resumes the saved position and finishes.
+      await f.run(retry);
+      expect((await f.runs()).map((run) => run.status)).not.toContain('deferred');
+    });
 
     it('closes a legacy first-page wait only when its walk identifies one attempt', async () => {
       const f = await setup(async () => {

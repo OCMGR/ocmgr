@@ -289,6 +289,32 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
         ]),
       );
     }));
+  it('counts an answer to a question when a signup came before it in the thread', () =>
+    inWorkspace(async (tx) => {
+      const live = await source(tx, 'github', 'after');
+      const [signup, asker, helper] = [
+        await seedIdentity(tx, live),
+        await seedIdentity(tx, live),
+        await seedIdentity(tx, live),
+      ];
+      const add = (identity: string, type: string, hours: number) =>
+        tx.execute(sql`insert into activity_events(connection_id,identity_id,type,external_id,thread_ref,occurred_at)
+          values (${live},${identity},${type},${randomUUID()},'github:repo#1',now()-make_interval(hours=>${hours}::int))`);
+      await add(signup.id, 'registered_for_event', 5);
+      await add(asker.id, 'issue', 4);
+      await add(helper.id, 'comment', 2);
+      await tx.execute(sql`with plan as (
+        insert into outcome_plans(name,request_key,state,definition)
+        values ('Helps','helps','active','{"start":"first","goal":"reply","hours":24}')
+        returning id,revision,definition
+      )
+      insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,next_check)
+      select id,revision,definition,gen_random_uuid(),${helper.memberId},
+        now()-interval '3 hours',now()-interval '1 hour',now() from plan`);
+      await evaluateOutcomes(tx);
+      const { rows } = await tx.execute(sql`select state from outcome_cases`);
+      expect(rows).toEqual([{ state: 'met' }]);
+    }));
   it('judges a member known only from a file by the live sources they could appear on', () =>
     inWorkspace(async (tx) => {
       const file = await source(tx, 'csv', 'before', { connector: 'csv' });

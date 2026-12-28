@@ -1304,6 +1304,36 @@ export async function listConnections(
       ? []
       : await tx.select().from(schema.ingestRuns).where(inArray(schema.ingestRuns.id, latestIds));
   const latest = new Map(runs.map((run) => [run.connectionId, run]));
+  // Whether the latest run that reads the source was refused its saved position.
+  // A webhook delivery after it repairs nothing, so `latest` cannot answer. Only
+  // a source with a position is asked: without one, a retry starts from the
+  // beginning anyway. Polls have no index of their own, hence the week.
+  const positioned = rows
+    .filter((row) => row.backfillCursor !== null && readIds.includes(row.id))
+    .map((row) => row.id);
+  const restartRequired = new Set(
+    positioned.length === 0
+      ? []
+      : (
+          await tx.execute<{ id: string; status: string; error: string | null }>(sql`
+            select c.id, r.status, r.error from unnest(${sql.param(positioned)}::uuid[]) as c(id)
+            cross join lateral (
+              select * from (
+                (select started_at, status, error from ingest_runs
+                  where workspace_id = ${tx.workspaceId}::uuid and connection_id = c.id
+                    and kind in ('backfill', 'import')
+                  order by started_at desc limit 1)
+                union all
+                (select started_at, status, error from ingest_runs
+                  where workspace_id = ${tx.workspaceId}::uuid and connection_id = c.id
+                    and kind = 'poll' and started_at >= ${since}
+                  order by started_at desc limit 1)
+              ) reads order by started_at desc limit 1
+            ) r`)
+        ).rows
+          .filter((row) => row.status === 'failed' && importRestartRequired(row.error))
+          .map((row) => row.id),
+  );
   const provenance = rows.filter((row) => row.kind === 'enrichment' && isProvenanceConnection(row));
   const providerOf = (row: ConnectionRow) => {
     if (row.kind !== 'enrichment' || row.config.connector !== 'enrichment') return undefined;
@@ -1561,6 +1591,7 @@ export async function listConnections(
             },
           }
         : {}),
+      ...(restartRequired.has(row.id) ? { restartRequired: IMPORT_RESTART_REQUIRED } : {}),
       ...(run
         ? {
             lastRun: {
@@ -1570,7 +1601,7 @@ export async function listConnections(
               ...(run.finishedAt ? { finishedAt: run.finishedAt.toISOString() } : {}),
               // Historical run errors may include provider request URLs or credentials.
               ...(importRestartRequired(run.error)
-                ? { error: IMPORT_RESTART_REQUIRED, restartRequired: true as const }
+                ? { error: IMPORT_RESTART_REQUIRED }
                 : run.error
                   ? {
                       error:

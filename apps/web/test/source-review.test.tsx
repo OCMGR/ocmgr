@@ -256,14 +256,14 @@ it('restarts from the beginning when the saved import position no longer fits', 
         connections: [
           {
             ...slack,
+            // A delivery that arrived after the failed import.
             lastRun: {
-              kind: 'backfill',
-              status: 'failed',
+              kind: 'webhook',
+              status: 'succeeded',
               startedAt: '2026-12-28T14:19:00Z',
               finishedAt: '2026-12-28T14:19:01Z',
-              error: reason,
-              restartRequired: true,
             },
+            restartRequired: reason,
           },
         ],
       }),

@@ -34524,7 +34524,7 @@
                     "maximum": 100000
                   },
                   "cursor": {
-                    "description": "Leave out to resume from the saved position. Pass null to restart from the beginning; records already imported are not added twice."
+                    "description": "Leave out to resume from the saved position. Pass null to discard that position and start a new import; records already imported are not added twice. After a completed import, some sources read only what is new."
                   }
                 }
               }
@@ -36145,6 +36145,10 @@
                               "checkedAt"
                             ]
                           },
+                          "restartRequired": {
+                            "type": "string",
+                            "description": "Why the import cannot resume: its saved position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null."
+                          },
                           "lastRun": {
                             "type": "object",
                             "properties": {
@@ -36164,13 +36168,6 @@
                               },
                               "error": {
                                 "type": "string"
-                              },
-                              "restartRequired": {
-                                "type": "boolean",
-                                "enum": [
-                                  true
-                                ],
-                                "description": "The saved import position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null."
                               },
                               "progress": {
                                 "type": "object",

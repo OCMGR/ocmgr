@@ -17657,7 +17657,7 @@ export interface operations {
           /** @description Read source pages and return real counts, rolling back imported data. Defaults to one page; no job is queued. */
           dryRun?: boolean;
           pages?: number;
-          /** @description Leave out to resume from the saved position. Pass null to restart from the beginning; records already imported are not added twice. */
+          /** @description Leave out to resume from the saved position. Pass null to discard that position and start a new import; records already imported are not added twice. After a completed import, some sources read only what is new. */
           cursor?: unknown;
         };
       };
@@ -18209,6 +18209,8 @@ export interface operations {
                 /** Format: date-time */
                 checkedAt: string;
               };
+              /** @description Why the import cannot resume: its saved position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null. */
+              restartRequired?: string;
               lastRun?: {
                 kind: string;
                 status: string;
@@ -18217,11 +18219,6 @@ export interface operations {
                 /** Format: date-time */
                 finishedAt?: string;
                 error?: string;
-                /**
-                 * @description The saved import position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null.
-                 * @enum {boolean}
-                 */
-                restartRequired?: true;
                 progress?: {
                   done: number;
                   estimated?: number;

@@ -430,7 +430,7 @@ function ConnectionScreen({
   const name = sourceName(c);
   const health = sourceHealth(c);
   // The saved position no longer fits the source: resuming it fails every time.
-  const restartRequired = c.lastRun?.restartRequired === true;
+  const restartRequired = c.restartRequired !== undefined;
   const startImport = () => run.mutate(restartRequired ? { ...c, restart: true } : c);
   const sink = c.direction === 'sink';
   const stopped = c.status === 'needs_reauth' || c.status === 'disconnected';
@@ -1021,7 +1021,7 @@ function ConnectionScreen({
                           ...(runnable && !stopped
                             ? {
                                 import: startImport,
-                                restart: restartRequired ? c.lastRun?.error : undefined,
+                                restart: c.restartRequired,
                               }
                             : {}),
                           webhook: prepareWebhook,
