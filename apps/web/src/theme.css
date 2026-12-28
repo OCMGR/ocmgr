@@ -966,6 +966,11 @@ select:not([multiple]):not(.appearance-none):disabled {
   .home-need-row {
     box-shadow: none;
   }
+  /* A viewer gets guidance in place of the owner's compact action. */
+  .home-need-action:has(.home-need-guidance) {
+    grid-column: 2 / -1;
+    grid-row: 3;
+  }
   .home-need-action a,
   .home-need-action button {
     display: inline-flex;

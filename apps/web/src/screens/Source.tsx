@@ -50,7 +50,7 @@ import {
   reconnectHref,
 } from '../lib/source-catalogue.js';
 import {
-  isCompletedCsv,
+  isCompletedImport,
   isDestinationConnection,
   sourceHealth,
   sourceName,
@@ -1163,7 +1163,7 @@ function ConnectionScreen({
                     </div>
                     {c.status === 'disconnected' ? (
                       <span className="text-danger">Disconnected</span>
-                    ) : isCompletedCsv(c) ? (
+                    ) : isCompletedImport(c) ? (
                       <span className="text-base">{health.sentence}</span>
                     ) : (
                       <span className="shrink-0">

@@ -23,6 +23,24 @@ it('shows the last successful CSV import in the list, summary and settings', asy
   expect(screen.queryByText('No recent data')).toBeNull();
 });
 
+it('labels completed Slack history imports in the list and on the source page', async () => {
+  const history = {
+    ...csv,
+    id: 'history',
+    kind: 'slack-export',
+    connector: 'slack-export',
+    name: 'Slack history',
+    browserUpload: false,
+  };
+  server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [history] })));
+  const { user } = mountAt('/sources');
+  const row = await screen.findByTestId('source-history');
+  expect(row).toHaveTextContent('Last imported 3d ago');
+  await user.click(within(row).getByRole('link', { name: history.name }));
+  expect(await screen.findByTestId('source-summary')).toHaveTextContent('Last imported 3d ago');
+  expect(screen.queryByText('No recent data')).toBeNull();
+});
+
 it('prefers the successful CSV run finish over a stale connection timestamp', () => {
   const lastRun = {
     kind: 'import',

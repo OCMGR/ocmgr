@@ -929,6 +929,31 @@ describe.skipIf(databaseUrl() === null)('shared app installation confirmation', 
       config: { hubspotPortalId: '123' },
     },
   ] as const)('$vendor', ({ kind, vendor, payload, request, config }) => {
+    it('preserves the existing installation when an owner cancels adding another', async () => {
+      const existing = await start(kind);
+      const account = kind === 'slack' ? { team: { id: 'T43' } } : { hub_id: 124 };
+      provider
+        .mockResolvedValueOnce(Response.json({ ...payload, ...account }))
+        .mockResolvedValueOnce(Response.json({ ok: true }));
+      expect((await existing.callback()).status).toBe(302);
+      const installed = await stored(existing.id);
+      expect(installed.claims).toHaveLength(1);
+      provider.mockClear();
+
+      const pending = await start(kind);
+      const before = await stored(pending.id);
+      const query = new URLSearchParams({
+        state: pending.consent.searchParams.get('state') ?? '',
+        error: 'access_denied',
+      });
+      const canceled = await h.request(`/connect/${kind}/callback?${query}`, { cookies: owner });
+      expect(canceled.status).toBe(302);
+      expect(canceled.headers.get('location')).toContain('error=access_denied');
+      expect(provider).not.toHaveBeenCalled();
+      expect(await stored(pending.id)).toEqual(before);
+      expect(await stored(existing.id)).toEqual(installed);
+    });
+
     it('confirms the fresh token once and stores the installation', async () => {
       const { id, callback } = await start(kind);
       provider

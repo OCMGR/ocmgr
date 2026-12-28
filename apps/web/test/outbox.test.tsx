@@ -635,6 +635,9 @@ it('opens the run, not the issue, from a run that needs attention', async () => 
   setAuth({ workflows: true });
   const id = '018f0000-0000-7000-8000-000000000103';
   server.use(
+    http.get(`/v1/workflow-runs/${id}`, () =>
+      HttpResponse.json({ id, name: 'Community digest', state: 'waiting', updates: [] }),
+    ),
     http.get('/v1/attention/summary', () =>
       HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
     ),
@@ -668,6 +671,9 @@ it('refreshes an open request by receipt ID without losing the selection or the 
   let answered = false;
   const ids: string[] = [];
   server.use(
+    http.get('/v1/workflow-runs/run1', () =>
+      HttpResponse.json({ id: 'run1', state: answered ? 'completed' : 'waiting', updates: [] }),
+    ),
     http.get('/v1/attention/summary', () =>
       HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
     ),
@@ -863,6 +869,47 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   expect(await screen.findByRole('button', { name: 'Clear destination filter' })).toBeVisible();
   expect(document.body.textContent).not.toContain(fire);
 });
+
+it.each(['viewer', 'member', 'owner'] as const)(
+  'explains destination run visibility for a %s',
+  async (role) => {
+    setAuth({ role, workflows: true });
+    server.use(
+      http.get('/v1/destinations', () =>
+        HttpResponse.json({
+          configured: true,
+          destinations: [
+            { id: 'd', type: 'discourse_workflows', config: { workflow: 'Welcome' } },
+            { id: 'wh', type: 'webhook', target: 'https://hooks.test' },
+          ],
+        }),
+      ),
+      http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [] })),
+    );
+    const { user } = mountAt('/outbox?destination=d');
+    await screen.findByRole('option', { name: /Discourse.*Welcome/ });
+    await user.selectOptions(screen.getByLabelText('Workflow'), 'completed');
+    if (role === 'owner') {
+      await screen.findByText(/No deliveries in this view/);
+      expect(screen.queryByText(/Only owners can see/)).toBeNull();
+    } else {
+      expect(screen.getByText(/Only owners can see/)).toBeVisible();
+      const notice = within(screen.getByText(/Only owners can see/));
+      expect(notice.getByRole('link', { name: 'Automations' })).toHaveAttribute(
+        'href',
+        '/automations',
+      );
+      await user.click(await screen.findByRole('button', { name: 'Clear workflow filter' }));
+      expect(screen.getByLabelText('Workflow')).toHaveValue('');
+      expect(screen.getByLabelText('Destination')).toHaveValue('d');
+      await user.selectOptions(screen.getByLabelText('Destination'), 'wh');
+      expect(screen.queryByText(/Only owners can see/)).toBeNull();
+      // A webhook may never report, so it says so only when results are asked for.
+      await user.selectOptions(screen.getByLabelText('Workflow'), 'completed');
+      expect(screen.getByText(/Only owners can see/)).toBeVisible();
+    }
+  },
+);
 
 it('links a Discourse receipt to its execution', async () => {
   setAuth({ workflows: true });
