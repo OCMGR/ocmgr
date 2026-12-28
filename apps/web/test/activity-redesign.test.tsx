@@ -905,6 +905,15 @@ it('says where an untitled thread is instead of showing its key', async () => {
         threads: [
           { ...thread, source: 'slack', threadRef: 'slack:T1:C1:171.2', ref: '#general' },
           { ...thread, source: 'generic', threadRef: 'generic:event:evt-1' },
+          // A live Slack webhook's channel ID, and a group DM named after its members.
+          { ...thread, source: 'slack', threadRef: 'slack:T1:C2:171.3', ref: 'C0123ABC' },
+          { ...thread, source: 'slack', threadRef: 'slack:T1:G3:171.4', ref: '#mpdm-ada--bob-1' },
+          {
+            ...thread,
+            source: 'discourse',
+            threadRef: 'topic:9',
+            ref: 'https://forum.example/t/9?u=ada%40example.com',
+          },
         ],
         limit: 25,
       }),
@@ -912,8 +921,9 @@ it('says where an untitled thread is instead of showing its key', async () => {
   );
   mountAt('/activity?view=threads');
   expect(await screen.findByText('Thread in #general')).toBeVisible();
-  expect(screen.getByText(/^Untitled .+ thread$/)).toBeVisible();
-  expect(screen.queryByText(/slack:T1|generic:event/)).toBeNull();
+  expect(screen.getAllByText(/^Untitled .+ thread$/)).toHaveLength(3);
+  expect(screen.getByText('forum.example/t/9')).toBeVisible();
+  expect(screen.queryByText(/slack:T1|generic:event|C0123ABC|mpdm|ada/)).toBeNull();
 });
 
 it('keeps an old upper bound without adding a later start to the feed or CSV', async () => {

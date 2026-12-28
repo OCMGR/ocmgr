@@ -222,9 +222,19 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
         [host, 'event_registered', 'signups-only', 0],
         [guest, 'event_registered', 'signups-only', 1],
         [guest, 'event_attended', 'signups-only', 2],
-        [host, 'issue', 'discussed', 3],
-        [guest, 'event_registered', 'discussed', 4],
-        [host, 'comment', 'discussed', 5],
+        [host, 'session_attended', 'signups-only', 2.5],
+        [guest, 'form_submitted', 'signups-only', 2.6],
+        // A signup before the first post does not open its thread or answer it.
+        [guest, 'event_registered', 'discussed', 3],
+        [host, 'issue', 'discussed', 4],
+        [guest, 'event_registered', 'discussed', 5],
+        [host, 'comment', 'discussed', 6],
+        [guest, 'event_registered', 'waiting', 7],
+        [host, 'issue', 'waiting', 8],
+        [guest, 'event_attended', 'waiting', 9],
+        // Only the signup names this event.
+        [guest, 'event_registered', 'event', 10],
+        [host, 'comment', 'event', 11],
       ] as const)
         await tx.insert(schema.activityEvents).values({
           connectionId: connection,
@@ -232,12 +242,25 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
           externalId: `event-thread-${minute}`,
           type,
           threadRef,
+          ref: threadRef,
           occurredAt: new Date(Date.UTC(2026, 8, 1, 0, minute)),
+          ...(type === 'comment' ? {} : { payload: { title: `${type} title` } }),
         });
       expect((await listBusyThreads(tx)).threads).toMatchObject([
-        { threadRef: 'discussed', replies: 1, participants: 1 },
+        {
+          threadRef: 'discussed',
+          title: 'issue title',
+          replies: 1,
+          participants: 1,
+          needsReply: false,
+        },
+        { threadRef: 'event', title: 'event_registered title', replies: 0 },
+        { threadRef: 'waiting', title: 'issue title', replies: 0, needsReply: true },
       ]);
-      expect((await listBusyThreads(tx, { initiatedByMember: false })).threads).toHaveLength(1);
+      expect((await listBusyThreads(tx, { initiatedByMember: false })).threads).toHaveLength(3);
+      expect((await listActivity(tx, { needsReply: true })).events).toMatchObject([
+        { type: 'issue', ref: 'waiting' },
+      ]);
     });
   });
 

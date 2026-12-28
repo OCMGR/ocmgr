@@ -26,12 +26,7 @@ import type {
   ReportedSource,
   SourceKind,
 } from '@ocmgr/core';
-import {
-  compareInstants,
-  compareStrings,
-  MILESTONE_ACTIVITY_TYPES,
-  preciseIsoTimestamp,
-} from '@ocmgr/core';
+import { compareInstants, compareStrings, preciseIsoTimestamp } from '@ocmgr/core';
 import { anyEstimateDisproved, estimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type EnrichmentObservation, EnrichmentProvenance } from '@ocmgr/enrichment-core';
 import { and, eq, getTableColumns, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
@@ -105,7 +100,11 @@ import {
   teamMemberIds,
   type WorkspaceSettingsView,
 } from './team-state.js';
-import { threadReplyContributionSql, unansweredThreadSql } from './thread-activity.js';
+import {
+  conversationTypeSql,
+  threadReplyContributionSql,
+  unansweredThreadSql,
+} from './thread-activity.js';
 import { titleWithFactSql } from './thread-facts.js';
 import { type ShownToneLabel, shownToneSql, type ToneLabel, toneSureSql } from './tone-state.js';
 
@@ -2066,15 +2065,8 @@ async function listBusyThreadsPage(
     [...PASSIVE_EVENT_TYPES].map((type) => sql`${type}`),
     sql`, `,
   );
-  /*
-   * A registration or an attendance carries its event's thread reference, so a
-   * popular event would be the busiest conversation in the workspace with
-   * nobody talking. Comments on an event still make a thread.
-   */
-  const conversation = sql`a.thread_ref is not null and a.type not in (${sql.join(
-    MILESTONE_ACTIVITY_TYPES.map((type) => sql`${type}`),
-    sql`, `,
-  )})`;
+  // Signups alone make no thread; comments on an event still do.
+  const conversation = sql`a.thread_ref is not null and ${conversationTypeSql(sql`a.type`)}`;
   /*
    * Scoped to one member, `matched` holds only that person's events, so the
    * latest label and the negative count are their judged events per
@@ -2151,7 +2143,8 @@ async function listBusyThreadsPage(
         select e.occurred_at, e.id from ${activityEvents} e
         where e.thread_ref = t.thread_ref and e.connection_id = t.connection_id
           ${boundedRoots ? sql`and e.workspace_id = t.workspace_id` : sql``}
-          and e.type not in (${passive}) and e.created_at <= ${asOf}::timestamptz
+          and e.type not in (${passive}) and ${conversationTypeSql(sql`e.type`)}
+          and e.created_at <= ${asOf}::timestamptz
         order by e.occurred_at, e.id
         limit 1
       ) fr on true
@@ -2178,7 +2171,8 @@ async function listBusyThreadsPage(
     from (
     select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
-           -- The root's own title, else the thread fact's.
+           -- The root's own title, else the thread fact's, else the event's
+           -- name, which only its signups carry.
            coalesce(
              (select nullif(btrim(e.payload->>'title'), '') from roots r
                ${
@@ -2191,7 +2185,13 @@ async function listBusyThreadsPage(
 }
               where r.connection_id = ranked.connection_id and r.thread_ref = ranked.thread_ref),
              (select nullif(btrim(tf.title), '') from thread_facts tf
-              where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref)
+              where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref),
+             (select nullif(btrim(e.payload->>'title'), '') from ${activityEvents} e
+              where e.thread_ref = ranked.thread_ref and e.connection_id = ranked.connection_id
+                ${boundedRoots ? sql`and e.workspace_id = ${tx.workspaceId}::uuid` : sql``}
+                and not (${conversationTypeSql(sql`e.type`)}) and e.created_at <= ${asOf}::timestamptz
+                and nullif(btrim(e.payload->>'title'), '') is not null
+              order by e.occurred_at desc, e.id desc limit 1)
            ) as title,
            exists (select 1 from thread_facts tf
                     where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref

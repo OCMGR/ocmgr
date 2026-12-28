@@ -11,6 +11,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { tagMember } from '../src/labels.js';
 import { evaluateOutcomes, saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { PIECE_RATE_LIMIT_MESSAGE } from '../src/piece-store.js';
 
@@ -258,9 +259,15 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       const read = await source(tx, 'github', 'after');
       const stale = await source(tx, 'github', 'before');
       for (const id of [read, stale]) await seedIdentity(tx, id);
+      const staff = await seedIdentity(tx, read);
+      await tagMember(tx, { memberId: staff.memberId, tag: 'team' });
       await tx.execute(sql`insert into activity_events(connection_id,identity_id,type,external_id,thread_ref,occurred_at)
         select connection_id,id,'issue',external_id,'github:repo#'||external_id,now()-interval '25 hours'
-        from identities`);
+        from identities where id<>${staff.id}`);
+      // A colleague filling in a form attached to the thread is not an answer.
+      await tx.execute(sql`insert into activity_events(connection_id,identity_id,type,external_id,thread_ref,occurred_at)
+        select connection_id,${staff.id},'form_submitted','staff-form',thread_ref,now()-interval '24 hours'
+        from activity_events where connection_id=${read}`);
       await tx.execute(sql`insert into ingest_runs(connection_id,kind,status,finished_at,counts)
         values (${stale},'backfill','succeeded',now(),'{"avatarObservations":1}')`);
       await tx.execute(sql`with plan as (
@@ -271,7 +278,8 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,activity_id,connection_id,started_at,deadline,next_check)
       select p.id,p.revision,p.definition,gen_random_uuid(),i.member_id,a.id,a.connection_id,
         a.occurred_at,a.occurred_at+interval '24 hours',now()
-      from activity_events a join identities i on i.id=a.identity_id cross join plan p`);
+      from activity_events a join identities i on i.id=a.identity_id cross join plan p
+      where a.type='issue'`);
       expect(await evaluateOutcomes(tx)).toBe(2);
       const { rows } = await tx.execute(sql`select connection_id,state from outcome_cases`);
       expect(rows).toEqual(

@@ -153,7 +153,7 @@ export const discourseSetup: ConnectorSetup = {
       required: true,
       env: 'DISCOURSE_API_KEY',
       description:
-        'An admin API key from Admin → Advanced → API keys. It is only used to read. A non-admin key still works, but reads no member list and no addresses. If the form has Expires, choose Never, or the key stops working after six months.',
+        'An admin API key from Admin → Advanced → API keys. It is only used to read. A non-admin key still works, but reads no member list and no addresses. If the form has Expires, it starts at six months: choose Never, or replace the key before that date.',
     },
     {
       name: 'apiUsername',

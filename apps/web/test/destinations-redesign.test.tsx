@@ -98,6 +98,9 @@ it('counts pending plus unpublished, uses oldest waiting and shows seven-day pai
 });
 it('reads On when a hosted instance reports no delivery health', async () => {
   server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, hosted: true, destinations: [destination] }),
+    ),
     http.get('/v1/ops', () =>
       HttpResponse.json({
         events: {

@@ -110,6 +110,8 @@ it('sums the same calendar weeks as the members list, not the last 84 days', asy
   const buckets = Array<number>(365).fill(0);
   buckets[365 - 81] = 2; // Monday 13 July, the first day inside
   buckets[365 - 82] = 5; // Sunday 12 July, inside 84 days but not the window
+  buckets[365 - 165] = 1; // Monday 20 April, the same start twelve weeks earlier
+  buckets[365 - 166] = 9; // Sunday 19 April, before it
   server.use(
     http.get('/v1/activity/summary', () =>
       HttpResponse.json({
@@ -121,6 +123,8 @@ it('sums the same calendar weeks as the members list, not the last 84 days', asy
   mountAt('/members/mem-1');
   const value = (await screen.findByText('Contributions · 12 weeks')).nextElementSibling;
   await waitFor(() => expect(value).toHaveTextContent(/^2/));
+  // The earlier window stops on the same weekday, so 9 to 12 July are in neither.
+  expect(screen.getByText('▲ 1 vs prior')).toBeVisible();
 });
 
 it('keeps a join under All without counting it as a contribution', async () => {
