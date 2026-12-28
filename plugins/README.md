@@ -231,7 +231,7 @@ and point the variable at the extracted `package` folder.
 export DATUM_HERMES_PYTHON=/absolute/path/to/hermes/venv/bin/python
 export DATUM_OPENCLAW=/absolute/path/to/live-hosts/bin/openclaw
 export DATUM_IRC_PLUGIN=/absolute/path/to/irc/package
-docker build -t ocmgr-outpost:cf-flypabvs -f deploy/events/Dockerfile.outpost .
+docker build -t ocmgr-outpost:https-webhooks -f deploy/events/Dockerfile.outpost .
 pnpm --filter @ocmgr/web exec playwright install chromium --only-shell
 pnpm --filter @ocmgr/web build
 OCMGR_HOST_REPORTING_LIVE=1 OCMGR_REQUIRE_DOCKER=1 \

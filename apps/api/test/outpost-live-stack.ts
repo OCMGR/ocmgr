@@ -13,7 +13,7 @@ export const OLD_OUTPOST =
 export const PREVIOUS_OUTPOST =
   process.env.OCMGR_TEST_PREVIOUS_OUTPOST ??
   'hookdeck/outpost:v1.10.0@sha256:dee47e0c67a2ce6eae08748722b7e8357e3fb508e12a88796e27bcf3e6030f9a';
-export const NEW_OUTPOST = 'ocmgr-outpost:cf-flypabvs';
+export const NEW_OUTPOST = 'ocmgr-outpost:https-webhooks';
 export const waitFor = async (check: () => Promise<boolean>, ms = 45_000) => {
   const deadline = Date.now() + ms;
   while (!(await check())) {
