@@ -33,10 +33,7 @@ function labelFor(kind: string, names: readonly string[]): string {
  * both arrive as `generic`, so they share one option, labelled with the
  * connections' names: a rule on `generic` watches all of them.
  */
-export function connectedSources(
-  connections: readonly Connection[],
-  showPaused = false,
-): SourceOption[] {
+function sourceGroups(connections: readonly Connection[]) {
   const byKind = new Map<string, { names: string[]; accounts: number; allPaused: boolean }>();
   for (const c of connections) {
     if (c.internal || c.direction === 'sink' || (c.connector ?? c.kind) === 'teams') continue;
@@ -55,8 +52,14 @@ export function connectedSources(
     )
     .map(([kind, { names, allPaused }]) => ({
       value: kind,
-      label: labelFor(kind, names) + (showPaused && allPaused ? ' · Paused' : ''),
+      label: labelFor(kind, names),
+      allPaused,
     }));
+}
+
+// Historical filters can still match activity from paused sources.
+export function connectedSources(connections: readonly Connection[]): SourceOption[] {
+  return sourceGroups(connections).map(({ value, label }) => ({ value, label }));
 }
 
 /**
@@ -69,7 +72,10 @@ export function routingSourceGroups(
   connections: readonly Connection[],
   held: string,
 ): { connected: SourceOption[]; other: SourceOption[] } {
-  const connected = connectedSources(connections, true);
+  const connected = sourceGroups(connections).map(({ value, label, allPaused }) => ({
+    value,
+    label: allPaused ? `${label} · Paused` : label,
+  }));
   const known = new Set(connected.map((o) => o.value));
   const other = ROUTABLE_SOURCES.filter((kind) => !known.has(kind)).map((kind) => ({
     value: kind,
@@ -81,12 +87,12 @@ export function routingSourceGroups(
 }
 
 /**
- * The source a new rule starts on: the workspace's busiest connected source,
- * since a rule on an unconnected source would match nothing. With nothing
- * connected yet it stays GitHub, the first source most communities connect.
+ * Prefer the busiest source that isn't paused. Keep a connected option
+ * when every source is paused and use GitHub for a new workspace.
  */
 export function defaultRoutingSource(connections: readonly Connection[]): string {
-  return connectedSources(connections)[0]?.value ?? 'github';
+  const groups = sourceGroups(connections);
+  return groups.find((group) => !group.allPaused)?.value ?? groups[0]?.value ?? 'github';
 }
 
 /**

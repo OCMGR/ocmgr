@@ -456,19 +456,12 @@ it('names saved sources even when they are no longer active choices', () => {
   expect(o.sources).toEqual([{ id: 'discourse', name: 'Discourse' }]);
 });
 
-it('shows the saved GitHub goal in View rules and keeps its inactive option disabled', async () => {
-  const saved = {
-    ...blank,
-    start: 'activity',
-    startActivity: 'post_created',
-    startSource: 'discourse',
-    source: 'github',
-    hours: 168,
-  };
+function openSavedOutcome(saved: Definition, available: Options['milestones'] = []) {
   server.use(
     http.get('/v1/outcomes', () =>
       HttpResponse.json({
         ...options,
+        milestones: available,
         plans: [{ ...options.plans[0], definition: saved }],
         sources: [{ id: 'discourse', name: 'discourse' }],
         activities: [{ id: 'post_created', name: 'post_created' }],
@@ -479,7 +472,36 @@ it('shows the saved GitHub goal in View rules and keeps its inactive option disa
     ),
     http.post('/v1/outcomes/preview', () => HttpResponse.json({ candidates: 0, eligible: 0 })),
   );
-  const { user } = mountAt(`/outcomes?plan=${id}`);
+  return mountAt(`/outcomes?plan=${id}`);
+}
+
+it('allows removing an unavailable saved milestone source with only one alternative', async () => {
+  const { user } = openSavedOutcome(
+    {
+      ...blank,
+      start: 'milestone',
+      startMilestone: 'award_given',
+      startSource: 'discourse',
+    },
+    [{ id: 'award_given', sources: ['tightknit'] }],
+  );
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  const picker = await screen.findByRole('combobox', { name: 'Starting source' });
+  expect(picker).toHaveValue('discourse');
+  expect(within(picker).getByRole('option', { name: 'Discourse (unavailable)' })).toBeDisabled();
+  await user.selectOptions(picker, '');
+  expect(screen.queryByLabelText('Starting source')).toBeNull();
+});
+
+it('shows the saved GitHub goal in View rules and keeps its inactive option disabled', async () => {
+  const { user } = openSavedOutcome({
+    ...blank,
+    start: 'activity',
+    startActivity: 'post_created',
+    startSource: 'discourse',
+    source: 'github',
+    hours: 168,
+  });
   await user.click(await screen.findByRole('button', { name: 'View rules' }));
   expect(
     screen.getByText(

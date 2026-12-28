@@ -635,6 +635,9 @@ it('opens the run, not the issue, from a run that needs attention', async () => 
   setAuth({ workflows: true });
   const id = '018f0000-0000-7000-8000-000000000103';
   server.use(
+    http.get(`/v1/workflow-runs/${id}`, () =>
+      HttpResponse.json({ id, name: 'Community digest', state: 'waiting', updates: [] }),
+    ),
     http.get('/v1/attention/summary', () =>
       HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
     ),
@@ -668,6 +671,9 @@ it('refreshes an open request by receipt ID without losing the selection or the 
   let answered = false;
   const ids: string[] = [];
   server.use(
+    http.get('/v1/workflow-runs/run1', () =>
+      HttpResponse.json({ id: 'run1', state: answered ? 'completed' : 'waiting', updates: [] }),
+    ),
     http.get('/v1/attention/summary', () =>
       HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
     ),
@@ -864,7 +870,7 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   expect(document.body.textContent).not.toContain(fire);
 });
 
-it.each(['viewer', 'owner'] as const)(
+it.each(['viewer', 'member', 'owner'] as const)(
   'explains destination run visibility for a %s',
   async (role) => {
     setAuth({ role, workflows: true });
@@ -872,7 +878,10 @@ it.each(['viewer', 'owner'] as const)(
       http.get('/v1/destinations', () =>
         HttpResponse.json({
           configured: true,
-          destinations: [{ id: 'd', type: 'discourse_workflows', config: { workflow: 'Welcome' } }],
+          destinations: [
+            { id: 'd', type: 'discourse_workflows', config: { workflow: 'Welcome' } },
+            { id: 'wh', type: 'webhook', target: 'https://hooks.test' },
+          ],
         }),
       ),
       http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [] })),
@@ -892,7 +901,7 @@ it.each(['viewer', 'owner'] as const)(
       await user.click(await screen.findByRole('button', { name: 'Clear workflow filter' }));
       expect(screen.getByLabelText('Workflow')).toHaveValue('');
       expect(screen.getByLabelText('Destination')).toHaveValue('d');
-      await user.click(screen.getByRole('button', { name: 'Clear destination filter' }));
+      await user.selectOptions(screen.getByLabelText('Destination'), 'wh');
       expect(screen.queryByText(/Only owners can see/)).toBeNull();
     }
   },

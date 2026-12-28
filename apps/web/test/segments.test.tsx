@@ -546,8 +546,21 @@ describe('the filter builder', () => {
     expect(panel.getByTestId('preview-count')).toHaveTextContent('—');
     expect(panel.queryAllByRole('link')).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    server.use(
+      http.post('/v1/segments/preview', () =>
+        HttpResponse.json({ error: { code: 'DATABASE', message: 'Unavailable' } }, { status: 503 }),
+      ),
+    );
     fireEvent.change(date, { target: { value: '2026-12-22' } });
-    expect(await panel.findByRole('link', { name: 'See all 142' })).toBeVisible();
+    expect(panel.queryByRole('link', { name: /See all/ })).toBeNull();
+    expect(await panel.findByTestId('preview-error')).toBeVisible();
+    fireEvent.change(date, { target: { value: '' } });
+    expect(panel.queryByTestId('preview-error')).toBeNull();
+    server.use(
+      http.post('/v1/segments/preview', () => HttpResponse.json({ count: 7, sample: [] })),
+    );
+    fireEvent.change(date, { target: { value: '2026-12-23' } });
+    expect(await panel.findByRole('link', { name: 'See all 7' })).toBeVisible();
   });
 
   it('does not ask about a text row whose box the operator has just emptied', async () => {

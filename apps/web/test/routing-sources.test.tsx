@@ -54,6 +54,10 @@ describe('routing source options', () => {
   it('marks a routing option paused only when all of its feeds are paused', () => {
     const paused = conn('luma', 'Events', { status: 'paused' });
     const other = conn('luma', 'Meetups');
+    const active = conn('github', 'GitHub', { identityCount: 1 });
+    expect(defaultRoutingSource([paused, active])).toBe('github');
+    expect(defaultRoutingSource([paused, other, active])).toBe('luma');
+    expect(defaultRoutingSource([paused])).toBe('luma');
     expect(routingSourceGroups([paused], 'luma').connected).toEqual([
       { value: 'luma', label: 'Luma (Events) · Paused' },
     ]);

@@ -615,7 +615,8 @@ export function Builder({
             [],
             'Any step',
           )}
-        {sources.length > 1 &&
+        {/* Keep a saved restriction visible and removable even if its source went away. */}
+        {(sources.length > 1 || !!d[source]) &&
           pick(
             source,
             sources.map((id) => ({ id, name: sourceName(id) })),
@@ -628,11 +629,22 @@ export function Builder({
   }
 
   const review = () => stage(base);
+  function incompleteRule() {
+    if (sameMilestone) return 'Choose a different milestone for the goal.';
+    if (conflict) return 'Choose different start, audience and target segments.';
+    if (chosen && target && badHours) return 'Enter a whole number of hours, from 1 to 8,760.';
+  }
   const summary = questionReady
     ? question(d, o)
-    : chosen && target && badHours
-      ? 'Enter a whole number of hours, from 1 to 8,760.'
-      : 'Choose a starting event and a goal to see your question.';
+    : (incompleteRule() ?? 'Choose a starting event and a goal to see your question.');
+  function previewHint() {
+    if (ready) return preview.error?.message ?? 'Estimating recent matches…';
+    if (!questionReady)
+      return incompleteRule() ?? 'Complete your choices to preview recent matches.';
+    return o.starts.length
+      ? 'Choose an action for each group to preview recent matches.'
+      : 'Connect a workflow to preview recent matches.';
+  }
   const missingAudience =
     template === 'regular' && !o.segments.some((v) => v.name.toLowerCase() === 'newcomers');
   const canSave = ready && !!name.trim() && !save.isPending;
@@ -867,21 +879,7 @@ export function Builder({
       ) : ready && preview.data ? (
         <Estimate data={preview.data} d={d} o={o} {...(draft ? {} : { review })} />
       ) : (
-        <p className="text-fine text-muted">
-          {ready
-            ? (preview.error?.message ?? 'Estimating recent matches…')
-            : sameMilestone
-              ? 'Choose a different milestone for the goal.'
-              : conflict
-                ? 'Choose different start, audience and target segments.'
-                : chosen && target && badHours
-                  ? 'Enter a whole number of hours, from 1 to 8,760.'
-                  : questionReady
-                    ? o.starts.length
-                      ? 'Choose an action for each group to preview recent matches.'
-                      : 'Connect a workflow to preview recent matches.'
-                    : 'Complete your choices to preview recent matches.'}
-        </p>
+        <p className="text-fine text-muted">{previewHint()}</p>
       )}
       {ready && (!preview.data || preview.isError) && (
         <Control

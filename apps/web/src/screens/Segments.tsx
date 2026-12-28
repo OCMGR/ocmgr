@@ -819,7 +819,12 @@ function Detail({
   const staffOnly = requiresTeam(filter);
   const includeTeam = staffOnly || scope !== 'community';
   const previewTeam = scopeSearch(staffOnly ? 'team' : includeTeam ? 'everyone' : 'community');
-  const preview = useSegmentPreview(debounced, editing && loaded && ready && settled, includeTeam);
+  // Drop both data and errors for the previous filter during the debounce.
+  const preview = useSegmentPreview(
+    ready && settled ? filter : null,
+    editing && loaded,
+    includeTeam,
+  );
 
   const legacy = legacyRows(definition, referenceLabels);
   const membersFilter = segmentMembersFilter(id, view);
@@ -846,18 +851,19 @@ function Detail({
    * different filter, so hide that list and block Save until the filter changes.
    */
   const filterRefused =
-    (preview.isError &&
-      preview.error instanceof ApiError &&
-      preview.error.code === 'USAGE' &&
-      settled) ||
+    (preview.error instanceof ApiError && preview.error.code === 'USAGE') ||
     (save.error instanceof ApiError &&
       save.error.code === 'USAGE' &&
       problemsOnTheRows(save.error.message, root));
-  // The sample and its Members link must describe the same filter and team scope.
-  const waitingForPreview = !settled || preview.isPlaceholderData || preview.isPending;
-  const shownPreview =
-    filter !== null && ready && !waitingForPreview && !filterRefused ? preview.data : undefined;
-  const stalePreview = !ready || waitingForPreview || preview.isFetching || preview.isError;
+  const shownPreview = filterRefused ? undefined : preview.data;
+  const stalePreview = preview.isPending || preview.isFetching || preview.isError;
+  function previewStatus() {
+    if (filter === null) return 'Added by hand';
+    if (!ready) return 'Complete every condition';
+    if (filterRefused || preview.isError) return 'Preview unavailable';
+    if (stalePreview) return 'Updating preview…';
+    return shownPreview ? `${grouped(shownPreview.count)} match now` : 'Preview unavailable';
+  }
   const community = stats.data?.members.community;
   const share =
     !includeTeam && shownPreview && community !== undefined
@@ -1012,19 +1018,7 @@ function Detail({
         <MobileActionBar expanded>
           <div className="w-full space-y-2">
             <div className="flex justify-between gap-2 text-base">
-              <span>
-                {filter === null
-                  ? 'Added by hand'
-                  : !ready
-                    ? 'Complete every condition'
-                    : filterRefused || preview.isError
-                      ? 'Preview unavailable'
-                      : stalePreview
-                        ? 'Updating preview…'
-                        : shownPreview
-                          ? `${grouped(shownPreview.count)} match now`
-                          : 'Preview unavailable'}
-              </span>
+              <span>{previewStatus()}</span>
               {!creating && status.data && (
                 <span className="text-fine text-muted">
                   {grouped(status.data.memberCount)} saved
@@ -1244,7 +1238,7 @@ function Detail({
                         '—'
                       ) : shownPreview ? (
                         grouped(shownPreview.count)
-                      ) : waitingForPreview && ready ? (
+                      ) : preview.isPending && ready ? (
                         <span role="status" aria-label="Loading preview">
                           <Skeleton className="h-12 w-24" />
                         </span>
@@ -1289,7 +1283,7 @@ function Detail({
                       <span>Organization</span>
                     </div>
                     {!shownPreview &&
-                      waitingForPreview &&
+                      preview.isPending &&
                       ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((i) => (
                         <div key={`preview-${i}`} className="h-8 border-b border-wash py-2">
                           <Skeleton className="h-4" />
