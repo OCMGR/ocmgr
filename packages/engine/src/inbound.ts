@@ -2168,6 +2168,13 @@ export type InboundPrepare = (input: {
 class DiscardPreparedDelivery extends Error {}
 const ERASED_DELIVERY = 'Delivery erased on a redaction request.';
 
+/**
+ * A late duplicate job must not write its own retry note over a hold: resuming
+ * the connection finds held receipts by {@link STOPPED_DELIVERY}, so one that
+ * lost it would wait until retention expired it.
+ */
+const notHeld = or(isNull(e.nextAttemptAt), lt(e.nextAttemptAt, HELD_UNTIL_ACTIVE));
+
 /** Durable processing effects and optional, unpersisted dispatch decisions. */
 export interface InboundEffects {
   connectionId: string;
@@ -2212,7 +2219,13 @@ export async function deferStoppedInbound(
         nextAttemptAt: sql`greatest(${e.nextAttemptAt}, ${until}::timestamptz)`,
       })
       .where(
-        and(eq(e.id, id), eq(e.status, 'received'), isNull(e.processedAt), isNull(e.dispatchedAt)),
+        and(
+          eq(e.id, id),
+          eq(e.status, 'received'),
+          isNull(e.processedAt),
+          isNull(e.dispatchedAt),
+          notHeld,
+        ),
       ),
   );
 }
@@ -2985,6 +2998,7 @@ async function processInboundOnce(
               eq(e.status, 'received'),
               isNull(e.processedAt),
               isNull(e.dispatchedAt),
+              notHeld,
             ),
           ),
       );
