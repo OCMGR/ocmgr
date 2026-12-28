@@ -274,7 +274,7 @@ describe('scope-aware discovery', () => {
   );
   it('keeps the measured read-scope response within its byte budget', async () => {
     const { json } = await toolListFixture(false, false, { hostedScopes: ['read'] });
-    // Budget: 22,872 bytes from mcp-tool-list-size.ts, with 10% headroom rounded up.
+    // Measured 25,054 bytes with mcp-tool-list-size.ts.
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(25_160);
   });
 
@@ -287,8 +287,11 @@ describe('scope-aware discovery', () => {
     expect(Math.ceil(JSON.stringify(tool).length / 4)).toBeLessThanOrEqual(1052);
   });
 
-  it('lists at most eleven essential reads plus explore and submit_feedback, and preserves event workflow writes', async () => {
-    expect(ESSENTIAL_READS).toHaveLength(11);
+  it('lists thirteen essential reads plus explore and submit_feedback, and preserves event workflow writes', async () => {
+    expect(ESSENTIAL_READS).toHaveLength(13);
+    expect(ESSENTIAL_READS).toEqual(
+      expect.arrayContaining(['list_member_timeline', 'list_outcomes']),
+    );
     const { result } = await toolListFixture(false, false, { hostedScopes: ['read'] });
     expect(result.tools.map((t) => t.name).sort()).toEqual(
       ['explore', 'submit_feedback', ...ESSENTIAL_READS].sort(),

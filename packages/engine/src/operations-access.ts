@@ -10,12 +10,15 @@ export type OperationsAccess = {
   operator: boolean;
   /** Signed in to the live demo's workspace: reads the runs set up with an API key. */
   demo?: boolean;
+  /** Restricts outreach history even when a visitor uses an agent. */
+  demoVisitor?: boolean;
 };
 export function operationsAccess(
   actor: Actor,
   admin: boolean,
   web: boolean,
   demo = false,
+  demoVisitor = false,
 ): OperationsAccess {
   if (!actor.id) return forbidden('This action needs an identified reporter or teammate.');
   const principal = `${actor.type}:${actor.id}`;
@@ -27,6 +30,7 @@ export function operationsAccess(
     owner: admin && human,
     human,
     operator,
+    ...(demoVisitor && !admin ? { demoVisitor } : {}),
     ...(demo && human && !admin ? { demo } : {}),
   };
 }

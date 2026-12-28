@@ -35,7 +35,7 @@ export const list_my_workspaces = defineTool({
   privacy: TOOL_PRIVACY.list_my_workspaces,
   title: 'List my workspaces',
   description:
-    "The workspaces the signed-in person belongs to, their role in each, which one this connection uses and each one's MCP address. A connection reads and writes one workspace only. When the user asks about another workspace, name it and give its mcpUrl to add as a separate connector. An API key or a terminal lists only this workspace.",
+    'List workspaces, roles, MCP addresses and the current workspace. For another workspace, give its name and mcpUrl to connect separately. API keys and terminals see only this workspace.',
   input: z.strictObject({}),
   output: MyWorkspacesOutput,
   annotations: READ('List my workspaces'),

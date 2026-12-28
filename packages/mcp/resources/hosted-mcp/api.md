@@ -2,7 +2,7 @@
 
 `get_workspace_settings` identifies your workspace and its MCP address. The initialization instructions identify the workspace and your granted scopes. Read access can inspect the graph. Write access can change it. Admin access additionally manages connections, routing, destinations, sinks and workspace settings, undoes pinned merges and permits confirmed erasure.
 
-The compact tool list includes essential reads and permitted write/admin tools. Other reads remain callable by name. Use `explore` with `return await ocmgr.search("report")` to find reads, including direct-only reads. `return await ocmgr.help("run_report")` describes any tool's inputs and outputs. `callableInExplore` tells you whether `ocmgr.call` can execute it inside the sandbox; when false, call the named tool directly. Knowing a schema does not grant permission to call it.
+The compact tool list includes thirteen essential reads and permitted write/admin tools. Check `list_member_timeline` before contacting a member. Use `list_outcomes` for plans and results. Other reads remain callable by name. Use `explore` with `return await ocmgr.search("report")` to find reads, including direct-only reads. `return await ocmgr.help("run_report")` describes any tool's inputs and outputs. `callableInExplore` tells you whether `ocmgr.call` can execute it inside the sandbox; when false, call the named tool directly. Knowing a schema does not grant permission to call it.
 
 Input names are case sensitive. Some person and connection selectors accept both camelCase and snake_case for compatibility; help lists those aliases. If both spellings are supplied they must agree. Use the documented spelling for other fields.
 

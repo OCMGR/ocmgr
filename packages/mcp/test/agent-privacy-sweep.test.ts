@@ -18,7 +18,9 @@ import { join } from 'node:path';
 import { schema } from '@ocmgr/db';
 import {
   type AgentPrivacyMode,
+  operationsAccess,
   recomputeProfiles,
+  reportAction,
   setAgentPrivacyMode,
   valueNorm,
 } from '@ocmgr/engine';
@@ -746,6 +748,18 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
           surface: 'mcp_gateway',
         },
       });
+      const reporter = operationsAccess(
+        { type: 'user', id: 'private-reporter', clientId: 'private-client' },
+        false,
+        false,
+      );
+      await reportAction(tx, reporter, {
+        member_id: canary.memberId,
+        kind: 'contact',
+        state: 'succeeded',
+        operation_key: 'contact',
+        update_id: 'sent',
+      });
       return {
         gateway: gateway.id,
         member: canary.memberId,
@@ -788,6 +802,38 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     await t.db.tenant(ws, (tx) => setAgentPrivacyMode(tx, mode));
     return { ws, ids: { ...seeded, segment: segment.id, report } };
   }
+
+  it.each(['standard', 'masked', 'pseudonymous'] as const)(
+    '%s keeps outreach visible without identifying the reporter',
+    async (mode) => {
+      const { ws, ids } = await fixture(mode);
+      for (const [name, args, key] of [
+        ['list_member_timeline', { id: ids.member }, 'items'],
+        ['list_community_actions', { member_id: ids.member }, 'actions'],
+      ] as const) {
+        const result = await call(ws, name, args);
+        expect(result).toMatchObject({
+          [key]: expect.arrayContaining([
+            expect.objectContaining({
+              kind: 'contact',
+              limited: true,
+              // Pseudonymous mode withholds every actor on a row about a member.
+              ...(mode === 'pseudonymous' && key === 'actions'
+                ? {}
+                : { actor: 'another_reporter' }),
+              parent_id: null,
+              run_id: null,
+            }),
+          ]),
+        });
+        expect(JSON.stringify(result)).not.toMatch(/private-reporter|private-client/);
+        const explored = await call(ws, 'explore', {
+          code: `return await ocmgr.call('${name}', ${JSON.stringify(args)})`,
+        });
+        expect(explored).toMatchObject({ value: result });
+      }
+    },
+  );
 
   it('returns source names with the pick example advertised by Explore', async () => {
     const { ws } = await fixture('standard');

@@ -242,6 +242,9 @@ export function v1Router(
         reporting && principal.kind === 'api_key' && principal.scopes.length === 0;
       const ctx = directContext({
         workflowReportOnly,
+        demoVisitor:
+          (principal.kind === 'session' || principal.kind === 'oauth') &&
+          principal.workspaceId === deps.auth?.demoWorkspaceId,
         demo: principal.kind === 'session' && principal.workspaceId === deps.auth?.demoWorkspaceId,
         agentChannel: principal.kind === 'api_key' && principal.purpose === 'agent',
         // One mode read per request (ADR 0047).

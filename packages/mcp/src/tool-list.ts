@@ -19,7 +19,7 @@ export function parseToolListMode(value: string | undefined): ToolListMode {
 }
 
 /**
- * Eleven reads: identity lookup; Events context/ownership; setup progress,
+ * Thirteen reads: identity lookup, member history and outcomes; Events context/ownership; setup progress,
  * configured sources, available connector kinds and workspace health/counts;
  * get_metric and run_report; and list_my_workspaces, because a client (Claude
  * Data, Claude.ai) treats a tool absent from tools/list as absent, whatever the
@@ -32,6 +32,8 @@ export function parseToolListMode(value: string | undefined): ToolListMode {
 export const ESSENTIAL_READS: readonly string[] = Object.freeze([
   'search_members',
   'get_member',
+  'list_member_timeline',
+  'list_outcomes',
   'get_event_context',
   'list_event_subscriptions',
   'get_setup_status',
@@ -165,7 +167,7 @@ export function compactDiscoveryInstructions(scopes?: readonly string[]): string
       !listedInMode(tool, 'compact') &&
       (scopes === undefined || listedForScopes(tool, scopes)),
   );
-  return `Compact tools/list is the default: explore, eleven essential reads, submit_feedback, and permitted write/admin tools. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs. Unlisted reads remain directly callable by name. Check callableInExplore on search results and annotations in ocmgr.help(name) before calling. Use explore with ocmgr.search(query), ocmgr.help(name), and ocmgr.call(name,args) for these reads: ${
+  return `Compact tools/list is the default: explore, thirteen essential reads, submit_feedback, and permitted write/admin tools. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs. Unlisted reads remain directly callable by name. Check callableInExplore on search results and annotations in ocmgr.help(name) before calling. Use explore with ocmgr.search(query), ocmgr.help(name), and ocmgr.call(name,args) for these reads: ${
     unlisted
       .filter(callableInExplore)
       .map((t) => t.name)
@@ -179,7 +181,7 @@ export function compactDiscoveryInstructions(scopes?: readonly string[]): string
 }
 
 export function actDiscoveryInstructions(): string {
-  return "This connection uses the act profile for agent workflows: explore, eleven essential reads, submit_feedback, and act when write access is enabled. Use explore with ocmgr.search, ocmgr.help and ocmgr.call for reads. Use act for vendor calls through registered gateway servers: write the data into the script, inspect dry_run, then submit the returned plan_hash with the same code when review is required. Use a normal connection (omit ?tools=act or unset OCMGR_MCP_TOOLS), REST or the CLI for administration. All permitted tools remain callable by name; scope-withheld calls remain FORBIDDEN. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs.";
+  return "This connection uses the act profile for agent workflows: explore, thirteen essential reads, submit_feedback, and act when write access is enabled. Use explore with ocmgr.search, ocmgr.help and ocmgr.call for reads. Use act for vendor calls through registered gateway servers: write the data into the script, inspect dry_run, then submit the returned plan_hash with the same code when review is required. Use a normal connection (omit ?tools=act or unset OCMGR_MCP_TOOLS), REST or the CLI for administration. All permitted tools remain callable by name; scope-withheld calls remain FORBIDDEN. Output schemas are available through explore's ocmgr.help(name) or ?tools=full (OCMGR_MCP_TOOLS=full for stdio). Results still include structuredContent and JSON text; the server validates outputs.";
 }
 
 export function hostedDiscoveryInstructions(scopes: readonly string[]): string {
