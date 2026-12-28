@@ -74,6 +74,7 @@ function harness(
   on: boolean,
   config: Record<string, unknown> = {},
   relayOrigin = relay.origin,
+  hosted = false,
 ) {
   const row = { id, kind, config: { connector: kind, ...config } };
   const tx = {
@@ -87,6 +88,7 @@ function harness(
         work(tx as unknown as TenantTx),
     } as ServerDeps['db'],
     publicUrl,
+    hosted,
     ...(on ? { oauthRelay: { ...relay, origin: relayOrigin } } : {}),
     githubInstanceApp: {
       appId: '42',
@@ -169,6 +171,37 @@ it('never falls back to a previous customer client when the selected Sheets app 
   expect(response.status).toBe(400);
   expect(response.headers.get('location')).toBeNull();
   expect(createOAuthState).not.toHaveBeenCalled();
+});
+
+it('requires a working relay for hosted HubSpot consent but keeps customer apps local', async () => {
+  const start = `/connect/piece:hubspot/start?connection=${id}`;
+  vi.stubEnv('OCMGR_OAUTH_RELAY_URL', relay.origin);
+  vi.stubEnv('OCMGR_CELL_SLUG', relay.slug);
+  vi.stubEnv('OCMGR_POLAR_FORWARD_SECRET', undefined);
+  const hosted = harness('piece:hubspot', true, {}, relay.origin, true);
+  expect((await hosted.request(start)).status).toBe(400);
+  vi.stubEnv('OCMGR_POLAR_FORWARD_SECRET', 'a'.repeat(64));
+  const local = harness('piece:hubspot', false, {}, relay.origin, true);
+  expect((await local.request(start)).status).toBe(400);
+  expect(createOAuthState).not.toHaveBeenCalled();
+  expect((await hosted.request(start)).status).toBe(302);
+  fixtures.credentials = { clientId: 'customer', clientSecret: 'customer-secret' };
+  expect((await local.request(start)).status).toBe(302);
+});
+
+it('does not exchange a relayed HubSpot code locally after the relay is removed', async () => {
+  const start = await harness('piece:hubspot', true).request(
+    `/connect/piece:hubspot/start?connection=${id}`,
+  );
+  const state = new URL(start.headers.get('location') ?? '').searchParams.get('state');
+  expect(state).toMatch(/^acme\./);
+  const response = await harness('piece:hubspot', false).request(
+    `/connect/piece:hubspot/callback?state=${state?.slice(5)}&code=test`,
+  );
+  expect(response.status).toBe(400);
+  expect(consumeOAuthState).toHaveBeenCalled();
+  expect(exchangeCode).not.toHaveBeenCalled();
+  expect(setCredentials).not.toHaveBeenCalled();
 });
 
 it('uses offline Google consent with PKCE and only drive.file', async () => {
