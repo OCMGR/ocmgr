@@ -19,6 +19,7 @@ it.skipIf(databaseUrl() === null)(
     const db = createDb(meter.pool);
     const rich = randomUUID();
     const empty = randomUUID();
+    const handled = randomUUID();
     const ws = await seedWorkspace(t.system);
     try {
       for (const table of [
@@ -35,12 +36,17 @@ it.skipIf(databaseUrl() === null)(
       await t.superuser.query('analyze');
       await t.db.tenant(ws, async (tx) => {
         const c = await seedConnection(tx);
-        await tx.execute(sql`insert into members(id) values(${rich}::uuid),(${empty}::uuid)`);
         await tx.execute(
-          sql`insert into members(id) select gen_random_uuid() from generate_series(1,118)`,
+          sql`insert into members(id) values(${rich}::uuid),(${empty}::uuid),(${handled}::uuid)`,
+        );
+        await tx.execute(
+          sql`insert into members(id) select gen_random_uuid() from generate_series(1,117)`,
         );
         await tx.execute(sql`insert into member_profiles(member_id,attrs)
           select id,jsonb_build_object('name','Person '||id,'title','Engineer') from members where id<>${empty}::uuid`);
+        // No name, or a blank one: the handle stands in.
+        await tx.execute(sql`update member_profiles set attrs=attrs||'{"name":" ","handle":"handled"}'
+          where member_id=${handled}::uuid`);
         await tx.execute(sql`insert into identities(connection_id,source_kind,external_id,member_id)
           select ${c}::uuid,'github',id::text,id from members`);
         await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at,payload)
@@ -78,7 +84,11 @@ it.skipIf(databaseUrl() === null)(
         expect(page.events.filter((e) => e.memberId === rich)).toHaveLength(2);
         for (const event of page.events) {
           expect(event.actorName).toBe(
-            event.memberId === empty ? undefined : `Person ${event.memberId}`,
+            event.memberId === empty
+              ? undefined
+              : event.memberId === handled
+                ? 'handled'
+                : `Person ${event.memberId}`,
           );
           expect(event.actorTitle).toBe(event.memberId === empty ? undefined : 'Engineer');
           expect(event.actorOrganisation).toBe(event.memberId === empty ? undefined : 'Alpha Org');

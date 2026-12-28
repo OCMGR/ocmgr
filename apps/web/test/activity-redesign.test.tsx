@@ -892,6 +892,30 @@ it('applies the displayed threads scope to counts and export, restoring Everyone
   expect(exported().get('team')).toBe('false');
 });
 
+it('says where an untitled thread is instead of showing its key', async () => {
+  const thread = {
+    connectionId: 'c1',
+    replies: 3,
+    participants: 2,
+    lastActivityAt: `${day(0)}T00:00:00Z`,
+  };
+  server.use(
+    http.get('/v1/activity/threads', () =>
+      HttpResponse.json({
+        threads: [
+          { ...thread, source: 'slack', threadRef: 'slack:T1:C1:171.2', ref: '#general' },
+          { ...thread, source: 'generic', threadRef: 'generic:event:evt-1' },
+        ],
+        limit: 25,
+      }),
+    ),
+  );
+  mountAt('/activity?view=threads');
+  expect(await screen.findByText('Thread in #general')).toBeVisible();
+  expect(screen.getByText(/^Untitled .+ thread$/)).toBeVisible();
+  expect(screen.queryByText(/slack:T1|generic:event/)).toBeNull();
+});
+
 it('keeps an old upper bound without adding a later start to the feed or CSV', async () => {
   mountAt('/activity?view=all&until=2020-02-29');
   const link = (await screen.findByRole('link', { name: 'Export CSV' })) as HTMLAnchorElement;

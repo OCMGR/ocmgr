@@ -227,7 +227,7 @@ export const list_busy_threads = defineTool({
   privacy: TOOL_PRIVACY.list_busy_threads,
   title: 'Busiest threads',
   description:
-    'Threads ranked by observed replies, then distinct participants. Replies are contributions after the earliest stored contribution in each connection/thread; passive events never count as replies. Set initiated_by_member=false to include passive participants and threads. Staff are excluded by default. No message text is read or returned. The activity filters narrow the contributions counted; incomplete source history can undercount replies.',
+    'Threads ranked by observed replies, then distinct participants. Replies are contributions after the earliest stored contribution in each connection/thread; passive events never count as replies, and event registrations and attendance are not part of a thread. Set initiated_by_member=false to include passive participants and threads. Staff are excluded by default. No message text is read or returned. The activity filters narrow the contributions counted; incomplete source history can undercount replies.',
   input: ListBusyThreadsInput,
   output: ListBusyThreadsOutput,
   annotations: READ('Busiest threads'),

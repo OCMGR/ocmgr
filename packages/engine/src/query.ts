@@ -26,7 +26,12 @@ import type {
   ReportedSource,
   SourceKind,
 } from '@ocmgr/core';
-import { compareInstants, compareStrings, preciseIsoTimestamp } from '@ocmgr/core';
+import {
+  compareInstants,
+  compareStrings,
+  MILESTONE_ACTIVITY_TYPES,
+  preciseIsoTimestamp,
+} from '@ocmgr/core';
 import { anyEstimateDisproved, estimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type EnrichmentObservation, EnrichmentProvenance } from '@ocmgr/enrichment-core';
 import { and, eq, getTableColumns, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
@@ -844,7 +849,7 @@ export interface ActivityView {
   url?: string;
   /** The conversation, when the connector recorded one. */
   threadRef?: string;
-  /** Only with `include: ["actor"]`. */
+  /** Only with `include: ["actor"]`. The member's name, or their handle when no name is known. */
   actorName?: string;
   actorTitle?: string;
   actorOrganisation?: string;
@@ -1428,7 +1433,7 @@ async function addActors(
         is_team: boolean;
       }>(sql`
         select m.id as member_id,
-               p.attrs->>'name' as name,
+               coalesce(nullif(btrim(p.attrs->>'name'), ''), nullif(btrim(p.attrs->>'handle'), '')) as name,
                p.attrs->>'title' as title,
                (select o.name from ${organisationRows}
                  where om.member_id = m.id and not om.erasure_pending
@@ -2062,6 +2067,15 @@ async function listBusyThreadsPage(
     sql`, `,
   );
   /*
+   * A registration or an attendance carries its event's thread reference, so a
+   * popular event would be the busiest conversation in the workspace with
+   * nobody talking. Comments on an event still make a thread.
+   */
+  const conversation = sql`a.thread_ref is not null and a.type not in (${sql.join(
+    MILESTONE_ACTIVITY_TYPES.map((type) => sql`${type}`),
+    sql`, `,
+  )})`;
+  /*
    * Scoped to one member, `matched` holds only that person's events, so the
    * latest label and the negative count are their judged events per
    * conversation. That is the product (ADR 0038):
@@ -2127,8 +2141,8 @@ async function listBusyThreadsPage(
              i.source_kind, i.member_id,
              ${threadReplyContributionSql(sql`i.source_kind`, sql`a.type`, sql`a.external_id`, sql`a.thread_ref`)} as reply_contribution,
              ${eventTone} as tone, ${eventNegative} as negative_tone
-      ${activityFrom(boundedRoots, options.memberId !== undefined, sql`${where} and a.thread_ref is not null and a.created_at <= ${asOf}::timestamptz`)}
-      where ${where} and a.thread_ref is not null and a.created_at <= ${asOf}::timestamptz
+      ${activityFrom(boundedRoots, options.memberId !== undefined, sql`${where} and ${conversation} and a.created_at <= ${asOf}::timestamptz`)}
+      where ${where} and ${conversation} and a.created_at <= ${asOf}::timestamptz
     ),
     roots as (
       select t.workspace_id, t.connection_id, t.thread_ref, fr.occurred_at, fr.id

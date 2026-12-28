@@ -153,7 +153,7 @@ export const discourseSetup: ConnectorSetup = {
       required: true,
       env: 'DISCOURSE_API_KEY',
       description:
-        'An admin API key from Admin → Advanced → API keys. It is only used to read. A non-admin key still works, but reads no member list and no addresses.',
+        'An admin API key from Admin → Advanced → API keys. It is only used to read. A non-admin key still works, but reads no member list and no addresses. If the form has Expires, choose Never, or the key stops working after six months.',
     },
     {
       name: 'apiUsername',
@@ -171,7 +171,7 @@ export const discourseSetup: ConnectorSetup = {
       required: false,
       env: 'DISCOURSE_WEBHOOK_SECRET',
       description:
-        'A random secret that you also enter in the Discourse webhook. Only needed to receive webhooks; a backfill-only install does not use it.',
+        'A random secret that you also enter in the Discourse webhook. Only needed to receive webhooks; a backfill-only install does not use it. In Discourse, tick Active on the webhook, or it sends nothing.',
     },
     {
       name: 'webhookUrlSecret',

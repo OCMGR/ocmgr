@@ -169,7 +169,7 @@ it('opens busiest threads with filters and displays metadata counts only', async
   expect(
     await screen.findByText('Tone: negative · 2 negative · 7 replies · 3 participants'),
   ).toBeVisible();
-  expect(screen.getByRole('link', { name: 'github:thread:1' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'example.org/1' })).toHaveAttribute(
     'href',
     'https://example.org/1',
   );
@@ -215,7 +215,7 @@ it('shares one daily read with key facts and shows exact counts independently of
               {
                 source: 'slack',
                 total: 6001,
-                buckets: [...Array<number>(281).fill(0), 1001, ...Array<number>(82).fill(0), 5000],
+                buckets: [...Array<number>(286).fill(0), 1001, ...Array<number>(77).fill(0), 5000],
               },
               { source: 'github', total: 7, buckets: [...Array<number>(364).fill(0), 7] },
             ],

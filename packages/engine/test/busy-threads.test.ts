@@ -212,6 +212,35 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
     });
   });
 
+  it('leaves registrations and attendance out of threads, and keeps comments on an event', async () => {
+    const own = await seedWorkspace(t.system);
+    await t.db.tenant(own, async (tx) => {
+      const connection = await seedConnection(tx);
+      const host = await seedIdentity(tx, connection);
+      const guest = await seedIdentity(tx, connection);
+      for (const [identity, type, threadRef, minute] of [
+        [host, 'event_registered', 'signups-only', 0],
+        [guest, 'event_registered', 'signups-only', 1],
+        [guest, 'event_attended', 'signups-only', 2],
+        [host, 'issue', 'discussed', 3],
+        [guest, 'event_registered', 'discussed', 4],
+        [host, 'comment', 'discussed', 5],
+      ] as const)
+        await tx.insert(schema.activityEvents).values({
+          connectionId: connection,
+          identityId: identity.id,
+          externalId: `event-thread-${minute}`,
+          type,
+          threadRef,
+          occurredAt: new Date(Date.UTC(2026, 8, 1, 0, minute)),
+        });
+      expect((await listBusyThreads(tx)).threads).toMatchObject([
+        { threadRef: 'discussed', replies: 1, participants: 1 },
+      ]);
+      expect((await listBusyThreads(tx, { initiatedByMember: false })).threads).toHaveLength(1);
+    });
+  });
+
   it('counts a negative label as negative only when it is at least half sure', async () => {
     const own = await seedWorkspace(t.system);
     await t.db.tenant(own, async (tx) => {

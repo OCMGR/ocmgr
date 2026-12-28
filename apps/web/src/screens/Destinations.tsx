@@ -905,7 +905,8 @@ function DeliveryStatus({
     ? '—'
     : ownerData && data.delivery?.ok === false
       ? 'Unreachable'
-      : configured && events.data?.eventsDeliverySince && (!ownerData || data.delivery?.ok)
+      : // Hosted instances report no delivery health (`null`), which is not "off".
+        configured && events.data?.eventsDeliverySince
         ? 'On'
         : 'Off';
   const oldest = ownerData ? (data.oldestWaitingSeconds ?? data.oldestPendingSeconds) : null;

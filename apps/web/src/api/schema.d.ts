@@ -2883,7 +2883,7 @@ export interface paths {
     };
     /**
      * Busiest threads
-     * @description Threads ranked by observed replies, then distinct participants. Replies are contributions after the earliest stored contribution in each connection/thread; passive events never count as replies. Set initiated_by_member=false to include passive participants and threads. Staff are excluded by default. No message text is read or returned. The activity filters narrow the contributions counted; incomplete source history can undercount replies.
+     * @description Threads ranked by observed replies, then distinct participants. Replies are contributions after the earliest stored contribution in each connection/thread; passive events never count as replies, and event registrations and attendance are not part of a thread. Set initiated_by_member=false to include passive participants and threads. Staff are excluded by default. No message text is read or returned. The activity filters narrow the contributions counted; incomplete source history can undercount replies.
      *
      *     Needs the `read` scope. The same capability is `list_busy_threads` over MCP and `ocmgr activity threads` at a terminal.
      */
@@ -19839,7 +19839,7 @@ export interface operations {
               title?: string;
               /** @description The conversation this belongs to, when the connector recorded one. */
               threadRef?: string;
-              /** @description Only with include:["actor"]. */
+              /** @description Only with include:["actor"]. The handle when no name is known. */
               actorName?: string;
               /** @description Only with include:["actor"]. Personal data. */
               actorTitle?: string;
@@ -20142,7 +20142,7 @@ export interface operations {
               title?: string;
               /** @description The conversation this belongs to, when the connector recorded one. */
               threadRef?: string;
-              /** @description Only with include:["actor"]. */
+              /** @description Only with include:["actor"]. The handle when no name is known. */
               actorName?: string;
               /** @description Only with include:["actor"]. Personal data. */
               actorTitle?: string;
@@ -25234,7 +25234,7 @@ export interface operations {
                 title?: string;
                 /** @description The conversation this belongs to, when the connector recorded one. */
                 threadRef?: string;
-                /** @description Only with include:["actor"]. */
+                /** @description Only with include:["actor"]. The handle when no name is known. */
                 actorName?: string;
                 /** @description Only with include:["actor"]. Personal data. */
                 actorTitle?: string;
@@ -25521,7 +25521,7 @@ export interface operations {
                   title?: string;
                   /** @description The conversation this belongs to, when the connector recorded one. */
                   threadRef?: string;
-                  /** @description Only with include:["actor"]. */
+                  /** @description Only with include:["actor"]. The handle when no name is known. */
                   actorName?: string;
                   /** @description Only with include:["actor"]. Personal data. */
                   actorTitle?: string;

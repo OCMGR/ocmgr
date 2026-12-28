@@ -23,8 +23,12 @@ export function KeyFacts({ member, pending }: { member: Member; pending: number 
       (sum, s) => sum + s.buckets.slice(start, end).reduce((a, b) => a + b, 0),
       0,
     );
-  const total = twelveWeeks(-84);
-  const delta = total - twelveWeeks(-168, -84);
+  // This week so far and the eleven before it, Monday to Sunday in UTC: the
+  // same window as the Members list, so one person has one twelve-week total.
+  const today = new Date(summary.data?.until ?? Date.now()).getUTCDay();
+  const days = 77 + (today || 7);
+  const total = twelveWeeks(-days);
+  const delta = total - twelveWeeks(-2 * days, -days);
   const years = member.firstSeen
     ? Math.floor((Date.now() - Date.parse(member.firstSeen)) / (365.25 * 86400000))
     : undefined;
