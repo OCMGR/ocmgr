@@ -247,6 +247,38 @@ it.each(['succeeded', 'failed'])(
   },
 );
 
+it('restarts from the beginning when the saved import position no longer fits', async () => {
+  const bodies: unknown[] = [];
+  const reason = 'The import cannot continue from its saved position. Restart the import.';
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            ...slack,
+            lastRun: {
+              kind: 'backfill',
+              status: 'failed',
+              startedAt: '2026-12-28T14:19:00Z',
+              finishedAt: '2026-12-28T14:19:01Z',
+              error: reason,
+              restartRequired: true,
+            },
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/connections/:id/backfill', async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ status: 'no_worker', hint: 'Start a worker to import.' });
+    }),
+  );
+  const { user } = mountAt('/sources/c1');
+  await user.click(await screen.findByRole('button', { name: 'Restart import' }));
+  await waitFor(() => expect(bodies).toEqual([{ cursor: null }]));
+  expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull();
+});
+
 it('does not poll a refused enqueue and keeps the worker hint visible', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   let reads = 0;

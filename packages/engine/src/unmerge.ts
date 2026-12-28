@@ -62,6 +62,7 @@ import { recomputeProfiles } from './profiles.js';
 import { clampLimit, decodeCursor, encodeCursor } from './query-helpers.js';
 import { reviewSavepoint } from './review-decide.js';
 import { accountLabel, maskEmailsIn } from './review-export.js';
+import { IMPORT_RESTART_REQUIRED, importRestartRequired } from './run-error.js';
 import { isZeroPageClose, NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import type { SetupRuntime } from './setup.js';
 import { missingSetupInputs } from './setup-inputs.js';
@@ -1568,9 +1569,14 @@ export async function listConnections(
               startedAt: run.startedAt.toISOString(),
               ...(run.finishedAt ? { finishedAt: run.finishedAt.toISOString() } : {}),
               // Historical run errors may include provider request URLs or credentials.
-              ...(run.error
-                ? { error: 'The latest import failed. Verify the connection and retry the import.' }
-                : {}),
+              ...(importRestartRequired(run.error)
+                ? { error: IMPORT_RESTART_REQUIRED, restartRequired: true as const }
+                : run.error
+                  ? {
+                      error:
+                        'The latest import failed. Verify the connection and retry the import.',
+                    }
+                  : {}),
               ...(typeof run.counts.pages === 'number'
                 ? {
                     progress: {

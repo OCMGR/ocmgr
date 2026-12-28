@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { discourseConnector } from '@ocmgr/connector-discourse';
-import type { Connector } from '@ocmgr/core';
+import { type Connector, ConnectorCheckpointError } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   createWorker,
@@ -1059,6 +1059,82 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     expect(recovered.runs.runs[0]).not.toHaveProperty('error');
     expect(recovered.events.filter((event) => event.topic === 'connection.unhealthy')).toEqual([]);
     expect(JSON.stringify(recovered)).not.toContain('private provider detail');
+  });
+
+  it('names the restart for a stale position, lists the failed run by itself, and recovers from the start', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connector: Connector = {
+      ...fixture(),
+      backfill: async (_ctx, cursor) => {
+        if (cursor !== null)
+          throw new ConnectorCheckpointError(
+            'Fixture source settings changed; restart with --cursor null',
+          );
+        return { fragments: [], activities: [], stats: {}, nextCursor: null };
+      },
+    };
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(tx, { kind: 'gradual', config: { enabled: true } }, connector),
+    );
+    // The walk that left the position began long before today's attempt.
+    const old = await t.db.tenant(ws, async (tx) => {
+      const [run] = await tx
+        .insert(schema.ingestRuns)
+        .values({
+          connectionId: connection.id,
+          kind: 'backfill',
+          status: 'succeeded',
+          walkId: randomUUID(),
+          startedAt: new Date('2000-10-01T00:00:00Z'),
+          finishedAt: new Date('2000-10-01T00:00:01Z'),
+          counts: { pages: 1 },
+        })
+        .returning();
+      if (!run) throw new Error('Missing run');
+      await tx
+        .update(schema.connections)
+        .set({ backfillCursor: { page: 2 }, cursorRunId: run.id })
+        .where(eq(schema.connections.id, connection.id));
+      return run;
+    });
+    const job = backfillPageJob({ connectorFor: () => connector, credentialsFor: () => ({}) });
+    const run = (payload: Record<string, unknown>) =>
+      job.run(
+        BackfillPagePayload.parse({ workspaceId: ws, connectionId: connection.id, ...payload }),
+        {
+          db: t.db,
+          now: () => new Date(),
+          jobId: randomUUID(),
+          enqueue: async () => randomUUID(),
+          log: () => {},
+        } as never,
+      );
+    const read = () =>
+      t.db.tenant(ws, async (tx) => ({
+        source: (await listConnections(tx)).find((row) => row.id === connection.id),
+        history: await listConnectionRuns(tx, { id: connection.id }),
+      }));
+
+    await expect(run({})).rejects.toThrow();
+    const failed = await read();
+    expect(failed.source?.lastRun).toMatchObject({
+      status: 'failed',
+      restartRequired: true,
+      error: expect.stringContaining('Restart the import'),
+    });
+    expect(failed.history.runs).toHaveLength(2);
+    expect(failed.history.runs[0]).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('Restart the import'),
+    });
+    expect(failed.history.runs[1]).toMatchObject({ id: old.id, status: 'succeeded', pages: 1 });
+
+    // An MCP client sends the null in the hint as text.
+    await run({ cursor: 'null' });
+    const restarted = await read();
+    expect(restarted.source?.lastRun).toMatchObject({ status: 'succeeded' });
+    expect(restarted.source?.lastRun).not.toHaveProperty('restartRequired');
+    expect(restarted.source?.health.state).not.toBe('attention');
   });
 
   describe('a deferred run whose scheduled retry finds polling off', () => {

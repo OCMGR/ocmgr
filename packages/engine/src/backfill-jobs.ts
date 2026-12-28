@@ -49,7 +49,13 @@ export const BackfillRequest = z.strictObject({
       'Read source pages and return real counts, rolling back imported data. Defaults to one page; no job is queued.',
     ),
   pages: z.number().int().min(1).max(100_000).optional(),
-  cursor: z.unknown().optional(),
+  // MCP clients send an untyped null as text; no source has that position.
+  cursor: z
+    .preprocess((value) => (value === 'null' ? null : value), z.unknown())
+    .optional()
+    .describe(
+      'Leave out to resume from the saved position. Pass null to restart from the beginning; records already imported are not added twice.',
+    ),
 });
 export type BackfillRequest = z.infer<typeof BackfillRequest>;
 // MCP structured output requires an object at the root.

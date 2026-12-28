@@ -1,5 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup, IdentityFragment } from '@ocmgr/core';
-import { verificationFailure } from '@ocmgr/core';
+import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { ApiClient, type ClientOptions } from './client.js';
 import { StackoverflowConfig, StackoverflowCursor, StackoverflowPollState } from './config.js';
@@ -316,8 +316,8 @@ export function createStackoverflowConnector(
       const rawState = ctx.pieceStore?.['stackoverflow:activity'];
       const saved = rawState === undefined ? undefined : StackoverflowPollState.parse(rawState);
       if (cursor?.scope !== undefined && cursor.scope !== scope)
-        throw new Error(
-          'Stack Overflow query changed during a sync; restart the backfill cursor before continuing.',
+        throw new ConnectorCheckpointError(
+          'Stack Overflow query changed during a sync; restart the backfill with --cursor null.',
         );
       // Cursors without a scope cannot establish their query. Restart these as
       // history: neither the current config nor a saved polling watermark proves
