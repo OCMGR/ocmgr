@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { posthogAnalyticsConnector } from '../../connectors/registry/src/analytics.js';
 import {
   databaseUrl,
   freshDatabase,
@@ -87,6 +88,41 @@ describe.skipIf(databaseUrl() === null)('piece connection identity scope', () =>
     expect(
       (await update({ host: original.host, database: original.database }, true)).config,
     ).toMatchObject(original);
+  });
+
+  it('asks for the PostHog Analytics keys again when the host changes', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connector = posthogAnalyticsConnector as unknown as Connector;
+    const kind = 'posthog-analytics';
+    const keys = { projectApiKey: 'phc_test', personalApiKey: 'phx_test' };
+    const custom = { region: 'custom', host: 'https://posthog.example' };
+    const row = await t.db.tenant(ws, (tx) =>
+      createConnection(
+        tx,
+        { kind, config: { connector: kind, projectId: '1' }, credentials: keys },
+        connector,
+      ),
+    );
+    const update = (config: Record<string, unknown>, credentials?: Record<string, string>) =>
+      t.db.tenant(ws, (tx) =>
+        updateConnection(tx, {
+          connectionId: row.id,
+          connectorFor: () => connector,
+          config,
+          ...(credentials ? { credentials } : {}),
+        }),
+      );
+    await update({ region: 'eu' });
+    await expect(update(custom)).rejects.toThrow(/requires both API keys/);
+    await expect(update(custom, { projectApiKey: 'phc_new' })).rejects.toThrow(
+      /requires both API keys/,
+    );
+    expect((await update(custom, keys)).config).toMatchObject(custom);
+    await update({ host: 'https://posthog.example/', projectId: '2' });
+    await expect(update({ host: 'https://other.example' })).rejects.toThrow(
+      /requires both API keys/,
+    );
+    await expect(update({ region: 'us', host: null })).rejects.toThrow(/requires both API keys/);
   });
 
   it('refuses moving a PostHog connection to another project or region', async () => {

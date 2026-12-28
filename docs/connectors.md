@@ -204,6 +204,9 @@ A `piece:postgres` connection pins its host, port (default `5432`) and database.
 Create and verify a new connection to change any of those settings. You can
 rotate the password or edit table settings on the existing connection.
 
+A `posthog-analytics` connection needs both API keys again when its host
+changes. Send the keys with the change, or create a new connection.
+
 ## Check warehouse member merges
 
 The BigQuery, Snowflake, PostgreSQL and S3 member mappings support an optional

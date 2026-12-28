@@ -254,6 +254,12 @@ it('blocks legacy HTTP webhooks even when private egress is allowed and permits 
       /must use HTTPS/,
     );
     await expect(client.setDestinationEnabled('w1', id, true)).rejects.toThrow(/must use HTTPS/);
+    // Another process repairs the URL while this one still holds the old answer.
+    legacy.config = { url };
+    await expect(
+      client.publish({ ...published, destinationId: id, replay: true }),
+    ).resolves.toBeDefined();
+    legacy.config = input.config;
     await client.updateDestination('w1', id, { config: { url } });
     expect((await client.setDestinationEnabled('w1', id, true)).disabledAt).toBeNull();
   } finally {

@@ -1204,9 +1204,13 @@ function createOutpostClientImpl(
       const input = await read();
       if (!input) return null;
       // Targeted replay can retry an existing delivery even after disablement.
+      // This refusal is final, so confirm it against a fresh list: another
+      // process may have repaired the URL since this one was cached.
+      const insecureTarget = (list: PublicationDestination[]) =>
+        list.some((d) => d.id === input.destinationId && d.insecureWebhook);
       if (
-        input.destinationId &&
-        destinations.some((d) => d.id === input.destinationId && d.insecureWebhook)
+        insecureTarget(destinations) &&
+        insecureTarget(await publishRequest(() => publishDestinations(workspaceId, true)))
       )
         throw new OutpostPublishError('A webhook destination must use HTTPS.', false);
       if (
