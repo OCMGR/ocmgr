@@ -412,7 +412,7 @@ function entries(generated: {
       section: 'Connector credentials',
       key: 'DISCOURSE_API_KEY',
       comment:
-        'Discourse: an admin API key (Admin → API → Keys, user level "All Users")\nand the account it acts as. A Discourse key impersonates that account, so a\nnon-admin one still reads topics and posts but no member list and no\naddresses. Both are needed together.',
+        'Discourse: an admin API key (Admin → Advanced → API keys,\nuser level "All users") and the account it acts as. A Discourse key\nimpersonates that account, so a non-admin one still reads topics and posts but\nno member list and no addresses. Both are needed together.',
     },
     { section: 'Connector credentials', key: 'DISCOURSE_API_USERNAME', comment: '' },
     {

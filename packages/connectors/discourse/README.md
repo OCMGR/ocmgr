@@ -17,13 +17,17 @@ admin API hands over three things no other source does:
 ## Setting one up
 
 ```sh
-export DISCOURSE_API_KEY=…            # Admin → API → Keys, User Level "All Users"
+export DISCOURSE_API_KEY=…            # Admin → Advanced → API keys, User level "All users"
 export DISCOURSE_API_USERNAME=system  # the account the key acts as
 ocmgr connection setup discourse
 ocmgr connection create --kind discourse --config '{"baseUrl":"https://forum.example.com"}'
 ocmgr connection verify <connectionId>
 ocmgr ingest <connectionId>
 ```
+
+Current Discourse gives a new key six months unless you choose another value
+under Expires. Choose Never, or replace the key before that date: the source
+stops working when its key expires.
 
 A Discourse key **impersonates** the username you give it, so `Api-Username` is
 not decoration: it decides what every call can see. `verify` reports which of
@@ -71,7 +75,7 @@ enabling reconciliation does not enable or duplicate that scheduler.
 
 ### The two access levels
 
-| | `adminApi: true` (an "All Users" key) | `adminApi: false` |
+| | `adminApi: true` (an "All users" key) | `adminApi: false` |
 |---|---|---|
 | Member list | the whole forum | none — members appear only where they posted |
 | Email addresses | yes, `show_emails=true` | none |
@@ -312,7 +316,7 @@ with `Retry-After` and `Discourse-Rate-Limit-Error-Code`, and
 | `users` | `/admin/users/list/active.json?show_emails=true&order=created&asc=true&page=N` | 100 rows a page. Plus `/u/{username}.json` and `/admin/users/{id}.json` per member, each switchable off. |
 | `topics` | `/c/{slug}/{id}.json?page=N` per category | Pages on `more_topics_url`, which Discourse only sends when there *is* another page. |
 | `posts` | `/posts.json?before=<post id>` | 50 a page, walking backwards by id through the whole forum. |
-| `badges` | `/badges.json`, then `/user_badges.json?badge_id=<id>&offset=N` per badge | 96 grants a page. Only badges the forum lists and has granted. Needs a key with Global scope. |
+| `badges` | `/badges.json`, then `/user_badges.json?badge_id=<id>&offset=N` per badge | 96 grants a page. Only badges the forum lists and has granted. Needs a key with Global or Read-only scope. |
 
 `order=created&asc=true` on the member list is not cosmetic. The default order
 for that endpoint is `last_seen_at DESC`, which changes *while the walk is
@@ -372,11 +376,14 @@ instead.
 
 ## Webhooks
 
-Store the forum-generated secret in `DISCOURSE_WEBHOOK_SECRET`, then run Prepare
-webhook and copy its complete private URL into Admin → API → Webhooks as the
-payload URL. Use content type `application/json`, with User, Topic, Post, Like
-and Badge events ticked. The prepared URL contains a separate connection-specific secret;
-without either credential the delivery is refused.
+Choose a random secret, store it in `DISCOURSE_WEBHOOK_SECRET` and enter the same
+value as the webhook's Secret in Discourse. Then run Prepare webhook and copy its
+complete private URL into Admin → Advanced → Webhooks as the payload URL. Use
+content type `application/json`, with these events ticked: User is created, User
+is updated, Topic is created, Post is created, When a user likes a post, and User
+badge is granted. Tick **Active** too: a new webhook starts inactive, and
+Discourse sends nothing from it until then. The prepared URL contains a separate
+connection-specific secret; without either credential the delivery is refused.
 
 Verification is `X-Discourse-Event-Signature: sha256=<hex>`, an HMAC-SHA256 of
 the **whole raw body** with no timestamp and no version prefix — unlike Slack's
