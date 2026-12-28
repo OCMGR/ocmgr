@@ -28,7 +28,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
   - Move each webhook destination that uses `http://` to an `https://` URL before you upgrade. Datum turns off the ones that are left and keeps their history. This also covers private addresses with `OCMGR_EGRESS_PRIVATE=allow`. After the upgrade, `ocmgr doctor` lists any HTTP destination that is still on. If a webhook sent a credential over HTTP, replace the credential too.
   - If you run the bundled Outpost, rebuild and redeploy its image together with the application and workers.
-  - To change the host, port or database of a Postgres connection, create and verify a new connection, then switch the sink to it. You can still change its password and tables.
+  - To change the host, port or database of a Postgres connection, create and verify a new connection. Add a new sink through it, turn the old sink off and backfill the new one. Keep the old connection, so that Datum can still erase members from the old database. You can still change a connection's password and tables.
   - To change the host of a PostHog analytics connection, send `projectApiKey` and `personalApiKey` in the same update. A change of region keeps the stored keys.
   - Automatic Claude and ChatGPT prompts no longer include member names. If a workflow needs a name, have it look the member up by the ID in the prompt.
 
