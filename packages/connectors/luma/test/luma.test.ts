@@ -1041,7 +1041,8 @@ it('reads where a registration came from: its UTMs and an ad network, never the 
   });
   expect(
     from({
-      GCLID: 'Private/Click',
+      gclid: 'Private/Click',
+      GCLID: 'another-click',
       utm_source: 'google',
       utm_term: 'Private%2FClick',
       utm_campaign: 'spring-private/click',

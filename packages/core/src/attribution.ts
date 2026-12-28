@@ -15,6 +15,8 @@ import { looksLikeEmail } from './looks-like-email.js';
 
 /** Rounds of percent-decoding worth reading: a value still encoded past this is refused. */
 const DECODE_ROUNDS = 4;
+/** Far past any label or click ID, so that a hostile value costs nothing to refuse. */
+const LONGEST_DECODED = 2_000;
 
 function percentDecoded(value: string): string {
   return value.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
@@ -30,6 +32,7 @@ function percentDecoded(value: string): string {
 
 /** The label as written and after each round of decoding, or null if it never settles. */
 function labelForms(value: string): string[] | null {
+  if (value.length > LONGEST_DECODED) return null;
   const forms = [value];
   for (let round = 0; round < DECODE_ROUNDS; round += 1) {
     const current = forms[round] as string;
@@ -116,20 +119,21 @@ const AD_CLICK_PARAMS: Readonly<Record<string, AdNetwork>> = Object.freeze({
 /** Every click ID name to keep out of a label, including two whose network is not reported. */
 const CLICK_ID_NAMES = [...Object.keys(AD_CLICK_PARAMS), 'dclid', 'msclkid'];
 /** A name with a value as long as a real ID, so that "gclid=off" in a campaign name stays. */
-const CLICK_ID_IN_TEXT = new RegExp(`(?:${CLICK_ID_NAMES.join('|')})\\s*[=:]\\s*[\\w.-]{10}`, 'i');
+const CLICK_ID_IN_TEXT = new RegExp(
+  `(?:${CLICK_ID_NAMES.join('|')})\\s*[=:]\\s*[^\\s{}&]{10}`,
+  'i',
+);
 function holdsClickId(text: string): boolean {
   return CLICK_ID_IN_TEXT.test(text);
 }
 
-/** The click IDs a URL carried, by lower-case name. */
-function clickIdsIn(params: Readonly<Record<string, unknown>>): Map<string, string> {
-  return new Map(
-    Object.entries(params).flatMap(([key, value]) => {
-      const name = key.toLowerCase();
-      const id = typeof value === 'string' ? value.trim() : '';
-      return id !== '' && CLICK_ID_NAMES.includes(name) ? [[name, id] as const] : [];
-    }),
-  );
+/** The click IDs a URL carried, by lower-case name: a list, since a URL can repeat one. */
+function clickIdsIn(params: Readonly<Record<string, unknown>>): { name: string; id: string }[] {
+  return Object.entries(params).flatMap(([key, value]) => {
+    const name = key.toLowerCase();
+    const id = typeof value === 'string' ? value.trim() : '';
+    return id !== '' && CLICK_ID_NAMES.includes(name) ? [{ name, id }] : [];
+  });
 }
 
 /**
@@ -139,7 +143,7 @@ function clickIdsIn(params: Readonly<Record<string, unknown>>): Map<string, stri
  */
 export function copiesClickId(label: string, params: Readonly<Record<string, unknown>>): boolean {
   const lower = (value: string) => (labelForms(value) ?? [value]).map((form) => form.toLowerCase());
-  const ids = [...clickIdsIn(params).values()].flatMap(lower);
+  const ids = clickIdsIn(params).flatMap(({ id }) => lower(id));
   return lower(label).some((form) =>
     ids.some((id) => form === id || (id.length >= 8 && form.includes(id))),
   );
@@ -148,7 +152,9 @@ export function copiesClickId(label: string, params: Readonly<Record<string, unk
 /** The network named by the click ID parameters a URL carried, without keeping any of them. */
 export function adNetworkFrom(params: Readonly<Record<string, unknown>>): AdNetwork | undefined {
   const ids = clickIdsIn(params);
-  return Object.entries(AD_CLICK_PARAMS).find(([name]) => ids.has(name))?.[1];
+  return Object.entries(AD_CLICK_PARAMS).find(([param]) =>
+    ids.some(({ name }) => name === param),
+  )?.[1];
 }
 
 export const ActivityAttribution = z.strictObject({

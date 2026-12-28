@@ -20,6 +20,7 @@ describe('source-reported attribution values (ADR 0046)', () => {
       'https://example.org/?msclkid=PRIVATE-CLICK',
       'my_gclid=PRIVATE-CLICK',
       'GCLID: PRIVATE-CLICK',
+      'gclid=PRIVATE/CLICK',
       'ada%252540example.com',
       '%25252525252525252540',
     ])
