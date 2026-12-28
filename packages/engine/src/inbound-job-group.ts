@@ -305,7 +305,14 @@ function bevyId(value: unknown): string | undefined {
   return Number(id) > 0 ? String(Number(id)) : undefined;
 }
 
-/** Every account a Bevy batch names: the parser gives each of them a profile. */
+const BEVY_ATTENDEE = ['attendee', 'attendees'];
+/** The Bevy records whose `user` and `user_id` name an account. */
+const BEVY_USER_RECORDS = [
+  ...['chapterMembers', 'chaptermember', 'chapter_member', 'chapterTeam'],
+  ...BEVY_ATTENDEE,
+];
+/** Every account a Bevy batch names. A record with two different users names
+ * both: the parser takes it for neither, so nothing else would clear it. */
 function bevyAccounts(payload: unknown): (string | undefined)[] {
   const users = (record: Record<string, unknown>) => [
     bevyId(object(record.user).id),
@@ -320,11 +327,12 @@ function bevyAccounts(payload: unknown): (string | undefined)[] {
     // One record may come without its array.
     return (Array.isArray(data) ? data : [data]).flatMap((raw) => {
       const record = object(raw);
-      const named = users(record);
-      if (type === 'user' || type === 'users') named.push(bevyId(record.id));
-      if (type === 'person') named.push(prefixed('person', record.id));
+      const kind = String(type);
+      const named = BEVY_USER_RECORDS.includes(kind) ? users(record) : [];
+      if (kind === 'user' || kind === 'users') named.push(bevyId(record.id));
+      if (kind === 'person') named.push(prefixed('person', record.id));
       // A guest has no user account, so their own record is their account.
-      if ((type === 'attendee' || type === 'attendees') && !named.some(Boolean))
+      if (BEVY_ATTENDEE.includes(kind) && !named.some(Boolean))
         named.push(prefixed('attendee', record.id));
       const team = [record, object(record.chapter)].flatMap((chapter) =>
         list(chapter.chapter_team),
@@ -339,11 +347,15 @@ function bevyAccounts(payload: unknown): (string | undefined)[] {
   });
 }
 
-/** Where a connector puts the connection's own site before the vendor's id. */
-function site(kind: string, config: Record<string, unknown>): string {
-  if (kind === 'gradual') return `${new URL(String(config.baseUrl)).host}:`;
-  if (kind === 'bettermode') return `${config.region ?? 'us'}:${config.networkId}:`;
-  return '';
+/** What a connector puts before the vendor's id: the connection's own site. */
+function sites(kind: string, config: Record<string, unknown>): string[] {
+  if (kind === 'gradual') {
+    // The connector keeps the spelling it first saw, with or without `www.`.
+    const host = new URL(String(config.baseUrl)).host.replace(/^www\./, '');
+    return [`${host}:`, `www.${host}:`];
+  }
+  if (kind === 'bettermode') return [`${config.region ?? 'us'}:${config.networkId}:`];
+  return [''];
 }
 
 /**
@@ -372,16 +384,17 @@ export function inboundAccounts(input: InboundGroupInput): string[] {
       );
     if (kind === 'vanilla') {
       // A comment can come with its discussion, which is somebody else's.
-      const post = object(payload);
-      accounts.push(key(object(post.comment ?? post.discussion ?? post).insertUserID));
+      const flat = object(payload);
+      const post = flat.commentID || flat.discussionID ? flat : undefined;
+      accounts.push(key(object(flat.comment ?? flat.discussion ?? post).insertUserID));
     }
     if (kind === 'slack')
       accounts.push(
         key(at(payload, '/event/message/user')),
         key(at(payload, '/event/previous_message/user')),
       );
-    const prefix = site(kind, config);
-    return [...new Set(accounts.filter((id) => id !== undefined).map((id) => prefix + id))];
+    const named = new Set(accounts.filter((id) => id !== undefined));
+    return sites(kind, config).flatMap((site) => [...named].map((id) => site + id));
   } catch {
     // Unreadable, so the ordinary processor reports it.
     return [];

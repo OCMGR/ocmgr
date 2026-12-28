@@ -244,6 +244,11 @@ describe('inbound scheduling groups', () => {
       ['42'],
     ],
     [
+      'a Bevy user by their own id only',
+      { kind: 'bevy', payload: [{ type: 'user', data: [{ id: 7, user_id: 42 }] }] },
+      ['7'],
+    ],
+    [
       'Bevy accounts as the connector stores them',
       {
         kind: 'bevy',
@@ -264,13 +269,13 @@ describe('inbound scheduling groups', () => {
       ['7'],
     ],
     [
-      'a Gradual account after its site and port',
+      'a Gradual account after its site and port, in either spelling',
       {
         kind: 'gradual',
-        config: { baseUrl: 'https://example.com:8443/hub' },
+        config: { baseUrl: 'https://www.example.com:8443/hub' },
         payload: { userId: '42' },
       },
-      ['example.com:8443:42'],
+      ['example.com:8443:42', 'www.example.com:8443:42'],
     ],
     [
       'a Bettermode account after its region and network',
