@@ -429,6 +429,17 @@ describe.skipIf(databaseUrl() === null)('inbound erasure fence', () => {
       for (const id of others) expect(await s.kept(id)).toBe(true);
     });
 
+    it('clears a Gradual profile, whose account is prefixed with its site', async () => {
+      const s = await setup('gradual', { baseUrl: 'https://example.gradual.com' });
+      const { memberId } = await s.person('example.gradual.com:u_1');
+      const hers = await s.receive({ userId: 'u_1', firstName: 'Person' });
+      const other = await s.receive({ userId: 'ux1', firstName: 'Other' });
+      expect(await s.kept(hers)).toBe(true);
+      await s.erase(memberId);
+      expect(await s.kept(hers)).toBe(false);
+      expect(await s.kept(other)).toBe(true);
+    });
+
     it('reads a delivery stored as bytes', async () => {
       const s = await setup('vanilla');
       const { memberId } = await s.person('1');

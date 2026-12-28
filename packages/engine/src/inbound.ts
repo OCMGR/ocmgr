@@ -97,6 +97,7 @@ import {
   inboundAccounts,
   inboundJobSubject,
   memberJobGroup,
+  namesAccount,
 } from './inbound-job-group.js';
 import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
@@ -1384,13 +1385,15 @@ export async function findUnattributedInbound(
   known: Map<string, readonly string[]>,
 ) {
   for (const account of accounts) {
-    // The vendor's own id, as jsonb prints it: some identities prefix it.
-    const id = account.externalId.replace(
-      /^(guest:|attendee-|person-|commit-email:|commit-user:)/,
-      '',
-    );
-    const quoted = JSON.stringify(id).toLowerCase();
-    const text = sql`lower(${e.payload}::text)`;
+    // The vendor's own id as jsonb prints it, without what some identities put
+    // before it. Only narrows what is read: `inboundAccounts` decides.
+    const ids = [
+      account.externalId.replace(/^(guest:|attendee-|person-|commit-email:|commit-user:)/, ''),
+      account.externalId.replace(/^.*:/, ''),
+    ];
+    const patterns = ids
+      .flatMap((id) => [JSON.stringify(id), `${id},`, `${id}}`])
+      .map((value) => `%: ${value.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`);
     const candidates = await db.tenant(workspaceId, (tx) =>
       tx
         .select({ id: e.id })
@@ -1403,9 +1406,7 @@ export async function findUnattributedInbound(
             sql`(${schema.connections.kind} <> 'generic' or ${schema.connections.config}->>'connector' like 'piece:%')`,
             // A piece's mapping derives its ids, so only the mapping can match them.
             sql`(${e.rawPayload} is not null or (${e.payload} is not null and (${schema.connections.kind} = 'generic'
-              or strpos(${text}, ${`: ${quoted}`}) > 0
-              or strpos(${text}, ${`: ${id.toLowerCase()},`}) > 0
-              or strpos(${text}, ${`: ${id.toLowerCase()}}`}) > 0)))`,
+              or lower(${e.payload}::text) like any (${sql.param(patterns)}::text[]))))`,
           ),
         ),
     );
@@ -1431,7 +1432,11 @@ export async function findUnattributedInbound(
           .where(inArray(e.id, page)),
       );
       for (const row of rows)
-        if (inboundAccounts(row).some((name) => storableText(name) === account.externalId))
+        if (
+          inboundAccounts(row).some((name) =>
+            namesAccount(row.kind, storableText(name), account.externalId),
+          )
+        )
           matched.push(row.id);
     }
     known.set(accountKey(account), matched);

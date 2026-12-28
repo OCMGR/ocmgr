@@ -298,8 +298,8 @@ export function inboundJobSubject(input: InboundGroupInput): string | undefined 
  * Every source account a connector's own delivery is about, for erasure to
  * attribute one that processing has not. The same accounts processing would
  * record: the subject, plus the author a Discourse like embeds, and each record
- * of a Bevy batch. Empty for anything else, including a custom mapping, which
- * erasure never interprets.
+ * of a Bevy batch. Compare with `namesAccount`. Empty for anything else,
+ * including a custom mapping, which erasure never interprets.
  */
 export function inboundAccounts(input: InboundGroupInput): string[] {
   if (input.adapter !== 'connector') return [];
@@ -325,6 +325,14 @@ export function inboundAccounts(input: InboundGroupInput): string[] {
   );
   if (input.kind === 'discourse') accounts.push(key(at(payload, '/like/post/user_id')));
   return [...new Set(accounts.filter((account) => account !== undefined))];
+}
+
+/** Whether an `inboundAccounts` name is this `identities.external_id`. */
+export function namesAccount(kind: string, name: string, externalId: string): boolean {
+  if (name === externalId) return true;
+  // These prefix the vendor's id with the connection's own site, whose address
+  // can since have been respelled.
+  return ['gradual', 'bettermode'].includes(kind) && externalId.endsWith(`:${name}`);
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');

@@ -5,6 +5,7 @@ import {
   type InboundGroupInput,
   inboundAccounts,
   inboundJobGroup,
+  namesAccount,
 } from '../src/inbound-job-group.js';
 import { InboundJobPayload, inboundJobs } from '../src/inbound-jobs.js';
 
@@ -225,6 +226,11 @@ describe('inbound scheduling groups', () => {
       '2',
       'attendee-3',
     ]);
+    // The site a connector puts before the vendor's id.
+    expect(namesAccount('gradual', 'u1', 'example.gradual.com:u1')).toBe(true);
+    expect(namesAccount('bettermode', 'u1', 'eu:n1:u1')).toBe(true);
+    expect(namesAccount('gradual', 'u1', 'example.gradual.com:xu1')).toBe(false);
+    expect(namesAccount('luma', 'g1', 'guest:g1')).toBe(false);
     expect(inboundAccounts(input({ payload: { users: [{ id: 'u1' }] } }))).toEqual([]);
     expect(inboundAccounts(input({ kind: 'bevy', adapter: 'push', payload: bevy }))).toEqual([]);
   });
