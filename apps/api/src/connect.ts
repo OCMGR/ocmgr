@@ -71,7 +71,10 @@ function requireHubSpotRelay(deps: ServerDeps, redirectUri?: string) {
     (deps.hosted && (!deps.oauthRelay || !appBrokerConfigured())) ||
     (redirectUri && !deps.oauthRelay)
   )
-    throw new ApiError('CONFIG', 'Configure the hosted HubSpot relay before connecting.');
+    throw new ApiError(
+      'CONFIG',
+      'The shared HubSpot app is not set up on this instance. Its operator needs to configure the sign-in relay.',
+    );
 }
 
 function hubspotPortalId(payload: unknown, config: Record<string, unknown>): string {
