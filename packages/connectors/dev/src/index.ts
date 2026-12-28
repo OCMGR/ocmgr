@@ -1,5 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup, IdentityFragment } from '@ocmgr/core';
-import { verificationFailure } from '@ocmgr/core';
+import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
 import { ApiClient, ApiError, type ClientOptions } from './client.js';
 import { DevConfig, DevCursor } from './config.js';
 import { activity, fragments, profileUrls } from './parse.js';
@@ -178,7 +178,9 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
         ctx.config.pageSize,
       ]);
       if (cursor?.scope !== undefined && cursor.scope !== scope)
-        throw new Error('DEV cursor scope changed; restart the backfill with --cursor null.');
+        throw new ConnectorCheckpointError(
+          'DEV cursor scope changed; restart the backfill with --cursor null.',
+        );
       // Legacy checkpoints cannot prove which population/page size they walked.
       // Restart once; stable source IDs make the repeated pages idempotent.
       const legacy = cursor !== null && cursor.scope === undefined;

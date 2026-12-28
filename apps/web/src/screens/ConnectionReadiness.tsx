@@ -40,6 +40,8 @@ export function ConnectionReadiness({
         verify(): void;
         runs?(): void;
         import?(): void;
+        /** Why the import has to begin again, when resuming it cannot succeed. */
+        restart?: string | undefined;
         delivery?(): void;
         webhook?(): void;
         busy?: boolean;
@@ -126,6 +128,7 @@ export function ConnectionReadiness({
           {warning}
         </p>
       ))}
+      {actions?.restart && <p className="mt-2 text-fine text-ink">{actions.restart}</p>}
       {connection.missing.length > 0 && (
         <p className="mt-2 text-fine text-muted">
           {connection.missing.includes('authorization')
@@ -170,7 +173,7 @@ export function ConnectionReadiness({
             (!lastImport || lastImport.status === 'failed') &&
             actions.import && (
               <Control type="button" disabled={actions.busy} onClick={actions.import}>
-                {lastImport ? 'Retry import' : 'Start import'}
+                {actions.restart ? 'Restart import' : lastImport ? 'Retry import' : 'Start import'}
               </Control>
             )}
           {!sink && webhook && !lastDelivery && actions.webhook && (

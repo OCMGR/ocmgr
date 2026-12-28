@@ -15,7 +15,12 @@ import type {
   IdentityFragment,
   VerifyResult,
 } from '@ocmgr/core';
-import { transientBody, verificationFailure, verificationGuidance } from '@ocmgr/core';
+import {
+  ConnectorCheckpointError,
+  transientBody,
+  verificationFailure,
+  verificationGuidance,
+} from '@ocmgr/core';
 import { createGitHubAppAuth } from './app.js';
 import { GitHubClient, RequestError, type Sleeper } from './client.js';
 import { advance, GitHubConfig, GitHubCursor, initialCursor, nextRepository } from './config.js';
@@ -619,7 +624,7 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
     async backfill(ctx, cursor): Promise<BackfillPage<GitHubCursor>> {
       const restPosition = cursor?.stream !== 'stars' && cursor?.stream !== 'discussions';
       if (restPosition && cursor?.perPage !== undefined && cursor.perPage !== ctx.config.perPage)
-        throw new Error(
+        throw new ConnectorCheckpointError(
           'GitHub cursor page size changed; restart the backfill with --cursor null.',
         );
       const legacyPageSize = restPosition && cursor !== null && cursor.perPage === undefined;

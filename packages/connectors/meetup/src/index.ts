@@ -1,5 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
-import { verificationFailure } from '@ocmgr/core';
+import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
 import { ApiClient, type ClientOptions } from './client.js';
 import { MeetupConfig, MeetupCursor } from './config.js';
 import { activity, fragments } from './parse.js';
@@ -233,7 +233,9 @@ export function createMeetupConnector(
     async backfill(ctx, cursor) {
       const scope = JSON.stringify([ctx.config.baseUrl.replace(/\/+$/, ''), ctx.config.urlname]);
       if (cursor?.scope !== undefined && cursor.scope !== scope)
-        throw new Error('Meetup cursor scope changed; restart the backfill with --cursor null.');
+        throw new ConnectorCheckpointError(
+          'Meetup cursor scope changed; restart the backfill with --cursor null.',
+        );
       const legacy = cursor !== null && cursor.scope === undefined;
       const c = { ...(legacy || cursor === null ? MeetupCursor.parse({}) : cursor), scope };
       const legacyWarning = legacy

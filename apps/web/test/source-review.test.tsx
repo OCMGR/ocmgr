@@ -247,6 +247,66 @@ it.each(['succeeded', 'failed'])(
   },
 );
 
+it('restarts from the beginning when the saved import position no longer fits', async () => {
+  const bodies: unknown[] = [];
+  const reason = 'The import cannot continue from its saved position. Restart the import.';
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            ...slack,
+            // A delivery that arrived after the failed import.
+            lastRun: {
+              kind: 'webhook',
+              status: 'succeeded',
+              startedAt: '2026-12-28T14:19:00Z',
+              finishedAt: '2026-12-28T14:19:01Z',
+            },
+            restartRequired: reason,
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/connections/:id/backfill', async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ status: 'no_worker', hint: 'Start a worker to import.' });
+    }),
+  );
+  const { user } = mountAt('/sources/c1');
+  await user.click(await screen.findByRole('button', { name: 'Restart import' }));
+  await waitFor(() => expect(bodies).toEqual([{ cursor: null }]));
+  expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull();
+});
+
+it('offers the restart when a delivery lands before the refused import is seen', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let connection: Connection = slack;
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [connection] })),
+    http.post('/v1/connections/:id/backfill', () =>
+      HttpResponse.json({ status: 'enqueued', job_id: 'queued-run' }, { status: 202 }),
+    ),
+  );
+  const { user, unmount } = mountAt('/sources/c1');
+  await user.click(await screen.findByRole('button', { name: 'Run now' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled());
+  connection = {
+    ...connection,
+    lastRun: { kind: 'webhook', status: 'succeeded', startedAt: '2026-10-17T10:00:00Z' },
+    restartRequired: 'The import cannot continue from its saved position. Restart the import.',
+  };
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  const restart = await screen.findByRole('button', { name: 'Restart import' });
+  await waitFor(() => expect(restart).toBeEnabled());
+  // Its own restart is followed like any other import.
+  await user.click(restart);
+  await waitFor(() => expect(restart).toBeDisabled());
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(restart).toBeDisabled();
+  unmount();
+});
+
 it('does not poll a refused enqueue and keeps the worker hint visible', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   let reads = 0;

@@ -312,8 +312,12 @@ function ConnectionScreen({
     c.lastRun.startedAt !== run.variables?.lastRun?.startedAt
       ? c.lastRun
       : undefined;
+  // A delivery can become the latest run before the refused import is seen.
+  const refused =
+    submitted && c?.restartRequired !== undefined && run.variables?.restartRequired === undefined;
   const followingRun =
     submitted &&
+    !refused &&
     (!observedRun || observedRun.status === 'running' || observedRun.status === 'deferred');
   const { refetch } = connections;
   const { reset: resetRun } = run;
@@ -429,6 +433,9 @@ function ConnectionScreen({
 
   const name = sourceName(c);
   const health = sourceHealth(c);
+  // The saved position no longer fits the source: resuming it fails every time.
+  const restartRequired = c.restartRequired !== undefined;
+  const startImport = () => run.mutate(restartRequired ? { ...c, restart: true } : c);
   const sink = c.direction === 'sink';
   const stopped = c.status === 'needs_reauth' || c.status === 'disconnected';
   // A browser-upload CSV has no server file for Run now to read.
@@ -570,7 +577,11 @@ function ConnectionScreen({
             <>
               {runnable && !stopped && kind !== 'slack-export' && (
                 <Tooltip
-                  content={`Reads new pages from ${connectorName} now, resuming where the last run stopped.`}
+                  content={
+                    restartRequired
+                      ? `Reads ${connectorName} again from the beginning. Records already imported are not added twice.`
+                      : `Reads new pages from ${connectorName} now, resuming where the last run stopped.`
+                  }
                 >
                   <Control
                     disabled={
@@ -579,9 +590,9 @@ function ConnectionScreen({
                       stopped ||
                       health.state === 'ingesting'
                     }
-                    onClick={() => run.mutate(c)}
+                    onClick={startImport}
                   >
-                    Run now
+                    {restartRequired ? 'Restart import' : 'Run now'}
                   </Control>
                 </Tooltip>
               )}
@@ -653,9 +664,9 @@ function ConnectionScreen({
                 {phone && isOwner && runnable && !stopped && kind !== 'slack-export' && (
                   <Control
                     disabled={run.isPending || followingRun || health.state === 'ingesting'}
-                    onClick={() => run.mutate(c)}
+                    onClick={startImport}
                   >
-                    Run now
+                    {restartRequired ? 'Restart import' : 'Run now'}
                   </Control>
                 )}
                 {archivedJudgment && isOwner && (
@@ -1011,7 +1022,12 @@ function ConnectionScreen({
                           verify: checkAgain,
                           runs: () => goTo('runs'),
                           delivery: () => goTo('intake'),
-                          ...(runnable && !stopped ? { import: () => run.mutate(c) } : {}),
+                          ...(runnable && !stopped
+                            ? {
+                                import: startImport,
+                                restart: c.restartRequired,
+                              }
+                            : {}),
                           webhook: prepareWebhook,
                           busy:
                             verify.isPending ||

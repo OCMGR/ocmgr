@@ -1,3 +1,4 @@
+import { MILESTONE_ACTIVITY_TYPES } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { activityTaggedWithSql } from './activity-tag-predicate.js';
@@ -5,6 +6,28 @@ import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js'
 import { threadScope } from './thread-scope.js';
 
 const { activityEvents } = schema;
+
+/**
+ * Types that carry their event's or form's thread reference without saying
+ * anything in it. A registration, an attendance or a form response is not a
+ * post: counted as one, a popular event is the busiest conversation in the
+ * workspace, and a signup answers the question asked before it. Kept apart from
+ * `MILESTONE_ACTIVITY_TYPES`, which backs a partial index and the milestone
+ * lists.
+ */
+const NON_CONVERSATION_TYPES = [
+  ...MILESTONE_ACTIVITY_TYPES,
+  'session_attended',
+  'registered_for_event',
+  'attended_event',
+  'form_submitted',
+];
+
+/** Whether an event of this type says something in its thread. */
+export function conversationTypeSql(type: SQL): SQL {
+  // One array parameter: a filter can repeat this many times in one statement.
+  return sql`${type} <> all(${sql.param(NON_CONVERSATION_TYPES)}::text[])`;
+}
 
 /** Discord exposes a thread twice: its metadata and its opening message.
  * Neither is a response, regardless of their timestamps or import order. */
@@ -14,7 +37,7 @@ export function threadReplyContributionSql(
   externalId: SQL,
   threadRef: SQL,
 ): SQL {
-  return sql`${initiatedByMemberSql(type)} and not (${source} = 'discord' and (
+  return sql`${initiatedByMemberSql(type)} and ${conversationTypeSql(type)} and not (${source} = 'discord' and (
     ${type} = 'thread_created' or (${type} = 'message'
       and ${threadRef} like 'discord:thread:%'
       and ${externalId} = 'message:' || substr(${threadRef}, 16))
@@ -48,7 +71,7 @@ export async function unansweredThreadSql(
                        ${bounded ? sql`and nra.workspace_id = a.workspace_id offset 0` : sql``})
     and not exists (select 1 from ${activityEvents} nrq
                      where nrq.thread_ref = a.thread_ref and ${sameScope(sql`nrq.connection_id`, sql`a.connection_id`)} and (nrq.occurred_at, nrq.id) < (a.occurred_at, a.id)
-                       and ${initiatedByMemberSql(sql`nrq.type`)}
+                       and ${initiatedByMemberSql(sql`nrq.type`)} and ${conversationTypeSql(sql`nrq.type`)}
                        ${bounded ? sql`and nrq.workspace_id = a.workspace_id offset 0` : sql``})
   )`;
 }
