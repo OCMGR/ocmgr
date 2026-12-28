@@ -4,6 +4,7 @@ import { RequestRefusedError } from './errors.js';
 // The policy itself lives in `@ocmgr/egress`, a leaf the pieces runner shares.
 export {
   admittedOrigin,
+  appBrokerConfigured,
   assertPublicDestination,
   cellAppProblem,
   configureEgress,

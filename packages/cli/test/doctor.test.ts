@@ -58,6 +58,14 @@ describe('the environment schema', () => {
     };
     const worker = { ...client, OCMGR_HUBSPOT_APP_GRANT_KEY: 'b'.repeat(64) };
     expect(checkEnv(worker).ok).toBe(true);
+    expect(checkEnv({ ...worker, OCMGR_HOSTED: '1' }).ok).toBe(true);
+    const hosted = { ...client, OCMGR_HOSTED: '1', OCMGR_AUTH_SECRET: 'a'.repeat(32) };
+    expect(checkEnv(hosted).issues.map((issue) => issue.key)).toEqual(['OCMGR_OAUTH_RELAY_URL']);
+    const relay = { OCMGR_CELL_SLUG: 'one', OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com' };
+    expect(checkEnv({ ...hosted, ...relay }).ok).toBe(false);
+    expect(checkEnv({ ...hosted, ...relay, OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64) }).ok).toBe(
+      true,
+    );
     expect(checkEnv({ ...client, OCMGR_AUTH_SECRET: 'a'.repeat(32) }).ok).toBe(true);
     expect(checkEnv(client).ok).toBe(false);
     for (const key of Object.keys(worker).filter((name) => name.startsWith('OCMGR_'))) {

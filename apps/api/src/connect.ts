@@ -20,7 +20,7 @@ import {
 import { connectorForConnection } from '@ocmgr/connectors';
 import { ConnectionAuthScopes } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
-import { confirmAppInstallation, policyFetch } from '@ocmgr/egress';
+import { appBrokerConfigured, confirmAppInstallation, policyFetch } from '@ocmgr/egress';
 import {
   ConnectionNotFoundError,
   claimInstanceAppTenant,
@@ -62,6 +62,16 @@ function binding(
     apiKey: credentials.apiKey,
     cimd,
   });
+}
+
+// Check both legs before provider I/O. A relayed attempt must never become
+// a local installation if the cell configuration changes during consent.
+function requireHubSpotRelay(deps: ServerDeps, redirectUri?: string) {
+  if (
+    (deps.hosted && (!deps.oauthRelay || !appBrokerConfigured())) ||
+    (redirectUri && !deps.oauthRelay)
+  )
+    throw new ApiError('CONFIG', 'Configure the hosted HubSpot relay before connecting.');
 }
 
 function hubspotPortalId(payload: unknown, config: Record<string, unknown>): string {
@@ -142,6 +152,7 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
       const instance = usesOAuthInstanceApp(kind, row.config, credentials)
         ? oauthInstanceApp(kind)
         : undefined;
+      if (instance?.kind === 'piece:hubspot') requireHubSpotRelay(deps);
       // A switch can leave the previous customer client in the vault until
       // consent succeeds. Never use it if the requested instance app is absent.
       if (kind === 'piece:google-sheets' && row.config.app === 'instance' && !instance)
@@ -268,6 +279,7 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
       ? attempt.binding.slice(INSTANCE_BINDING.length)
       : attempt.binding;
     const instance = instanceFlow ? oauthInstanceApp(kind) : undefined;
+    if (instance?.kind === 'piece:hubspot') requireHubSpotRelay(deps, attempt.redirectUri);
     const cimd = instanceFlow ? posthogCimdClient(kind, publicUrl, loaded.credentials) : undefined;
     if (instanceFlow && !cimd && (!instance || !isOAuthInstanceKind(kind)))
       throw new ApiError('CONFIG', "This instance's app for this source is no longer configured.");

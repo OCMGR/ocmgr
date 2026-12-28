@@ -2,6 +2,7 @@ import { publicUrlOriginProblem } from '@ocmgr/auth';
 import { CellSlug, OAUTH_INSTANCE_APP_ENV, OAuthRelayOrigin } from '@ocmgr/connector-oauth';
 import { ConnectorBaseUrl, LinksEnvironment, MaxWorkspaces, poolRootUrlFrom } from '@ocmgr/core';
 import {
+  appBrokerConfigured,
   cellAppProblem,
   HookdeckCellRateSetting,
   HookdeckDeliveryRateSetting,
@@ -552,6 +553,16 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
   });
   const broker = cellAppProblem(subject);
   if (broker) issues.push(broker);
+  else if (
+    subject.OCMGR_HOSTED === '1' &&
+    subject.OCMGR_HUBSPOT_APP_ID &&
+    subject.OCMGR_AUTH_SECRET &&
+    !appBrokerConfigured(subject)
+  )
+    issues.push({
+      key: 'OCMGR_OAUTH_RELAY_URL',
+      message: 'Hosted HubSpot consent requires an HTTPS relay, cell slug and forwarding secret.',
+    });
   if (parsed.success && subject.OCMGR_HOOKDECK_CELL_RATE) {
     const problem = hookdeckGroupRateProblem(
       subject.OCMGR_HOOKDECK_CONNECTION_RATE,
