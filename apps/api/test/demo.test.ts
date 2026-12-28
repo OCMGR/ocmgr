@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { resolveSession } from '@ocmgr/auth';
 import { schema } from '@ocmgr/db';
-import { operationsAccess, workflowAccess } from '@ocmgr/engine';
+import { operationsAccess, reportAction, workflowAccess } from '@ocmgr/engine';
+import { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type AuthHarness,
@@ -10,10 +11,14 @@ import {
   jar,
   PUBLIC_URL,
 } from '../../../packages/auth/test/harness.js';
+import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
 import { createApp } from '../src/app.js';
 import { SIGN_IN_EMAIL_RATE_LIMIT } from '../src/auth-mount.js';
 import { mcpRouter } from '../src/mcp.js';
+import type { ApiEnv } from '../src/principal.js';
 import { RateLimiter } from '../src/rate-limit.js';
+
+import { v1Router } from '../src/v1/router.js';
 
 describe.skipIf(databaseUrl() === null)('public demo entry', () => {
   let h: AuthHarness;
@@ -102,6 +107,25 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
           after: { members: [], tool: 'demo', surface: 'mcp' },
         });
     });
+    const member = await h.t.db.tenant(workspaceId, async (tx) => {
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx));
+      await reportAction(
+        tx,
+        operationsAccess(
+          { type: 'user', id: required(visitors[0]).userId, clientId: `oauth:${clientId}` },
+          false,
+          false,
+        ),
+        {
+          member_id: memberId,
+          kind: 'welcome',
+          state: 'succeeded',
+          operation_key: 'welcome',
+          update_id: 'sent',
+        },
+      );
+      return memberId;
+    });
     for (const visitor of visitors) {
       const resolutions = await app.request('/v1/resolutions', {
         headers: { cookie: visitor.cookie },
@@ -151,26 +175,72 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
         invitations: [],
       };
       expect(await rest.json()).toEqual(expected);
-      const rpc = await mcp.request(`/mcp/${workspaceId}`, {
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const rpc = await mcp.request(`/mcp/${workspaceId}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            authorization: 'Bearer test',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        });
+        expect(rpc.status).toBe(200);
+        const result = (await rpc.json()) as {
+          result: { structuredContent: unknown; content: { text: string }[] };
+        };
+        expect(JSON.parse(required(result.result.content[0]).text)).toEqual(
+          result.result.structuredContent,
+        );
+        return result.result.structuredContent;
+      };
+      expect(await call('list_workspace_users', {})).toEqual(expected);
+      const own = visitor === visitors[0] ? [{ kind: 'welcome' }] : [];
+      const headers = {
+        cookie: visitor.cookie,
+        origin: PUBLIC_URL,
+        'content-type': 'application/json',
+      };
+      // /v1 authentication currently issues only session and key principals.
+      const oauth = new Hono<ApiEnv>();
+      oauth.use('*', async (c, next) => {
+        c.set('principal', {
+          kind: 'oauth',
+          userId: visitor.userId,
+          clientId,
+          workspaceId,
+          scopes: ['read'],
+        });
+        await next();
+      });
+      oauth.route('/v1', v1Router({ db: h.t.db, auth: h.auth, limiter: new RateLimiter() }));
+      for (const [path, name, args, key] of [
+        [
+          `/v1/community-actions?member_id=${member}`,
+          'list_community_actions',
+          { member_id: member },
+          'actions',
+        ],
+        [`/v1/members/${member}/timeline`, 'list_member_timeline', { id: member }, 'items'],
+      ] as const) {
+        expect(await (await app.request(path, { headers })).json()).toMatchObject({ [key]: own });
+        expect(await (await oauth.request(path)).json()).toMatchObject({ [key]: own });
+        expect(await call(name, args)).toMatchObject({ [key]: own });
+      }
+      const explored = await app.request('/v1/explore', {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          authorization: 'Bearer test',
-        },
+        headers,
         body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'list_workspace_users', arguments: {} },
+          code: `return [await ocmgr.call('list_community_actions',{member_id:'${member}'}),await ocmgr.call('list_member_timeline',{id:'${member}'})]`,
         }),
       });
-      expect(rpc.status).toBe(200);
-      const result = (await rpc.json()) as {
-        result: { structuredContent: unknown; content: { text: string }[] };
-      };
-      expect(result.result.structuredContent).toEqual(expected);
-      expect(JSON.parse(required(result.result.content[0]).text)).toEqual(expected);
+      // The session in Explore is an agent without the reporting OAuth client.
+      expect(await explored.json()).toMatchObject({ value: [{ actions: [] }, { items: [] }] });
       for (const route of ['list-members', 'get-full-organization', 'list-invitations']) {
         const response = await app.request(
           `/auth/organization/${route}?organizationId=${workspaceId}`,

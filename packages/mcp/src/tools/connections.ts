@@ -483,7 +483,7 @@ export const list_connections = defineTool({
   privacy: TOOL_PRIVACY.list_connections,
   title: 'List the sources',
   description:
-    'The connections feeding this workspace, with what a health check needs: server-derived health and its suggested fix, seven-day run and failure counts, verified-email matching share, last success/event and account counts. Matching includes staff accounts and returns no email addresses. Neither the config nor the credentials are returned — a config can carry a private channel list, and this is the read a dashboard makes on every page load. Use get_connection (admin) to read the settings and update_connection to change them.',
+    'Source health and fixes, seven-day runs and failures, last success and event, account counts and verified email match rates including staff. No addresses, settings or credentials. Admins use get_connection to read the settings and update_connection to change them.',
   input: ListConnectionsInput,
   output: ListConnectionsOutput,
   annotations: READ('List the sources'),

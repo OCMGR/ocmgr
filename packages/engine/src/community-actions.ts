@@ -2,7 +2,7 @@ import { RequestRefusedError, SourceKind } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { visibleAction as visible } from './action-access.js';
+import { actionHistoryAccess, visibleAction as visible } from './action-access.js';
 import { activityTagIds } from './activity-tags.js';
 import { isContributionSql, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import {
@@ -172,7 +172,12 @@ const view = z.object({
     .optional()
     .describe('What the event or course is called. Only for a person in the web app.'),
 });
-export const actionPage = z.object({ actions: z.array(view), nextCursor: z.uuid().nullable() });
+const limited = z.literal(true).optional().describe('The reporter and action details are hidden.');
+const listedAction = view.extend({ limited });
+export const actionPage = z.object({
+  actions: z.array(listedAction),
+  nextCursor: z.uuid().nullable(),
+});
 export const actionDetail = view.extend({
   history: z.array(z.object({ source: z.string(), state, at: z.string() })),
   journey: z
@@ -186,13 +191,20 @@ export const actionDetail = view.extend({
     .optional()
     .describe('A Tightknit journey run: its milestones in order, finished or not.'),
 });
+const hiddenReporter = {
+  limited: true,
+  actor: 'another_reporter',
+  parent_id: null,
+  run_id: null,
+} as const;
 function project(row: {
+  limited: boolean;
   liveRun: string | null;
   action: typeof actions.$inferSelect;
   member: string | null;
 }) {
   const r = row.action;
-  return view.parse({
+  return listedAction.parse({
     id: r.id,
     record_type:
       r.principal === 'workspace' && (r.kind === 'slack_workflow' || r.kind === JOURNEY_KIND)
@@ -201,12 +213,18 @@ function project(row: {
           ? 'member_event'
           : 'intervention',
     member_id: row.member,
-    actor:
-      r.principal === 'workspace'
-        ? r.kind === 'slack_workflow'
-          ? 'Slack'
-          : 'Tightknit'
-        : r.principal,
+    ...(row.limited
+      ? hiddenReporter
+      : {
+          parent_id: r.parentId,
+          run_id: row.liveRun,
+          actor:
+            r.principal === 'workspace'
+              ? r.kind === 'slack_workflow'
+                ? 'Slack'
+                : 'Tightknit'
+              : r.principal,
+        }),
     ...(r.principal === 'workspace'
       ? { provider: r.kind === 'slack_workflow' ? 'slack-workflows' : 'tightknit' }
       : {}),
@@ -214,8 +232,6 @@ function project(row: {
     state: r.state,
     evidence: r.evidence,
     occurred_at: r.occurredAt.toISOString(),
-    parent_id: r.parentId,
-    run_id: row.liveRun,
   });
 }
 function projectImported(a: OperationsAccess, row: ImportedMilestone) {
@@ -235,10 +251,11 @@ function projectImported(a: OperationsAccess, row: ImportedMilestone) {
     ...(a.human && row.title ? { title: row.title } : {}),
   });
 }
-function select(tx: TenantTx, holder?: SQL<string | null>) {
+function select(tx: TenantTx, holder?: SQL<string | null>, limited = sql<boolean>`false`) {
   return tx
     .select({
       action: actions,
+      limited,
       member: holder ?? subjects.memberId,
       at: instantKey(sql`${actions.occurredAt}`),
       liveRun: sql<
@@ -382,15 +399,20 @@ const wantsImported = (q: z.infer<typeof actionQuery>) =>
   q.record_type === 'member_event' && !q.provider && !q.actor;
 
 /** Where the last row of the previous page sits. It can be of either sort. */
-async function pageStart(tx: TenantTx, a: OperationsAccess, id: string) {
-  const [action] = await select(tx).where(and(eq(actions.id, id), visible(a)));
+async function pageStart(tx: TenantTx, where: SQL | undefined, id: string) {
+  const [action] = await tx
+    .select({ at: instantKey(sql`${actions.occurredAt}`) })
+    .from(actions)
+    .innerJoin(subjects, eq(actions.id, subjects.actionId))
+    .where(and(eq(actions.id, id), where));
   if (action) return { at: action.at, id };
   const [imported] = await importedMilestones(tx, { ids: [id], limit: 1 });
   return imported && { at: imported.at, id };
 }
 
 async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof actionQuery>) {
-  const start = q.cursor ? await pageStart(tx, a, q.cursor) : undefined;
+  const access = actionHistoryAccess(a, q);
+  const start = q.cursor ? await pageStart(tx, access.from, q.cursor) : undefined;
   if (q.cursor && !start) return { actions: [], nextCursor: null };
   const filter = q.member_id
     ? await subjectHeldBy(
@@ -399,7 +421,7 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
         sql`community_action_subjects`,
       )
     : undefined;
-  const checks = [visible(a), filter?.where];
+  const checks = [access.where, filter?.where];
   if (q.provider)
     checks.push(
       and(
@@ -438,7 +460,7 @@ async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof a
       sql`exists (select 1 from (select ${holder} as member_id offset 0) held where ${sql.join(people, sql` and `)})`,
     );
   // Display the id tested by the filter. A later statement can see a merge or erasure.
-  const rows = await select(tx, holder)
+  const rows = await select(tx, holder, access.limited)
     .where(and(...checks))
     .orderBy(desc(actions.occurredAt), desc(actions.id))
     .limit(q.limit + 1);
@@ -717,6 +739,10 @@ export const timelineOutput = z.object({
       z.object({
         ...entry,
         type: z.literal('action'),
+        limited,
+        actor: z.literal('another_reporter').optional(),
+        parent_id: z.null().optional(),
+        run_id: z.null().optional(),
         record_type: recordType,
         kind,
         state,
@@ -771,17 +797,24 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
           ? isContributionSql(sql`a.type`)
           : // The record behind one of these is in the list already.
             sql`a.type not in ${RECORDED_MILESTONE_SQL}`;
+  const access = actionHistoryAccess(a);
   const rows = (
-    await tx.execute<{ type: string; id: string; at: string; dated_by: string | null }>(sql`
+    await tx.execute<{
+      type: string;
+      id: string;
+      at: string;
+      dated_by: string | null;
+      limited: boolean;
+    }>(sql`
  with contributions as (
- select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? milestoneTitleSql : sql`null::text`} as title,null::text as state,null::text as evidence,case when ${receivedSql} then 'received' end as dated_by
+ select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? milestoneTitleSql : sql`null::text`} as title,null::text as state,null::text as evidence,case when ${receivedSql} then 'received' end as dated_by,false as limited
  ${activityFrom(false, true)} where ${where} and ${contributed}
  ), outreach as (
- select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence,null::text as dated_by
+ select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence,null::text as dated_by,${access.limited} as limited
  from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
- where ${visible(a)} and ${held} and community_actions.kind<>${JOURNEY_KIND}
+ where ${access.where} and ${held} and community_actions.kind<>${JOURNEY_KIND}
  ), observed as (
- select a.occurred_at at_time,'action'::text as type,a.id,'member_event'::text as record_type,case a.type when 'quiz' then 'quiz_taken' else 'event_attended' end as kind,null::text as source,null::text as title,a.state,'confirmed'::text as evidence,case a.type when 'attendance' then 'received' end as dated_by
+ select a.occurred_at at_time,'action'::text as type,a.id,'member_event'::text as record_type,case a.type when 'quiz' then 'quiz_taken' else 'event_attended' end as kind,null::text as source,null::text as title,a.state,'confirmed'::text as evidence,case a.type when 'attendance' then 'received' end as dated_by,false as limited
  from (select id,identity_id,type,occurred_at,state from ${attendanceSql} union all select id,identity_id,type,occurred_at,state from ${quizSql}) a join identities i on i.id=a.identity_id where ${where}
  )
  select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
@@ -797,7 +830,9 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
     member_id: member,
     items: rows
       .slice(0, q.limit)
-      .map(({ dated_by, ...row }) => (dated_by ? { ...row, dated_by } : row)),
+      .map(({ dated_by, limited, ...row }) =>
+        limited ? { ...row, ...hiddenReporter } : dated_by ? { ...row, dated_by } : row,
+      ),
     coverage: 'visible_records_only',
     nextCursor:
       last && rows.length > q.limit

@@ -51,6 +51,15 @@ describe('explore explicit policy', () => {
 
   it('classifies every read and permits only non-admin reads', () => {
     expect(allowed.size).toBe(EXPLORE_ALLOWLIST.length);
+    for (const name of [
+      'list_member_timeline',
+      'list_community_actions',
+      'list_outcomes',
+      'get_outcome_report',
+    ])
+      expect(allowed.has(name), name).toBe(true);
+    for (const name of ['list_automations', 'get_community_action'])
+      expect(allowed.has(name), name).toBe(false);
     for (const name of allowed) {
       const tool = TOOLS.find((t) => t.name === name);
       expect(tool, name).toBeDefined();

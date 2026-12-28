@@ -653,7 +653,7 @@ and its REST route; `docs/mcp-smoke.md` is the checklist, with an
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
 go stale again).
 
-`explore` (ADR 0042) runs a JavaScript async function body over 68 explicitly
+`explore` (ADR 0042) runs a JavaScript async function body over 72 explicitly
 allowlisted reads. Search ranks OR tokens by name > title > description with
 plural/prefix matching; help returns bounded input/output schemas. `ocmgr.call`,
 `ocmgr.search` and `ocmgr.help` cross a JSON-only
@@ -703,14 +703,14 @@ JWT plugin, all in `packages/auth`); the endpoint is the protected resource
 (`apps/api/src/mcp.ts`). `https://ocmgr.com/docs/agents/client-setup` is the page for whoever is
 connecting one; `https://ocmgr.com/docs/agents/mcp#the-agent-surface-by-address` has the address table.
 
-Hosted compact discovery lists `explore`, eleven essential reads, `submit_feedback`
+Hosted compact discovery lists `explore`, thirteen essential reads, `submit_feedback`
 (so every connection can report a problem) and every write or admin tool allowed
 by live scopes, except `get_db_statements` and `reset_db_statements`, which are direct-call/full-list operator diagnostics. The essential reads are `search_members`,
 `get_member`, `get_event_context`, `list_event_subscriptions`, `get_setup_status`,
-`list_connections`, `list_connectors`, `workspace_stats`, `get_metric`, `run_report` and `list_my_workspaces`: identity
+`list_connections`, `list_connectors`, `workspace_stats`, `get_metric`, `run_report`, `list_member_timeline`, `list_outcomes` and `list_my_workspaces`: identity
 lookup, event context and ownership, then setup progress, configured sources,
 available connector kinds and workspace counts, the tested metrics a
-dashboard client charts, a saved chart shown as Datum renders it, and the person's other
+dashboard client charts, a saved chart shown as Datum renders it, member history, outcomes and the person's other
 workspaces with their own MCP addresses, since a connection reads one workspace (Claude Data
 and Claude.ai treat an unlisted tool as absent). `run_report` carries
 `_meta.ui.resourceUri` `ui://datum/chart.html`, an MCP Apps view
@@ -724,12 +724,12 @@ and act listings omit output schemas; full listings and explore's `ocmgr.help`
 retain them. Registered output schemas still validate results in MCP SDK 1.32.0;
 results keep both `structuredContent` and the JSON text block.
 Initialization instructions name unlisted reads without schemas and direct agents
-to explore's search/help; reads outside its unchanged allowlist must be called
+to explore's search/help; reads outside its allowlist must be called
 directly. Scope-withheld tools still return FORBIDDEN (or the write-scope HTTP
 403 step-up), never tool-not-found. Hosted `create_api_key` and `set_sso_provider` are always withheld.
-Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for agent workflows: `explore`, the eleven
-essential reads, `submit_feedback`, and `act` only with write access. Hosted lists have 13/14/14
-tools for read/read+write/admin; stdio has 13 without writes or 14 with them.
+Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for agent workflows: `explore`, the thirteen
+essential reads, `submit_feedback`, and `act` only with write access. Hosted lists have 15/16/16
+tools for read/read+write/admin; stdio has 15 without writes or 16 with them.
 Use explore for reads and act for gateway vendor calls with `dry_run`
 and `plan_hash`. Use a normal connection, REST or the CLI for administration;
 unlisted permitted tools remain callable by name.
@@ -737,8 +737,8 @@ Use `?tools=full` on the hosted URL or `OCMGR_MCP_TOOLS=full` for all allowed
 schemas. Initialization points to `ocmgr.help` or full mode for output schemas.
 Other explicit values, including empty or `compact`, are refused on connection.
 Measure all three modes with `node --import tsx scripts/mcp-tool-list-size.ts`
-after a workspace build. The compact hosted read-list byte budget is 25,160:
-22,872 measured plus 10%, rounded up.
+after a workspace build. The compact hosted read list measures 25,054 bytes
+against a budget of 25,160.
 
 Six things about it that are not obvious from the outside:
 

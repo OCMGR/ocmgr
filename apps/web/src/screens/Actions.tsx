@@ -45,6 +45,7 @@ function resultLabel(kind: string, state: string) {
   if (kind === 'quiz_taken' && state === 'unknown') return 'No result';
   return wording(state);
 }
+const otherReporter = 'Another teammate or agent';
 const tones: Record<string, DotTone> = {
   succeeded: 'healthy',
   approved: 'healthy',
@@ -188,13 +189,17 @@ export function Actions({
             onChange={(e) => setActor(e.target.value)}
           >
             <option value="">All reporters</option>
-            {[...new Set([...rows.map((r) => r.actor), actor].filter((v): v is string => !!v))].map(
-              (a) => (
-                <option key={a} value={a}>
-                  {a.startsWith('api:') ? `Agent ${a.slice(4, 12)}` : a}
-                </option>
+            {[
+              ...new Set(
+                [...rows.filter((r) => !r.limited).map((r) => r.actor), actor].filter(
+                  (v): v is string => !!v,
+                ),
               ),
-            )}
+            ].map((a) => (
+              <option key={a} value={a}>
+                {a.startsWith('api:') ? `Agent ${a.slice(4, 12)}` : a}
+              </option>
+            ))}
           </Select>
         )}
         <Select
@@ -350,7 +355,7 @@ export function Actions({
                 const who = r.member_id
                   ? (r.member_name ?? `Member ${r.member_id.slice(0, 8)}`)
                   : undefined;
-                const by = r.provider || r.source ? r.actor : undefined;
+                const by = r.limited ? otherReporter : r.provider || r.source ? r.actor : undefined;
                 const evidence = r.provider === 'slack-workflows' ? undefined : wording(r.evidence);
                 const outcome = (
                   <ResultDot tone={tones[r.state] ?? 'quiet'}>
@@ -362,7 +367,7 @@ export function Actions({
                   <TableRow
                     key={r.id}
                     density={compact ? 'row' : 'compact'}
-                    className="cursor-pointer"
+                    className={cx(!r.limited && 'cursor-pointer')}
                   >
                     {!compact && <Td kind="meta">{time}</Td>}
                     <Td kind="anchor" className="max-md:py-2.5">
@@ -376,14 +381,18 @@ export function Actions({
                               undefined
                         }
                       >
-                        <button
-                          type="button"
-                          data-row-link
-                          className="cursor-pointer"
-                          onClick={() => setId(r.id)}
-                        >
-                          {wording(r.kind)}
-                        </button>
+                        {r.limited ? (
+                          wording(r.kind)
+                        ) : (
+                          <button
+                            type="button"
+                            data-row-link
+                            className="cursor-pointer"
+                            onClick={() => setId(r.id)}
+                          >
+                            {wording(r.kind)}
+                          </button>
+                        )}
                       </CellAnchor>
                     </Td>
                     {compact ? (
@@ -628,7 +637,7 @@ export function MemberHistory({
               {group.map((r) => (
                 <TableRow
                   key={r.type + r.id}
-                  className={cx((r.type === 'action' || record) && 'cursor-pointer')}
+                  className={cx((r.type === 'action' ? !r.limited : record) && 'cursor-pointer')}
                 >
                   <Td kind="anchor">
                     {r.type === 'action' ? (
@@ -637,9 +646,12 @@ export function MemberHistory({
                           r.record_type === 'member_event' ? 'Milestone or event' : 'Action',
                           resultLabel(r.kind, r.state),
                           received(r, r.at) ?? wording(r.evidence),
-                        ].join(' · ')}
+                          r.limited && otherReporter,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       >
-                        {drawerLink(r.id, wording(r.kind))}
+                        {r.limited ? wording(r.kind) : drawerLink(r.id, wording(r.kind))}
                       </CellAnchor>
                     ) : (
                       <CellAnchor

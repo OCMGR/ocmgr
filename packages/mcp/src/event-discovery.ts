@@ -18,6 +18,7 @@ export function discoveryPayloadSchema(source: unknown) {
         return [name, { type: ['object', 'null'] }];
       if (name === 'counts')
         return [name, { type: 'object', additionalProperties: { type: 'integer', minimum: 0 } }];
+      if (name === 'reporting') return [name, { type: 'object' }];
       if (field.type === 'array') {
         const items = fields(field.items);
         if (items.type)

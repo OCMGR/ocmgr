@@ -692,6 +692,7 @@ async function serveInternal(
       writeEnabled: ctx.writeEnabled,
       adminEnabled: ctx.adminEnabled,
       actor: ctx.actor,
+      demoVisitor: ctx.actor.type === 'user' && ctx.workspaceId === auth?.demoWorkspaceId,
       managed: deps.hosted === true,
       ...(deps.importRoot !== undefined ? { importRoot: deps.importRoot } : {}),
       ...(deps.exportDir !== undefined ? { exportDir: deps.exportDir } : {}),

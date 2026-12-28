@@ -13,8 +13,8 @@ describe('ADR 0047 whole-conversation measurement', { timeout: 60000 }, () => {
       members: 40,
       vendors: 2,
       gatewayCallsPerRoute: 80,
-      datumTools: 73,
-      actProfileTools: 14,
+      datumTools: 75,
+      actProfileTools: 16,
     });
     const requests = (messages: typeof transcripts.direct) =>
       messages.flatMap(({ endpoint, message }) =>

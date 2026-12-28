@@ -616,8 +616,8 @@ What to look at, not just that it exits 0:
 
 ## Hosted transport: the same tools over HTTP
 
-Hosted compact discovery checks: read lists 13 tools, read+write lists 73, and
-read+write+admin lists 184. Check `explore`, `submit_feedback` and the eleven essential reads named
+Hosted compact discovery checks: read lists 15 tools, read+write lists 75, and
+read+write+admin lists 186. Check `explore`, `submit_feedback` and the thirteen essential reads named
 in [API discovery](https://ocmgr.com/docs/agents/mcp#discovery-over-mcp). Other reads are named in instructions
 without schemas; direct `list_activity` still succeeds. Scope-withheld admin
 calls retain FORBIDDEN, and writes without write scope retain the HTTP 403
@@ -625,9 +625,9 @@ challenge. Demote the person or reduce consent and list again.
 
 Repeat with `?tools=full`: the scope-allowed lists have 105/165/278 tools. Empty,
 misspelled and repeated `tools` parameters fail with a clear connection error.
-For stdio the default has 189 tools; `OCMGR_MCP_TOOLS=full` lists the full 283.
-Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for the lean profile: 13 tools for read,
-14 with write access. Verify that only explore, `submit_feedback`, the eleven essential reads and
+For stdio the default has 191 tools; `OCMGR_MCP_TOOLS=full` lists the full 283.
+Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for the lean profile: 15 tools for read,
+16 with write access, including admin. Verify that only explore, `submit_feedback`, the thirteen essential reads and
 (write-enabled) act are listed. Compact and act listings omit output schemas;
 full and explore help retain them. Call a listed tool and verify structuredContent
 and its matching JSON text block. Unlisted permitted calls still work.
@@ -637,7 +637,7 @@ list_event_subscriptions and permitted send_member_card/add_note/tag tools.
 
 Run `node --import tsx scripts/mcp-tool-list-size.ts` after building to measure all
 three modes for all callers. The compact hosted read budget is 25,160 bytes
-(22,872 measured without output schemas, plus 10%, rounded up).
+(25,054 measured without output schemas).
 
 In a client that supports MCP Apps (Claude, ChatGPT, VS Code), call `run_report` on a
 report with a chart. The chart appears under the call as Datum renders it, in the

@@ -8,6 +8,10 @@ Use **Automations → Runs** to see what happened next. Filter by origin, workfl
 * **Activity → Milestones & events** shows observations such as a registration. Member History also shows these alongside contributions and reported outreach.
 * **Home → Needs attention** opens when you have work to review. Claim an issue, leave a note, or follow the decision link. For source failures open the source and use its existing repair controls. A verified credential can still be waiting for a successful sync. Resolved work and notification preferences remain accessible through your account.
 
+Before contacting a member, check `list_member_timeline`. Everyone in the workspace can see when a teammate or agent reported an invitation, thanks, welcome, resource or contact as attempted, succeeded or unknown. Missing history cannot rule out prior contact.
+
+A limited entry hides the reporter, parent action and workflow run. Only the reporting agent, the person who connected it in the web app, workspace owners in the web app and the terminal operator can see details. When the run subscription expires, the reporter also sees a limited entry. Plans, internal work and failed or declined actions stay private. Live demo visitors cannot see each other’s reports.
+
 See [provider evidence](outbox-provider-evidence.md) for collection and retention details.
 
 ## Enable one agent
