@@ -1,11 +1,8 @@
 /**
  * The delivery boundary across the whole instance.
  *
- * Under private-egress deny a queue destination opens its own connections,
- * which the delivery egress proxy never sees, so the events client disables
- * any enabled one in a workspace before that workspace's first publish and
- * every five minutes after. That is per workspace and per publish, and two
- * things fall outside it: retries the delivery service scheduled for such a
+ * Publishing checks for legacy HTTP webhooks and disallowed queue transports.
+ * Two things fall outside it: retries the delivery service scheduled for such a
  * destination while it was allowed, which fire without a publish, and a
  * destination created with the delivery service's own admin key for a
  * workspace that is not publishing. This walks every workspace instead.
@@ -51,8 +48,8 @@ export class BoundaryProbeError extends Error {
 /**
  * Every workspace's uncovered destinations, disabled when `disable` is set.
  *
- * `null` when there is nothing to enforce — queue destinations are allowed,
- * which is also the answer under `allow` — or when the client cannot say.
+ * Returns null if the client cannot inspect destinations. HTTPS is required
+ * even on installations that permit private networks or queue transports.
  * Throws on the first workspace it cannot ask about, so a delivery service
  * that is down costs one failed call rather than one per workspace; the
  * caller retries the whole walk.
@@ -82,7 +79,7 @@ export async function sweepDeliveryBoundary(
     now?: () => number;
   },
 ): Promise<BoundarySweep | null> {
-  if (queueDestinationsAllowed(options.env)) return null;
+  const queuesAllowed = queueDestinationsAllowed(options.env);
   const boundary = client.boundary?.bind(client);
   if (boundary === undefined) return null;
   if (!(await client.health()).ok) throw new BoundaryProbeError();
@@ -112,7 +109,10 @@ export async function sweepDeliveryBoundary(
           return;
         }
         const workspaceId = ids[next++] as string;
-        const answer = await boundary(workspaceId, { disable: options.disable }).catch((err) => {
+        const answer = await boundary(workspaceId, {
+          disable: options.disable,
+          queuesAllowed,
+        }).catch((err) => {
           failed = true;
           throw err;
         });

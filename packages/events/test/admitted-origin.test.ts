@@ -41,7 +41,6 @@ it('reaches a loopback delivery service under deny when OUTPOST_URL is the admit
       '/healthz',
       '/tenants/w1',
       '/tenants/w1/destinations',
-      '/tenants/w1/destinations',
       '/publish',
     ]);
   } finally {
@@ -173,21 +172,35 @@ it('offers RabbitMQ under deny and refuses a private broker before asking the se
   }
 });
 
-it('refuses a private webhook URL on the tenant path, the admitted origin included', async () => {
+it('requires a public HTTPS webhook URL on the deny tenant path', async () => {
   const fake = await fakeDeliveryServer();
   try {
     configureEgress('deny', { admit: { events: fake.url } });
     const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
     for (const url of [
-      `${fake.url}/api/v1/publish`,
-      'http://127.0.0.1:9/hook',
-      'http://169.254.169.254/latest/meta-data/',
-      'http://[fdaa:0:1::3]:8080/',
+      `${fake.url.replace('http:', 'https:')}/api/v1/publish`,
+      'https://127.0.0.1:9/hook',
+      'https://169.254.169.254/latest/meta-data/',
+      'https://[fdaa:0:1::3]:8080/',
     ])
       await expect(
         client.createDestination('w1', { type: 'webhook', topics: '*', config: { url } }),
         url,
       ).rejects.toBeInstanceOf(DestinationEgressError);
+    await expect(
+      client.createDestination('w1', {
+        type: 'webhook',
+        topics: '*',
+        config: {
+          url: 'http://93.184.215.14/hooks/ocmgr',
+          custom_headers: '{"Authorization":"SECRET-MARKER"}',
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: 'DestinationConfigError',
+      message: expect.stringMatching(/must use HTTPS/),
+    });
+    expect(fake.tenants.has('w1')).toBe(false);
     // A public literal needs no DNS, so this does not reach the network.
     const created = await client.createDestination('w1', {
       type: 'webhook',
@@ -197,9 +210,52 @@ it('refuses a private webhook URL on the tenant path, the admitted origin includ
     expect(created.signingSecret).toBeTruthy();
     await expect(
       client.updateDestination('w1', created.destination.id, {
-        config: { url: 'http://10.1.2.3/hook' },
+        config: { url: 'http://93.184.215.14/hook' },
       }),
-    ).rejects.toBeInstanceOf(DestinationEgressError);
+    ).rejects.toMatchObject({
+      name: 'DestinationConfigError',
+      message: expect.stringMatching(/must use HTTPS/),
+    });
+    expect(fake.tenants.get('w1')?.get(created.destination.id)?.config).toMatchObject({
+      url: 'https://93.184.215.14/hooks/ocmgr',
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+it('blocks legacy HTTP webhooks even when private egress is allowed and permits HTTPS repair', async () => {
+  const fake = await fakeDeliveryServer();
+  try {
+    configureEgress('allow');
+    const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
+    const input = {
+      type: 'webhook' as const,
+      topics: '*' as const,
+      config: { url: 'http://example.com/hook' },
+    };
+    await expect(client.createDestination('w1', input)).rejects.toThrow(/must use HTTPS/);
+    const url = 'https://example.com/hook';
+    const {
+      destination: { id },
+    } = await client.createDestination('w1', { ...input, config: { url } });
+    const legacy = fake.tenants.get('w1')?.get(id);
+    if (!legacy) throw new Error('Missing fake destination');
+    legacy.config = input.config;
+    await expect(
+      client.updateDestination('w1', id, {
+        config: { custom_headers: '{"Authorization":"marker"}' },
+      }),
+    ).rejects.toThrow(/must use HTTPS/);
+    await expect(client.retry('w1', 'e1', id)).rejects.toThrow(/must use HTTPS/);
+    await client.publish(published);
+    expect(legacy.disabled_at).toBeTruthy();
+    await expect(client.publish({ ...published, destinationId: id, replay: true })).rejects.toThrow(
+      /must use HTTPS/,
+    );
+    await expect(client.setDestinationEnabled('w1', id, true)).rejects.toThrow(/must use HTTPS/);
+    await client.updateDestination('w1', id, { config: { url } });
+    expect((await client.setDestinationEnabled('w1', id, true)).disabledAt).toBeNull();
   } finally {
     await fake.close();
   }

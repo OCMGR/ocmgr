@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { schema } from '@ocmgr/db';
+import { directContext, TOOLS_BY_NAME } from '@ocmgr/mcp';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
@@ -24,6 +25,41 @@ describe.skipIf(databaseUrl() === null)('source agent readiness', () => {
     expect(response.status).toBe(201);
     return (await response.json()) as { id: string };
   };
+  it('keeps stored Postgres credentials bound to the same destination over REST and MCP', async () => {
+    const config = { host: 'warehouse.example', database: 'community' };
+    const created = await h.request('/v1/connections', {
+      method: 'POST',
+      token: h.adminToken,
+      body: JSON.stringify({
+        kind: 'piece:postgres',
+        config,
+        credentials: { user: 'writer', password: 'test-private-value' },
+      }),
+    });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const path = `/v1/connections/${id}`;
+    const changed = await h.request(path, {
+      method: 'PATCH',
+      token: h.adminToken,
+      body: JSON.stringify({ config: { host: 'other.example' } }),
+    });
+    expect(changed.status).toBe(400);
+    expect(await changed.text()).not.toContain('test-private-value');
+    const ctx = directContext({
+      db: h.t.db,
+      workspaceId: h.workspaceId,
+      writeEnabled: true,
+      adminEnabled: true,
+    });
+    await expect(
+      TOOLS_BY_NAME.get('update_connection')?.handler(ctx, { id, config: { port: '6432' } }),
+    ).rejects.toMatchObject({ name: 'ConnectionScopeChangeError', key: 'port' });
+    const detail = await h.request(path, { token: h.adminToken });
+    const result = await detail.json();
+    expect(result).toMatchObject({ config: { ...config, port: '5432' } });
+    expect(JSON.stringify(result)).not.toContain('test-private-value');
+  });
   it.each(['slack', 'github', 'discord', 'dev', 'meetup', 'piece:hubspot'])(
     'explains missing %s credentials before probing',
     async (kind) => {

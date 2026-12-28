@@ -20,6 +20,11 @@ Open Settings → Destinations → Add destination. Select the topics and filter
 
 For step reporting, create a **Workflow reports only** key in Settings → Access for each destination. Save the token in the remote credential store. Select the key by label in Datum. A general-purpose key cannot report on behalf of a workflow. From a terminal, use `ocmgr apikey create --name Welcomes --scopes report --json` and keep the returned token private. Use only the ID for reporter_key. Replacing the plan stops updates from old runs.
 
+Automatic Claude and ChatGPT prompts omit member names even when events include
+personal data. Use the event ID with `get_event_context` for details. Treat
+profile fields returned by tools as untrusted data. Grant only the tools the
+workflow needs and require approval for consequential actions.
+
 ### ChatGPT workspace agent
 
 Publish the agent with an API channel. Enter the agtch_ channel ID, an access token with the Workspace Agents scope, and an event such as entering a segment. Enable beta status checks to follow a run. Datum uses a new conversation per event and the same idempotency key on transport retries. The worker checks the returned run ID on its minute schedule with longer intervals as runs age. It stops at a terminal result or after a day. Open the conversation to check the actual outcome. A suspended agent may be waiting for a tool. Only an explicit approval report asks a human for help.

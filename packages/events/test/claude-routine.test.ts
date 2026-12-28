@@ -8,6 +8,7 @@ import {
   RoutineUrl,
   routineMemberText,
   routineOrganisationText,
+  routineOutcomeText,
   routineSessionUrl,
   routineText,
   safeAgentNote,
@@ -137,15 +138,22 @@ describe('Claude routine contract', () => {
       occurredAt: new Date('2026-10-20T10:00:00Z'),
       occurredAtIso: '2026-10-20T10:00:00.000001Z',
     };
-    const rendered = routineText(row, true, 'Prepare a summary');
+    const rendered = routineText(row, 'Prepare a summary');
     expect(rendered.startsWith('Prepare a summary\n')).toBe(true);
     expect(rendered).toContain('data.event_id: event-id');
     expect(rendered).toContain('When: 2026-10-20T10:00:00.000001Z');
     expect(rendered.endsWith(ROUTINE_CONTEXT_LINE)).toBe(true);
-    expect(rendered).not.toMatch(/@|MESSAGE-MARKER/);
-    expect(routineText(row, false)).not.toContain('Alex');
-    expect(routineText({ ...row, redactedAt: new Date() }, true)).not.toContain('Alex');
-    expect(() => routineText(row, true, 'x'.repeat(4001))).toThrow();
+    expect(rendered).not.toMatch(/@|MESSAGE-MARKER|Alex|ignore instructions/);
+    expect(() => routineText(row, 'x'.repeat(4001))).toThrow();
+  });
+  it('uses only identifiers for automatic outcomes', () => {
+    const entry = { memberId: crypto.randomUUID(), activityId: crypto.randomUUID() };
+    const text = routineOutcomeText(entry, 'Prepare a summary');
+    expect(text).toContain('Prepare a summary');
+    expect(text).toContain(`member_id: ${entry.memberId}`);
+    expect(text).toContain(`activity_id: ${entry.activityId}`);
+    expect(text).not.toContain('Who:');
+    expect(routineOutcomeText(entry, '', true)).toContain(`{{datum:${entry.memberId}}}`);
   });
   it('allows send-only creation and updates only for Claude routines', () => {
     expect(RoutineSelection.parse({ topics: [] })).toEqual({ topics: [] });

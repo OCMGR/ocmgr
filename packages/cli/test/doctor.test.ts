@@ -1240,6 +1240,31 @@ describe('outbound events', () => {
       expect(r.status).toBe('ok');
     });
 
+    it('flags enabled HTTP webhooks without disclosing their URLs even under allow', async () => {
+      reply = [
+        200,
+        'application/json',
+        JSON.stringify([
+          { id: 'd-http', type: 'webhook', config: { url: 'http://example.com/private-path' } },
+          {
+            id: 'd-off',
+            type: 'webhook',
+            config: { url: 'http://example.com' },
+            disabled_at: '2026-09-01T00:00:00Z',
+          },
+        ]),
+      ];
+      const r = await outpostCheck({
+        ...denyEnv(),
+        OUTPOST_API_KEY: 'test-delivery-key',
+        OCMGR_EGRESS_PRIVATE: 'allow',
+      });
+      expect(r.status).toBe('failed');
+      expect(r.detail).toContain('d-http (webhook)');
+      expect(r.hint).toContain('HTTPS');
+      expect(JSON.stringify(r)).not.toMatch(/private-path|d-off/);
+    });
+
     it('says nothing about the boundary under allow', async () => {
       reply = [200, 'application/json', '[{"id":"d2","type":"rabbitmq","disabled_at":null}]'];
       const r = await outpostCheck({ ...denyEnv(), OCMGR_EGRESS_PRIVATE: 'allow' });

@@ -198,6 +198,12 @@ fails if the two stop agreeing. The image's `preinstall` walks `sinks/` as well
 as `pieces/`, so all five packages are in the image and a self-host instance
 with no outbound npm access still has the whole write direction.
 
+## Change a Postgres sink
+
+A `piece:postgres` connection pins its host, port (default `5432`) and database.
+Create and verify a new connection to change any of those settings. You can
+rotate the password or edit table settings on the existing connection.
+
 ## Check warehouse member merges
 
 The BigQuery, Snowflake, PostgreSQL and S3 member mappings support an optional
