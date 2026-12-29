@@ -113,6 +113,12 @@ describe('Settings sections', () => {
     const link = { section: 'routing' as const, rule: 'new' as const, source: 'slack' };
     await act(() => router.navigate({ to: '/settings', search: link }));
     expect(router.state.location.search).toEqual(link);
+    for (const name of ['New rule', /^Edit /]) {
+      await user.click(screen.getAllByRole('button', { name })[0] as HTMLElement);
+      await user.click(await screen.findByRole('button', { name: 'Close dialog' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(router.state.location.search).toEqual(link);
     cleanup();
 
     setAuth({ role: 'member' });

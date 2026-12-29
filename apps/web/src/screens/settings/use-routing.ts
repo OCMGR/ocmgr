@@ -215,7 +215,7 @@ export function useRoutingSettings({
     setHandedOff(false);
     setDraft(blank());
     setAdded([]);
-    if (isOwner && search.rule === 'new') setSpent(true);
+    if (isOwner && handedOff && search.rule === 'new') setSpent(true);
   };
 
   // The address still names the hand-off, so a reload would open its form again.
