@@ -12,6 +12,7 @@ import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
 import type { ToastSpec } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
+import { CardNote } from './card-note.js';
 import { useSendCard } from './use-send-card.js';
 
 /** What is being sent: one person, one of their activities, or one organisation. */
@@ -215,24 +216,14 @@ export function SendCard({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field
+              <CardNote
                 label="A line of your own (optional)"
-                hint={
-                  noteProblem && (
-                    <span role="alert" className="text-danger">
-                      {noteProblem}
-                    </span>
-                  )
-                }
-              >
-                <TextInput
-                  aria-invalid={!!noteProblem}
-                  disabled={busy}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="worth a reply"
-                />
-              </Field>
+                placeholder="worth a reply"
+                disabled={busy}
+                value={note}
+                problem={noteProblem}
+                onChange={setNote}
+              />
             </>
           )}
 

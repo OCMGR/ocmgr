@@ -1097,7 +1097,12 @@ function OrganisationSelectionBar({
                   { sink: sinkId, ids: companies, confirm, requestId: request },
                   {
                     onSuccess: (result) => {
-                      if (!confirm) return;
+                      if (!confirm) {
+                        // Renamed since the list was read. Without the new name,
+                        // every new preview would look stale too.
+                        if (result.plan?.name !== sink.name) void sinks.refetch();
+                        return;
+                      }
                       unsettled.current.delete(batch);
                       if (result.replayed) {
                         // The answer to the earlier send, whose own was lost. Their
