@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -191,4 +191,42 @@ it('saves explicit clear handling on its own, after saying what it can write', a
     config: { crmClears: 'retract' },
   });
   expect(recorded.filter((row) => row.method === 'POST')).toEqual([]);
+});
+
+it('keeps refreshed contact and company mappings alongside an edited company field', async () => {
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  await user.click(await screen.findByText('Company properties'));
+  const employees = screen.getByLabelText('Company employees');
+  await user.clear(employees);
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({
+        id: 'c1',
+        credentials: [],
+        config: {
+          hubspotProperties: {
+            contact: { title: 'current_title' },
+            company: { employees: 'enriched_employees', country: 'current_country' },
+          },
+        },
+      }),
+    ),
+  );
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['connection', 'c1'] });
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText('Company country')).toHaveValue('current_country'),
+  );
+  expect(employees).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Mappings saved and access verified/);
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
+    config: {
+      hubspotProperties: {
+        contact: { title: 'current_title' },
+        company: { employees: 'numberofemployees', country: 'current_country' },
+      },
+    },
+  });
 });

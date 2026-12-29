@@ -1433,6 +1433,8 @@ function RangeMenu({
               key={days}
               selected={'days' in range && range.days === days}
               onClick={() => {
+                // Reselecting the current preset leaves both endpoints unchanged.
+                setDraft({ from, to });
                 onChange({ days });
                 close();
               }}
