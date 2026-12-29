@@ -32,6 +32,7 @@ const source: DumpSource = {
   origin: '/tmp/backup.dump.age',
   encrypted: true,
   manifest: null,
+  authenticated: false,
   cleanup: async () => {},
 };
 

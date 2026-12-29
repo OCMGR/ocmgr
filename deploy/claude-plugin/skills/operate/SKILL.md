@@ -219,6 +219,12 @@ fails a classic `age1…` key). `OCMGR_BACKUP_S3_URL`
 is the bucket. Then `$COMPOSE up -d` and `ocmgr doctor --json` turns
 `backup_target` from skipped to ok.
 
+Signing is optional and separate. Without it `backup_target` is still `ok` and
+says the backups `are not signed`: a restore cannot tell whether somebody with
+access to the bucket replaced a dump. `deploy/.env.example` has the command that
+prints `OCMGR_BACKUP_SIGNING_KEY` and `OCMGR_BACKUP_VERIFY_KEYS`; the user keeps
+a copy of the second with the age private half.
+
 **Never put the private half on the machine being backed up.** It is what turns
 a dump back into a database; an instance holding the key to its own backups is
 one compromise away from both. It belongs in the user's password manager, and it
@@ -260,6 +266,13 @@ otherwise *silent*; a restore that errors needs no test. It needs `CREATEDB` on
 the role and the private key (`--privkey ./backup-key.txt`, or
 `OCMGR_BACKUP_PRIVKEY` for the length of the command), which is the one
 moment the private half is allowed near this machine.
+
+With `OCMGR_BACKUP_VERIFY_KEYS` set, a dump from the bucket is refused unless one
+of those keys signed it, and the JSON says `authenticated: true`. "This backup is
+not signed" on a dump from before signing was turned on is expected: clear the
+variable for that one command. On a dump taken since, stop and tell the user.
+A local file is never checked, so restore from the `s3://` URL. Read the date the
+command prints too: an older signed dump is accepted.
 
 For hourly-decision evidence, use the nightly and a later hourly archive:
 
