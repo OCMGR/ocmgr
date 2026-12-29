@@ -210,7 +210,8 @@ function idScope(ids: readonly string[]): SQL {
  * nothing.
  *
  * With `own`, whether it can change when the member's own organisations do. That
- * adds a member search, which matches the name of an organisation they are in.
+ * adds whether they have one, and a member search, which matches the name of an
+ * organisation they are in.
  */
 function organisationReader(
   rows: readonly { id: string; name: string; definition: unknown; statuses: unknown }[],
@@ -252,7 +253,7 @@ function organisationReader(
     const text = JSON.stringify(filters);
     const result =
       text.includes('"organisation.') ||
-      (own && searches(row.definition, text)) ||
+      (own && (text.includes('"contact.has_organisation"') || searches(row.definition, text))) ||
       references(filters).some((ref) => {
         const target = byKey.get(ref);
         return target !== undefined && reads(target.id, visiting);

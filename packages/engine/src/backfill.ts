@@ -373,6 +373,10 @@ export async function runBackfill(
       ? options.cursor
       : (connection.backfillCursor ?? null);
   let cursor: unknown = start === null ? null : connector.cursorSchema.parse(start);
+  // Somebody named the position (null restarts), so their first page sets the
+  // saved one whatever another import did meanwhile. Every other page moves it
+  // only from where this run read it.
+  const namesPosition = options.cursor !== undefined && !options.continuation;
 
   // A scheduled head begins an incremental poll only after the initial walk.
   // A continuation carries the poll flag if its parent was a poll, but the
@@ -725,6 +729,7 @@ export async function runBackfill(
         const accounts = achievers.length ? { identityExternalIds: achievers } : {};
         const committed = await runPage(db, workspaceId, dryRun, async (tx, mode, attempt) => {
           let toneEvents: ToneEvent[] = [];
+          let ownsCursor = true;
           if (
             page.presence ||
             page.crmAssertions ||
@@ -773,6 +778,10 @@ export async function runBackfill(
               throw new Error('Connector configuration changed during backfill');
             if (batches.length > 1 && current.cursorRunId !== expectedCursorRunId)
               throw new Error('Another import advanced the cursor during backfill');
+            // An import that restarted since this page was read would skip every
+            // page up to this one's cursor. Keep the rows and leave its position.
+            ownsCursor =
+              (namesPosition && report.pages === 0) || current.cursorRunId === expectedCursorRunId;
             // The final store write checks this revision too. Earlier commits
             // must reject a stale provider snapshot before publishing any rows.
             if (!final && pieceState) {
@@ -894,8 +903,12 @@ export async function runBackfill(
             await tx
               .update(connections)
               .set({
-                backfillCursor: (page.nextCursor as Record<string, unknown> | null) ?? null,
-                cursorRunId: runId,
+                ...(ownsCursor
+                  ? {
+                      backfillCursor: (page.nextCursor as Record<string, unknown> | null) ?? null,
+                      cursorRunId: runId,
+                    }
+                  : {}),
                 lastSuccessAt: committedAt,
                 // One explicit import may succeed while automatic collection is
                 // stopped. Only connection update/reconnect resumes that choice.
@@ -975,13 +988,13 @@ export async function runBackfill(
               connection.routingScopeGeneration,
               page.nextCursor,
             );
-          return { result: r, total, committedAt, toneEvents };
+          return { result: r, total, committedAt, toneEvents, ownsCursor };
         });
         if (!final) earlier.push(committed.result);
         if (final && options.queuedPageId !== undefined) queuedPageCommitted = true;
         if (final && !dryRun) {
           expectedHealthClock = committed.committedAt.toISOString();
-          expectedCursorRunId = ingestRunId;
+          if (committed.ownsCursor) expectedCursorRunId = ingestRunId;
         }
         const result = committed.result;
         // Retain partial committed counts if a later batch or dispatch fails.

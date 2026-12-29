@@ -417,6 +417,10 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
   it.each([
     ['a search', { filter: { field: 'contact.search', op: 'contains', value: 'acme' } }],
     ['the legacy search', { query: 'acme' }],
+    [
+      'people with a company',
+      { filter: { field: 'contact.has_organisation', op: 'is', value: true } },
+    ],
   ] as const)(
     'puts a new member in a segment of %s once their company is worked out',
     async (_, definition) => {
