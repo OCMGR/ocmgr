@@ -44,6 +44,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Preserve sync settings, webhook selections and saved workflow instructions during edits ([#258](https://github.com/OCMGR/ocmgr/pull/258))
 - Preserve routing rule filters and member profile corrections across edits and refreshes ([#259](https://github.com/OCMGR/ocmgr/pull/259))
 - Keep alias undo, CRM sends and member cards tied to the choices you reviewed ([#260](https://github.com/OCMGR/ocmgr/pull/260))
+- Show who added a tag and where somebody is on phones, and fix the Members count wording ([#262](https://github.com/OCMGR/ocmgr/pull/262)). `get_member` (`GET /v1/members/{id}`) now gives the name of the teammate who added a tag.
 
 ### Security
 
