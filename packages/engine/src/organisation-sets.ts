@@ -365,8 +365,13 @@ export async function updateOrganisationSet(
 ) {
   await lockWorkspace(tx, 'exclusive', 'organisation.sets.update');
   const old = await getSet(tx, input.id);
-  if (input.expected)
-    checkExpected(await expectedFilterReferences(tx, input.expected, parseOrganisationFilter), old);
+  if (input.expected) {
+    const expected = await expectedFilterReferences(tx, input.expected, parseOrganisationFilter);
+    // A legacy set may still store names. Resolve it for comparison only.
+    const filter =
+      expected.filter == null ? old.filter : await filterReferences(tx, 'legacy')(old.filter);
+    checkExpected(expected, { ...old, filter });
+  }
   const filter = input.filter ? await savedFilter(tx, input.filter) : old.filter;
   const changed = JSON.stringify(filter) !== JSON.stringify(old.filter);
   await tx

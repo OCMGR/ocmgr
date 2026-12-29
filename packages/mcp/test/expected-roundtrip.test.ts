@@ -142,7 +142,6 @@ describe.skipIf(databaseUrl() === null)('conditional edits from public reads', (
       ctx = {
         ...tools.context(fixture.ws, false),
         surface: 'web',
-        ssoAccess: ssoAccess(h.auth, { workspaceId: fixture.ws, operator: true }),
       };
       slack = await ctx.run((tx) => seedConnection(tx, 'slack'));
     });
@@ -432,7 +431,17 @@ describe.skipIf(databaseUrl() === null)('conditional edits from public reads', (
         surface: 'web' as const,
         ssoAccess: ssoAccess(h.auth, { workspaceId: ws, operator: true }),
       };
-      if (populated)
+      if (populated) {
+        // A positive cap needs a provider with stored credentials.
+        await owner.run(async (tx) => {
+          for (const provider of ['pdl', 'apollo', 'mcp']) {
+            const id = await seedConnection(tx, 'enrichment');
+            await tx
+              .update(schema.connections)
+              .set({ config: { connector: 'enrichment', provider }, credentialsEnc: 'stored' })
+              .where(eq(schema.connections.id, id));
+          }
+        });
         await call(owner, 'set_workspace_settings', {
           requireTwoFactor: true,
           ssoDefaultRole: 'viewer',
@@ -442,6 +451,7 @@ describe.skipIf(databaseUrl() === null)('conditional edits from public reads', (
           enrichment_caps: { apollo: 7, mcp: 8, pdl: 9 },
           events_include_personal_data: true,
         });
+      }
       const view = await call(owner, 'get_workspace_settings');
       expect(view.agent_privacy).toBe('standard');
       await edit(
@@ -475,8 +485,7 @@ describe.skipIf(databaseUrl() === null)('conditional edits from public reads', (
             }
           : {}),
       });
-      // The sweep's existing DM has a named user. Switching on a live rule
-      // would otherwise require a real provider token.
+      // The sweep's existing DM supplies a named user without contacting Slack.
       for (const rule of [channel.id, 'Private delivery']) {
         const view = await run('get_routing_rule', { rule });
         const d = view.destination;

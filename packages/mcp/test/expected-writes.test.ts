@@ -343,6 +343,8 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
     if (!tagId) throw new Error('missing tag');
     const create = async (name: string, input: Input) =>
       ((await call(ctx, name, input)) as { id: string }).id;
+    await create('create_tag', { name: 'Different tag' });
+    await create('create_segment', { name: 'Different segment' });
     const organisation = (value: string) => ({
       field: 'organisation.tags',
       op: 'any_of',
@@ -352,6 +354,17 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
     const set = await create('create_organisation_set', {
       name: 'Accounts',
       filter: organisation(tag),
+    });
+    await ctx.run((tx) =>
+      tx
+        .update(schema.organisationSets)
+        .set({ filter: organisation(tag) })
+        .where(eq(schema.organisationSets.id, set)),
+    );
+    await call(ctx, 'update_organisation_set', {
+      id: set,
+      description: 'Legacy',
+      expected: { filter: organisation(tagId) },
     });
     const s3 = await create('create_connection', {
       kind: 'piece:s3',
@@ -383,7 +396,16 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
       ['update_segment', { segment: ids.segment }, 'definition', (ref) => ({ tags: [ref] })],
       ['update_segment', { segment: ids.segment }, 'filter', contact],
       ['update_organisation_set', { id: set }, 'filter', organisation],
-      ['update_routing_rule', { rule }, 'filter', (ref) => ({ tags: [ref] })],
+      [
+        'update_routing_rule',
+        { rule },
+        'filter',
+        (ref) => ({
+          tags: [ref],
+          activity_tags: [ref],
+          organisation_tags: [ref],
+        }),
+      ],
       ['update_sink', { sink }, 'filter', (ref) => ({ filter: contact(ref) })],
       [
         'update_routing_rule',
@@ -404,10 +426,13 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
       await save(label);
       await save(id, id);
       await save(label, label);
-      await expect(save(id, 'no-longer-present'), tool).rejects.toMatchObject({
-        code: 'CONFLICT',
-        message: `Changed fields: ${key}.`,
-      });
+      // A different live reference and a vanished name give the same answer.
+      const other = id === tagId ? 'Different tag' : 'Different segment';
+      for (const stale of [other, 'no-longer-present'])
+        await expect(save(id, stale), tool).rejects.toMatchObject({
+          code: 'CONFLICT',
+          message: `Changed fields: ${key}.`,
+        });
     }
   });
 
