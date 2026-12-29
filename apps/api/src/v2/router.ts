@@ -159,7 +159,7 @@ export const V2_NOT_IMPLEMENTED: { path: string; methods: ('get' | 'post')[]; wh
   {
     path: '/topics',
     methods: ['get'],
-    why: 'topics come from classifying message text, and Datum does not store message text (ADR 0007)',
+    why: 'topics come from classifying message text, and activity records do not hold message text (ADR 0007)',
   },
   { path: '/topics/:id', methods: ['get'], why: 'see /topics' },
   {

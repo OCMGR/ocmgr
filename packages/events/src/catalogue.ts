@@ -617,7 +617,7 @@ export const CATALOGUE: TopicDefinition[] = [
     topic: 'activity.created',
     schema: ActivityCreated,
     description:
-      'Somebody did something on a connected source. Titles and locations only: Datum never stores message text.',
+      'Somebody did something on a connected source. Titles and locations only, not message text.',
     sample: {
       ...base,
       activity_id: A1,
@@ -798,7 +798,7 @@ export const CATALOGUE: TopicDefinition[] = [
     schema: CommonRoomEnvelope,
     derived: true,
     description:
-      'Common Room’s “New activity” shape, rendered from activity.created (version 202506). `content` is always absent: Datum does not store what people said.',
+      'Common Room’s “New activity” shape, rendered from activity.created (version 202506). `content` is always absent: activity records do not hold message text.',
     sample: {
       payload: {
         type: 'activity',

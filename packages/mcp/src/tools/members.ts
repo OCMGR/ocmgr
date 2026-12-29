@@ -273,7 +273,7 @@ export const list_activity = defineTool({
   privacy: TOOL_PRIVACY.list_activity,
   title: 'List activity',
   description:
-    'What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned — Datum does not store it — so this answers "who is active, where" and not "what did they say". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.',
+    'What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned, so this answers "who is active, where" and not "what did they say". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.',
   input: ListActivityInput,
   output: ListActivityOutput,
   annotations: READ('List activity'),

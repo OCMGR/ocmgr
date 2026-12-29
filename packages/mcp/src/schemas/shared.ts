@@ -232,7 +232,7 @@ export const ActivityView = z.object({
     .string()
     .optional()
     .describe(
-      'What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007).',
+      'What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007).',
     ),
   threadRef: z
     .string()

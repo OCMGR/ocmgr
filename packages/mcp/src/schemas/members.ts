@@ -474,7 +474,7 @@ const ActivityReadInput = z.strictObject({
         .min(1)
         .optional()
         .describe(
-          'Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said.',
+          'Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said.',
         ),
     })
     .optional()
@@ -514,7 +514,7 @@ export const ListActivityOutput = z.object({
       }),
     )
     .describe(
-      'Events in the requested sort order (newest by default). Message text is never included — Datum does not store it (ADR 0007).',
+      'Events in the requested sort order (newest by default). Message text is never included (ADR 0007).',
     ),
   limit: z.int().describe('The page size that was applied.'),
   nextCursor: z.string().optional().describe('Pass back as `cursor` for the next page.'),

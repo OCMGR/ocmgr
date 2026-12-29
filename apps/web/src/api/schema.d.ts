@@ -2927,7 +2927,7 @@ export interface paths {
     };
     /**
      * List activity
-     * @description What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned — Datum does not store it — so this answers "who is active, where" and not "what did they say". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.
+     * @description What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned, so this answers "who is active, where" and not "what did they say". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.
      *
      *     Needs the `read` scope. The same capability is `list_activity` over MCP and `ocmgr activity` at a terminal.
      */
@@ -2949,7 +2949,7 @@ export interface paths {
     };
     /**
      * List activity
-     * @description What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned — Datum does not store it — so this answers "who is active, where" and not "what did they say". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.
+     * @description What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned, so this answers "who is active, where" and not "what did they say". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.
      *
      *     Needs the `read` scope. The same capability is `list_activity` over MCP and `ocmgr activity` at a terminal.
      */
@@ -19452,7 +19452,7 @@ export interface operations {
         organisation?: string;
         /** @description true is only the questions nobody has answered: the root of a thread, from outside the team, somewhere a person can go and answer it, of a question type (message, topic, issue, discussion, …), older than the workspace’s reply window, with nothing landed after it — exactly the rows `needsReply` marks with include:["status"]. false is everything else. */
         needs_reply?: boolean;
-        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said. */
+        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said. */
         title?: string;
         /** @description Only events at or after this instant (ISO 8601). */
         since?: string;
@@ -19669,7 +19669,7 @@ export interface operations {
         organisation?: string;
         /** @description true is only the questions nobody has answered: the root of a thread, from outside the team, somewhere a person can go and answer it, of a question type (message, topic, issue, discussion, …), older than the workspace’s reply window, with nothing landed after it — exactly the rows `needsReply` marks with include:["status"]. false is everything else. */
         needs_reply?: boolean;
-        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said. */
+        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said. */
         title?: string;
         /** @description Only events at or after this instant (ISO 8601). */
         since?: string;
@@ -19838,7 +19838,7 @@ export interface operations {
               ref?: string;
               /** @description `ref` when it is a link somebody can follow. */
               url?: string;
-              /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007). */
+              /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007). */
               title?: string;
               /** @description The conversation this belongs to, when the connector recorded one. */
               threadRef?: string;
@@ -19971,7 +19971,7 @@ export interface operations {
         organisation?: string;
         /** @description true is only the questions nobody has answered: the root of a thread, from outside the team, somewhere a person can go and answer it, of a question type (message, topic, issue, discussion, …), older than the workspace’s reply window, with nothing landed after it — exactly the rows `needsReply` marks with include:["status"]. false is everything else. */
         needs_reply?: boolean;
-        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said. */
+        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said. */
         title?: string;
         /** @description Only events at or after this instant (ISO 8601). */
         since?: string;
@@ -20141,7 +20141,7 @@ export interface operations {
               ref?: string;
               /** @description `ref` when it is a link somebody can follow. */
               url?: string;
-              /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007). */
+              /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007). */
               title?: string;
               /** @description The conversation this belongs to, when the connector recorded one. */
               threadRef?: string;
@@ -25234,7 +25234,7 @@ export interface operations {
                 ref?: string;
                 /** @description `ref` when it is a link somebody can follow. */
                 url?: string;
-                /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007). */
+                /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007). */
                 title?: string;
                 /** @description The conversation this belongs to, when the connector recorded one. */
                 threadRef?: string;
@@ -25277,7 +25277,7 @@ export interface operations {
             };
             /** @description Profile facts recorded across every account. */
             observations: number;
-            /** @description Activity rows; no message text is stored (ADR 0007). */
+            /** @description Activity rows; they hold no message text (ADR 0007). */
             activityEvents: number;
             members: {
               /** @description Active people, excluding members tombstoned by erasure when their only account belonged to the erased person. */
@@ -25410,7 +25410,7 @@ export interface operations {
         organisation?: string;
         /** @description true is only the questions nobody has answered: the root of a thread, from outside the team, somewhere a person can go and answer it, of a question type (message, topic, issue, discussion, …), older than the workspace’s reply window, with nothing landed after it — exactly the rows `needsReply` marks with include:["status"]. false is everything else. */
         needs_reply?: boolean;
-        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said. */
+        /** @description Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said. */
         title?: string;
         /** @description Only events at or after this instant (ISO 8601). */
         since?: string;
@@ -25457,7 +25457,7 @@ export interface operations {
             | {
                 /** Format: uuid */
                 workspaceId: string;
-                /** @description Events in the requested sort order (newest by default). Message text is never included — Datum does not store it (ADR 0007). */
+                /** @description Events in the requested sort order (newest by default). Message text is never included (ADR 0007). */
                 events: {
                   /** @description The source connection that ingested this event. */
                   connectionId?: string;
@@ -25521,7 +25521,7 @@ export interface operations {
                   ref?: string;
                   /** @description `ref` when it is a link somebody can follow. */
                   url?: string;
-                  /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007). */
+                  /** @description What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007). */
                   title?: string;
                   /** @description The conversation this belongs to, when the connector recorded one. */
                   threadRef?: string;
