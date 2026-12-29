@@ -460,8 +460,22 @@ export async function deleteReport(
   }
   return { id, deleted: true };
 }
-export function resultCsv(result: z.infer<typeof QueryResult>): string {
-  return `${[result.columns.map((c) => csvCell(c.name)).join(','), ...result.rows.map((r) => result.columns.map((c) => csvCell(r[c.name])).join(','))].join('\n')}\n`;
+// PostgreSQL returns bigint and numeric as strings to preserve precision.
+// Only pass through decimal literals from those columns. Text still uses csvCell.
+function reportCell(type: string, value: unknown): string {
+  if (
+    typeof value === 'string' &&
+    (type === 'bigint' || type === 'numeric') &&
+    /^-?\d+(?:\.\d+)?$/.test(value)
+  )
+    return value;
+  return csvCell(value);
+}
+
+export function resultCsv({ columns, rows }: z.infer<typeof QueryResult>): string {
+  const header = columns.map((c) => csvCell(c.name)).join(',');
+  const lines = rows.map((row) => columns.map((c) => reportCell(c.type, row[c.name])).join(','));
+  return `${[header, ...lines].join('\n')}\n`;
 }
 // Built-in outcome reports use the same visibility checks and aggregation as
 // get_outcome_report. Never expose case records or extend the analyst SQL role.

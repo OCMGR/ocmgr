@@ -403,6 +403,47 @@ describe.skipIf(databaseUrl() === null)('the four screens', () => {
 
   // -------------------------------------------------------------------------
 
+  it('explains the loss of the source it names even when the runner-up agrees', () => {
+    expect(
+      provenanceSentence('name', {
+        value: 'Alex',
+        rule: 'observed_at',
+        chosen_obs: 'newer',
+        considered: [
+          { obs: 'newer', source: 'github:a', value: 'Alex', lost_on: 'won' },
+          { obs: 'older', source: 'github:b', value: 'Alex', lost_on: 'observed_at' },
+          { obs: 'latest', source: 'csv:c', value: 'Casey', lost_on: 'source_rank' },
+        ],
+      }),
+    ).toBe('GitHub · CSV import says “Casey”');
+  });
+
+  it('compares links using canonical hosts and case-sensitive paths', () => {
+    const sentence = (other: string) =>
+      provenanceSentence(
+        'links',
+        {
+          value: 'https://notes.test/Event',
+          rule: 'source_rank',
+          chosen_obs: 'one',
+          considered: [
+            { obs: 'one', source: 'github:a', value: 'https://notes.test/Event', lost_on: 'won' },
+            { obs: 'two', source: 'slack:b', value: other, lost_on: 'source_rank' },
+          ],
+        },
+        {
+          sourceNames: new Map([
+            ['github:a', 'Code'],
+            ['slack:b', 'Chat'],
+          ]),
+        },
+      );
+    expect(sentence('https://www.notes.test/Event/')).toBe('Code, agrees with Chat');
+    expect(sentence('https://notes.test/event')).toBe(
+      'Code · Chat says “https://notes.test/event”',
+    );
+  });
+
   it('turns the golden record’s why into a sentence', () => {
     expect(
       provenanceSentence('name', {

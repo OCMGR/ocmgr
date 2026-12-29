@@ -1,4 +1,4 @@
-import { CalendarDay } from '@ocmgr/core';
+import { CalendarDay, postgresMicrosecondBound } from '@ocmgr/core';
 import { z } from 'zod';
 import { QueryInput } from '../analytics-guard.js';
 import { fillMetricBuckets } from './buckets.js';
@@ -144,10 +144,10 @@ export function metricQuery(raw: z.input<typeof MetricInput>) {
   const { start, end } = input.period;
   let params: z.infer<typeof QueryInput>['params'] = { 1: start, 2: end };
   if (input.name === 'reactivation') {
-    const gap = new Date(Date.parse(start) - (Date.parse(end) - Date.parse(start)))
-      .toISOString()
-      .slice(0, 10);
-    params = { 1: gap, 2: start, 3: end };
+    // The preceding period can cross into BC even when both input years are AD.
+    const gap = new Date(Date.parse(start) - (Date.parse(end) - Date.parse(start)));
+    const day = gap.toISOString().replace('T00:00:00.000Z', '');
+    params = { 1: postgresMicrosecondBound(day, 'ceil'), 2: start, 3: end };
   }
   let source = rollupMetricSql(input) ?? liveMetricSql(input);
   if (input.team) source = source.replace(/not (?:[a-z]+\.)?is_team\b/g, 'true');

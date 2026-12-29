@@ -1393,6 +1393,21 @@ describe.skipIf(databaseUrl() === null)('complete shared metric calendars', () =
       }
     },
   );
+  it.each([
+    ['0001-01-10', '0001-12-23 BC'],
+    ['0003-01-01', '0002-01-02 BC'],
+  ])(
+    'binds the entire reactivation gap before year one for a period ending %s',
+    async (end, gapStart) => {
+      const result = await getMetric(t.db, empty, {
+        name: 'reactivation',
+        period: { start: '0001-01-01', end },
+      });
+      expect(result.params).toEqual({ 1: gapStart, 2: '0001-01-01', 3: end });
+      expect(result.rows).toEqual([{ members: 0 }]);
+    },
+  );
+
   it('fills an empty community but never invents source/segment groups, including implicit weekly movement', async () => {
     for (const name of ['active_members', 'new_members', 'responsiveness'] as const) {
       const { rows } = await getMetric(t.db, empty, { name, period, grain: 'month' });
