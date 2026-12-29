@@ -164,27 +164,25 @@ export const zone = () =>
 /** The same zone by name, for a log's footer: "Europe/London". */
 export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');
 
-const utcMonthYear = new Intl.DateTimeFormat('en-GB', {
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-const utcDayMonthYear = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-const utcDate = (format: Intl.DateTimeFormat) => (value?: string) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Invalid Date' : format.format(date);
-};
+// Imports store a day without a time at UTC midnight. Other first sightings
+// belong on the same local calendar as the activity that recorded them.
+function joinDate(options: Intl.DateTimeFormatOptions) {
+  const local = localFormatter('en-GB', options);
+  const utc = localFormatter('en-GB', { ...options, timeZone: 'UTC' });
+  return (value?: string) => {
+    if (!value) return '—';
+    const date = new Date(value);
+    return date.getTime() % DAY_MS === 0 ? utc(date) : local(date);
+  };
+}
 
-// A join date can be a day with no time, stored as UTC midnight. The reader's
-// own zone would show the day before it anywhere west of Greenwich.
-export const monthYear = utcDate(utcMonthYear);
-export const joinedDay = utcDate(utcDayMonthYear);
+export const monthYear = joinDate({ month: 'short', year: 'numeric' });
+export const joinedDay = joinDate({ day: 'numeric', month: 'short', year: 'numeric' });
+
+// Keep in sync with engine/time-zones.ts. Postgres reads these as fixed offsets.
+const ABBREVIATIONS = new Set(
+  'ACT ART AST BST CET CST EAT EET EST HST IST JST MET MST NST PST WET'.split(' '),
+);
 
 const canonicalZone = (zone: string) => {
   try {
@@ -194,4 +192,8 @@ const canonicalZone = (zone: string) => {
   }
 };
 /** Whether two names mean one zone: Asia/Kolkata and Asia/Calcutta do. */
-export const sameZone = (a: string, b: string) => canonicalZone(a) === canonicalZone(b);
+export function sameZone(a: string, b: string) {
+  if (a === b) return true;
+  if (ABBREVIATIONS.has(a.toUpperCase()) || ABBREVIATIONS.has(b.toUpperCase())) return false;
+  return canonicalZone(a) === canonicalZone(b);
+}

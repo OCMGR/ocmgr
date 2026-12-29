@@ -109,7 +109,9 @@ function Preferences({
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const savedZone = saved?.timezone ?? deviceZone;
   // The saved zone stays until the reader picks another: they may be travelling.
-  const [timezone, setTimezone] = useState(savedZone);
+  const [chosenZone, setChosenZone] = useState<string>();
+  const offerDevice = !sameZone(savedZone, deviceZone);
+  const timezone = offerDevice && chosenZone === deviceZone ? deviceZone : savedZone;
   const save = useMutation({
     mutationFn: async () =>
       unwrap(
@@ -262,13 +264,13 @@ function Preferences({
                   value={time}
                   onChange={(e) => setTime(e.target.value)}
                 />
-                {sameZone(savedZone, deviceZone) ? (
+                {!offerDevice ? (
                   <span className="text-muted">{savedZone}</span>
                 ) : (
                   <Select
                     aria-label="Summary time zone"
                     value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
+                    onChange={(e) => setChosenZone(e.target.value)}
                   >
                     <option value={savedZone}>{savedZone}</option>
                     <option value={deviceZone}>{deviceZone} (this device)</option>

@@ -100,6 +100,9 @@ const DateValue = z
   .refine((v) => Number.isFinite(Date.parse(v)), 'Invalid provider timestamp');
 /** A timestamp with no zone is UTC, whatever zone this process runs in. */
 const providerInstant = (at: string) => (filterInstant(at)?.at ?? new Date(at)).toISOString();
+// The exact joined_at spelling is part of the observation's dedupe key.
+const hasZone = /Z\b|\b(?:UTC?|GMT|[ECMP][SD]T)\b|(?:\s|:\d\d(?:\.\d+)?)[+-]\d/i;
+const fragmentDate = (at: string) => (hasZone.test(at) ? at : providerInstant(at));
 const User = z.object({
   userID: Id,
   name: z.string().optional(),
@@ -211,6 +214,7 @@ function userFragments(ctx: Ctx, input: unknown): IdentityFragment[] | null {
   if (!parsed.success) return null;
   const user = parsed.data;
   if (user.userID <= 0) return [];
+  const observedAt = user.dateUpdated ? fragmentDate(user.dateUpdated) : ctx.now();
   const values: [IdentityFragment['field'], string | null | undefined, boolean?][] = [
     // `name` is Vanilla's *login*, and there is no display name beside it in
     // the v2 user resource. Emitting it as both `handle` and `name` would assert
@@ -226,7 +230,7 @@ function userFragments(ctx: Ctx, input: unknown): IdentityFragment[] | null {
     ],
     ['profile_url', safeUrl(user.url) ?? `${ctx.config.baseUrl}/profile/${user.userID}`],
     ['avatar_url', safeUrl(user.photoUrl ?? undefined)],
-    ['joined_at', user.dateInserted],
+    ['joined_at', user.dateInserted && fragmentDate(user.dateInserted)],
   ];
   return values.flatMap(([field, value, verified]) =>
     value
@@ -238,7 +242,7 @@ function userFragments(ctx: Ctx, input: unknown): IdentityFragment[] | null {
             field,
             value,
             verified: verified ?? false,
-            observedAt: user.dateUpdated ?? ctx.now(),
+            observedAt,
             ingestRunId: ctx.ingestRunId,
           },
         ]
@@ -713,32 +717,29 @@ export function createVanillaConnector(
           }
           if (reaction.userID <= 0) continue;
           const record = target.stream === 'discussions' ? 'discussion' : 'comment';
-          // The timestamp is part of the key because a reaction has no id of
-          // its own, and it is **normalised** first: `DateValue` only checks
-          // that `Date.parse` is finite, so a tenant that starts serialising
-          // `2024-01-01 09:30:00` as `2024-01-01T09:30:00+00:00` would give the
-          // same reaction a different `externalId` on the next `fullSyncHours`
-          // re-walk — a duplicate activity row and double-counted engagement.
-          // `occurredAt` is normalised the same way inside `event`.
+          // Reactions have no id. Normalise the time so spelling changes don't duplicate them.
+          const prefix = `reaction:${record}:${target.id}:${reaction.userID}:${reaction.tagID}:`;
           const reactedAt = providerInstant(reaction.dateInserted);
-          page.activities.push(
-            event(
-              ctx,
-              `reaction:${record}:${target.id}:${reaction.userID}:${reaction.tagID}:${reactedAt}`,
-              reaction.userID,
-              'vanilla.reaction.added',
-              reaction.dateInserted,
-              {
-                parentExternalId: `${record}:${target.id}`,
-                ...(target.discussionId ? { discussionId: target.discussionId } : {}),
-                reactionTypeId: String(reaction.tagID),
-                ...(reaction.userID !== target.author
-                  ? { targetIdentityExternalId: String(target.author) }
-                  : {}),
-              },
-              target.ref,
-            ),
+          const activity = event(
+            ctx,
+            prefix + reactedAt,
+            reaction.userID,
+            'vanilla.reaction.added',
+            reaction.dateInserted,
+            {
+              parentExternalId: `${record}:${target.id}`,
+              ...(target.discussionId ? { discussionId: target.discussionId } : {}),
+              reactionTypeId: String(reaction.tagID),
+              ...(reaction.userID !== target.author
+                ? { targetIdentityExternalId: String(target.author) }
+                : {}),
+            },
+            target.ref,
           );
+          // Earlier walks read zoneless dates in the worker's local zone.
+          const previous = new Date(reaction.dateInserted).toISOString();
+          if (previous !== reactedAt) activity.previousExternalIds = [prefix + previous];
+          page.activities.push(activity);
         }
         // `raw`, not `rows`: a skipped reaction must not make a full page look
         // short and silently abandon the rest of this record's reactions.

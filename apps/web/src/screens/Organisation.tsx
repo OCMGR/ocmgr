@@ -25,7 +25,7 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { eventVerb } from '../lib/activity-types.js';
 import { docsUrl } from '../lib/docs.js';
 import { errorCopy } from '../lib/error-copy.js';
-import { sourceName } from '../lib/language.js';
+import { dayMonthYear, sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { receiptProvider } from '../lib/messaging.js';
 import { monthYear, shortAgo } from '../lib/since.js';
@@ -518,7 +518,7 @@ function OrganisationPage() {
                             </Tooltip>
                             {o.sourceAssertions.map((a) => (
                               <p key={`${a.migrationId}:${a.sourceId}`}>
-                                {a.name ?? a.domain} · snapshot {a.extractedAt.slice(0, 10)}
+                                {a.name ?? a.domain} · snapshot {dayMonthYear(a.extractedAt)}
                                 {a.reportedEmployees !== null
                                   ? ` · ${grouped(a.reportedEmployees)} reported employees`
                                   : ''}
