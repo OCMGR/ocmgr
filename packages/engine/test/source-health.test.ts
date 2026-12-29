@@ -193,6 +193,54 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
     });
   });
 
+  it.each([
+    ['piece:hubspot', 'HUBSPOT', { OCMGR_HUBSPOT_APP_ID: '123' }],
+    ['piece:typeform', 'TYPEFORM', {}],
+    ['piece:google-sheets', 'GOOGLE_SHEETS', {}],
+    [
+      'slack',
+      'SLACK',
+      { OCMGR_SLACK_APP_ID: 'A0FIXTURE', OCMGR_SLACK_APP_SIGNING_SECRET: 'fixture-signing' },
+    ],
+  ] as const)(
+    'offers reconnect for a %s connection that signed in with the shared app',
+    async (connector, prefix, extra) => {
+      const ws = await seedWorkspace(t.system);
+      const kind = connector === 'slack' ? 'slack' : 'generic';
+      const names = [`OCMGR_${prefix}_APP_CLIENT_ID`, `OCMGR_${prefix}_APP_CLIENT_SECRET`];
+      for (const name of names) vi.stubEnv(name, 'fixture-value');
+      for (const [name, value] of Object.entries(extra)) vi.stubEnv(name, value);
+      vi.stubEnv('OCMGR_AUTH_SECRET', 'x'.repeat(32));
+      await t.db.tenant(ws, async (tx) => {
+        const [row] = await tx
+          .insert(schema.connections)
+          .values({ kind, name: connector, config: { connector }, status: 'needs_reauth' })
+          .returning();
+        const id = present(row).id;
+        // What Connect stores: the grant, never the shared app's own secrets.
+        const token =
+          connector === 'slack'
+            ? { token: 'synthetic-token' }
+            : { access_token: 'synthetic-access', refresh_token: 'synthetic-refresh' };
+        const shared = { ...token, app_owner: 'instance', instance_grant: 'synthetic-grant' };
+        await setCredentials(tx, id, shared);
+        const read = async () =>
+          present((await listConnections(tx, connectionHealthDescriptor, { now, setup, id }))[0]);
+        expect(await read()).toMatchObject({
+          authKind: 'oauth2',
+          health: { reason: 'reconnect_required', fix: { action: 'reconnect' } },
+        });
+        // A pasted token is replaced, whether or not the shared app is set up.
+        await setCredentials(tx, id, token);
+        expect((await read()).health).toMatchObject({ fix: { action: 'replace_token' } });
+        await setCredentials(tx, id, shared);
+        // Without the app there is no sign-in to offer.
+        for (const name of names) vi.stubEnv(name, '');
+        expect((await read()).health).toMatchObject({ fix: { action: 'replace_token' } });
+      });
+    },
+  );
+
   it.each([true, false])(
     'offers Typeform auth repair only for a failed401 check (OAuth configured: %s)',
     async (oauth) => {
