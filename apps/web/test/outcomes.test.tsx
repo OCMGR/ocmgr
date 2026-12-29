@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -200,6 +200,11 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   const history = screen.getByRole('link', { name: 'Delivery history' });
   await user.click(screen.getByRole('button', { name: 'Create webhook' }));
   try {
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    expect(screen.getByLabelText('Endpoint URL')).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Activity recorded' })).toBeDisabled();
+    expect(screen.getByLabelText('Activity events')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Needs attention' })).toBeDisabled();
     await user.click(history);
     expect(await screen.findByRole('dialog', { name: 'Please wait' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Stay here' }));
@@ -1327,6 +1332,42 @@ it('chooses milestones on a phone and clears dependent choices before saving', a
   );
   expect(saved).not.toHaveProperty('definition.startJourney');
   expect(saved).not.toHaveProperty('definition.startStep');
+});
+
+it('keeps an unavailable webhook filter visible until the owner clears or replaces it', async () => {
+  let segments = options.segments;
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json({ ...options, segments })),
+    http.get('/v1/signal-webhooks', () =>
+      HttpResponse.json({
+        topics: ['segment.member_entered'],
+        hooks: [],
+        deliveries: [],
+        next: null,
+      }),
+    ),
+    http.post('/v1/signal-webhooks', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({ signingSecret: null });
+    }),
+  );
+  const { user, queryClient } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Joins');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/events');
+  await user.click(await screen.findByRole('checkbox', { name: 'Member joins a segment' }));
+  const picker = screen.getByLabelText('Segment changes');
+  await user.selectOptions(picker, id);
+  const save = screen.getByRole('button', { name: 'Create webhook' });
+  expect(save).toBeEnabled();
+  segments = [];
+  await act(() => queryClient.refetchQueries({ queryKey: ['outcomes'] }));
+  await waitFor(() => expect(picker).toHaveDisplayValue('Selection unavailable'));
+  expect(save).toBeDisabled();
+  await user.selectOptions(picker, '');
+  await user.click(save);
+  await screen.findByText('Signing secret unavailable');
+  expect(writes).toEqual([expect.objectContaining({ filters: {} })]);
 });
 
 it('names activity types and clears the filters once a webhook is created', async () => {
