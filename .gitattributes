@@ -1,0 +1,2 @@
+# Unified diff context prefixes blank and tab-indented Go lines with a space.
+deploy/events/outpost-patches/*.patch whitespace=-blank-at-eol,-space-before-tab

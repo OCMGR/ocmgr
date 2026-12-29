@@ -91,6 +91,28 @@ describe.skipIf(databaseUrl() === null)('compiled CLI credential writes', () => 
       encoding: 'utf8',
       env: { ...process.env, DATABASE_URL: h.url, OCMGR_WORKSPACE: ws, OCMGR_MASTER_KEYS: key },
     });
+  it('refuses to move a stored Postgres password to a different database', () => {
+    const created = run(
+      [
+        'connection',
+        'create',
+        '--kind',
+        'piece:postgres',
+        '--config',
+        '{"host":"warehouse.example","database":"community"}',
+        '--secret-file',
+        '-',
+      ],
+      '{"user":"writer","password":"test-private-value"}',
+    );
+    expect(created.status).toBe(0);
+    const id = JSON.parse(created.stdout).id;
+    const moved = run(['connection', 'update', id, '--config', '{"database":"other"}']);
+    expect(moved.status).toBe(2);
+    expect(moved.stderr).toContain('Create a new Postgres connection');
+    expect(moved.stdout + moved.stderr).not.toContain('test-private-value');
+    expect(JSON.parse(run(['connection', 'show', id]).stdout).config.database).toBe('community');
+  });
   it('reads credential JSON from a protected file and stdin without echoing it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ocmgr-credentials-'));
     try {

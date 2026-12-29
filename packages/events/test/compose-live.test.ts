@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer } from 'node:https';
+import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { Webhook } from 'standardwebhooks';
 import { describe, expect, it } from 'vitest';
@@ -11,6 +12,15 @@ import { CATALOGUE, createOutpostClient, TOPICS } from '../src/index.js';
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected live test result');
   return value;
+}
+
+// Run apps/api/test/host-reporting/certificates.sh in a private directory.
+// Mount only cert.pem into the test Outpost container as SSL_CERT_FILE.
+function receiverTls() {
+  const dir = process.env.OCMGR_EVENTS_TEST_TLS_DIR;
+  if (!dir)
+    throw new Error('Set OCMGR_EVENTS_TEST_TLS_DIR to the test receiver certificate directory.');
+  return { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'leaf.pem')) };
 }
 
 const live = process.env.OCMGR_EVENTS_LIVE === '1';
@@ -24,7 +34,7 @@ describe.skipIf(!live)('the events profile, live', () => {
     });
     const ws = randomUUID(),
       destinations: string[] = [];
-    const server = createServer((req, res) => {
+    const server = createServer(receiverTls(), (req, res) => {
       req.resume();
       res.writeHead(200);
       res.end('accepted');
@@ -36,7 +46,7 @@ describe.skipIf(!live)('the events profile, live', () => {
         const result = await client.createDestination(ws, {
           type: 'webhook',
           topics: ['member.created'],
-          config: { url: `http://host.docker.internal:${port}/events` },
+          config: { url: `https://host.docker.internal:${port}/events` },
         });
         destinations.push(result.destination.id);
       }
@@ -81,7 +91,7 @@ describe.skipIf(!live)('the events profile, live', () => {
     });
     const ws = randomUUID();
     const received: { body: string; headers: Record<string, string> }[] = [];
-    const server = createServer(async (req, res) => {
+    const server = createServer(receiverTls(), async (req, res) => {
       let body = '';
       for await (const chunk of req) body += chunk;
       received.push({ body, headers: req.headers as Record<string, string> });
@@ -106,7 +116,7 @@ describe.skipIf(!live)('the events profile, live', () => {
       const created = await client.createDestination(ws, {
         type: 'webhook',
         topics: '*',
-        config: { url: `http://host.docker.internal:${port}/events` },
+        config: { url: `https://host.docker.internal:${port}/events` },
       });
       destinationId = created.destination.id;
       if (!created.signingSecret) throw new Error('Missing one-time signing secret');

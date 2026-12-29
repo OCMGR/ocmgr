@@ -30,7 +30,7 @@ import {
   routineRow,
   routineVault,
 } from './routine-store.js';
-import { agentPersonalData, agentPseudonymous } from './settings.js';
+import { agentPseudonymous } from './settings.js';
 import { reportingReference, routineReportContext } from './workflow-dispatch.js';
 
 const d = schema.routineDeliveries;
@@ -381,16 +381,7 @@ export async function deliverRoutine(
     let topic = 'test',
       subject: string | undefined;
     let text: string;
-    const personal = await agentPersonalData(tx);
     const pseudonymous = await agentPseudonymous(tx);
-    const memberName = async (id: unknown) => {
-      if (!personal || typeof id !== 'string') return undefined;
-      const [profile] = await tx
-        .select({ attrs: schema.memberProfiles.attrs })
-        .from(schema.memberProfiles)
-        .where(eq(schema.memberProfiles.memberId, id));
-      return typeof profile?.attrs.name === 'string' ? profile.attrs.name : undefined;
-    };
     if (row.test)
       text = `DATUM TEST — this is a connection test, not a community event. Confirm that the Datum connector is available. Do not perform community actions or fetch this test ID.\nTest id: ${row.eventId}`;
     else if (row.eventId.startsWith(ROUTINE_OUTCOME_EVENT_PREFIX)) {
@@ -405,9 +396,7 @@ export async function deliverRoutine(
       subject = pseudonymous ? memberRef(entry.memberId) : entry.memberId;
       text = routineOutcomeText(
         { memberId: entry.memberId, activityId: entry.activityId },
-        personal,
         destination.instructions,
-        await memberName(entry.memberId),
         pseudonymous,
       );
       if (pseudonymous) {
@@ -425,11 +414,10 @@ export async function deliverRoutine(
         !(await routineMatches(tx, event, destination.filters[event.topic]))
       )
         return skip('filtered');
-      const name = await memberName(event.payload.member_id);
       topic = event.topic;
       if (typeof event.payload.member_id === 'string')
         subject = pseudonymous ? memberRef(event.payload.member_id) : event.payload.member_id;
-      text = routineText(event, personal, destination.instructions, name, pseudonymous);
+      text = routineText(event, destination.instructions, pseudonymous);
       if (pseudonymous) {
         const graph = await agentGraph(
           tx,
