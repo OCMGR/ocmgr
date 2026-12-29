@@ -211,7 +211,9 @@ function ImportForm() {
                         {stream?.kind !== 'activity'
                           ? 'Unmapped (custom value)'
                           : keepsUnknownColumn(stream, column.header)
-                            ? 'Unmapped (kept if short)'
+                            ? column.header.trim() === 'title'
+                              ? 'Unmapped (kept if short)'
+                              : 'Unmapped (kept if it is an ID)'
                             : 'Unmapped (left out)'}
                       </option>
                       {proposal.fields.map((field) => (

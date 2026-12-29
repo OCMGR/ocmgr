@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectMapping, loadCatalogue, proposalFor } from '../src/index.js';
+import { detectExactMapping, detectMapping, loadCatalogue, proposalFor } from '../src/index.js';
 
 const catalogue = loadCatalogue();
 const detect = (headers: string[]) => detectMapping(catalogue.byId.values(), headers);
@@ -40,6 +40,25 @@ describe('a guess withheld is better than a guess that is wrong', () => {
     const found = detect(headers);
     expect(found?.name).toBe('activities');
     expect(found?.columns.at(-1)).toMatchObject({ field: null, how: 'unmapped' });
+  });
+
+  it('still recognises an activity file whose timestamp header is misspelt', () => {
+    const headers =
+      'contact_token,full_name,first_activity_date,location,id,type,activity_timestmp,message_text';
+    const found = detect(headers.split(','));
+    expect(found?.name).toBe('activities');
+    expect(found?.columns.at(-2)).toMatchObject({ field: 'activity_timestamp', how: 'fuzzy' });
+    expect(found?.columns.at(-1)).toMatchObject({ field: null });
+  });
+
+  it('still reads a contacts file with a custom Activity Type column', () => {
+    for (const headers of [
+      ['Email', 'First Name', 'Last Name', 'Activity Type', 'Activity ID'],
+      ['contact_token', 'full_name', 'email', 'activity_type'],
+    ]) {
+      expect(detectExactMapping(catalogue.byId.values(), headers)?.name).toBe('contacts');
+      expect(detect(headers)?.name).toBe('contacts');
+    }
   });
 
   it('leaves a header that narrows an alias unmapped rather than guessing', () => {

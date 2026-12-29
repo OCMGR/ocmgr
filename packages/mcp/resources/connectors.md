@@ -1032,6 +1032,9 @@ including unmapped headers at 0. A proposal needs at least 0.60 confidence,
 a usable key column and the stream's detection requirements. Activity streams
 also need a timestamp. Exclusion headers still prevent one export shape from
 claiming another. These scores describe header similarity, not identity evidence.
+For an activity file, a near spelling helps to choose the stream, but only the
+timestamp is proposed from one. Datum leaves other near spellings unmapped,
+because the column could hold message text.
 
 Preview without keeping a connection or importing data:
 
@@ -1047,8 +1050,8 @@ the active assignments; `files[].unknown` names headers that no column claims.
 In a contacts file they remain custom values. In an activity file they can hold
 message text, so Datum does not keep them: `files[].leftOut` names them. The
 exceptions are a `title` of at most 200 characters, and `thread_ref`, `thread`,
-`channel`, `repo`, `rsvpStatus`, `journeyId` and `milestoneId` when the value has
-no spaces.
+`channel`, `channel_id`, `repo`, `rsvpStatus`, `journeyId` and `milestoneId` when
+the value is an ID, without spaces.
 
 Existing exact-alias imports continue to work; fuzzy assignments stay
 inactive until accepted. If confidence is too low or no key can be placed,
@@ -1089,7 +1092,8 @@ Use the actual scores returned by the proposal. To change a field, pass the
 complete `columns` array to `ocmgr connection update CONNECTION_ID --config
 '{"columns":[...]}' --json`. Mark an operator correction with `edited: true`;
 the original score remains the detector's evidence, not a new confidence claim.
-Set `field: null` to retain a column as custom data. Repeated headers, duplicate
+Set `field: null` to retain a column of a contacts file as custom data, or to
+leave out a column of an activity file. Repeated headers, duplicate
 target fields, unknown fields and a plan without a usable key are refused.
 Reordering headers is safe. Adding, deleting or renaming a header requires
 reviewing a new plan. To explicitly re-detect an existing connection, update

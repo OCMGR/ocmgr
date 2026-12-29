@@ -387,10 +387,14 @@ describe('the activities stream', () => {
     try {
       const path = join(dir, 'activities.csv');
       for (const mapping of ['commonroom-export', undefined]) {
-        for (const key of ['contact_token', 'Company']) {
+        for (const [key, time] of [
+          ['contact_token', 'activity_timestamp'],
+          ['Company', 'activity_timestamp'],
+          ['contact_token', 'occurred_at'],
+        ]) {
           await writeFile(
             path,
-            `${key},full_name,email,emails,profiles,activity_timestamp,activity_type,message_text\n` +
+            `${key},full_name,email,emails,profiles,${time},activity_type,message_text\n` +
               'ct_1,Ada,ada@example.test,a@example.test,https://github.com/ada,2026-08-01T10:04:00.000Z,post,said in confidence',
           );
           const { activities, labels } = await page(path, { mapping });
@@ -407,14 +411,15 @@ describe('the activities stream', () => {
     const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-keys-'));
     try {
       const path = join(dir, 'activities.csv');
-      const header = 'contact_token,activity_timestamp,activity_type,thread_ref,rsvpStatus,channel';
+      const header =
+        'contact_token,activity_timestamp,activity_type,thread_ref,rsvpStatus,channel,thread';
       await writeFile(
         path,
-        `${header}\nct_1,2026-08-01T10:04:00.000Z,event_rsvp,topic:7,yes,said in confidence`,
+        `${header}\nct_1,2026-08-01T10:04:00.000Z,event_rsvp,topic:7,yes,said in confidence,内緒の話です`,
       );
       const { activities, stats } = await page(path);
       expect(activities[0]?.payload).toEqual({ thread_ref: 'topic:7', rsvpStatus: 'yes' });
-      expect(stats?.rejectedValues).toBe(1);
+      expect(stats?.rejectedValues).toBe(2);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

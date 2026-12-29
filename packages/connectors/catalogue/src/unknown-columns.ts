@@ -4,6 +4,7 @@ import type { StreamMapping } from './schema.js';
 /** The payload keys the product reads an ID, a name or a status from. */
 const ACTIVITY_METADATA = new Set([
   'channel',
+  'channel_id',
   'journeyId',
   'milestoneId',
   'repo',
@@ -26,7 +27,10 @@ export function keepsUnknownColumn(stream: StreamMapping, header: string): boole
   return stream.kind !== 'activity' || key === 'title' || ACTIVITY_METADATA.has(key);
 }
 
+/** What an ID, a slug or a link is written in; a sentence is not. */
+const ID = /^[\w#@$:/.,?&=%~+-]+$/;
+
 /** A sentence under `thread`, or a paragraph under `title`, is a message by another name. */
 export function isShortMetadata(key: string, value: string): boolean {
-  return ActivityTitle.safeParse(value).success && (key === 'title' || !/\s/u.test(value));
+  return ActivityTitle.safeParse(value).success && (key === 'title' || ID.test(value));
 }

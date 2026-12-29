@@ -103,18 +103,12 @@ function withoutDuplicateTargets(columns: ProposedColumn[]): ProposedColumn[] {
   );
 }
 
-export function proposeColumns(
-  stream: StreamMapping,
-  headers: readonly string[],
-): ProposedColumn[] {
+/** Every match, near spellings included: evidence of which stream a file is. */
+function matchColumns(stream: StreamMapping, headers: readonly string[]): ProposedColumn[] {
   const exact = planHeaders(headers, stream.columns);
   const proposed = headers.map((header, index): ProposedColumn => {
     const direct = exact.matches[index]?.columnId;
     if (direct) return { header, field: direct, how: 'exact', score: 1 };
-    // A near spelling is never offered on an activity stream: `activity_body`
-    // resembles `activity_id`, and accepting that guess would store a message
-    // as the activity's ID.
-    const guesses = stream.kind !== 'activity';
     const candidates = Object.entries(stream.columns)
       .map(([field, column]) => {
         const aliases = [field, ...column.aliases];
@@ -124,7 +118,7 @@ export function proposeColumns(
           : Math.max(
               0,
               ...aliases
-                .filter((alias) => guesses && !narrows(header, alias))
+                .filter((alias) => !narrows(header, alias))
                 .map((alias) => similarity(foldHeader(header), foldHeader(alias))),
             );
         return { field, score, how: synonym ? ('synonym' as const) : ('fuzzy' as const) };
@@ -137,6 +131,28 @@ export function proposeColumns(
     return { header, ...best };
   });
   return withoutDuplicateTargets(proposed);
+}
+
+/**
+ * The matches an operator may accept. On an activity stream a near spelling is
+ * offered for the timestamp only: `activity_body` resembles `activity_id`, and
+ * accepting that guess would store a message as the activity's ID, where text
+ * under the timestamp is no date and stores nothing.
+ */
+function offered(stream: StreamMapping, columns: ProposedColumn[]): ProposedColumn[] {
+  if (stream.kind !== 'activity') return columns;
+  return columns.map((column) =>
+    column.how === 'fuzzy' && column.field !== stream.occurred_at
+      ? { ...column, field: null, how: 'unmapped' as const, score: 0 }
+      : column,
+  );
+}
+
+export function proposeColumns(
+  stream: StreamMapping,
+  headers: readonly string[],
+): ProposedColumn[] {
+  return offered(stream, matchColumns(stream, headers));
 }
 
 export interface MappingDetection {
@@ -161,7 +177,7 @@ function rankMappings(
     if (mapping.format !== 'csv' || mapping.source_kind !== 'csv') continue;
     for (const [name, stream] of Object.entries(mapping.streams)) {
       if (stream.detect.excludes.some((header) => folded.has(foldHeader(header)))) continue;
-      const columns = proposeColumns(stream, headers);
+      const columns = matchColumns(stream, headers);
       const ids = new Set(
         columns.flatMap((column) => (column.field === null ? [] : [column.field])),
       );
@@ -175,7 +191,15 @@ function rankMappings(
       if (matched < stream.detect.min_matches) continue;
       const confidence = columns.reduce((sum, c) => sum + c.score, 0) / (columns.length || 1);
       if (confidence < floor) continue;
-      candidates.push({ mapping, name, stream, anchored, matched, confidence, columns });
+      candidates.push({
+        mapping,
+        name,
+        stream,
+        anchored,
+        matched,
+        confidence,
+        columns: offered(stream, columns),
+      });
     }
   }
   return (

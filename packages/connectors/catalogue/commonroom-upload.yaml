@@ -75,10 +75,9 @@ streams:
         - first_activity_source
         - last_activity_source
         - lead_score
-        - activity_id
         - activity_timestamp
         - activity_time
-        - activity_type
+        - occurred_at
 
       columns:
         - email

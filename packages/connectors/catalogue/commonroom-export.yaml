@@ -71,7 +71,7 @@ streams:
       min_matches: 2
       # An activity row repeats its actor's columns, so a count alone can read
       # an activity file as contacts, and keep its message text on the member.
-      excludes: [activity_id, activity_timestamp, activity_time, activity_type]
+      excludes: [activity_timestamp, activity_time, occurred_at]
 
     # REST v2 has c_* contact IDs; S3 uses contact_tokens. Keep the namespaces
     # separate. The migration engine resolves every token through its persisted
@@ -325,7 +325,7 @@ streams:
       activity bodies.
     # Only columns that are about the *event*. An activity row repeats the
     # actor's identity columns, so it also scores against the contacts stream,
-    # which excludes the headers that only an activity file has.
+    # which excludes the timestamp headers that only an activity file has.
     detect:
       columns: [activity_id, activity_timestamp, activity_type, service_name, url]
       min_matches: 2
