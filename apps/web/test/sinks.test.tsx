@@ -893,6 +893,68 @@ describe('Destinations → Sinks', () => {
     await screen.findByText('Saved.');
   });
 
+  it('can retry a save after a hidden PostHog host was cleared with the region', async () => {
+    let config: Record<string, string> = {
+      region: 'custom',
+      host: 'https://old.example',
+      projectId: '1',
+    };
+    const connection = () => ({
+      ...PIECE,
+      kind: 'posthog-analytics',
+      connector: 'posthog-analytics',
+      config,
+    });
+    let fail = true;
+    server.use(
+      http.get('/v1/connections', () => HttpResponse.json({ connections: [connection()] })),
+      http.get('/v1/connections/:id', () => HttpResponse.json(connection())),
+      http.patch('/v1/connections/:id', async ({ request }) => {
+        expect(await request.json()).toEqual({ config: { region: 'eu', host: null } });
+        config = { region: 'eu', projectId: '1' };
+        return HttpResponse.json(connection());
+      }),
+      http.get('/v1/sinks', () =>
+        HttpResponse.json({
+          sinks: [
+            {
+              ...SINKS[0],
+              kind: 'analytics',
+              mapping: 'posthog',
+              subject: 'activity',
+              topics: ['activity.created'],
+              config: { user_key: 'member_id' },
+            },
+          ],
+        }),
+      ),
+      http.patch('/v1/sinks/:id', () =>
+        fail
+          ? HttpResponse.json(
+              { error: { code: 'INTERNAL', message: 'Try again' } },
+              { status: 500 },
+            )
+          : HttpResponse.json({ id: 'sink-1' }),
+      ),
+    );
+    const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const host = await screen.findByLabelText('PostHog host');
+    await waitFor(() => expect(host).toBeEnabled());
+    fireEvent.change(host, { target: { value: 'https://draft.example' } });
+    const region = screen.getByLabelText('PostHog region');
+    await user.selectOptions(region, 'eu');
+    fireEvent.change(screen.getByLabelText('Call it'), { target: { value: 'Product' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    await user.click(save);
+    await screen.findAllByText('Try again');
+    await waitFor(() => expect(region).toBeEnabled());
+    expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+    expect(save).toBeEnabled();
+    fail = false;
+    await user.click(save);
+    await screen.findByText('Saved.');
+  });
+
   it('requires an available audience and connection when creating a sync', async () => {
     let available = true;
     const other = { ...PIECE, id: 'other', name: 'Other project' };

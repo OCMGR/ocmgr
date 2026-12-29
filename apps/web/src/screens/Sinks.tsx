@@ -1423,7 +1423,7 @@ function useSinkEdits<T extends object>(saved: T) {
     change,
     reset: () => setEdits({}),
     dirty: keys.length > 0,
-    conflict: conflicts.length > 0,
+    conflicts,
     resetConflicts: () => clear(conflicts),
   };
 }
@@ -1570,12 +1570,18 @@ export function SinkForm({
   // Keep a custom host draft while switching regions, but never send the
   // hidden field. Switching away from a saved custom region clears its host.
   const projectPatch: Record<string, unknown> = { ...project.patch };
-  if (mapping === 'posthog' && project.values.region !== 'custom') {
+  const hostHidden = mapping === 'posthog' && project.values.region !== 'custom';
+  if (hostHidden) {
     if (project.patch.region) projectPatch.host = null;
     else delete projectPatch.host;
   }
   const projectChanged = Object.keys(projectPatch).length > 0;
-  const conflict = form.conflict || activity.conflict || project.conflict;
+  // A hidden host is never sent, so a change to it elsewhere (or our own save
+  // clearing it) is nothing to resolve.
+  const conflict =
+    form.conflicts.length > 0 ||
+    activity.conflicts.length > 0 ||
+    project.conflicts.some((field) => !(hostHidden && field === 'host'));
   const isAnalytics = MAPPINGS[mapping].family === 'analytics';
   const memberWarehouse = isMemberWarehouse(mapping);
   const missingMergeTopic = memberWarehouse && markMerges && !topics.includes('member.merged');
