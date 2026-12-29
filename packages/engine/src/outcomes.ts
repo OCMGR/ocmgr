@@ -629,7 +629,7 @@ export async function previewOutcome(
     ...(test && d.groups
       ? {
           forecast: {
-            ...forecastGroups({ ...result, days: 60 }, d.groups.length, d.hours),
+            ...forecastGroups({ ...result, days: 60 }, d.groups.length, d.hours, d.change),
             clashes: outcomeClashes(d, await outcomeStarts(tx)),
           },
         }

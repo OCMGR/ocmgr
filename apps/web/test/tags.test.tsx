@@ -100,9 +100,31 @@ describe('archiving a tag a segment uses', () => {
               definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['tag-2'] } },
               memberCount: 7,
             },
+            {
+              id: 'seg-status',
+              name: 'Automatic',
+              definition: {},
+              memberCount: 2,
+              statuses: [
+                {
+                  key: 'qualified',
+                  label: 'Qualified',
+                  tone: 'healthy',
+                  filter: {
+                    not: { field: 'organisation.tags', op: 'any_of', value: ['tag-2'] },
+                  },
+                },
+              ],
+            },
+            {
+              id: 'seg-title',
+              name: 'Job title',
+              memberCount: 1,
+              definition: { filter: { field: 'contact.title', op: 'contains', value: 'speaker' } },
+            },
             { id: 'seg-o', name: 'Other', definition: {}, memberCount: 1 },
           ],
-          total: 2,
+          total: 4,
         }),
       ),
     );
@@ -111,8 +133,10 @@ describe('archiving a tag a segment uses', () => {
     await screen.findByText('speaker');
     await user.click(screen.getByRole('button', { name: 'Archive tag speaker' }));
     const list = await screen.findByTestId('archive-segments');
-    expect(list).toHaveTextContent('This segment filters on it and will stop updating');
+    expect(list).toHaveTextContent('These segments filter on it and will stop updating');
     expect(within(list).getByRole('link', { name: 'Speakers' })).toBeVisible();
+    expect(within(list).getByRole('link', { name: 'Automatic' })).toBeVisible();
+    expect(within(list).queryByRole('link', { name: 'Job title' })).toBeNull();
     expect(within(list).queryByRole('link', { name: 'Other' })).toBeNull();
     expect(screen.getByText(/restores the tag, but not who carried it/)).toBeVisible();
   });

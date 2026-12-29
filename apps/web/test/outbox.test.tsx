@@ -1097,6 +1097,13 @@ it.each([
   expect(routineLabel({ target })).toBe('Claude routine');
 });
 
+it('keeps emoji intact when shortening a routine name', () => {
+  const prefix = 'a'.repeat(58);
+  const label = (instructions: string) => routineLabel({ target: null, config: { instructions } });
+  expect(label(`${prefix}🎯`)).toBe(`${prefix}🎯`);
+  expect(label(`${prefix}🎯 now`)).toBe(`${prefix}…`);
+});
+
 it('keeps a bad session and a lookalike Fire URL out of receipt links and send actions', async () => {
   const target = 'https://api.anthropic.com.evil.example/v1/claude_code/routines/trig_A/fire';
   const sessionUrl = 'https://evil.example/code/session_A';

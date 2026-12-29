@@ -1,3 +1,4 @@
+import { mentionLabelsIn } from '@ocmgr/core';
 import { and, eq } from 'drizzle-orm';
 import { createAuthPool, type OcmgrAuth } from './config.js';
 import { createMailer, type Mailer, type MailerOptions } from './mailer.js';
@@ -18,25 +19,6 @@ type PreviousNote = {
 
 const LEGACY_PLACEHOLDER = '@Team member';
 type Candidate = { userId: string; byEmail: boolean };
-
-// Keep only the longest label at each position, including labels we cannot
-// safely resolve. A shorter prefix must not pick up the notification.
-function labelsIn(body: string, labels: Iterable<string>): Set<string> {
-  const hits = new Map<number, string>();
-  for (const needle of labels) {
-    let at = body.indexOf(needle);
-    while (at >= 0) {
-      const after = body[at + needle.length];
-      const bounded =
-        (at === 0 || /\s/.test(body[at - 1] ?? '')) &&
-        (after === undefined || /[\s.,!?:;]/.test(after));
-      const held = hits.get(at);
-      if (bounded && (held === undefined || held.length < needle.length)) hits.set(at, needle);
-      at = body.indexOf(needle, at + needle.length);
-    }
-  }
-  return new Set(hits.values());
-}
 
 /**
  * Who a note body mentions, as `@name` or `@email`, for an edit (which carries
@@ -68,7 +50,10 @@ export function detectMentions(
   // already mentioned. Keep that binding only when it is unambiguous, never
   // expand it into an address, and otherwise let it mention nobody: not a
   // teammate actually named "Team member", nor one named "Team" by prefix.
-  if (previous?.legacyPlaceholder && /(?:^|\s)@Team member(?=$|[\s.,!?:;])/.test(previous.body)) {
+  if (
+    previous?.legacyPlaceholder &&
+    mentionLabelsIn(previous.body, [LEGACY_PLACEHOLDER]).has(LEGACY_PLACEHOLDER)
+  ) {
     const named = (labels.get(LEGACY_PLACEHOLDER) ?? []).filter((c) => prior.has(c.userId));
     const unnamed = people
       .filter((p) => !p.name?.trim() && prior.has(p.userId))
@@ -78,7 +63,7 @@ export function detectMentions(
   }
   const mentioned = new Set<string>();
   let oldLabels: Set<string> | undefined;
-  for (const label of labelsIn(body, labels.keys())) {
+  for (const label of mentionLabelsIn(body, labels.keys())) {
     const candidates = labels.get(label);
     if (!candidates?.length) continue;
     if (candidates.length === 1 && candidates[0]) {
@@ -88,7 +73,7 @@ export function detectMentions(
     // A prior ID alone is insufficient: the author may have replaced a
     // different mention with an address that also happens to be that user's name.
     if (previous) {
-      oldLabels ??= labelsIn(previous.body, labels.keys());
+      oldLabels ??= mentionLabelsIn(previous.body, labels.keys());
       if (oldLabels.has(label)) {
         const kept = candidates.filter((c) => prior.has(c.userId));
         if (kept.length) {
