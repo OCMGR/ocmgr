@@ -100,7 +100,14 @@ export const EvaluateToneOutput = z.object({
 export function parseToneLabels(csv: string): z.infer<typeof ToneLabels> {
   try {
     return ToneLabels.parse(
-      parse(csv, { columns: true, skip_empty_lines: true, trim: true, max_record_size: 200 }),
+      parse(csv, {
+        columns: true,
+        // Duplicate headings become arrays, which the scalar label schema rejects.
+        group_columns_by_name: true,
+        skip_empty_lines: true,
+        trim: true,
+        max_record_size: 200,
+      }),
     );
   } catch {
     throw new RequestRefusedError(

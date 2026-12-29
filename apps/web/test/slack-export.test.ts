@@ -46,6 +46,26 @@ const users = [
 ];
 const channels = [{ id: 'C1', name: 'general' }];
 describe('browser Slack ZIP reader', () => {
+  it('accepts a messages wrapper on day files and still filters bot activity', async () => {
+    const person = { user: 'U1', ts: '1700000000.000001', text: 'hello' };
+    const files = {
+      'users.json': users,
+      'channels.json': channels,
+      'general/2026-01-01.json': { messages: [person, { ...person, user: 'UBOT' }] },
+    };
+    const parsed = await readSlackArchive(archive(files));
+    expect((await collect(parsed)).find((b) => b.kind === 'messages')?.records).toEqual([person]);
+    for (const invalid of [
+      { 'users.json': { messages: users } },
+      { 'channels.json': { messages: channels } },
+      { 'general/2026-01-01.json': { messages: [null] } },
+    ]) {
+      await expect(readSlackArchive(archive({ ...files, ...invalid }))).rejects.toThrow(
+        'invalid JSON',
+      );
+    }
+  });
+
   it('previews wrapped exports and sends only public-channel files in stable bounded batches', async () => {
     const file = archive({
       'export/users.json': users,

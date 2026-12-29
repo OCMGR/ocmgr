@@ -19,6 +19,57 @@ const ctx = {
   now: () => '2026-09-10T00:00:00.000Z',
 };
 describe('generic connector', () => {
+  const registration = {
+    id: 'a1',
+    userId: 'ada',
+    type: 'event_registered',
+    occurredAt: ctx.now(),
+    event: { id: 'workshop', name: 'Workshop', startsAt: ctx.now(), capacity: 20 },
+  };
+
+  it.each([' workshop ', ' NA '])('joins a registration to the trimmed event ID %j', (id) => {
+    const event = { ...registration.event, id };
+    const page = mapGenericPayload(ctx, { activities: [{ ...registration, event }] });
+    const threadRef = `generic:event:${id.trim()}`;
+    expect(page.events?.[0]).toMatchObject({ externalId: id.trim(), threadRef });
+    expect(page.activities[0]?.payload).toMatchObject({
+      event_id: id.trim(),
+      thread_ref: threadRef,
+    });
+  });
+
+  it('applies the same event and title rules to a single activity as to a list', () => {
+    const single = { activities: registration };
+    expect(mapsToNothing(config, single)).toBe(false);
+    expect(mapGenericPayload(ctx, single)).toEqual(
+      mapGenericPayload(ctx, { activities: [registration] }),
+    );
+    const blank = { activities: { ...registration, event: { ...registration.event, id: '  ' } } };
+    expect(() => mapsToNothing(config, blank)).toThrow('Activity event requires');
+    expect(() => mapGenericPayload(ctx, blank)).toThrow('Activity event requires');
+    expect(
+      standardTitleProblem(config, { activities: { ...registration, title: 'x'.repeat(201) } }),
+    ).toContain('activities[0].title');
+  });
+
+  it('preserves explicit JSON content and reply keys even when they resemble missing values', () => {
+    const context = {
+      version: 1,
+      contentKey: 'None',
+      visibility: 'unknown',
+      response: { kind: 'reply', targetContentKey: 'NA', targetIdentityExternalId: 'Nil' },
+    };
+    const reply = { id: 'reply', userId: 'ada', type: 'message', occurredAt: ctx.now(), context };
+    const page = mapGenericPayload(ctx, {
+      activities: [
+        reply,
+        { ...reply, id: 'second', context: { version: 1, contentKey: 'p2', visibility: 'N/A' } },
+      ],
+    });
+    expect(page.activities[0]?.context).toEqual(context);
+    expect(page.activities[1]?.context).toEqual({ version: 1, contentKey: 'p2' });
+  });
+
   it('validates event metadata and joins registrations and attendance to one community event', () => {
     const event = {
       id: 'workshop',

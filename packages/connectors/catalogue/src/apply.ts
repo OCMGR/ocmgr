@@ -157,9 +157,9 @@ function* rawValuesFor(cell: string, column: ColumnMapping, budget: MappingBudge
   }
 }
 
-function transformed(raw: string, column: ColumnMapping): string | null {
+function transformed(raw: string, column: ColumnMapping, keepPlaceholders = false): string | null {
   const trimmed = raw.trim();
-  if (trimmed.length === 0 || isEmptyValue(trimmed)) return null;
+  if (trimmed.length === 0 || (!keepPlaceholders && isEmptyValue(trimmed))) return null;
   let value = column.transform === undefined ? trimmed : TRANSFORMS[column.transform](trimmed);
   if (value === null) return null;
   // A closed table: a word it does not name is dropped, never passed through.
@@ -390,8 +390,21 @@ export function applyRecord(
     if (index === undefined) continue;
     const cell = row[index] ?? '';
     const values: string[] = [];
+    // JSON references are opaque IDs ("NA" can be a real target), and
+    // "unknown" is an explicit visibility. Keep CSV placeholder rules elsewhere.
+    const context = stream.activity_context;
+    const keepPlaceholders =
+      mapping.format === 'json' &&
+      stream.kind === 'activity' &&
+      (columnId === context?.content_from ||
+        columnId === context?.target_content_from ||
+        columnId === context?.target_identity_from ||
+        (columnId === context?.visibility_from && cell.trim() === 'unknown') ||
+        column.custom_key === 'event_id' ||
+        column.custom_key === 'thread_ref' ||
+        column.custom_key === 'thread');
     for (const raw of rawValuesFor(cell, column, budget)) {
-      const value = transformed(raw, column);
+      const value = transformed(raw, column, keepPlaceholders);
       if (value === null) {
         const t = raw.trim();
         // Only a cell that held *something* is a rejection worth reporting;

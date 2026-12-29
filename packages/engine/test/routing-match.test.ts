@@ -14,7 +14,13 @@ import {
   RoutingFilter,
   type RoutingRuleMatcher,
 } from '../src/routing-match.js';
-import { buildRoutingMessage, clip, clipMrkdwn, escapeMrkdwn } from '../src/routing-message.js';
+import {
+  buildOrganisationMessage,
+  buildRoutingMessage,
+  clip,
+  clipMrkdwn,
+  escapeMrkdwn,
+} from '../src/routing-message.js';
 
 const candidate = (over: Partial<RoutingCandidate> = {}): RoutingCandidate => ({
   activityId: '00000000-0000-4000-8000-000000000001',
@@ -214,6 +220,27 @@ const subject = (title: string) => ({
 });
 
 describe('buildRoutingMessage', () => {
+  it('keeps the escaped title when an encoded link cannot fit the activity line', () => {
+    const card = subject('Launch & Q&A');
+    // The link itself fits, but including the member and verb puts it over 3,000.
+    card.event.url = `https://example.test/${'東'.repeat(327)}`;
+    for (const message of [
+      buildRoutingMessage(card),
+      buildRoutingMessage({ ...card, intent: 'member' }),
+      buildOrganisationMessage({
+        organisation: { id: 'org', name: 'Lattice', members: 1 },
+        contributors: [],
+        latest: card.event,
+      }),
+    ]) {
+      const blocks = JSON.stringify(message.blocks);
+      expect(blocks).toContain('Launch &amp; Q&amp;A');
+      expect(blocks).not.toContain('https://example.test/');
+    }
+    card.event.url = `https://example.test/${'東'.repeat(324)}`;
+    expect(JSON.stringify(buildRoutingMessage(card).blocks)).toContain('|Launch &amp; Q&amp;A>');
+  });
+
   it.each(['constructor', 'toString', '__proto__'])(
     'renders custom activity type %s as text',
     (type) => {
