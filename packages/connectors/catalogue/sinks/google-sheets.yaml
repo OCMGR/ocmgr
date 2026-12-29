@@ -98,7 +98,7 @@ sink:
       - name: spreadsheet_id
         kind: string
         required: false
-        label: "Leave empty: `ocmgr sink verify` creates the spreadsheet and records its id here. Set only on a connection granted the older spreadsheets scope."
+        label: "Leave empty: verifying the destination creates the spreadsheet and records its ID here. Set only on a connection granted the older spreadsheets scope."
       - name: sheet
         kind: string
         required: false

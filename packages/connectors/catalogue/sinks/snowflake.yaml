@@ -130,7 +130,7 @@ sink:
         kind: string
         required: true
         label: Account identifier
-        description: URL-compatible organisation-account form, e.g. myorg-account1. Use the documented hyphen form for account names containing underscores.
+        description: URL-compatible organization-account form, e.g. myorg-account1. Use the documented hyphen form for account names containing underscores.
       - name: database
         kind: string
         required: true
@@ -145,7 +145,7 @@ sink:
         label: Role to assume (default PUBLIC)
     humanSteps:
       - human_url: https://ocmgr.com/docs/sinks/crm-and-warehouse#snowflake-tables-and-permission-checks
-        what_to_say: Prepare separate member and organisation tables using the setup SQL, grant a dedicated role access only to those tables, then create a role-restricted service-user PAT. Connection verification checks authentication; verify each destination to check its columns, and use a scratch live check to prove writes.
+        what_to_say: Prepare separate member and organization tables using the setup SQL, grant a dedicated role access only to those tables, then create a role-restricted service-user PAT. Connection verification checks authentication; verify each destination to check its columns, and use a scratch live check to prove writes.
     verify:
       description: >-
         Check the PAT and SQL context through the Snowflake SQL API without writing data.

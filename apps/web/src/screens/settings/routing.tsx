@@ -1599,7 +1599,10 @@ function RuleSheet({
               ? `${presentVerb(t)} (${orList(from)})`
               : from.length === 1 && sourceGroups.connected.length > 1
                 ? `${presentVerb(t)} (${from[0]})`
-                : presentVerb(t),
+                : // The Push API carries both a Tightknit type and a plain one with its words.
+                  t.startsWith('tightknit.')
+                  ? `${presentVerb(t)} (${typeSourceName(t, draft.source)})`
+                  : presentVerb(t),
         };
       })
       .sort((a, b) => (draft.source === '' ? a.label.localeCompare(b.label) : 0));

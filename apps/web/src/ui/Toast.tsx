@@ -82,7 +82,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <div
-        className="pointer-events-none fixed bottom-5 left-4 right-4 z-50 max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] md:left-5 md:right-auto flex flex-col gap-2"
+        className="pointer-events-none fixed bottom-5 left-4 right-4 z-50 max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] md:left-5 md:right-auto max-md:[:root:has([data-bulk-bar])_&]:top-[calc(env(safe-area-inset-top)+12px)] max-md:[:root:has([data-bulk-bar])_&]:bottom-auto flex flex-col gap-2"
         aria-live="polite"
       >
         {toast !== null && (

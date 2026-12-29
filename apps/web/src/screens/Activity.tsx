@@ -1082,8 +1082,12 @@ function ContributionsFeed({
   noSources?: boolean;
   clear?: () => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
+  const [ticked, setSelected] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
+  // A row can leave the list under its tick, once handled here or by somebody else.
+  const selected = ticked.filter(
+    (id) => !hidden.includes(id) && events.some((event) => event.id === id),
+  );
   const groups =
     view === 'reply'
       ? [
@@ -1107,6 +1111,7 @@ function ContributionsFeed({
       {selected.length > 0 && (
         <section
           aria-label="Bulk actions"
+          data-bulk-bar=""
           className="floating fixed inset-x-0 bottom-6 max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] z-30 mx-auto flex w-fit items-center gap-2 rounded-panel border border-rule bg-ground px-4 py-2.5"
         >
           <span>{selected.length} selected</span>

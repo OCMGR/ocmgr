@@ -12,6 +12,7 @@ import { directMessageChannel, postPrepared } from './routing/slack.js';
 import type { RoutingRuntime } from './routing-jobs.js';
 
 import { claimSources, projectSources, type SourceReader } from './source-attention.js';
+import { databaseTimeZone } from './time-zones.js';
 
 const signals = schema.attentionSignals;
 export async function projectAttention(tx: TenantTx) {
@@ -176,9 +177,19 @@ const stillVisible =
  select 1 from mcp_subscriptions s where s.id=split_part(i.source_key,':',1) and s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
  and s.expires_at>now() and mcp_subscription_authorized(s.id)))))`;
 export async function scheduleSummaries(tx: TenantTx, at?: Date) {
+  // A name saved before the database stopped knowing it would fail the whole
+  // statement, and with it every other alert this workspace is owed.
+  const saved = await tx.execute<{ zone: string }>(
+    sql`select distinct settings->>'timezone' as zone from attention_preferences
+ where recipient like 'user:%' and settings->>'summary'='true' and settings->>'enabled'='true'`,
+  );
+  if (!saved.rows.length) return;
+  const zones = JSON.stringify(
+    Object.fromEntries(saved.rows.map(({ zone }) => [zone, databaseTimeZone(zone)])),
+  );
   await tx.execute(sql`insert into attention_notifications(recipient,key,kind)
  select p.recipient,'summary:'||local_time::date::text,'summary' from attention_preferences p
- cross join lateral(select coalesce(${at?.toISOString() ?? null}::timestamptz,now()) at time zone (p.settings->>'timezone') local_time) t
+ cross join lateral(select coalesce(${at?.toISOString() ?? null}::timestamptz,now()) at time zone (${zones}::jsonb->>(p.settings->>'timezone')) local_time) t
  where p.recipient like 'user:%' and p.settings->>'summary'='true' and p.settings->>'enabled'='true'
  and extract(isodow from local_time)<6 and local_time::time>=(p.settings->>'time')::time
  and exists(select 1 from attention_items i where i.closed_at is null and ${stillVisible()} and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=p.recipient and f.muted_until>now()) and ((i.assignee=p.recipient and i.principal in (p.recipient,'workspace') and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? (case when i.kind='request' then 'opened' else 'assign' end))) or (i.source='gateway' and attention_owner(substr(p.recipient,6)) and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? 'opened'))))

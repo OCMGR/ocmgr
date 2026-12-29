@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type TagPage, unwrap } from '../client.js';
+import { useCanTag } from '../permissions.js';
 import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
 import { invalidate } from './shared.js';
 
@@ -24,6 +25,22 @@ export function useTags(query = '', includeArchived = false) {
         }),
       ),
   });
+}
+
+/** The tags a bulk Tag menu offers this person, and the one a typed name means. */
+export function useTagChoices(draft: string) {
+  const all = useTags();
+  const matching = useTags(draft.trim());
+  const canTag = useCanTag();
+  const name = draft.trim().toLowerCase();
+  const allowed = (page: TagPage | undefined) => (page?.tags ?? []).filter((t) => canTag(t.name));
+  const options = allowed(matching.data);
+  return {
+    matching,
+    options,
+    canTag,
+    typed: [...allowed(all.data), ...options].find((t) => t.name.toLowerCase() === name),
+  };
 }
 
 /** Load matching tags as the member filter opens further pages. */

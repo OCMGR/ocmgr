@@ -25,10 +25,20 @@ const RENAMED_ZONES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Abbreviations Postgres reads by itself, as a fixed offset. The runtime makes
+ * a place of them, with that place's summer time (`CST` is `America/Chicago`),
+ * or another zone altogether (`BST` is `Asia/Dhaka`), so they stay as given.
+ */
+const ABBREVIATIONS = new Set(
+  'ART AST BST CET CST EAT EET EST HST IST JST MET MST NST PST WET'.split(' '),
+);
+
+/**
  * The name Postgres knows a zone by. Every other alias (`US/Pacific`) is
  * resolved by the runtime first. Throws a RangeError on an unknown zone.
  */
 export function databaseTimeZone(zone: string): string {
   const known = new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
+  if (ABBREVIATIONS.has(zone.toUpperCase())) return zone;
   return RENAMED_ZONES[known] ?? known;
 }

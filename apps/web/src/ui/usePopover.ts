@@ -124,7 +124,8 @@ export function usePopover(
       if (event.target instanceof Node && !contains(self, event.target)) close();
     };
     const onEscape = (event: KeyboardEvent) => {
-      if (topPopover() !== self || tooltipOwnsKey(event)) return;
+      // While a word is being composed, Escape belongs to the input method.
+      if (event.isComposing || topPopover() !== self || tooltipOwnsKey(event)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();

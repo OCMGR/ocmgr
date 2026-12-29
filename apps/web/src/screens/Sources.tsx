@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type Connection, unwrap } from '../api/client.js';
-import { useConnections } from '../api/queries.js';
+import { useConnections, useManualSource } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useConnectors, useVerifyConnection } from '../api/sources.js';
 import { counted } from '../lib/counted.js';
@@ -13,7 +13,6 @@ import {
   COMMON_ROOM_PAUSE_NOTICE,
   COMMON_ROOM_PUSH,
   canTogglePause,
-  isManualSource,
   reconnectHref,
   sourceOptions,
 } from '../lib/source-catalogue.js';
@@ -206,6 +205,7 @@ export function Sources() {
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const connections = useConnections();
+  const manual = useManualSource(connections.data?.connections);
   const connectors = useConnectors();
   const verify = useVerifyConnection();
   const [kind, setKind] = useState('');
@@ -791,7 +791,7 @@ export function Sources() {
                                             Reconnect
                                           </a>
                                         )}
-                                        {!isManualSource(c) &&
+                                        {!manual(c) &&
                                           connectors.data?.connectors.some(
                                             (x) => x.kind === k && x.webhook,
                                           ) && (

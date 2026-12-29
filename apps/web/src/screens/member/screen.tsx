@@ -1,7 +1,7 @@
 import { Link, useParams, useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ApiError } from '../../api/client.js';
-import { useCanWrite } from '../../api/permissions.js';
+import { useCanTag, useCanWrite } from '../../api/permissions.js';
 import type { SourceKind } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { counted } from '../../lib/counted.js';
@@ -90,6 +90,7 @@ function MemberScreen() {
   const [splitting, setSplitting] = useState(false);
   const [erasing, setErasing] = useState(false);
   const canWrite = useCanWrite();
+  const canTag = useCanTag();
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const copy = useCopy();
@@ -350,7 +351,7 @@ function MemberScreen() {
                         <Tag
                           key={tag}
                           onRemove={
-                            !canWrite
+                            !canTag(tag)
                               ? undefined
                               : () =>
                                   tagging

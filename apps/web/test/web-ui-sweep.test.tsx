@@ -1,17 +1,34 @@
 /** Faults found walking every section of the docs in the browser on 28 December 2026. */
 import { SEGMENT_FIELDS } from '@ocmgr/core';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventVerb, SOURCE_TYPES, typeOptions } from '../src/lib/activity-types.js';
+import { activityRoutingDraft } from '../src/lib/routing-draft.js';
 import { FieldPicker } from '../src/screens/FilterBuilder.js';
 import { presentVerb } from '../src/screens/settings/routing.js';
 import { mountAt } from './render.js';
-import { reset, server, setAuth } from './server.js';
+import { MEMBER, recorded, reset, server, setAuth } from './server.js';
 import { SOURCE_FIXTURES } from './source-fixtures.js';
 
 beforeEach(reset);
+
+const EVENT = {
+  id: 'one',
+  ref: 'one',
+  memberId: 'm1',
+  identityId: 'i1',
+  actor: 'github:ada',
+  source: 'github',
+  type: 'issue',
+  occurredAt: '2026-09-24T00:00:00Z',
+  tags: [] as string[],
+};
+const serveActivity = (events: (typeof EVENT)[]) =>
+  server.use(
+    http.get('/v1/activity', () => HttpResponse.json({ events, limit: 25, total: events.length })),
+  );
 
 describe('a viewer is offered only what a viewer can do', () => {
   beforeEach(() => setAuth({ role: 'viewer' }));
@@ -24,11 +41,80 @@ describe('a viewer is offered only what a viewer can do', () => {
   });
 
   it('shows activity tags without a way to remove them', async () => {
+    serveActivity([{ ...EVENT, tags: ['feedback'] }]);
     mountAt('/activity?view=all');
-    await screen.findAllByRole('article');
+    expect(await screen.findByText('feedback')).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Remove activity tag/ })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull();
   });
+});
+
+it('offers no notification settings a viewer could not save', async () => {
+  setAuth({ role: 'viewer', workflows: true, attentionAlerts: true });
+  mountAt('/attention?preferences=true');
+  expect(await screen.findByText(/not set up notifications/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Save preferences' })).toBeNull();
+});
+
+describe('the reserved team tag', () => {
+  it.each([
+    ['member', 0],
+    ['owner', 1],
+  ] as const)('comes off a profile for an owner only (%s)', async (role, buttons) => {
+    setAuth({ role });
+    server.use(
+      http.get('/v1/members/:id', () =>
+        HttpResponse.json({ ...MEMBER, tags: ['team', 'speaker'] }),
+      ),
+    );
+    mountAt(`/members/${MEMBER.memberId}`);
+    expect(await screen.findByRole('button', { name: 'Remove tag speaker' })).toBeVisible();
+    expect(screen.queryAllByRole('button', { name: 'Remove tag team' })).toHaveLength(buttons);
+  });
+
+  it('is not offered to a member in the bulk Tag menu', async () => {
+    setAuth({ role: 'member' });
+    const { user } = mountAt('/segments?open=seg-1');
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Priya Raghunathan' }));
+    const bar = screen.getByRole('region', { name: 'Bulk actions' });
+    await user.click(within(bar).getByRole('button', { name: 'Tag' }));
+    expect(await screen.findByRole('menuitem', { name: 'speaker' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'team' })).toBeNull();
+  });
+});
+
+it.each(['/segments?open=seg-1', '/members'])(
+  'takes off only a tag that exists when Enter is pressed (%s)',
+  async (path) => {
+    const { user } = mountAt(path);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Priya Raghunathan' }));
+    await user.click(await screen.findByRole('button', { name: 'Tag' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Take the tag off instead' }));
+    const name = screen.getByRole('textbox', { name: 'Tag to take off' });
+    await user.type(name, 'nothing like it{Enter}');
+    expect(await screen.findByText('No tag has that name.')).toBeVisible();
+    await user.keyboard('{Enter}');
+    expect(recorded.some((r) => r.path.endsWith('/members') && r.method === 'POST')).toBe(false);
+    await user.clear(name);
+    await user.type(name, 'Speaker');
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(recorded.find((r) => r.path === '/v1/tags/speaker/members')?.body).toMatchObject({
+        remove: true,
+      }),
+    );
+  },
+);
+
+it('forgets a ticked activity once it has left the list', async () => {
+  serveActivity([EVENT, { ...EVENT, id: 'two', occurredAt: '2026-09-20T00:00:00Z' }]);
+  const { user, queryClient } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('checkbox', { name: 'Select activity one' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Select activity two' }));
+  expect(screen.getByText('2 selected')).toBeVisible();
+  serveActivity([EVENT]);
+  await queryClient.invalidateQueries();
+  expect(await screen.findByText('1 selected')).toBeVisible();
 });
 
 it('keeps the export and row selection on Members for somebody who can write', async () => {
@@ -67,6 +153,22 @@ describe('the source that holds activity added by hand', () => {
     expect(screen.queryByRole('button', { name: 'Get URL' })).toBeNull();
   });
 
+  it.each([
+    [{ manual: true }, false],
+    [{ mapping: 'generic-users-activities' }, true],
+  ])(
+    'offers Webhook URL on Sources by its settings, not its name (%j)',
+    async (config, offered) => {
+      serve(config);
+      const { user } = mountAt('/sources');
+      await user.click(await screen.findByRole('button', { name: /Manual/ }));
+      expect(await screen.findByRole('menuitem', { name: 'Verify' })).toBeVisible();
+      if (offered)
+        expect(await screen.findByRole('menuitem', { name: 'Webhook URL' })).toBeVisible();
+      else expect(screen.queryByRole('menuitem', { name: 'Webhook URL' })).toBeNull();
+    },
+  );
+
   it('keeps the address of a push source somebody named Manual', async () => {
     serve({ mapping: 'generic-users-activities' });
     mountAt('/sources/c-generic');
@@ -94,6 +196,16 @@ describe('the condition picker', () => {
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'contact.last_seen' }));
     expect(submit).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('leaves Enter to an input method that is still composing', async () => {
+    const { onPick, user } = await open();
+    const input = screen.getByLabelText('Search filters');
+    await user.type(input, 'last seen');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    expect(onPick).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeVisible();
   });
 
   it('picks nothing on Enter in an empty search', async () => {
@@ -127,6 +239,21 @@ describe('activity types in words', () => {
     expect(eventVerb(type)).not.toContain('.');
     expect(presentVerb(type)).not.toMatch(/ event$/.test(eventVerb(type)) ? /^has / : / event$/);
   });
+});
+
+it('names Tightknit where the Push API offers two types in the same words', async () => {
+  mountAt('/settings?section=routing&rule=new&source=generic');
+  const options = await screen.findAllByRole('option', { name: /event/ });
+  const labels = options.map((o) => o.textContent);
+  expect(labels.filter((label, i) => labels.indexOf(label) !== i)).toEqual([]);
+  expect(labels.some((label) => label?.endsWith('(Tightknit)'))).toBe(true);
+});
+
+it('tells contributions only from other events only', () => {
+  const uncarried = (value: boolean) =>
+    activityRoutingDraft({ is_contribution: value }).search.uncarried;
+  expect(uncarried(true)).toBe('contribution-filter');
+  expect(uncarried(false)).toBe('other-events-filter');
 });
 
 it('names the filters a rule cannot hold in words', async () => {

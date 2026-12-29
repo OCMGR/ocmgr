@@ -12,7 +12,7 @@ import {
   selectedExportHref,
   useConnections,
   useDiscoveredTargets,
-  useTags,
+  useTagChoices,
 } from '../../api/queries.js';
 import { useSegments } from '../../api/segments.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
@@ -344,8 +344,7 @@ export function MembersBulk({
 function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void }) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const tags = useTags(draft.trim());
-  const options = tags.data?.tags ?? [];
+  const { matching: tags, options, typed, canTag } = useTagChoices(draft);
   return (
     <Menu
       label={
@@ -372,8 +371,10 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
             className="px-2 pb-1"
             onSubmit={(event) => {
               event.preventDefault();
-              if (draft.trim()) {
-                onPick(draft.trim(), remove);
+              // A tag nobody has cannot come off anybody.
+              const tag = remove ? typed?.name : draft.trim();
+              if (tag) {
+                onPick(tag, remove);
                 close();
               }
             }}
@@ -403,18 +404,16 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
           {remove && draft.trim() && tags.isSuccess && options.length === 0 && (
             <p className="px-3 py-2 text-base text-muted">No tag has that name.</p>
           )}
-          {!remove &&
-            draft.trim() &&
-            !options.some((t) => t.name.toLowerCase() === draft.trim().toLowerCase()) && (
-              <MenuItem
-                onClick={() => {
-                  onPick(draft.trim(), remove);
-                  close();
-                }}
-              >
-                Create tag “{draft.trim()}”
-              </MenuItem>
-            )}
+          {!remove && draft.trim() && canTag(draft) && !typed && (
+            <MenuItem
+              onClick={() => {
+                onPick(draft.trim(), remove);
+                close();
+              }}
+            >
+              Create tag “{draft.trim()}”
+            </MenuItem>
+          )}
         </>
       )}
     </Menu>

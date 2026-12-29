@@ -30,7 +30,7 @@ import {
   selectedExportHref,
   useBulkSegment,
   useBulkTag,
-  useTags,
+  useTagChoices,
 } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { Control, Menu, MenuItem } from './primitives.js';
@@ -185,6 +185,7 @@ export function SelectionBar({
   return (
     <section
       aria-label="Bulk actions"
+      data-bulk-bar=""
       className="surface-enter floating fixed inset-x-0 bottom-[76px] max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] md:left-sidebar z-30 mx-auto flex w-fit max-w-[calc(100vw-3rem)] md:max-w-[calc(100vw-var(--spacing-sidebar)-3rem)] flex-wrap items-center gap-2 rounded-panel border border-rule bg-ground px-4 py-2.5"
     >
       {refused !== null && (
@@ -320,9 +321,9 @@ function TagMenu({
   disabled: boolean;
   onPick: (tag: string, remove: boolean) => void;
 }) {
-  const tags = useTags();
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
+  const { matching, options, typed } = useTagChoices(draft);
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">
@@ -341,8 +342,9 @@ function TagMenu({
             className="px-2 pb-1"
             onSubmit={(e) => {
               e.preventDefault();
-              const tag = draft.trim();
-              if (tag === '') return;
+              // A tag nobody has cannot come off anybody.
+              const tag = remove ? typed?.name : draft.trim();
+              if (!tag) return;
               onPick(tag, remove);
               setDraft('');
               close();
@@ -358,7 +360,10 @@ function TagMenu({
               className="w-full rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink outline-none focus:border-accent"
             />
           </form>
-          {(tags.data?.tags ?? []).slice(0, 30).map((t) => (
+          {remove && draft.trim() && matching.isSuccess && options.length === 0 && (
+            <p className="px-3 py-2 text-base text-muted">No tag has that name.</p>
+          )}
+          {options.slice(0, 30).map((t) => (
             <MenuItem
               key={t.id}
               onClick={() => {

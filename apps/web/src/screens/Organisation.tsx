@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, type OrganisationDetail, type SinkList } from '../api/client.js';
-import { useCanWrite } from '../api/permissions.js';
+import { useCanTag, useCanWrite } from '../api/permissions.js';
 import {
   useOrganisationActivity,
   useOrganisationExclusion,
@@ -1082,6 +1082,7 @@ function LinksThatBroughtPeople({
 function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] }) {
   const phone = usePhone();
   const canWrite = useCanWrite();
+  const canTag = useCanTag();
   const tagging = useTagOrganisation();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
@@ -1099,7 +1100,7 @@ function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] })
         <Tag
           key={t}
           onRemove={
-            canWrite
+            canTag(t)
               ? () =>
                   /*
                    * Use each call's promise: `mutate`'s per-call callbacks

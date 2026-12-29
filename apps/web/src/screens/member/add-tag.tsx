@@ -1,3 +1,4 @@
+import { useCanTag } from '../../api/permissions.js';
 import { Field, TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
@@ -17,6 +18,7 @@ export function AddTag({
   onAdd: (tag: string) => Promise<void>;
 }) {
   const { tag, setTag, failure, setFailure } = useAddTag();
+  const canTag = useCanTag();
 
   return (
     <Overlay
@@ -49,7 +51,7 @@ export function AddTag({
         <p className="text-fine text-muted">
           A name nobody has used yet creates the tag. <code className="font-mono">team</code> is
           reserved: it marks somebody as one of your own, and takes them out of the community
-          counts.
+          counts. {!canTag('team') && 'Only an owner can add it.'}
         </p>
         {failure !== null && <p className="text-base text-ink">{failure}</p>}
         <div className="flex items-center gap-2">

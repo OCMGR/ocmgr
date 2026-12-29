@@ -580,6 +580,16 @@ describe('bulk selection (decision 5)', () => {
   // The untag list starts with thirty tags; search must remain available so
   // a selection's tag beyond that page can be removed.
   it('takes off a tag typed by name, not only one from the first thirty', async () => {
+    const names = [...Array.from({ length: 40 }, (_, n) => `a-${n}`), 'zz-late'];
+    server.use(
+      http.get('/v1/tags', ({ request }) => {
+        const query = new URL(request.url).searchParams.get('query') ?? '';
+        const tags = names
+          .filter((name) => name.includes(query))
+          .map((name) => ({ id: name, name, entityTypes: ['contact'], memberCount: 1 }));
+        return HttpResponse.json({ tags, total: tags.length, limit: 200 });
+      }),
+    );
     const { user } = mountAt('/segments?open=seg-1&tab=members');
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('checkbox', { name: 'Select Priya Raghunathan' }));

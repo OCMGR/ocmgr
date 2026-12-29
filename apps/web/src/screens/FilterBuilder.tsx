@@ -1377,6 +1377,8 @@ export function FieldPicker({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
+                  // These keys belong to the input method until the word is chosen.
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === 'Escape') close();
                   if (e.key !== 'Enter') return;
                   // The picker sits inside forms: Enter chooses, and never submits.

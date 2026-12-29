@@ -14,6 +14,12 @@ describe('databaseTimeZone', () => {
     expect(databaseTimeZone('UTC')).toBe('UTC');
   });
 
+  it('leaves an abbreviation to the database, which reads a fixed offset', () => {
+    // The runtime would make these America/Chicago and Asia/Dhaka.
+    expect(databaseTimeZone('CST')).toBe('CST');
+    expect(databaseTimeZone('BST')).toBe('BST');
+  });
+
   it('refuses a zone nobody knows', () => {
     expect(() => databaseTimeZone('Mars/Olympus')).toThrow(RangeError);
   });

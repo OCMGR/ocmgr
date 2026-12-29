@@ -2,7 +2,7 @@ import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Organisation } from '../api/client.js';
-import { useCanWrite } from '../api/permissions.js';
+import { useCanTag, useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
 import {
   useOrganisationExclusions,
@@ -750,6 +750,7 @@ function OrganisationSelectionBar({
   const [undoAliases, setUndoAliases] = useState<{ canonical: string; aliases: string[] }>();
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const tagging = useTagOrganisations();
+  const canTag = useCanTag();
   const alias = useOrganisationAlias();
   const sending = useSendOrganisations();
   const tags = useTags();
@@ -985,9 +986,11 @@ function OrganisationSelectionBar({
               className="w-full"
             />
             <datalist id="organisation-tags">
-              {tags.data?.tags.map((t) => (
-                <option key={t.id} value={t.name} />
-              ))}
+              {(tags.data?.tags ?? [])
+                .filter((t) => canTag(t.name))
+                .map((t) => (
+                  <option key={t.id} value={t.name} />
+                ))}
             </datalist>
             {tagging.error && <ErrorLine>{errorCopy(tagging.error).message}</ErrorLine>}
             <div className="flex justify-end gap-2">

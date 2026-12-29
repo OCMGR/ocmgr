@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
+import { useCanWrite } from '../api/permissions.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
 import { useSession } from '../api/session.js';
 import { isMessagingConnection, provider } from '../lib/messaging.js';
@@ -19,6 +20,7 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
   const [target, set] = useState<Settings['target']>('personal');
   const session = useSession().data;
   const enabled = session?.attentionAlerts;
+  const canWrite = useCanWrite();
   const client = useQueryClient();
   const queryKey = [
     'attention',
@@ -55,6 +57,10 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
           <p className="text-muted">
             Slack and Teams notifications are disabled on this instance. You can still review issues
             and requests in Needs attention.
+          </p>
+        ) : !canWrite ? (
+          <p className="text-muted">
+            Your role can read issues but not set up notifications. Ask an owner for access.
           </p>
         ) : prefs.data ? (
           <Preferences

@@ -1,4 +1,5 @@
 import { schema } from '@ocmgr/db';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -8,6 +9,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { scheduleSummaries } from '../src/attention-job.js';
 import { savePreferences } from '../src/notifications.js';
 import type { OperationsAccess } from '../src/operations-access.js';
 import { activityDaily } from '../src/query.js';
@@ -70,5 +72,36 @@ describe.skipIf(databaseUrl() === null)('zone names a browser reports', () => {
         (error) => error,
       );
     expect(refused.message).not.toMatch(/time zone|saved/);
+  });
+
+  it('reads a summary saved under a name the database no longer knows', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values('user:asha','{"enabled":true,"summary":true,"time":"09:00","timezone":"Asia/Calcutta","events":[]}')`,
+      );
+      await expect(scheduleSummaries(tx, new Date('2026-12-21T05:00:00Z'))).resolves.not.toThrow();
+    });
+  });
+
+  it('reads an abbreviation as the fixed offset Postgres gives it', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const identity = await seedIdentity(tx, connection, { activity: 0 });
+      await tx.insert(schema.activityEvents).values({
+        connectionId: connection,
+        identityId: identity.id,
+        externalId: 'summer',
+        type: 'issue',
+        // 23:30 at UTC-6, and 00:30 the next day in Chicago's summer time.
+        occurredAt: new Date('2026-07-02T05:30:00Z'),
+      });
+      const asOf = new Date('2026-07-02T18:00:00Z');
+      expect(await activityDaily(tx, { tz: 'CST', days: 2 }, asOf)).toEqual([
+        { date: '2026-07-01', count: 1 },
+        { date: '2026-07-02', count: 0 },
+      ]);
+    });
   });
 });
