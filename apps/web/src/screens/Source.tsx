@@ -24,6 +24,8 @@ import {
 } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type Connection, type Json200, unwrap } from '../api/client.js';
+import { useSavePresence } from '../api/presence.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useConnections } from '../api/queries.js';
 import type { operations } from '../api/schema.js';
 import { useScreenRequest, useScreenScope } from '../api/screen-request.js';
@@ -58,11 +60,13 @@ import {
 } from '../lib/source-health.js';
 import type { SourceTab } from '../lib/source-tabs.js';
 import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { CopyButton } from '../ui/Copy.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -1256,7 +1260,7 @@ function ConnectionScreen({
                 )}
                 {isOwner && kind === 'dev' && config.data && (
                   <DevCollection
-                    key={`dev:${c.id}:${config.data.config.enabled}`}
+                    key={`dev:${c.id}`}
                     connectionId={c.id}
                     enabled={config.data.config.enabled === true}
                   />
@@ -1274,7 +1278,7 @@ function ConnectionScreen({
                 )}
                 {isOwner && kind === 'circle' && config.data && (
                   <CircleAttendance
-                    key={`attendance:${c.id}:${JSON.stringify(config.data.config.attendanceEvents)}`}
+                    key={`attendance:${c.id}`}
                     connectionId={c.id}
                     config={config.data.config}
                     onScopeChange={() => setCircleRestartFor(c.id)}
@@ -1282,7 +1286,7 @@ function ConnectionScreen({
                 )}
                 {isOwner && kind === 'circle' && config.data && (
                   <CircleCourses
-                    key={`courses:${c.id}:${JSON.stringify(config.data.config.courseIds ?? [])}`}
+                    key={`courses:${c.id}`}
                     connectionId={c.id}
                     config={config.data.config}
                     onScopeChange={() => setCircleRestartFor(c.id)}
@@ -2571,9 +2575,11 @@ function AccessSettings({
 }: ConnectionSettingsProps) {
   const client = useQueryClient();
   const [token, setToken] = useState('');
-  const [path, setPath] = useState('');
+  const form = useEditForm(c.id, { path: typeof config?.path === 'string' ? config.path : '' });
+  const { value: path, setValue: setPath } = form.field('path');
   const [updated, setUpdated] = useState(false);
   const current = useScreenScope();
+  const record = useRecordConnectionSettings();
   const kind = kindOf(c);
   const file = kind === 'csv';
   const tokenSource = reconnectHref(c)
@@ -2590,21 +2596,23 @@ function AccessSettings({
             ? { config: { path } }
             : undefined;
         if (!body) throw new Error('No editable credential.');
-        await unwrap(
+        const updated = await unwrap(
           await api.PATCH('/v1/connections/{id}', {
             params: { path: { id: c.id } },
             body,
           }),
         );
+        if (file) record(updated, c.id);
       } catch (err) {
         if (file) throw err;
         throw new Error('Could not save the token. Check connection access and retry.');
       }
       if (!current()) return;
       setToken('');
+      form.clearSubmitted();
       setUpdated(true);
       void client.invalidateQueries({ queryKey: ['connections'] });
-      void client.invalidateQueries({ queryKey: ['connection', c.id] });
+      if (!file) void client.invalidateQueries({ queryKey: ['connection', c.id] });
       return file ? onImport() : verifyConnection(c.id, kind);
     },
     () => {
@@ -2639,6 +2647,13 @@ function AccessSettings({
             onChange={(e) => (file ? setPath(e.target.value) : setToken(e.target.value))}
           />
         </Field>
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ path: 'Import path' }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
+        />
         {kind === 'segment' && (
           <p className="text-fine text-muted">
             After saving, verify the sink again to resume sending.
@@ -2703,21 +2718,11 @@ function PresenceSettings({
   connection: Connection;
   existing: ReturnType<typeof usePresenceSources>;
 }) {
-  const client = useQueryClient();
   const source = existing.data?.sources.find((s) => s.connectionId === c.id);
-  const [hostOverride, setHost] = useState<string>();
-  const [enabledOverride, setEnabled] = useState<boolean>();
-  const host = hostOverride ?? source?.host ?? '';
-  const enabled = enabledOverride ?? source?.enabled ?? false;
-  const save = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.POST('/v1/presence/sources', {
-          body: { connectionId: c.id, enabled, ...(host ? { host } : {}) },
-        }),
-      ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['presence'] }),
-  });
+  const form = useEditForm(c.id, { host: source?.host ?? '', enabled: source?.enabled ?? false });
+  const { value: host, setValue: setHost } = form.field('host');
+  const { value: enabled, setValue: setEnabled } = form.field('enabled');
+  const save = useSavePresence(c.id, host, enabled, form.clearSubmitted);
   return (
     <SettingsSection title="Community presence">
       {kindOf(c) === 'slack' && (
@@ -2738,12 +2743,14 @@ function PresenceSettings({
             <TextInput
               required
               placeholder="forum.example.com"
+              disabled={save.isPending}
               value={host}
               onChange={(e) => setHost(e.target.value)}
             />
           </Field>
         )}
         <Checkbox
+          disabled={save.isPending}
           checked={enabled}
           onChange={(e) => setEnabled(e.target.checked)}
           label={
@@ -2754,6 +2761,13 @@ function PresenceSettings({
               {kindOf(c) === 'slack' ? 'Accept presence imports' : 'Collect presence'}
             </Tooltip>
           }
+        />
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ host: 'Community hostname' }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
         />
         <Control type="submit" disabled={save.isPending || existing.isPending || existing.isError}>
           Save presence settings

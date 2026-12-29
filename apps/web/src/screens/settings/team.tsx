@@ -1,4 +1,5 @@
 import { Callout } from '../../ui/Callout.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, Textarea, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { LoadError } from '../../ui/LoadError.js';
@@ -29,9 +30,11 @@ export function Team({ isOwner }: { isOwner: boolean }) {
     settings,
     save,
     toast,
+    form,
     domainField,
     hoursField,
     reset,
+    onStored,
     failure,
     setFailure,
     current,
@@ -113,12 +116,14 @@ export function Team({ isOwner }: { isOwner: boolean }) {
       {!isOwner && (
         <p className="text-base text-muted">Only a workspace owner can change these settings.</p>
       )}
-      {(domainField.conflict || hoursField.conflict) && (
-        <ErrorLine>
-          Workspace settings changed while you were editing. Save to replace the fields you edited
-          or cancel to see the latest values.
-        </ErrorLine>
-      )}
+      <EditConflicts
+        conflicts={form.conflicts}
+        labels={{ domains: 'team email domains', hours: 'reply window' }}
+        disabled={save.isPending}
+        reset={form.resetConflicts}
+        subject="Workspace settings"
+        overwrite
+      />
       <ErrorLine id="team-error">{failure}</ErrorLine>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-fine text-muted">Changes apply to everyone in this workspace.</p>
@@ -151,8 +156,8 @@ export function Team({ isOwner }: { isOwner: boolean }) {
                     : { teamDomains }),
                   ...(hoursChanged ? { replySlaHours: parsed } : {}),
                 })
-                .then(() => {
-                  reset();
+                .then((updated) => {
+                  onStored(updated);
                   toast({
                     message: 'Saved.',
                     detail: 'Every count on every screen has been recalculated.',

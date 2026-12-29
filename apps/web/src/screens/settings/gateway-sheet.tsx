@@ -19,13 +19,17 @@ import {
 } from '../../api/gateways.js';
 import { useConnections } from '../../api/queries.js';
 import { useSession } from '../../api/session.js';
+import { isEnter } from '../../lib/enter.js';
 import { type FieldGroup, fieldGroups, fieldLabel } from '../../lib/gateway-fields.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { Callout } from '../../ui/Callout.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyButton } from '../../ui/Copy.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, FieldSet, Select, Textarea, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { Segmented } from '../../ui/LogTable.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
 import { ChevronDown, Control, cx, Tag } from '../../ui/primitives.js';
@@ -133,8 +137,12 @@ function Existing({
   const [settings, setSettings] = useState<GuardState>(CLEAN);
   const enabled = !!useSession().data?.workflows;
   const saved = gateway.policy.rules ?? NO_RULES;
-  const [rules, setRules, clearSubmitted] = useRebasedDraft(saved, rebaseRules);
-  const rulesDirty = enabled && !sameRules(rules, saved);
+  const proposal = useEditForm(
+    gateway.id,
+    { rules: saved },
+    { equal: { rules: sameRules }, merge: { rules: rebaseRules } },
+  );
+  const rulesDirty = enabled && proposal.dirty;
   const sending = useIsMutating({ mutationKey: proposalKey(gateway.id) }) > 0;
   // Closing waits for the guard to drop the unsaved edits of a deleted gateway.
   const [deleted, setDeleted] = useState(false);
@@ -170,15 +178,24 @@ function Existing({
         dirty={!deleted && (access.dirty || settings.dirty || rulesDirty)}
         pending={!deleted && (access.pending || settings.pending || (enabled && sending))}
       />
+      {tab === 'access' && enabled && (
+        <EditConflicts
+          conflicts={proposal.conflicts}
+          labels={{ rules: 'Protected action inputs' }}
+          disabled={sending}
+          reset={proposal.resetConflicts}
+          button="Reset protected actions"
+        />
+      )}
       {tab === 'access' && (
         <ProtectedActions
           gateway={gateway}
           enabled={enabled}
-          rules={rules}
-          setRules={setRules}
+          rules={proposal.values.rules}
+          setRules={proposal.field('rules').setValue}
           dirty={rulesDirty}
           sending={sending}
-          onSubmitted={clearSubmitted}
+          onSubmitted={proposal.clearSubmitted}
         />
       )}
       <div hidden={tab !== 'access'} className="contents">
@@ -259,43 +276,14 @@ function sameList(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 }
 
-// Rebase during render so React never commits a submit handler with stale grants.
-function useRebasedDraft<T extends string | boolean | unknown[]>(
-  saved: T,
-  rebase: (saved: T, baseline: T, draft: T) => T,
-) {
-  const [state, setState] = useState({ saved, draft: saved, edit: 0 });
-  if (saved !== state.saved) {
-    setState({ ...state, saved, draft: rebase(saved, state.saved, state.draft) });
-  }
-  function update(next: T | ((draft: T) => T)) {
-    setState((prev) => ({
-      saved: prev.saved,
-      draft: typeof next === 'function' ? next(prev.draft) : next,
-      edit: prev.edit + 1,
-    }));
-  }
-  // A refetch can change the baseline during a send. Only a later edit needs protecting.
-  function clearSubmitted() {
-    setState((prev) => (prev.edit === state.edit ? { ...prev, draft: prev.saved } : prev));
-  }
-  return [state.draft, update, clearSubmitted] as const;
-}
-
-function useDraft<T extends string | boolean>(
-  saved: T,
-  normalize: (value: T) => unknown = (v) => v,
-) {
-  return useRebasedDraft(saved, (next, baseline, draft) =>
-    normalize(draft) === normalize(baseline) ? next : draft,
-  );
-}
+const sameNumber = (a: string, b: string) => Number(a) === Number(b);
+const sameText = (a: string, b: string) => a.trim() === b.trim();
 
 const EMPTY_LIST: string[] = [];
 function rebaseList(saved: string[], baseline: string[], draft: string[]) {
   const kept = saved.filter((item) => !baseline.includes(item) || draft.includes(item));
   const added = draft.filter((item) => !baseline.includes(item) && !saved.includes(item));
-  return [...kept, ...added];
+  return { value: [...kept, ...added] };
 }
 
 type Rules = NonNullable<GatewayPolicy['rules']>;
@@ -317,8 +305,8 @@ function sameRules(a: Rules, b: Rules) {
   });
 }
 
-function rebaseRules(saved: Rules, baseline: Rules, draft: Rules): Rules {
-  if (sameRules(baseline, draft)) return saved;
+function rebaseRules(saved: Rules, baseline: Rules, draft: Rules) {
+  let conflict = false;
   const before = new Map(baseline.map((r) => [r.tool, r]));
   const local = new Map(draft.map((r) => [r.tool, r]));
   // Start with today's tools and fingerprints. Editing an input never restores a revoked tool.
@@ -332,14 +320,18 @@ function rebaseRules(saved: Rules, baseline: Rules, draft: Rules): Rules {
     for (const path of new Set([...Object.keys(prior), ...Object.keys(edited.inputs)])) {
       const fields = edited.inputs[path];
       if (sameList(prior[path] ?? [], fields ?? [])) continue;
+      const current = rule.inputs[path] ?? [];
+      if (!sameList(current, prior[path] ?? []) && !sameList(current, fields ?? []))
+        conflict = true;
       if (fields) inputs[path] = fields;
       else delete inputs[path];
     }
     return [{ ...rule, inputs }];
   });
-  return result.concat(
+  const value = result.concat(
     draft.filter((r) => !before.has(r.tool) && !saved.some((s) => s.tool === r.tool)),
   );
+  return { value, conflict };
 }
 
 function DataAccess({
@@ -358,12 +350,24 @@ function DataAccess({
   const policy = gateway.policy;
   const save = useSetGatewayPolicy(gateway.id);
   const toast = useToast();
-  const [fields, setFields] = useRebasedDraft(policy.fields ?? EMPTY_LIST, rebaseList);
-  const [tools, setTools] = useRebasedDraft(policy.tools ?? EMPTY_LIST, rebaseList);
-  const [embed, setEmbed] = useDraft(policy.embed ?? false);
-  const [perCall, setPerCall] = useDraft(String(policy.max_members_per_call ?? 50), Number);
-  const [planOver, setPlanOver] = useDraft(String(policy.require_plan_over ?? 10), Number);
-  const [actOnly, setActOnly] = useDraft(policy.act_only ?? false);
+  const form = useEditForm(
+    gateway.id,
+    {
+      fields: policy.fields ?? EMPTY_LIST,
+      tools: policy.tools ?? EMPTY_LIST,
+      embed: policy.embed ?? false,
+      perCall: String(policy.max_members_per_call ?? 50),
+      planOver: String(policy.require_plan_over ?? 10),
+      actOnly: policy.act_only ?? false,
+    },
+    {
+      pending: save.isPending,
+      equal: { fields: sameList, tools: sameList, perCall: sameNumber, planOver: sameNumber },
+      merge: { fields: rebaseList, tools: rebaseList },
+    },
+  );
+  const { fields, tools, embed, perCall, planOver, actOnly } = form.values;
+  const { dirty, conflicts } = form;
 
   const groups = useMemo(
     () => fieldGroups(sources, customFields, fields),
@@ -387,18 +391,13 @@ function DataAccess({
     require_plan_over: planOverN,
     act_only: actOnly,
   };
-  const dirty =
-    !sameList(fields, policy.fields ?? []) ||
-    !sameList(tools, policy.tools ?? []) ||
-    embed !== (policy.embed ?? false) ||
-    perCallN !== (policy.max_members_per_call ?? 50) ||
-    planOverN !== (policy.require_plan_over ?? 10) ||
-    actOnly !== (policy.act_only ?? false);
-
   useReportGuard(onGuard, dirty, save.isPending);
 
   const toggle = (field: string, on: boolean) =>
-    setFields((prev) => (on ? [...new Set([...prev, field])] : prev.filter((f) => f !== field)));
+    form.change(
+      'fields',
+      on ? [...new Set([...fields, field])] : fields.filter((f) => f !== field),
+    );
   const summary = [
     `${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`,
     `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`,
@@ -410,91 +409,113 @@ function DataAccess({
       className="flex grow flex-col gap-7"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!valid || !dirty || save.isPending) return;
+        if (!valid || !dirty || save.isPending || conflicts.length) return;
         save.mutate(next, {
-          onSuccess: () => toast({ message: `Saved. ${summary}.` }),
+          onSuccess: () => {
+            form.clearSubmitted();
+            toast({ message: `Saved. ${summary}.` });
+          },
           onError: (err) => toast({ message: message(err), tone: 'error' }),
         });
       }}
     >
-      <Section
-        title="Fields it may receive"
-        description="Nothing is sent until you tick it."
-        aside={
-          <span className="shrink-0 text-fine text-muted">
-            <span className="font-semibold text-ink tabular-nums">{fields.length}</span> of {total}{' '}
-            allowed
-          </span>
-        }
-      >
-        <div className="flex flex-col gap-2">
-          {groups.map((group) => (
-            <FieldGroupCard key={group.id} group={group} selected={fields} onToggle={toggle} />
-          ))}
-        </div>
-      </Section>
+      <fieldset className="contents" disabled={save.isPending}>
+        <Section
+          title="Fields it may receive"
+          description="Nothing is sent until you tick it."
+          aside={
+            <span className="shrink-0 text-fine text-muted">
+              <span className="font-semibold text-ink tabular-nums">{fields.length}</span> of{' '}
+              {total} allowed
+            </span>
+          }
+        >
+          <div className="flex flex-col gap-2">
+            {groups.map((group) => (
+              <FieldGroupCard key={group.id} group={group} selected={fields} onToggle={toggle} />
+            ))}
+          </div>
+        </Section>
 
-      <Section
-        title="Tools"
-        description="Only explicitly approved tools are visible and callable."
-        aside={
-          <span className="shrink-0 text-fine text-muted">
-            <span className="font-semibold text-ink tabular-nums">{tools.length}</span> approved
-          </span>
-        }
-      >
-        <ToolChips tools={tools} onChange={setTools} />
-      </Section>
+        <Section
+          title="Tools"
+          description="Only explicitly approved tools are visible and callable."
+          aside={
+            <span className="shrink-0 text-fine text-muted">
+              <span className="font-semibold text-ink tabular-nums">{tools.length}</span> approved
+            </span>
+          }
+        >
+          <ToolChips tools={tools} onChange={form.field('tools').setValue} />
+        </Section>
 
-      <Section title="Limits">
-        <div className="flex flex-col gap-4">
-          <Switch
-            label="References inside text"
-            description="Also swap references found in free text, such as a note."
-            on={embed}
-            disabled={save.isPending}
-            onChange={setEmbed}
-          />
-          <LimitRow title="Members per call" description="1 to 1,000.">
-            <TextInput
-              type="number"
-              min={1}
-              max={1000}
-              aria-label="Members per call"
-              value={perCall}
-              onChange={(e) => setPerCall(e.target.value)}
-              className="w-[96px] shrink-0"
+        <Section title="Limits">
+          <div className="flex flex-col gap-4">
+            <Switch
+              label="References inside text"
+              description="Also swap references found in free text, such as a note."
+              on={embed}
+              disabled={save.isPending}
+              onChange={form.field('embed').setValue}
             />
-          </LimitRow>
-          <LimitRow
-            title="Ask for a reviewed plan over"
-            description="Larger act runs wait until a person approves the plan. 0 means every run."
-          >
-            <span className="flex shrink-0 items-center gap-2 text-base whitespace-nowrap text-muted">
+            <LimitRow title="Members per call" description="1 to 1,000.">
               <TextInput
                 type="number"
-                min={0}
-                aria-label="Ask for a reviewed plan over"
-                value={planOver}
-                onChange={(e) => setPlanOver(e.target.value)}
-                className="w-[72px]"
+                min={1}
+                max={1000}
+                aria-label="Members per call"
+                value={perCall}
+                onChange={(e) => form.change('perCall', e.target.value)}
+                className="w-[96px] shrink-0"
               />
-              members
-            </span>
-          </LimitRow>
-          <Switch
-            label="Only through act"
-            description="Refuse direct tool calls. Reviewed scripts only."
-            on={actOnly}
-            disabled={save.isPending}
-            onChange={setActOnly}
-          />
-        </div>
-      </Section>
+            </LimitRow>
+            <LimitRow
+              title="Ask for a reviewed plan over"
+              description="Larger act runs wait until a person approves the plan. 0 means every run."
+            >
+              <span className="flex shrink-0 items-center gap-2 text-base whitespace-nowrap text-muted">
+                <TextInput
+                  type="number"
+                  min={0}
+                  aria-label="Ask for a reviewed plan over"
+                  value={planOver}
+                  onChange={(e) => form.change('planOver', e.target.value)}
+                  className="w-[72px]"
+                />
+                members
+              </span>
+            </LimitRow>
+            <Switch
+              label="Only through act"
+              description="Refuse direct tool calls. Reviewed scripts only."
+              on={actOnly}
+              disabled={save.isPending}
+              onChange={form.field('actOnly').setValue}
+            />
+          </div>
+        </Section>
 
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{
+            perCall: 'Members per call',
+            planOver: 'Plan threshold',
+            fields: 'Fields',
+            tools: 'Tools',
+            embed: 'Embedding',
+            actOnly: 'Actions only',
+          }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+        />
+      </fieldset>
       <SheetFooter note={summary}>
         <Control onClick={onClose}>Cancel</Control>
-        <Control type="submit" variant="accent" disabled={!dirty || !valid || save.isPending}>
+        <Control
+          type="submit"
+          variant="accent"
+          disabled={!dirty || !valid || save.isPending || conflicts.length > 0}
+        >
           {save.isPending ? 'Saving…' : 'Save'}
         </Control>
       </SheetFooter>
@@ -596,7 +617,7 @@ function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: str
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          if (isEnter(e)) {
             e.preventDefault();
             add();
           }
@@ -807,19 +828,26 @@ function Settings({
   const remove = useDeleteGateway();
   const signIn = useStartSignIn();
   const toast = useToast();
-  const [name, setName] = useDraft<string>(gateway.display_name, (v) => v.trim());
-  const [slug, setSlug] = useDraft(gateway.slug);
-  const [url, setUrl] = useDraft<string>(gateway.url ?? '', (v) => v.trim());
-  const [auth, setAuth] = useDraft<AuthMode>(gateway.auth_mode);
+  const form = useEditForm(
+    gateway.id,
+    {
+      name: gateway.display_name,
+      slug: gateway.slug,
+      url: gateway.url ?? '',
+      auth: gateway.auth_mode,
+    },
+    { pending: update.isPending, equal: { name: sameText, url: sameText } },
+  );
+  const { name, slug, url, auth } = form.values;
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [deleting, setDeleting] = useState(false);
   const isMcp = gateway.kind === 'mcp';
   const body: GatewayUpdate = {
-    ...(name.trim() !== gateway.display_name ? { display_name: name.trim() } : {}),
-    ...(slug !== gateway.slug ? { slug } : {}),
-    ...(isMcp && url.trim() !== (gateway.url ?? '') ? { url: url.trim() } : {}),
-    ...(isMcp && auth !== gateway.auth_mode ? { auth_mode: auth } : {}),
+    ...(form.patch.name !== undefined ? { display_name: name.trim() } : {}),
+    ...(form.patch.slug !== undefined ? { slug } : {}),
+    ...(isMcp && form.patch.url !== undefined ? { url: url.trim() } : {}),
+    ...(isMcp && form.patch.auth !== undefined ? { auth_mode: auth } : {}),
     ...(isMcp && auth === 'oauth2' && clientId.trim() !== ''
       ? {
           credentials: {
@@ -838,9 +866,10 @@ function Settings({
       className="flex grow flex-col gap-6"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!dirty || update.isPending || name.trim() === '') return;
+        if (!dirty || update.isPending || form.conflicts.length || name.trim() === '') return;
         update.mutateAsync(body).then(
           (saved) => {
+            form.clearSubmitted();
             setClientId('');
             setClientSecret('');
             toast({
@@ -867,39 +896,52 @@ function Settings({
           }
         />
       )}
-      <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
-        <Field label="Display name">
-          <TextInput value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Slug">
-          <TextInput
-            mono
-            value={slug}
-            onChange={(e) => setSlug(e.target.value.toLowerCase())}
-            pattern="[a-z0-9-]{1,40}"
-          />
-        </Field>
-      </div>
-      {isMcp ? (
-        <>
-          <Field label="Upstream URL">
-            <TextInput mono type="url" value={url} onChange={(e) => setUrl(e.target.value)} />
+      <fieldset className="contents" disabled={update.isPending}>
+        <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+          <Field label="Display name">
+            <TextInput value={name} onChange={(e) => form.change('name', e.target.value)} />
           </Field>
-          <AuthPicker
-            value={auth}
-            onChange={setAuth}
-            clientId={clientId}
-            clientSecret={clientSecret}
-            onClientId={setClientId}
-            onClientSecret={setClientSecret}
-          />
-        </>
-      ) : (
-        <p className="text-base text-ink">
-          {ACTION_MAPPINGS.find((m) => m.id === gateway.mapping)?.label ?? gateway.mapping}
-          <span className="text-muted"> · uses its source connection's sign-in</span>
-        </p>
-      )}
+          <Field label="Slug">
+            <TextInput
+              mono
+              value={slug}
+              onChange={(e) => form.change('slug', e.target.value.toLowerCase())}
+              pattern="[a-z0-9-]{1,40}"
+            />
+          </Field>
+        </div>
+        {isMcp ? (
+          <>
+            <Field label="Upstream URL">
+              <TextInput
+                mono
+                type="url"
+                value={url}
+                onChange={(e) => form.change('url', e.target.value)}
+              />
+            </Field>
+            <AuthPicker
+              value={auth}
+              onChange={form.field('auth').setValue}
+              clientId={clientId}
+              clientSecret={clientSecret}
+              onClientId={setClientId}
+              onClientSecret={setClientSecret}
+            />
+          </>
+        ) : (
+          <p className="text-base text-ink">
+            {ACTION_MAPPINGS.find((m) => m.id === gateway.mapping)?.label ?? gateway.mapping}
+            <span className="text-muted"> · uses its source connection's sign-in</span>
+          </p>
+        )}
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ name: 'Display name', url: 'Upstream URL', auth: 'Sign-in', slug: 'Slug' }}
+          disabled={update.isPending}
+          reset={form.resetConflicts}
+        />
+      </fieldset>
       {gateway.gateway_url && (
         <Section
           title="Gateway URL"
@@ -937,7 +979,7 @@ function Settings({
         <Control
           type="submit"
           variant={waiting ? 'outline' : 'accent'}
-          disabled={!dirty || update.isPending || name.trim() === ''}
+          disabled={!dirty || update.isPending || form.conflicts.length > 0 || name.trim() === ''}
         >
           {update.isPending ? 'Saving…' : 'Save'}
         </Control>
@@ -1193,6 +1235,12 @@ function AddGateway({
               onChange={(e) => setConnection(e.target.value)}
               disabled={pieceConnections.length === 0}
             >
+              <HeldOption
+                value={connectionId}
+                choices={pieceConnections.map((c) => c.id)}
+                loaded={connections.isSuccess}
+                unavailable="Saved connection unavailable"
+              />
               {pieceConnections.length === 0 && <option value="">No connection yet</option>}
               {pieceConnections.map((c) => (
                 <option key={c.id} value={c.id}>

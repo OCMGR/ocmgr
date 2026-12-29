@@ -2,7 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, type OrganisationDetail, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
+import { useSessionScope } from '../api/screen-request.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { CustomFieldInput, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -11,9 +14,12 @@ import { SectionHeading } from '../ui/SectionHeading.js';
 export function OrganisationCustomFields({ organisation }: { organisation: OrganisationDetail }) {
   const canWrite = useCanWrite();
   const [field, setField] = useState('');
-  const [value, setValue] = useState('');
+  const saved = organisation.customFields?.find((f) => f.key === field);
+  const form = useEditForm(`${organisation.id}:${saved?.key ?? ''}`, { value: saved?.value ?? '' });
+  const { value, setValue } = form.field('value');
   const [both, setBoth] = useState(false);
   const client = useQueryClient();
+  const current = useSessionScope();
   const mutation = useMutation({
     mutationFn: async ({
       field,
@@ -30,7 +36,19 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
           body: { field, value, ...(share ? { subject: 'both' as const } : {}) },
         }),
       ),
-    onSuccess: async (_result, variables) => {
+    onSuccess: async (result, variables) => {
+      if (!current()) return;
+      const stored = result.value === undefined ? variables.value : result.value;
+      client.setQueriesData<OrganisationDetail>({ queryKey: ['organisation'] }, (data) =>
+        data?.id === organisation.id && data.customFields
+          ? {
+              ...data,
+              customFields: data.customFields.map((f) =>
+                f.key === variables.field ? { ...f, value: stored } : f,
+              ),
+            }
+          : data,
+      );
       // Only the form's save empties it: clearing another row must preserve the
       // draft.
       if (
@@ -39,14 +57,15 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
         variables.share === both
       ) {
         setField('');
-        setValue('');
+        form.clearSubmitted();
         setBoth(false);
       }
-      await client.invalidateQueries({ queryKey: ['organisation'] });
+      void client.invalidateQueries({ queryKey: ['organisation'] });
       await client.invalidateQueries({ queryKey: ['custom-fields'] });
       if (variables.share) await client.invalidateQueries({ queryKey: ['segment-fields'] });
     },
   });
+  const locked = mutation.isPending && !!saved;
   return (
     <section className="space-y-3 rounded-panel border border-rule p-3">
       <SectionHeading level="card" title="Custom fields" />
@@ -57,9 +76,10 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
           {canWrite && (
             <>
               <Control
+                disabled={locked}
                 onClick={() => {
                   setField(f.key);
-                  setValue(f.value ?? '');
+                  form.reset();
                   setBoth(false);
                 }}
               >
@@ -90,12 +110,14 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
           }}
         >
           <TextInput
+            disabled={locked}
             aria-label="Organization field"
             placeholder="Field key"
             value={field}
             onChange={(e) => setField(e.target.value)}
           />
           <CustomFieldInput
+            disabled={locked}
             aria-label="Organization field value"
             placeholder="Value"
             className="w-56 max-w-full"
@@ -103,9 +125,17 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
             onChange={(e) => setValue(e.target.value)}
           />
           <Checkbox
+            disabled={locked}
             checked={both}
             onChange={(e) => setBoth(e.target.checked)}
             label="Share definition with members"
+          />
+          <EditConflicts
+            conflicts={form.conflicts}
+            labels={{ value: saved?.name ?? 'Value' }}
+            disabled={locked}
+            reset={form.resetConflicts}
+            overwrite
           />
           <Control type="submit" disabled={!field.trim() || mutation.isPending}>
             Save field

@@ -6,7 +6,9 @@ import {
   useDiscoverTrustedIssuer,
   useUpdateTrustedIssuer,
 } from '../../api/trusted-issuers.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { Checkbox } from '../../ui/Checkbox.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, FieldSet, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
@@ -40,33 +42,38 @@ export function TrustedProviderSheet({
     fromSso,
     !initial && Boolean(issuer) && issuer === settledIssuer,
   );
-  const [grants, setGrants] = useState<TrustedIssuer['allowedGrants']>(
-    initial?.allowedGrants ?? ['jwt_bearer'],
+  const parse = (s: string) =>
+    s
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+  const form = useEditForm(
+    initial?.id ?? '',
+    {
+      grants: initial?.allowedGrants ?? (['jwt_bearer'] as TrustedIssuer['allowedGrants']),
+      audience:
+        initial?.acceptedAudiences.join(', ') ??
+        discovery.data?.issuer.acceptedAudiences.join(', ') ??
+        window.location.origin,
+      enabled: initial?.enabled ?? true,
+    },
+    {
+      equal: { grants: samePolicyValues, audience: (a, b) => samePolicyValues(parse(a), parse(b)) },
+    },
   );
-  const [audience, setAudience] = useState<string | null>(
-    initial?.acceptedAudiences.join(', ') ?? null,
-  );
-  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const { grants, audience: audienceValue, enabled } = form.values;
   const add = useAddTrustedIssuer();
   const update = useUpdateTrustedIssuer();
   const busy = add.isPending || update.isPending;
   const failure = add.error ?? update.error;
   const label = issuer ? idpLabel(issuer) : 'your identity provider';
-  const audienceValue =
-    audience ?? discovery.data?.issuer.acceptedAudiences.join(', ') ?? window.location.origin;
-  const audiences = audienceValue
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const audiences = parse(audienceValue);
   const discovered = issuer === settledIssuer && discovery.isSuccess;
   const edits = initial
     ? {
-        ...(!samePolicyValues(grants, initial.allowedGrants) ? { allowedGrants: grants } : {}),
-        ...(audienceValue !== initial.acceptedAudiences.join(', ') &&
-        !samePolicyValues(audiences, initial.acceptedAudiences)
-          ? { acceptedAudiences: audiences }
-          : {}),
-        ...(enabled !== initial.enabled ? { enabled } : {}),
+        ...(form.field('grants').dirty ? { allowedGrants: grants } : {}),
+        ...(form.field('audience').dirty ? { acceptedAudiences: audiences } : {}),
+        ...(form.field('enabled').dirty ? { enabled } : {}),
       }
     : null;
   const valid =
@@ -75,9 +82,7 @@ export function TrustedProviderSheet({
     (edits ? Object.keys(edits).length > 0 : discovered);
 
   function toggleGrant(grant: TrustedIssuer['allowedGrants'][number], checked: boolean) {
-    setGrants((current) =>
-      checked ? [...current, grant] : current.filter((value) => value !== grant),
-    );
+    form.change('grants', checked ? [...grants, grant] : grants.filter((value) => value !== grant));
   }
   async function save() {
     if (!valid || busy) return;
@@ -184,7 +189,7 @@ export function TrustedProviderSheet({
             aria-label="Tokens must be addressed to"
             disabled={busy}
             value={audienceValue}
-            onChange={(event) => setAudience(event.target.value)}
+            onChange={(event) => form.change('audience', event.target.value)}
           />
         </Field>
         <Switch
@@ -192,9 +197,16 @@ export function TrustedProviderSheet({
           description="Agents can sign in as soon as you add it."
           on={enabled}
           disabled={busy}
-          onChange={setEnabled}
+          onChange={form.field('enabled').setValue}
         />
         <ErrorLine>{failure && message(failure)}</ErrorLine>
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ audience: 'Accepted audiences', grants: 'Allowed grants' }}
+          disabled={busy}
+          reset={form.resetConflicts}
+          overwrite
+        />
         <SheetFooter>
           <Control onClick={onClose}>Cancel</Control>
           <Control type="submit" variant="accent" disabled={!valid || busy}>

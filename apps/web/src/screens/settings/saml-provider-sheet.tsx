@@ -6,8 +6,10 @@ import {
   useTestSsoProvider,
 } from '../../api/sso.js';
 import { providerHref } from '../../lib/redirect.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyField } from '../../ui/Copy.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, Textarea, TextInput } from '../../ui/Field.js';
 import { DoneLine, ErrorLine } from '../../ui/FormMessage.js';
 import { Segmented } from '../../ui/LogTable.js';
@@ -28,16 +30,23 @@ export function SamlProviderSheet({
   onBack: () => void;
   onClose: () => void;
 }) {
-  const [saved, setSaved] = useState(provider);
-  const [mode, setMode] = useState<'url' | 'xml' | 'manual'>('url');
-  const [metadataUrl, setMetadataUrl] = useState(provider?.saml?.idpMetadataUrl ?? '');
-  const [metadataXml, setMetadataXml] = useState('');
-  const [entryPoint, setEntryPoint] = useState('');
-  const [idpEntityId, setIdpEntityId] = useState('');
-  const [certificate, setCertificate] = useState('');
-  const [displayName, setDisplayName] = useState(provider?.displayName ?? '');
-  const [emailAttribute, setEmailAttribute] = useState(provider?.saml?.emailAttribute ?? 'email');
-  const [dirtyMetadata, setDirtyMetadata] = useState(false);
+  const [created, setCreated] = useState<SsoProvider>();
+  const saved = provider ?? created;
+  const form = useEditForm(saved?.redirectUri ?? 'new', {
+    metadata: {
+      mode: 'url' as 'url' | 'xml' | 'manual',
+      metadataUrl: saved?.saml?.idpMetadataUrl ?? '',
+      metadataXml: '',
+      entryPoint: '',
+      idpEntityId: '',
+      certificate: '',
+    },
+    displayName: saved?.displayName ?? '',
+    emailAttribute: saved?.saml?.emailAttribute ?? 'email',
+  });
+  const { metadata, displayName, emailAttribute } = form.values;
+  const { mode, metadataUrl, metadataXml, entryPoint, idpEntityId, certificate } = metadata;
+  const dirtyMetadata = form.field('metadata').dirty;
   const [step, setStep] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -79,9 +88,8 @@ export function SamlProviderSheet({
       ...(enabled === undefined ? {} : { enabled }),
     });
     if (!response.provider) throw new Error('The provider was not saved. Try again.');
-    setSaved(response.provider);
-    setDirtyMetadata(false);
-    setMetadataUrl(response.provider.saml?.idpMetadataUrl ?? '');
+    if (!provider) setCreated(response.provider);
+    form.clearSubmitted();
     return response.provider;
   }
   async function run(action: () => Promise<void>) {
@@ -119,12 +127,12 @@ export function SamlProviderSheet({
       <section className="flex flex-col gap-4">
         <SectionHeading level="card" title="Connect your identity provider" />
         <Segmented
+          disabled={busy}
           label="How to connect"
           className="flex-wrap"
           value={mode}
           onChange={(value) => {
-            setMode(value);
-            setDirtyMetadata(true);
+            form.change('metadata', { ...metadata, mode: value });
           }}
           options={[
             { value: 'url', label: 'Metadata URL' },
@@ -135,11 +143,11 @@ export function SamlProviderSheet({
         {mode === 'url' ? (
           <Field label="IdP metadata URL">
             <TextInput
+              disabled={busy}
               type="url"
               value={metadataUrl}
               onChange={(e) => {
-                setMetadataUrl(e.target.value);
-                setDirtyMetadata(true);
+                form.change('metadata', { ...metadata, metadataUrl: e.target.value });
               }}
               placeholder="https://idp.example.com/metadata"
             />
@@ -147,12 +155,12 @@ export function SamlProviderSheet({
         ) : mode === 'xml' ? (
           <Field label="IdP metadata XML">
             <Textarea
+              disabled={busy}
               mono
               rows={6}
               value={metadataXml}
               onChange={(e) => {
-                setMetadataXml(e.target.value);
-                setDirtyMetadata(true);
+                form.change('metadata', { ...metadata, metadataXml: e.target.value });
               }}
             />
           </Field>
@@ -160,31 +168,31 @@ export function SamlProviderSheet({
           <>
             <Field label="SSO URL">
               <TextInput
+                disabled={busy}
                 type="url"
                 value={entryPoint}
                 onChange={(e) => {
-                  setEntryPoint(e.target.value);
-                  setDirtyMetadata(true);
+                  form.change('metadata', { ...metadata, entryPoint: e.target.value });
                 }}
               />
             </Field>
             <Field label="IdP entity ID">
               <TextInput
+                disabled={busy}
                 value={idpEntityId}
                 onChange={(e) => {
-                  setIdpEntityId(e.target.value);
-                  setDirtyMetadata(true);
+                  form.change('metadata', { ...metadata, idpEntityId: e.target.value });
                 }}
               />
             </Field>
             <Field label="Signing certificate PEM">
               <Textarea
+                disabled={busy}
                 mono
                 rows={6}
                 value={certificate}
                 onChange={(e) => {
-                  setCertificate(e.target.value);
-                  setDirtyMetadata(true);
+                  form.change('metadata', { ...metadata, certificate: e.target.value });
                 }}
               />
             </Field>
@@ -195,10 +203,11 @@ export function SamlProviderSheet({
           hint={`Sign-in button: Continue with ${displayName.trim() || 'SSO'}`}
         >
           <TextInput
+            disabled={busy}
             maxLength={40}
             value={displayName}
             placeholder="SSO"
-            onChange={(e) => setDisplayName(e.target.value)}
+            onChange={(e) => form.change('displayName', e.target.value)}
           />
         </Field>
         <Field
@@ -206,9 +215,10 @@ export function SamlProviderSheet({
           hint="Uses emailAddress NameID when no email attribute is sent."
         >
           <TextInput
+            disabled={busy}
             maxLength={256}
             value={emailAttribute}
-            onChange={(e) => setEmailAttribute(e.target.value)}
+            onChange={(e) => form.change('emailAttribute', e.target.value)}
           />
         </Field>
         <Control
@@ -310,6 +320,17 @@ export function SamlProviderSheet({
         </>
       )}
       <DoneLine>{result}</DoneLine>
+      <EditConflicts
+        conflicts={form.conflicts}
+        labels={{
+          displayName: 'Display name',
+          emailAttribute: 'Email attribute',
+          metadata: 'Identity provider metadata',
+        }}
+        disabled={busy}
+        reset={form.resetConflicts}
+        overwrite
+      />
       <ErrorLine>{error}</ErrorLine>
       <SheetFooter
         note={

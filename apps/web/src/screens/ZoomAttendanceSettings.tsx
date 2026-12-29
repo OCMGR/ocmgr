@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
 import { connectionStartHref } from '../api/browser-session.js';
-import { api, unwrap } from '../api/client.js';
-import { useDraftField } from '../lib/use-draft-field.js';
+import { api, type Json200, unwrap } from '../api/client.js';
+import { useSessionScope } from '../api/screen-request.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -17,10 +17,8 @@ export function ZoomAttendanceSettings({
   config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
-  const initial = config.webinar_attendance === 'all-occurrences' ? 'all-occurrences' : 'latest';
-  const [saved, setSaved] = useState<string>(initial);
-  useEffect(() => setSaved(initial), [initial]);
-  const { value: selection, setValue: setSelection, dirty } = useDraftField(saved);
+  const currentSession = useSessionScope();
+  const saved = config.webinar_attendance === 'all-occurrences' ? 'all-occurrences' : 'latest';
   const save = useMutation({
     mutationFn: async (attendance: string) =>
       unwrap(
@@ -29,12 +27,37 @@ export function ZoomAttendanceSettings({
           body: { config: { webinar_attendance: attendance } },
         }),
       ),
-    onSuccess: (_, attendance) => {
-      setSaved(attendance);
+    onSuccess: async (updated, attendance) => {
+      const queryKey = ['connection', connectionId];
+      if (!currentSession()) return;
+      client.setQueryData<Json200<'get_connection'>>(
+        queryKey,
+        (current) =>
+          current && {
+            ...current,
+            config: updated.config ?? { ...current.config, webinar_attendance: attendance },
+          },
+      );
       void client.invalidateQueries({ queryKey: ['connections'] });
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+      await client.invalidateQueries({ queryKey });
+      // Older connections may omit the setting on read. Keep the confirmed
+      // value in that case, without replacing a newer explicit selection.
+      if (!currentSession()) return;
+      const failed = client.getQueryState(queryKey)?.status === 'error';
+      client.setQueryData<Json200<'get_connection'>>(queryKey, (current) => {
+        if (!current || (!failed && current.config.webinar_attendance !== undefined)) return;
+        return {
+          ...current,
+          config: {
+            ...current.config,
+            webinar_attendance: updated.config?.webinar_attendance ?? attendance,
+          },
+        };
+      });
     },
   });
+  const form = useEditForm(connectionId, { attendance: saved }, { pending: save.isPending });
+  const { value: selection, setValue: setSelection, dirty } = form.field('attendance');
   return (
     <Disclosure title="Webinar attendance">
       <form

@@ -7,6 +7,7 @@ import { docsUrl } from '../../lib/docs.js';
 import { agentSessionHref } from '../../lib/href.js';
 import { messagingLabel } from '../../lib/messaging.js';
 import { Field, Select, TextInput } from '../../ui/Field.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
@@ -125,6 +126,7 @@ export function SendCard({
 }) {
   const {
     postable,
+    connectionsLoaded,
     setConnectionId,
     chosen,
     kind,
@@ -199,6 +201,7 @@ export function SendCard({
             <>
               <SlackTargetPicker
                 connections={postable}
+                connectionsLoaded={connectionsLoaded}
                 connectionId={chosen}
                 onConnectionChange={(id) => {
                   setConnectionId(id);
@@ -365,10 +368,14 @@ export function AgentPane({
               onChange={(e) => setChosen(e.target.value)}
             >
               {loading && <option value="">Loading agents…</option>}
-              {!loading && !destinationId && (
-                <option value="" disabled>
-                  Agent unavailable. Choose another agent.
-                </option>
+              {!loading && (
+                <HeldOption
+                  value={choice}
+                  choices={[...routines, ...agents].map((a) => a.id)}
+                  loaded={!subscriptions.isError || choice.startsWith('cr_')}
+                  requireReselection
+                  unavailable="Agent unavailable. Choose another agent."
+                />
               )}
               {routines.length > 0 && (
                 <optgroup label="Claude routines">

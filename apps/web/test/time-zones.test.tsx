@@ -169,6 +169,34 @@ describe('the morning summary', () => {
     return { ...mountAt('/attention?preferences=true'), saved };
   };
 
+  it('drops daily reminders when an initially off summary is turned on and back off', async () => {
+    const { user, saved } = open('Europe/London');
+    server.use(
+      http.get('/v1/attention-notifications', () =>
+        HttpResponse.json({ settings: { ...settings, summary: false, daily: [] } }),
+      ),
+    );
+    await user.selectOptions(await screen.findByLabelText('A request needs my input'), 'daily');
+    const summary = screen.getByLabelText('Weekdays at');
+    expect(summary).toBeChecked();
+    await user.click(summary);
+    await user.click(screen.getByRole('button', { name: 'Save preferences' }));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ enabled: true, summary: false, daily: [] });
+  });
+
+  it('never submits workspace first-failure alerts for a personal target', async () => {
+    const { user, saved } = open('Europe/London');
+    server.use(
+      http.get('/v1/attention-notifications', () =>
+        HttpResponse.json({ settings: { ...settings, first_failure: true } }),
+      ),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Save preferences' }));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ target: 'personal', first_failure: false });
+  });
+
   it('holds the time and the target steady while preferences are saving', async () => {
     const hold = deferredResponse();
     const { user, saved } = open('Europe/London', hold.promise);

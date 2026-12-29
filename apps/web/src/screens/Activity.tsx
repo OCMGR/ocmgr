@@ -45,6 +45,7 @@ import { eventVerb, typeOptions, workspaceSources } from '../lib/activity-types.
 import { importRouteChunk } from '../lib/chunk-reload.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
@@ -1063,7 +1064,7 @@ function FilterMenu({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) apply();
+              if (isEnter(e)) apply();
             }}
             className="w-[220px]"
           />,
@@ -1894,6 +1895,7 @@ function RouteActivity({
               </div>
               <SlackTargetPicker
                 connections={picker.postable}
+                connectionsLoaded={picker.connectionsLoaded}
                 connectionId={picker.chosen}
                 onConnectionChange={(id) => {
                   picker.setConnectionId(id);

@@ -6,7 +6,7 @@
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayPolicy } from '../src/api/gateways.js';
@@ -789,4 +789,14 @@ describe('the field vocabulary', () => {
       previewVerdict({ references: [], would_call: true, distinct_members: 0, reason: null }),
     ).toBe('Would go through. No references to resolve.');
   });
+});
+
+it('ignores Enter during composition in the tool input', async () => {
+  const { user, sheet } = await openGateway();
+  const input = sheet.getByLabelText('Add tool');
+  await user.type(input, 'ship');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  expect(input).toHaveValue('ship');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(sheet.getByRole('button', { name: 'Remove ship' })).toBeVisible();
 });

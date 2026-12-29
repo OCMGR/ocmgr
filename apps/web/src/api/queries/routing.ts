@@ -11,6 +11,7 @@ import {
   unwrap,
 } from '../client.js';
 import type { operations } from '../schema.js';
+import { useSessionScope } from '../screen-request.js';
 import { ROUTING_RULES_KEY } from './keys.js';
 
 /**
@@ -128,6 +129,7 @@ export function useCreateRoutingRule() {
 }
 
 export function useUpdateRoutingRule() {
+  const current = useSessionScope();
   const client = useQueryClient();
   return useMutation<CreatedRoutingRule, Error, { id: string } & Partial<RoutingRuleDraft>>({
     mutationFn: async ({ id, ...rest }) =>
@@ -137,6 +139,17 @@ export function useUpdateRoutingRule() {
           body: ruleBody(rest),
         }),
       ),
+    onSuccess: (updated, { id }) => {
+      if (!current()) return;
+      client.setQueryData<RoutingRuleList>(
+        ROUTING_RULES_KEY,
+        (data) =>
+          data && {
+            ...data,
+            rules: data.rules.map((item) => (item.id === id ? { ...item, ...updated } : item)),
+          },
+      );
+    },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ROUTING_RULES_KEY });
       void client.invalidateQueries({ queryKey: ['digest'] });

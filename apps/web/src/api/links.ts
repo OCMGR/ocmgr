@@ -190,6 +190,7 @@ function useLinkCacheUpdates() {
     onSuccess: (link: TrackedLink, _variables: unknown, generation: number | undefined) => {
       if (generation !== sessionGeneration(client)) return;
       client.setQueryData(['tracked-link', link.id], link);
+      void client.invalidateQueries({ queryKey: ['tracked-link', link.id], exact: true });
       void client.invalidateQueries({ queryKey: ['tracked-links'] });
     },
   };

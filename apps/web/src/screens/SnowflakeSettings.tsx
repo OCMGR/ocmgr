@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
-import { recordConnectionSettings } from '../api/queries/connections.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { docsUrl } from '../lib/docs.js';
-import { useFieldEdits } from '../lib/use-field-edits.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -24,6 +25,7 @@ export function SnowflakeSettings({
   config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
+  const record = useRecordConnectionSettings();
   const table = typeof config.table === 'string' ? config.table : 'OCMGR_MEMBERS';
   const saved: Tables = {
     schema: typeof config.schema === 'string' ? config.schema : 'PUBLIC',
@@ -36,11 +38,11 @@ export function SnowflakeSettings({
           ? 'OCMGR_ORGANISATIONS'
           : table,
   };
-  const { values: selection, dirty, set, reset } = useFieldEdits(saved);
+  const form = useEditForm(connectionId, saved);
+  const { values: selection, dirty, change: set, conflicts } = form;
   const save = useMutation({
     mutationFn: async () => {
-      const patch: Partial<Tables> = {};
-      for (const { key } of fields) if (selection[key] !== saved[key]) patch[key] = selection[key];
+      const patch = { ...form.patch };
       // Changing the members table would otherwise silently move the legacy
       // organisation fallback too. Keep the displayed organisation target.
       if (patch.table !== undefined && typeof config.organisations_table !== 'string')
@@ -51,8 +53,8 @@ export function SnowflakeSettings({
           body: { config: patch },
         }),
       );
-      recordConnectionSettings(client, updated);
-      reset();
+      record(updated, connectionId);
+      form.clearSubmitted();
     },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['connections'] });
@@ -75,7 +77,7 @@ export function SnowflakeSettings({
         className="flex flex-col items-start gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (dirty && !save.isPending) save.mutate();
+          if (dirty && !save.isPending && !conflicts.length) save.mutate();
         }}
       >
         {fields.map(({ key, label }) => (
@@ -94,7 +96,13 @@ export function SnowflakeSettings({
             />
           </Field>
         ))}
-        <Control type="submit" disabled={!dirty || save.isPending}>
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ ...Object.fromEntries(fields.map((f) => [f.key, f.label])) }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+        />
+        <Control type="submit" disabled={!dirty || save.isPending || conflicts.length > 0}>
           {save.isPending ? 'Saving…' : 'Save table settings'}
         </Control>
         <ErrorLine>{save.error?.message}</ErrorLine>

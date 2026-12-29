@@ -29,6 +29,7 @@ import {
 } from '../api/queries.js';
 import { useSegmentFields, useSegmentStatus, useSegments } from '../api/segments.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
 import { sourceDisplayName, sourceName } from '../lib/language.js';
 import { chipsToFilter, isOrganisationId } from '../lib/member-filter.js';
@@ -679,7 +680,7 @@ function SearchBox() {
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
+        if (isEnter(e)) commit();
       }}
       phone
       className="w-full md:w-[220px]"

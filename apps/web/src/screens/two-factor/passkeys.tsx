@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
   addPasskey,
@@ -8,6 +8,9 @@ import {
   removePasskey,
   renamePasskey,
 } from '../../api/passkeys.js';
+import { useSessionScope } from '../../api/screen-request.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
@@ -27,7 +30,7 @@ export function Passkeys({
   const [error, setError] = useState<unknown>(null);
   const [removing, setRemoving] = useState<Passkey | null>(null);
   const [renaming, setRenaming] = useState<Passkey | null>(null);
-  const [name, setName] = useState('');
+
   const supported = passkeysSupported();
   const run = async (fn: () => Promise<unknown>) => {
     if (busy) return;
@@ -35,7 +38,8 @@ export function Passkeys({
     setError(null);
     try {
       await fn();
-      await keys.refetch();
+      if (renaming) void keys.refetch();
+      else await keys.refetch();
       onChange();
     } catch (err) {
       setError(err);
@@ -90,7 +94,6 @@ export function Passkeys({
             onClick={() => {
               setError(null);
               setRenaming(key);
-              setName(key.name);
             }}
           >
             Rename
@@ -137,31 +140,79 @@ export function Passkeys({
         </Overlay>
       )}
       {renaming && (
-        <Overlay title="Rename passkey" onClose={() => setRenaming(null)}>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run(async () => {
-                await renamePasskey(renaming.id, name.trim());
-                setRenaming(null);
-              });
-            }}
-          >
-            <FactorError error={error} email={email} callback="/account" />
-            <label htmlFor="passkey-name">Name</label>
-            <TextInput
-              id="passkey-name"
-              value={name}
-              maxLength={100}
-              onChange={(event) => setName(event.target.value)}
-            />
-            <Control type="submit" disabled={busy || !name.trim()}>
-              Save
-            </Control>
-          </form>
-        </Overlay>
+        <RenamePasskey
+          passkey={keys.data?.find((k) => k.id === renaming.id) ?? renaming}
+          busy={busy}
+          error={error}
+          email={email}
+          close={() => setRenaming(null)}
+          run={run}
+        />
       )}
     </div>
+  );
+}
+
+function RenamePasskey({
+  passkey,
+  busy,
+  error,
+  email,
+  close,
+  run,
+}: {
+  passkey: Passkey;
+  busy: boolean;
+  error: unknown;
+  email: string;
+  close: () => void;
+  run: (fn: () => Promise<unknown>) => Promise<void>;
+}) {
+  const client = useQueryClient();
+  const current = useSessionScope();
+  const form = useEditForm(passkey.id, { name: passkey.name }, { pending: busy });
+  const { value: name, setValue: setName } = form.field('name');
+  return (
+    <Overlay
+      title="Rename passkey"
+      onClose={() => {
+        if (!busy) close();
+      }}
+    >
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            await renamePasskey(passkey.id, name.trim());
+            if (!current()) return;
+            client.setQueryData<Passkey[]>(['auth', 'passkeys'], (keys) =>
+              keys?.map((k) => (k.id === passkey.id ? { ...k, name: name.trim() } : k)),
+            );
+            close();
+          });
+        }}
+      >
+        <FactorError error={error} email={email} callback="/account" />
+        <label htmlFor="passkey-name">Name</label>
+        <TextInput
+          id="passkey-name"
+          disabled={busy}
+          value={name}
+          maxLength={100}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ name: 'Name' }}
+          disabled={busy}
+          reset={form.resetConflicts}
+          overwrite
+        />
+        <Control type="submit" disabled={busy || !name.trim()}>
+          Save
+        </Control>
+      </form>
+    </Overlay>
   );
 }
