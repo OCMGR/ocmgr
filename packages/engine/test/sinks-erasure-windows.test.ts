@@ -24,6 +24,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
+import { addIdentityFragment } from '../src/fragments.js';
 import { createTag } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
@@ -314,5 +315,58 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
   it('erasing B redacts B’s record and none of A’s', async () => {
     const f = await scenario({ pre: true, window: true, post: true });
     expect(await redacted(f.ws, f.sink.id, f.bea)).toEqual([f.bea]);
+  });
+
+  it('erasing A redacts and rewrites the record of a member A’s correction was split off to', async () => {
+    const f = await scenario({ pre: true, post: true });
+    const fact = await t.db.tenant(f.ws, (tx) =>
+      addIdentityFragment(tx, {
+        memberId: f.adaNow,
+        source: 'manual',
+        field: 'title',
+        value: 'typed for A',
+        actor: by,
+      }),
+    );
+    await tick();
+    const link = await t.db.tenant(f.ws, async (tx) =>
+      (
+        await tx.execute<{ id: string }>(sql`
+          select id from links
+          where removed_at is null and ${fact.identityId}::uuid in (a_identity_id, b_identity_id)`)
+      ).rows.map((row) => row.id),
+    );
+    expect(link).toHaveLength(1);
+    await t.db.tenant(f.ws, (tx) =>
+      unmergeLink(tx, link[0] as string, { by, reason: 'not theirs', allowPinned: true }),
+    );
+    const holder = await t.db.tenant(f.ws, async (tx) => {
+      const [row] = await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, fact.identityId));
+      return row?.memberId as string;
+    });
+    expect(holder).not.toBe(f.adaNow);
+    await tick();
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.sinkDeliveries).values({
+        sinkId: f.sink.id,
+        eventId: crypto.randomUUID(),
+        memberId: holder,
+        status: 'sent',
+        sentAt: new Date(),
+        farId: `far-${holder}`,
+        sentFields: { ocmgr_title: 'typed for A' },
+      }),
+    );
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow, holder].sort());
+    const event = await erasureEvent(f.ws);
+    expect(
+      (await deliveries(f.ws, f.sink.id, holder)).filter(
+        (r) => r.eventId === rewriteEventId(event, holder),
+      ),
+    ).toHaveLength(1);
   });
 });

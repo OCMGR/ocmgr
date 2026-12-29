@@ -1,8 +1,9 @@
-import { erasureSubjects, schema, scopeOverlapsWhere, type TenantTx } from '@ocmgr/db';
+import { schema, scopeOverlapsWhere, type TenantTx } from '@ocmgr/db';
 import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { sinkSelects } from './configuration.js';
 import { sinkHasCopy } from './delivery.js';
+import { memberCopyIds } from './member-copies.js';
 import {
   type EnqueuedSinkDelivery,
   insertSinkDeliveries,
@@ -62,12 +63,12 @@ export async function enqueueAnalyticsEvent(
   const id = event.payload.member_id;
   if (typeof id !== 'string') return [];
   if (event.topic === 'member.redacted') {
-    const scope = await erasureSubjects(
+    const scope = await memberCopyIds(
       tx,
       [id],
       Array.isArray(event.payload.identity_ids)
-        ? { accounts: event.payload.identity_ids as string[] }
-        : {},
+        ? (event.payload.identity_ids as string[])
+        : undefined,
     );
     const out: EnqueuedSinkDelivery[] = [];
     // Even an unattempted test contains personal data. Preserve copy evidence

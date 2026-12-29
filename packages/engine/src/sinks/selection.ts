@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
   type ErasureScope,
-  erasureSubjects,
   isWorkspaceId,
   schema,
   type TenantTx,
@@ -29,6 +28,7 @@ import {
 import { possibleSinkCopy, warehouseMergeOwed } from './copy-evidence.js';
 import { memberWasErased, sinkHasCopy } from './delivery.js';
 import { readWithReceiptProbePlan, underestimatedHistory } from './history-plan.js';
+import { memberCopyIds } from './member-copies.js';
 import { organisationCopyIsLive } from './organisation-cleanup.js';
 import {
   type EnqueuedSinkDelivery,
@@ -1057,30 +1057,4 @@ export async function sinksHoldingOrganisationCopies(
           )})
       )`,
     );
-}
-
-/**
- * Every member id under which a sink may hold a copy of the erased person, and
- * when: the erased member, each tombstone that died holding their accounts,
- * and each id that held their accounts for a while — the survivor of a merge
- * that was later undone, which keeps its id and its record over there.
- *
- * A merge preserves the old record key, so a person merged away has a record
- * over there under their old id too. Which ids are *theirs*, and over which
- * spans, is the rule `redactMember` itself erases by (`erasureSubjects`),
- * not `merged_into`: a split leaves the loser pointing at the other person,
- * and following it would redact that person's
- * copy and miss the erased one's. A windowed id's record is redacted when a
- * delivery reached it inside a window (`sinkHasCopy`); the record is one
- * record, so the other person's copy under that id is blanked with it, and
- * an upsert ordered after the redact writes it again (`rewriteOtherCopy`). `accounts` is the event's
- * `identity_ids`, the accounts the erasure was about, because the sweep may
- * run after a later merge has changed what the erased id holds.
- */
-export async function memberCopyIds(
-  tx: TenantTx,
-  ids: readonly string[],
-  accounts?: readonly string[],
-): Promise<ErasureScope> {
-  return erasureSubjects(tx, ids, accounts === undefined ? {} : { accounts });
 }

@@ -52,6 +52,7 @@ import {
   clearMemberLabels,
   closeScopeAt,
   type ErasureScope,
+  emptiedFactWindows,
   erasureSubjects,
   type LabelRestoration,
   labelMovesNaming,
@@ -66,6 +67,7 @@ import {
   type TenantTx,
   type UnattributableHistory,
   WRITE_STAMP,
+  widenScope,
   withoutRestored,
 } from '@ocmgr/db';
 import type { MemberUpdateDeltas } from '@ocmgr/events';
@@ -390,6 +392,8 @@ interface UnfinishedErasure {
   closedAt: Date;
   twins: SourceTwin[];
   tombstoned: Awaited<ReturnType<typeof twinOnlyHolders>>;
+  /** Provenance identities it emptied, whose keys and holders still say so. */
+  provenance: string[];
 }
 
 async function unfinishedErasure(
@@ -419,13 +423,16 @@ async function unfinishedErasure(
   if (first === undefined) return null;
   const twins = new Map<string, SourceTwin>();
   const tombstoned = new Map<string, UnfinishedErasure['tombstoned'][number]>();
+  const provenance = new Set<string>();
   for (const row of rows) {
     const after = (row.after ?? {}) as {
+      provenance?: string[];
       twins?: SourceTwin[];
       tombstoned?: UnfinishedErasure['tombstoned'];
     };
     for (const twin of after.twins ?? []) twins.set(twin.identityId, twin);
     for (const holder of after.tombstoned ?? []) tombstoned.set(holder.memberId, holder);
+    for (const id of after.provenance ?? []) provenance.add(id);
   }
   const decidedAt = (first.after as { decidedAt?: unknown } | null)?.decidedAt;
   return {
@@ -433,6 +440,7 @@ async function unfinishedErasure(
     closedAt: typeof decidedAt === 'string' ? new Date(decidedAt) : first.createdAt,
     twins: [...twins.values()],
     tombstoned: [...tombstoned.values()],
+    provenance: [...provenance],
   };
 }
 
@@ -533,6 +541,7 @@ async function erasurePlan(tx: TenantTx, memberId: string) {
     holderIds,
     scope,
     alreadyErased,
+    emptiedProvenance: unfinished?.provenance ?? [],
     alreadyMarked: new Set(unfinished?.tombstoned.map((h) => h.memberId)),
   };
 }
@@ -912,7 +921,15 @@ export async function redactMember(
      */
     const provenance = await eraseWindowedProvenance(tx, provenanceObservations, now);
     result.observations += provenance.observations;
-    const windowedProvenance = provenance.identityIds;
+    const windowedProvenance = [
+      ...new Set([...plan.emptiedProvenance, ...provenance.identityIds]),
+    ].sort();
+    // Where those facts went after they were written: a correction can be split
+    // off onto a member that never held one of the person's accounts, and a
+    // fact written during a wrong merge can stay with, or leave with, the other
+    // person. Copies of the golden records built from them go too.
+    const factWindows = await emptiedFactWindows(tx, windowedProvenance);
+    const records = widenScope(scope, factWindows);
     if (identityIds.length > 0) {
       // Bettermode hashes its external activity id: the root's postId lives
       // only in its payload, so resolve shared thread copies before clearing it.
@@ -1083,8 +1100,8 @@ export async function redactMember(
      * is whole. An active member's is derived from the accounts it holds now,
      * none of which is this person's, or a twin whose values were just nulled;
      * it is blanked here when it was built while it held
-     * theirs, or from an override just emptied, and rebuilt from what it
-     * holds in the second transaction.
+     * theirs, or from an override or a fact just emptied, and rebuilt from
+     * what it holds in the second transaction.
      */
     const rebuilt = new Set(
       overrides.map((o) => o.memberId).filter((id) => !erasedIds.includes(id)),
@@ -1096,9 +1113,13 @@ export async function redactMember(
         or(
           sql`${memberProfiles.memberId} = any(${sql.param(erasedIds)}::uuid[])`,
           and(
-            inScope(memberProfiles.memberId),
+            sql`${memberProfiles.memberId} = any(${sql.param(records.memberIds)}::uuid[])`,
             or(
-              scopeWhere(scope, sql`${memberProfiles.memberId}`, sql`${memberProfiles.updatedAt}`),
+              scopeWhere(
+                records,
+                sql`${memberProfiles.memberId}`,
+                sql`${memberProfiles.updatedAt}`,
+              ),
               sql`${memberProfiles.memberId} = any(${sql.param([...rebuilt])}::uuid[])`,
             ),
           ),
@@ -1107,7 +1128,7 @@ export async function redactMember(
       .returning({ memberId: memberProfiles.memberId });
     result.profileCleared = profile.length > 0;
     // Ids rebuilt in the second transaction: never an erased or tombstoned one.
-    const others = scope.memberIds.filter((id) => !erasedIds.includes(id));
+    const others = records.memberIds.filter((id) => !erasedIds.includes(id));
     const activeOthers =
       others.length === 0
         ? []
@@ -1131,7 +1152,7 @@ export async function redactMember(
           and e.topic = 'activity.created' and e.redacted_at is null
       where a.workspace_id = ${tx.workspaceId}::uuid
         and a.identity_id = any(${sql.param(identityIds)}::uuid[])`);
-    await redactOutboundEvents(tx, scope, identityIds, now);
+    await redactOutboundEvents(tx, scope, identityIds, now, factWindows);
 
     // Wait for event and dispatch writers before cases, then take a fresh
     // snapshot for signals queued by a writer holding a case.
@@ -1187,6 +1208,7 @@ export async function redactMember(
           decidedAt: decidedAt.toISOString(),
           ...(twins.length > 0 ? { twins } : {}),
           ...(tombstonedIds.length > 0 ? { tombstoned: tombstoned } : {}),
+          ...(windowedProvenance.length > 0 ? { provenance: windowedProvenance } : {}),
           notes: erasedNotes.length,
           observations: result.observations,
           activityEvents: result.activityEvents,

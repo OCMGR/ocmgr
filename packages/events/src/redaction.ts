@@ -1,4 +1,13 @@
-import { type ErasureScope, schema, scopeWhere, type TenantTx, wholeScope } from '@ocmgr/db';
+import {
+  type ErasureScope,
+  type ErasureWindow,
+  schema,
+  scopeOverlapsWhere,
+  scopeWhere,
+  type TenantTx,
+  wholeScope,
+  widenScope,
+} from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { ORGANISATION_IDENTITY_KEYS, ORGANISATION_IDENTITY_TOPICS } from './catalogue.js';
 
@@ -54,8 +63,15 @@ export async function redactOutboundEvents(
   subjectsOrScope: ErasureScope | readonly string[],
   identityIds: readonly string[],
   now: Date,
+  /**
+   * Spans in which a live member's golden record held a fact this erasure
+   * emptied (`emptiedFactWindows`). Only an event carrying that record is a
+   * copy of it; the member's activity in the same span is its own.
+   */
+  factWindows: readonly ErasureWindow[] = [],
 ): Promise<void> {
   const scope = isScope(subjectsOrScope) ? subjectsOrScope : wholeScope(subjectsOrScope);
+  const records = widenScope(scope, factWindows);
   const events = schema.outboundEvents;
   // Keep these events routable: a dissolution is still owed to every sink
   // holding a copy. Only its four identifying fields are personal. For rows
@@ -65,8 +81,8 @@ export async function redactOutboundEvents(
   const topics = sql`${sql.param([...ORGANISATION_IDENTITY_TOPICS])}::text[]`;
   await tx.execute(sql`
     update outbound_events e set payload = e.payload - ${keys}, organisation_subject_member_id = null
-    where e.organisation_subject_member_id = any(${sql.param(scope.memberIds)}::uuid[])
-      and ${scopeWhere(scope, sql`e.organisation_subject_member_id`, sql`e.created_at`)}
+    where e.organisation_subject_member_id = any(${sql.param(records.memberIds)}::uuid[])
+      and ${scopeWhere(records, sql`e.organisation_subject_member_id`, sql`e.created_at`)}
   `);
   const erased = sql`${sql.param(scope.erased)}::uuid[]`;
   const legacy = await tx.execute<{ id: string }>(sql`
@@ -115,6 +131,12 @@ export async function redactOutboundEvents(
            or (${events.topic} not in ${SOURCE_TIMED_TOPICS}
                and ${scopeWhere(scope, sql`named.id`, sql`${events.occurredAt}`)}))
      ))
+    or (${events.payload} ? 'profile' and ${scopeOverlapsWhere(
+      { windows: [...factWindows] },
+      sql`${events.payload}->>'member_id'`,
+      sql`${events.createdAt}`,
+      sql`${events.createdAt}`,
+    )})
     or ${events.payload}->>'identity_id' = any(${identities})
     or ${events.payload}->'identity_ids' ?| ${identities}
     or ${events.payload}->>'a_identity_id' = any(${identities})

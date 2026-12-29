@@ -56,7 +56,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
         SOURCES.map((source) => ({
           memberId,
           source,
-          field: 'bio' as const,
+          field: 'title' as const,
           value: `${label} via ${source}`,
           actor: by,
         })),
@@ -89,6 +89,17 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
       return JSON.stringify(row?.attrs ?? {});
     });
   }
+
+  /** Every event about `memberId`, as a destination would still be sent it. */
+  const eventText = (ws: string, memberId: string) =>
+    t.db.tenant(ws, async (tx) =>
+      JSON.stringify(
+        await tx
+          .select({ payload: schema.outboundEvents.payload })
+          .from(schema.outboundEvents)
+          .where(sql`${schema.outboundEvents.payload}->>'member_id' = ${memberId}`),
+      ),
+    );
 
   const memberOf = (ws: string, identityId: string) =>
     t.db.tenant(ws, async (tx) => {
@@ -175,6 +186,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expectAll(kept, 'before bea');
     expectAll(kept, 'after bea');
     expect(await profileText(ws, b)).not.toContain(label);
+    expect(await eventText(ws, b)).not.toContain(label);
     await t.db.tenant(ws, async (tx) => {
       const refs = await tx.select().from(schema.ephemeralRefs);
       expect(refs).toHaveLength(1);
@@ -195,6 +207,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expectAll(kept, 'before ada');
     expectAll(kept, 'after ada');
     expect(await profileText(ws, adaNow)).not.toContain('window via');
+    expect(await eventText(ws, adaNow)).not.toContain('window via');
     expect(await profileText(ws, adaNow)).toContain('via');
   });
 
@@ -209,6 +222,69 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expectAll(await provenanceValues(ws, other.memberId), 'bystander');
     expectAll(await provenanceValues(ws, b), 'before bea');
   });
+
+  /*
+   * A correction can leave the person it was typed on without any account
+   * going with it: somebody removes its link, and the fact is a member of its
+   * own. The erasure empties the fact there, so that member's profile, which
+   * was built from it, has to be built again. An erasure that stopped between
+   * its two transactions has already emptied it, and the re-run finds no value
+   * to say which member that was.
+   */
+  for (const interrupted of [false, true])
+    it(`rebuilds the member a correction was split off to (interrupted first: ${interrupted})`, async () => {
+      const ws = await seedWorkspace(t.system);
+      const ada = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        await seedIngestRun(tx, connection);
+        const ada = await seedIdentity(tx, connection, { activity: 1 });
+        await recomputeProfiles(tx, [ada.memberId]);
+        return ada;
+      });
+      await facts(ws, ada.memberId, 'typed');
+      await tick();
+      const carriers = await t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute<{ id: string; link: string }>(sql`
+            select i.id, l.id as link from identities i
+            join connections c on c.id = i.connection_id
+            join links l on l.removed_at is null and i.id in (l.a_identity_id, l.b_identity_id)
+            where i.member_id = ${ada.memberId}::uuid and c.name = 'manual'`)
+          ).rows,
+      );
+      expect(carriers).toHaveLength(1);
+      const [carrier] = carriers;
+      if (!carrier) throw new Error('Missing carrier');
+      await t.db.tenant(ws, (tx) =>
+        unmergeLink(tx, carrier.link, { by, reason: 'typed on the wrong one', allowPinned: true }),
+      );
+      const holder = await memberOf(ws, carrier.id);
+      expect(holder).not.toBe(ada.memberId);
+      expect(await profileText(ws, holder)).toContain('typed via manual');
+      expect(await eventText(ws, holder)).toContain('typed via manual');
+      await tick();
+      const erase = (db: TestDatabase['db']) =>
+        redactMember(db, ws, { memberId: ada.memberId, reason: 'erasure request' });
+      if (interrupted) {
+        await expect(
+          erase({
+            ...t.db,
+            redactor: async (workspaceId, run) => {
+              await t.db.redactor(workspaceId, run);
+              throw new Error('stopped between the two');
+            },
+          }),
+        ).rejects.toThrow('stopped between the two');
+        expect(await profileText(ws, holder)).toBe('{}');
+      }
+      await erase(t.db);
+      expect(await provenanceValues(ws, holder)).toEqual([]);
+      expect(await profileText(ws, holder)).not.toContain('typed via');
+      expect(await eventText(ws, holder)).not.toContain('typed via');
+    });
+
   /** Until `n` transactions wait on an advisory lock, read from outside the tenant pool. */
   async function queued(n: number) {
     for (let i = 0; i < 400; i += 1) {

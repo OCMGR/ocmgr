@@ -108,7 +108,7 @@
  * hold it, and while it still holds it the window is open.
  */
 import { type SQL, sql } from 'drizzle-orm';
-import { auditEvents, identities, members } from './schema/index.js';
+import { auditEvents, identities, members, observations } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
 
 /** A span during which a member id held one of the erased person's accounts. */
@@ -789,6 +789,48 @@ export async function identityWindows(
     )
   ).rows;
   return (await accountHistories(tx, rows)).windows;
+}
+
+/**
+ * The spans a member's golden record may have been built from a provenance fact
+ * an erasure emptied (`eraseWindowedProvenance`): from the earliest such fact on
+ * each identity, wherever the identity went after. A fact that left the members
+ * of the scope with a split is still the erased person's, and so is every copy
+ * of the record built from it: a stored profile, an event carrying one, a CRM
+ * or warehouse row. What was written about that member for any other reason is
+ * its own, so these spans are for copies of the record only and never join
+ * the scope's.
+ */
+export async function emptiedFactWindows(
+  tx: TenantTx,
+  identityIds: readonly string[],
+): Promise<ErasureWindow[]> {
+  if (identityIds.length === 0) return [];
+  const since = new Map(
+    (
+      await tx.execute<{ id: string; since: string | Date }>(sql`
+        select o.identity_id as id, min(o.created_at) as since from ${observations} o
+        where o.identity_id = any(${idList(identityIds)}::uuid[]) and o.redacted_at is not null
+        group by o.identity_id`)
+    ).rows.map((row) => [row.id, new Date(row.since).getTime() - SKEW_MS]),
+  );
+  return (await identityWindows(tx, identityIds)).flatMap((w) => {
+    const from = since.get(w.identityId);
+    if (from === undefined || (w.to !== null && w.to.getTime() < from)) return [];
+    return [
+      { memberId: w.memberId, from: new Date(Math.max(from, w.from?.getTime() ?? from)), to: w.to },
+    ];
+  });
+}
+
+/** `scope` with more spans: what a caller reads copies of a golden record by. */
+export function widenScope(scope: ErasureScope, windows: readonly ErasureWindow[]): ErasureScope {
+  if (windows.length === 0) return scope;
+  return {
+    ...scope,
+    windows: [...scope.windows, ...windows],
+    memberIds: [...new Set([...scope.memberIds, ...windows.map((w) => w.memberId)])].sort(),
+  };
 }
 
 /**
