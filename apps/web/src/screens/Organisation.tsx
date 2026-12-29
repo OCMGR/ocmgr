@@ -138,6 +138,11 @@ function OrganisationPage() {
   const organisationSinks =
     sinks.data?.sinks.filter((s) => s.subject === 'organisation' && s.enabled) ?? [];
   const exclusion = useOrganisationExclusion();
+  const closeExclusion = () => {
+    setExcluding(false);
+    setReason('');
+    exclusion.reset();
+  };
   const toast = useToast();
   const restore = () => {
     if (!o) return;
@@ -613,7 +618,7 @@ function OrganisationPage() {
             {excluding && (
               <Overlay
                 title="Not an organization?"
-                onClose={() => !exclusion.isPending && setExcluding(false)}
+                onClose={() => !exclusion.isPending && closeExclusion()}
                 width="max-w-[480px]"
               >
                 <p className="text-base">
@@ -629,6 +634,7 @@ function OrganisationPage() {
                 <Field label="Reason (optional)">
                   <Textarea
                     maxLength={500}
+                    disabled={exclusion.isPending}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                   />
@@ -637,7 +643,7 @@ function OrganisationPage() {
                   <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
                 )}
                 <div className="flex justify-end gap-2">
-                  <Control disabled={exclusion.isPending} onClick={() => setExcluding(false)}>
+                  <Control disabled={exclusion.isPending} onClick={closeExclusion}>
                     Cancel
                   </Control>
                   <Control
@@ -647,7 +653,7 @@ function OrganisationPage() {
                         { id: o.key ?? o.id, ...(reason.trim() ? { reason: reason.trim() } : {}) },
                         {
                           onSuccess: () => {
-                            setExcluding(false);
+                            closeExclusion();
                             toast({
                               message: 'Marked not an organization',
                               action: { label: 'Undo', run: requestRestore },
