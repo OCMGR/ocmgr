@@ -21,6 +21,10 @@ import { Avatar, CrossIcon, cx, Kbd, SearchIcon } from './primitives.js';
 
 export type SearchPick = { kind: 'member'; id: string } | { kind: 'organisation'; key: string };
 
+function pickKey(pick: SearchPick) {
+  return pick.kind === 'member' ? `member:${pick.id}` : `org:${pick.key}`;
+}
+
 export function Search({
   open,
   onClose,
@@ -40,7 +44,7 @@ export function Search({
   const input = useRef<HTMLInputElement>(null);
   const [term, setTerm] = useState('');
   const [settled, setSettled] = useState('');
-  const [at, setAt] = useState(0);
+  const [highlight, setHighlight] = useState<string>();
   /*
    * The field is `term`; the query uses `settled` after a 180ms delay.
    * Putting every keystroke into the query key would create a cache entry and
@@ -74,12 +78,15 @@ export function Search({
     [members, orgs],
   );
 
-  /*
-   * Keep the highlight within the current list. An arrow pressed while a
-   * request is pending or while the previous term's longer list is visible
-   * must not leave `at` beyond the rows, with nothing for Enter to open.
-   */
-  const current = Math.max(0, Math.min(at, picks.length - 1));
+  // Members can arrive after organizations and shift every company down.
+  // Keep an explicit selection on the same row as the list fills in.
+  const selected = picks.findIndex((pick) => pickKey(pick) === highlight);
+  const current = Math.max(0, selected);
+  function highlightRow(index: number) {
+    const pick = picks[index];
+    if (term !== settled || !pick) return;
+    setHighlight(pickKey(pick));
+  }
 
   useEffect(() => {
     if (term === settled) return;
@@ -93,19 +100,20 @@ export function Search({
    * answer so a quick "grace⏎" cannot open somebody from the previous list.
    */
   const [enterPending, setEnterPending] = useState(false);
-  const answered = !query.isPending && !(searchingOrgs && orgQuery.isPending);
+  const answered =
+    !query.isPending && (members.length > 0 || !searchingOrgs || !orgQuery.isPending);
   useEffect(() => {
-    if (!enterPending || term !== settled || !answered) return;
+    if (!open || !enterPending || term !== settled || !answered) return;
     setEnterPending(false);
     const pick = picks[0];
     if (pick !== undefined) onPick(pick);
-  }, [enterPending, term, settled, answered, picks, onPick]);
+  }, [open, enterPending, term, settled, answered, picks, onPick]);
 
   useEffect(() => {
     if (!open) {
       setTerm('');
       setSettled('');
-      setAt(0);
+      setHighlight(undefined);
       setEnterPending(false);
     }
   }, [open]);
@@ -124,24 +132,29 @@ export function Search({
             value={term}
             onChange={(e) => {
               setTerm(e.target.value);
-              setAt(0);
+              setHighlight(undefined);
               setEnterPending(false);
             }}
+            onCompositionStart={() => setEnterPending(false)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setAt(Math.max(0, Math.min(picks.length - 1, current + 1)));
+                setEnterPending(false);
+                highlightRow(Math.min(picks.length - 1, current + 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setAt(Math.max(0, current - 1));
+                setEnterPending(false);
+                highlightRow(Math.max(0, current - 1));
               } else if (e.key === 'Enter') {
-                // Wait for the settled term's member results too: without them,
-                // the first pick could be a company whose answer arrives first.
-                if (term !== settled || !answered) {
+                // With no explicit selection, wait for members before assuming
+                // that a company appearing first is the best match.
+                if (term !== settled || (selected < 0 && !answered)) {
                   setSettled(term);
                   setEnterPending(true);
                   return;
                 }
+                setEnterPending(false);
                 const pick = picks[current];
                 if (pick !== undefined) onPick(pick);
               }
@@ -163,7 +176,7 @@ export function Search({
               onClick={() => {
                 setTerm('');
                 setSettled('');
-                setAt(0);
+                setHighlight(undefined);
                 setEnterPending(false);
                 input.current?.focus();
               }}
@@ -195,7 +208,7 @@ export function Search({
             key={member.memberId}
             type="button"
             onClick={() => onPick({ kind: 'member', id: member.memberId })}
-            onMouseEnter={() => setAt(index)}
+            onMouseEnter={() => highlightRow(index)}
             className={cx(
               'flex min-h-row items-center gap-3 border-b border-rule py-2 text-left truncate md:min-h-0 md:items-baseline md:gap-2 md:rounded-control md:border-0 md:px-3',
               index === current && 'bg-wash',
@@ -240,7 +253,7 @@ export function Search({
               key={o.id}
               type="button"
               onClick={() => onPick({ kind: 'organisation', key: o.key ?? o.id })}
-              onMouseEnter={() => setAt(index)}
+              onMouseEnter={() => highlightRow(index)}
               className={cx(
                 'flex min-h-row items-center gap-3 border-b border-rule py-2 text-left truncate md:min-h-0 md:items-baseline md:gap-2 md:rounded-control md:border-0 md:px-3',
                 index === current && 'bg-wash',
@@ -294,13 +307,16 @@ export function Search({
 
 /** Literal matching, with no query text interpreted as markup or a regex. */
 function SearchName({ name, term }: { name: string; term: string }) {
-  const at = term ? name.toLocaleLowerCase().indexOf(term.toLocaleLowerCase()) : -1;
-  if (at < 0) return name;
+  if (!term || term.length > name.length) return name;
+  // Lowercasing can change the length of a name. Match in the original string.
+  const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(literal, 'iu').exec(name);
+  if (!match) return name;
   return (
     <>
-      {name.slice(0, at)}
-      <span className="font-semibold md:font-normal">{name.slice(at, at + term.length)}</span>
-      {name.slice(at + term.length)}
+      {name.slice(0, match.index)}
+      <span className="font-semibold md:font-normal">{match[0]}</span>
+      {name.slice(match.index + match[0].length)}
     </>
   );
 }

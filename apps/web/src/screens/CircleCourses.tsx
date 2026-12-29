@@ -27,18 +27,18 @@ export function CircleCourses({
   const memberStillUsed =
     Boolean(config.chatAccessCheck) ||
     (Array.isArray(config.attendanceEvents) && config.attendanceEvents.length > 0);
-  const [member, setMember] = useState(initialMember);
+  const [memberDraft, setMemberDraft] = useState<string>();
+  const member = memberDraft ?? initialMember;
   const [courses, setCourses] = useState(initialCourses);
   const [token, setToken] = useState('');
   const [enabled, setEnabled] = useState(Boolean(initialCourses));
-  const dirty =
-    Boolean(token) ||
-    member !== initialMember ||
-    courses !== initialCourses ||
-    enabled !== Boolean(initialCourses);
+  // A walk pins the ordered IDs, independent of the separators used to enter them.
+  const courseIds = enabled ? courses.split(/[\s,]+/).filter(Boolean) : [];
+  const nextMember = enabled ? member : memberStillUsed ? initialMember : '';
+  const scopeChanged = nextMember !== initialMember || courseIds.join(', ') !== initialCourses;
+  const dirty = Boolean(token) || enabled !== Boolean(initialCourses) || (enabled && scopeChanged);
   const save = useScreenRequest(
     async () => {
-      const courseIds = enabled ? courses.split(/[\s,]+/).filter(Boolean) : [];
       if (
         enabled &&
         (!/^[1-9]\d*$/.test(member) ||
@@ -53,11 +53,7 @@ export function CircleCourses({
             params: { path: { id: connectionId } },
             body: {
               config: {
-                headlessMemberId: enabled
-                  ? member || null
-                  : memberStillUsed
-                    ? initialMember || null
-                    : null,
+                headlessMemberId: nextMember || null,
                 courseIds,
               },
               ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
@@ -72,11 +68,9 @@ export function CircleCourses({
     },
     () => {
       setToken('');
-      const nextMember = enabled ? member : memberStillUsed ? initialMember : '';
-      if (nextMember !== initialMember || (enabled ? courses : '') !== initialCourses)
-        onScopeChange?.();
+      if (scopeChanged) onScopeChange?.();
       if (!enabled) {
-        setMember(memberStillUsed ? initialMember : '');
+        setMemberDraft(undefined);
         setCourses('');
       }
       void client.invalidateQueries({ queryKey: ['connection', connectionId] });
@@ -128,7 +122,7 @@ export function CircleCourses({
                 value={member}
                 inputMode="numeric"
                 disabled={save.isPending}
-                onChange={(event) => setMember(event.target.value)}
+                onChange={(event) => setMemberDraft(event.target.value)}
               />
             </Field>
             <Field label="Course IDs" className="w-full">

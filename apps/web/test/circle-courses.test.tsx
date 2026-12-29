@@ -217,13 +217,17 @@ it('asks for a restart when the selection changes, not when only the token does'
     <QueryClientProvider client={client}>
       <CircleCourses
         connectionId="circle-test"
-        config={{ headlessMemberId: '2', courseIds: ['10'] }}
+        config={{ headlessMemberId: '2', courseIds: ['10', '12'] }}
         onScopeChange={onScopeChange}
       />
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
   await user.click(screen.getByText('Course quiz results'));
+  const ids = screen.getByLabelText('Course IDs');
+  await user.clear(ids);
+  await user.type(ids, '10  12,');
+  expect(screen.getByRole('button', { name: 'Save course settings' })).toBeDisabled();
   await user.type(screen.getByLabelText('Headless Auth token'), 'synthetic-secret');
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await screen.findByRole('status');
