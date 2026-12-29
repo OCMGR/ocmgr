@@ -228,6 +228,27 @@ export async function analyticsMemberEligible(tx: TenantTx, memberId: string): P
   );
 }
 
+/** A group is sent for a company with a selected community member. */
+export async function analyticsGroupSelected(
+  tx: TenantTx,
+  sink: Pick<LoadedSink['sink'], 'filter' | 'config'>,
+  organisationId: string,
+): Promise<boolean> {
+  if (!AnalyticsSinkConfig.parse(sink.config).groups) return false;
+  const people = await tx
+    .select({ id: schema.organisationMembers.memberId })
+    .from(schema.organisationMembers)
+    .where(eq(schema.organisationMembers.organisationId, organisationId));
+  const filter = SinkFilter.parse(sink.filter);
+  for (const member of people)
+    if (
+      (await analyticsMemberEligible(tx, member.id)) &&
+      (await sinkSelects(tx, filter, member.id))
+    )
+      return true;
+  return false;
+}
+
 /** Called under the delivery's graph and member fences, before vendor I/O.
  * far_id is reserved even on an ambiguous attempt; retries can never re-key. */
 export async function analyticsProperties(
@@ -247,22 +268,8 @@ export async function analyticsProperties(
       row.organisationId,
     );
     let clear = row.action === 'dissolve' || !org;
-    if (!clear) {
-      const people = await tx
-        .select({ id: schema.organisationMembers.memberId })
-        .from(schema.organisationMembers)
-        .where(eq(schema.organisationMembers.organisationId, row.organisationId));
-      let selected = false;
-      for (const member of people)
-        if (
-          (await analyticsMemberEligible(tx, member.id)) &&
-          (await sinkSelects(tx, SinkFilter.parse(loaded.sink.filter), member.id))
-        ) {
-          selected = true;
-          break;
-        }
-      if (!selected) clear = true;
-    }
+    if (!clear && !(await analyticsGroupSelected(tx, loaded.sink, row.organisationId)))
+      clear = true;
     if (clear && row.action !== 'dissolve') {
       const prior = (
         await tx.execute(sql`select id from sink_deliveries where sink_id = ${row.sinkId}::uuid

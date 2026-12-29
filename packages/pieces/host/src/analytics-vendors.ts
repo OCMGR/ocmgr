@@ -1,4 +1,4 @@
-import { textPrefix } from '@ocmgr/core';
+import { HELD_ERASURE_PREFIXES, textPrefix } from '@ocmgr/core';
 import { z } from 'zod';
 import type {
   AnalyticsAdapter,
@@ -474,8 +474,7 @@ const mixpanelDeletionPath = (ctx: AnalyticsContext, id = '') =>
 const posthogPersons = (ctx: AnalyticsContext) =>
   `${posthogHost(ctx, true)}/api/projects/${PostHogConnectionConfig.parse(ctx.config).projectId}/persons/`;
 // Persisted verbatim so adding the token can release just these erasures.
-export const SEGMENT_NO_DELETION_TOKEN =
-  'Nothing was sent to Segment on this attempt. Add publicApiToken to the connection. This erasure is retried hourly.';
+export const SEGMENT_NO_DELETION_TOKEN = `${HELD_ERASURE_PREFIXES.token}. Add publicApiToken to the connection. This erasure is retried hourly.`;
 const SEGMENT_WRITE_ONLY_NOTICE =
   'Write key saved, not checked. Datum cannot delete a person from Segment until you add a Public API token.';
 async function requestDeletion(

@@ -14,6 +14,7 @@ export const HELD_ERASURE_PREFIXES = {
   refused: 'The vendor refused this erasure',
   unanswered: 'The vendor has not completed this erasure',
   local: 'Erasure needs local repair',
+  token: 'Nothing was sent to Segment on this attempt',
 } as const;
 
 export const DeliveryWindowDays = z

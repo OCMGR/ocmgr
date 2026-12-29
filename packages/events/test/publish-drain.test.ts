@@ -9,8 +9,10 @@ import {
   databaseUrl,
   freshDatabase,
   pauseHosting,
+  seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { recordEventsDeliverySince } from '../src/availability.js';
 import { type EventsPublishPayload, eventsJobs } from '../src/jobs.js';
 import {
   claimPublishBatch,
@@ -403,25 +405,34 @@ describe.skipIf(databaseUrl() === null)('workspace drains', () => {
     });
   });
   // models/Publish.tla, finding P1.
-  it.each(['a failed call', 'a crash during the call'] as const)(
+  it.each([
+    'a failed call',
+    'a failed call before the start of delivery is known',
+    'a crash during the call',
+  ] as const)(
     'keeps an event automatic after a person publishes it by hand and it ends in %s',
     async (ending) => {
-      const ws = await seedDeliveryWorkspace(t);
+      const known = ending !== 'a failed call before the start of delivery is known';
+      const ws = known ? await seedDeliveryWorkspace(t) : await seedWorkspace(t.system);
       const [event, stopped] = await t.db.tenant(ws, (tx) => recordEvents(tx, fixture(2)));
       if (!event || !stopped) throw Error('missing event');
       await t.superuser.query(
         'update outbound_publications set attempts=1, publish_stopped_at=now() where id=$1',
         [stopped.id],
       );
-      if (ending === 'a failed call') {
+      if (ending !== 'a crash during the call') {
         const offline = {
           publish: async () => {
             throw new OutpostPublishError('offline', true);
           },
-          health: async () => ({ ok: true }),
+          health: async () => ({ ok: known }),
         } as unknown as EventsClient;
         const byHand = (id: string) =>
-          publishRecordedEvents((run) => t.db.tenant(ws, run), ws, offline, { event_id: id });
+          publishRecordedEvents((run) => t.db.tenant(ws, run), ws, offline, {
+            event_id: id,
+            // Before the start is known, only a request for older events sends.
+            ...(known ? {} : { since: '2000-01-01T00:00:00Z' }),
+          });
         expect(await byHand(event.id)).toMatchObject({ published: 0 });
         await byHand(stopped.id);
       } else {
@@ -436,6 +447,8 @@ describe.skipIf(databaseUrl() === null)('workspace drains', () => {
         publishedAt: null,
       });
 
+      if (!known)
+        await t.db.tenant(ws, (tx) => recordEventsDeliverySince(tx, new Date(Date.now() - 60_000)));
       const publish = vi.fn(async (_e: { id: string }) => {}),
         c = context();
       const jobs = eventsJobs({ client: () => ({ publish }) as unknown as EventsClient });

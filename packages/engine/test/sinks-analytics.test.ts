@@ -2158,4 +2158,105 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(usage.find((u) => u.metric === 'events_out')?.count).toBe(0);
     expect(usage.find((u) => u.metric === 'events_out_backfill')?.count).toBe(3);
   });
+
+  it.each([
+    ['no filter', undefined],
+    ['a member filter', { filter: { field: 'contact.tags', op: 'any_of', value: ['champion'] } }],
+  ])(
+    'K3: a group cleanup goes out when a second sink on the connection has %s',
+    async (_l, filter) => {
+      const f = await fixture({ user_key: 'member_id', groups: true });
+      const organisationId = randomUUID();
+      await t.db.tenant(f.ws, async (tx) => {
+        await tx.insert(schema.organisations).values({
+          id: organisationId,
+          key: 'domain:acme.io',
+          kind: 'email_domain',
+          name: 'Acme',
+          domain: 'acme.io',
+          memberCount: 1,
+        });
+        await tx
+          .insert(schema.organisationMembers)
+          .values({ organisationId, memberId: f.memberId });
+        await setEventsIncludePersonalData(tx, true);
+        await tagMember(tx, { memberId: f.memberId, tag: 'champion' });
+        const second = await createSink(tx, {
+          name: 'Champions',
+          mapping: 'amplitude',
+          connectionId: f.connection.id,
+          config: { user_key: 'member_id', groups: true },
+          ...(filter ? { filter } : {}),
+        } as never);
+        await tx
+          .update(schema.sinks)
+          .set({ verifiedAt: new Date() })
+          .where(eq(schema.sinks.id, second.id));
+        await updateSink(tx, second.id, { enabled: true });
+      });
+      const send = async (topic: string) => {
+        const out: string[] = [];
+        for (const row of await enqueue(f, topic, { organisation_id: organisationId }))
+          out.push((await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).status);
+        return out;
+      };
+      expect(await send('organisation.updated')).toEqual(['sent', 'sent']);
+      await t.db.tenant(f.ws, async (tx) => {
+        await tx
+          .delete(schema.organisationMembers)
+          .where(eq(schema.organisationMembers.organisationId, organisationId));
+        await tx.delete(schema.organisations).where(eq(schema.organisations.id, organisationId));
+      });
+      expect(await send('organisation.dissolved')).toEqual(['sent', 'sent']);
+    },
+  );
+
+  it.each([
+    ['ocmgr_organisation', 'skipped'],
+    ['employers', 'sent'],
+  ])(
+    'K3: an old group cleanup beside a replacement that writes group type %s is %s',
+    async (group_type, expected) => {
+      const f = await fixture({ user_key: 'member_id', groups: true });
+      const organisationId = randomUUID();
+      await t.db.tenant(f.ws, async (tx) => {
+        await tx.insert(schema.organisations).values({
+          id: organisationId,
+          key: 'domain:acme.io',
+          kind: 'email_domain',
+          name: 'Acme',
+          domain: 'acme.io',
+          memberCount: 1,
+        });
+        await tx
+          .insert(schema.organisationMembers)
+          .values({ organisationId, memberId: f.memberId });
+        await setEventsIncludePersonalData(tx, true);
+      });
+      const next = async (topic: string) => {
+        const [row] = await enqueue(f, topic, { organisation_id: organisationId });
+        if (!row) throw new Error('missing delivery');
+        return row.deliveryId;
+      };
+      const send = async (id: string) => (await deliverSink(t.db, f.ws, id, f.runtime)).status;
+      expect(await send(await next('organisation.updated'))).toBe('sent');
+      const cleanup = await next('organisation.dissolved');
+      await t.db.tenant(f.ws, async (tx) => {
+        await deleteSink(tx, f.sink.id);
+        const second = await createSink(tx, {
+          name: 'Next',
+          mapping: 'amplitude',
+          connectionId: f.connection.id,
+          config: { user_key: 'member_id', groups: true, group_type },
+        } as never);
+        await tx
+          .update(schema.sinks)
+          .set({ verifiedAt: new Date() })
+          .where(eq(schema.sinks.id, second.id));
+        await updateSink(tx, second.id, { enabled: true });
+      });
+      expect(await send(await next('organisation.updated'))).toBe('sent');
+      expect(await send(cleanup)).toBe(expected);
+    },
+  );
 });

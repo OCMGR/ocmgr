@@ -464,4 +464,63 @@ describe.skipIf(databaseUrl() === null)('sink orderings', () => {
       await set({ status: 'pending' });
     }
   });
+
+  it.each([
+    ['full write', false, 'skipped'],
+    ['partial refresh', true, 'pending'],
+  ])('K1: a later %s leaves the skipped full write %s', async (_l, activityRefresh, expected) => {
+    const s = await setup();
+    await s.record('organisation.created');
+    const [first] = await s.sweep();
+    if (!first) throw new Error('missing write');
+    await s.run((tx) => updateSink(tx, s.sink.id, { enabled: false }));
+    await s.deliver(first.deliveryId);
+    await s.run(async (tx) => {
+      const [row] = await tx.select().from(schema.sinkDeliveries);
+      if (!row) throw new Error('missing row');
+      const { id: _id, sequence: _sequence, eventId: _eventId, ...rest } = row;
+      await tx.insert(schema.sinkDeliveries).values({
+        ...rest,
+        eventId: randomUUID(),
+        status: 'sent',
+        lastError: null,
+        sentAt: new Date(),
+        activityRefresh,
+      });
+    });
+    await s.run((tx) => updateSink(tx, s.sink.id, { enabled: true }));
+    expect((await s.rows()).map((r) => r.status)).toEqual([expected, 'sent']);
+  });
+
+  it('K3: two sinks that wrote a company only before it dissolved do clear it', async () => {
+    const s = await setup();
+    const next = await s.run(async (tx) => {
+      const [old] = await tx.select().from(schema.sinks).where(eq(schema.sinks.id, s.sink.id));
+      if (!old) throw new Error('missing sink');
+      const { id } = await createSink(tx, {
+        name: 'Two',
+        mapping: 'hubspot-companies',
+        connectionId: old.connectionId,
+      });
+      await tx.update(schema.sinks).set({ verifiedAt: new Date() }).where(eq(schema.sinks.id, id));
+      return updateSink(tx, id, { enabled: true });
+    });
+    await s.record('organisation.created');
+    await s.settle();
+    expect(s.far).toEqual({ members: 14, writes: 2 });
+    for (const id of [s.sink.id, next.id])
+      await s.run((tx) => updateSink(tx, id, { enabled: false }));
+    // The company is back before either cleanup runs, but nothing wrote it since.
+    // This clock runs ahead of the database's, so date the two writes back.
+    await s.run((tx) =>
+      tx.update(schema.sinkDeliveries).set({ sentAt: new Date(Date.now() - HOUR) }),
+    );
+    await s.record('organisation.dissolved');
+    await s.settle();
+    const rows = await s.run((tx) => tx.select().from(schema.sinkDeliveries));
+    expect(rows.filter((r) => r.action === 'dissolve').map((r) => r.status)).toEqual([
+      'sent',
+      'sent',
+    ]);
+  });
 });

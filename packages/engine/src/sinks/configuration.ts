@@ -525,7 +525,12 @@ export async function updateSink(
                     ? inArray(later.action, ['redact', 'dissolve'])
                     : or(
                         inArray(later.action, ['redact', 'dissolve']),
-                        and(eq(later.action, 'upsert'), eq(later.status, 'sent')),
+                        // A partial refresh carries only the activity fields.
+                        and(
+                          eq(later.action, 'upsert'),
+                          eq(later.status, 'sent'),
+                          eq(later.activityRefresh, false),
+                        ),
                       ),
                   separateRows && mapping.sink.kind === 'warehouse'
                     ? sql`${recordKey(later)} = ${recordKey(sinkDeliveries)}`

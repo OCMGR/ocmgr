@@ -46,8 +46,10 @@ What the model leaves out:
 - Retries by a person.
 - A second copy of one event with a different delivery ID. This can happen when ordinary publishing and catch-up run at the same time. The two copies have the same `event_id`. The model can show it with the `NoRepeatOfOneEvent` rule, which no configuration requires.
 - A changed retry schedule in Outpost. The code assumes the default one.
-- When the window opens back to a failed delivery (M5). The model does this in the disable step. The code does it when the catch-up job first runs, or when a person switches the destination on, so that a disable does not wait for the delivery history.
-- Two clocks. The code compares retry times from Outpost with its own time for the enable. When they are less than two minutes apart, it waits for the delivery history to show if the retry ran.
+- When the window opens back to a failed delivery (M5). The model does this in the disable step. The code does it when the catch-up job runs, or when a person switches the destination on, so that a disable does not wait for the delivery history. The job looks again for ten minutes, because a failure can reach the history late.
+- A delivery history that takes more than ten seconds to read. The catch-up job then sends nothing in that run.
+- Two clocks. The code compares retry times from Outpost with its own time for the enable. When a retry came due within the last ten minutes, or is due within two minutes of the enable, it waits for the delivery history to show if the retry ran.
+- An attempt that is not in the delivery history yet when a person switches the destination off and on quickly. The model finds this repeat only with `NoRepeatOfOneEvent`. The code waits: for one minute after a disable, catch-up sends no event that Outpost already has and that has no attempt in the history.
 - An event whose transaction stays open for more than 15 minutes (`TimePasses`).
 - Rows from an older release: a window that was opened, and receipts that were recorded, before the repairs.
 
@@ -109,10 +111,12 @@ Two more configurations switch off a rule that the code already keeps, to show w
 What the model leaves out:
 
 - A destination that carries out a request after our call to it has ended. A late write can then replace a newer one.
-- A sink that is replaced while a call of the old one is still running, and two live sinks that write the same record at the same time.
+- A sink that is replaced while a call of the old one is still running, and two live sinks that write the same record at the same time. Two connections to the same table do not see each other.
+- A small difference between our clock and the database's, when the code asks if another sink wrote a company after it was dissolved.
 - Other rows of the same person. For a warehouse of activities, each activity is a record of its own, and the rules compare rows of one activity.
 - Merges. A merge that fails six times stays failed until a person retries it.
 - Filters, backfills, batches of rows in one statement, and analytics destinations, which receive events and not one record.
+- S3, where each delivery is an object of its own. A cleanup there clears only the objects of its own sink, and is never skipped.
 - Holds for a missing credential, a sink that is not verified, and an administrator's confirmation.
 - The rule that skips a write whose fields did not change since the last one that was sent.
 - Time. A retry can come at any moment.

@@ -44,7 +44,7 @@ import { resolveMemberId } from '../member-resolution.js';
 import { organisationReadySql } from '../organisation-community.js';
 import { ORGANISATION_NAME_PERSONAL_AT_MOST } from '../organisation-privacy-threshold.js';
 import { memberActivityMapping } from './activity-refresh.js';
-import { analyticsProperties } from './analytics-render.js';
+import { analyticsGroupSelected, analyticsProperties } from './analytics-render.js';
 import { retargetAnalyticsActivity } from './analytics-retarget.js';
 import {
   analyticsBackoffAttempt,
@@ -277,9 +277,99 @@ export async function skipSinkDelivery(
   const changed = await tx
     .update(sinkDeliveries)
     .set({ status: 'skipped', lastError: reason.slice(0, 2000), leasedUntil: null, updatedAt: now })
-    .where(claimed ? ownsSinkAttempt(claimed) : eq(sinkDeliveries.id, deliveryId))
+    .where(
+      claimed
+        ? ownsSinkAttempt(claimed)
+        : // An owner can close an erasure while this claim is being decided.
+          and(eq(sinkDeliveries.id, deliveryId), eq(sinkDeliveries.status, 'pending')),
+    )
     .returning({ id: sinkDeliveries.id });
   return changed.length > 0;
+}
+
+type OrganisationSink = Pick<
+  typeof sinks.$inferSelect,
+  'id' | 'kind' | 'filter' | 'config' | 'deletedAt'
+>;
+
+/**
+ * The sinks that write the same company record as this one, itself included:
+ * one connection and one mapping, and for an analytics group one group type.
+ * None for S3, where every delivery is an object of its own and a cleanup
+ * clears only the objects of its own sink.
+ */
+async function sharedOrganisationSinks(tx: TenantTx, sinkId: string): Promise<OrganisationSink[]> {
+  const found = await tx
+    .select({
+      id: sinks.id,
+      kind: sinks.kind,
+      mapping: sinks.mapping,
+      filter: sinks.filter,
+      config: sinks.config,
+      deletedAt: sinks.deletedAt,
+    })
+    .from(sinks)
+    .where(
+      sql`(${sinks.connectionId}, ${sinks.mapping}) = (select s.connection_id, s.mapping from sinks s where s.id = ${sinkId})`,
+    );
+  const own = found.find((sink) => sink.id === sinkId);
+  if (!own || own.mapping === 's3-organisations') return [];
+  if (own.kind !== 'analytics') return found;
+  const groupType = (sink: OrganisationSink) => AnalyticsSinkConfig.parse(sink.config).group_type;
+  return found.filter((sink) => groupType(sink) === groupType(own));
+}
+
+/**
+ * Whether one of these sinks sent the company again after this dissolve. In
+ * its own sink the sequence says so. Another sink reads events at its own
+ * speed, so the order of its rows says nothing: what it sent after the company
+ * was dissolved may be the newer write.
+ */
+async function organisationWrittenSince(
+  tx: TenantTx,
+  row: DeliveryRow,
+  organisationId: string,
+  writers: readonly OrganisationSink[],
+): Promise<boolean> {
+  const others = writers.filter((sink) => sink.id !== row.sinkId).map((sink) => sink.id);
+  // A cleanup that no event asked for has only the time of its own row.
+  const dissolvedAt = sql`coalesce(
+    (select e.created_at from outbound_events e where e.id = ${row.eventId}::uuid),
+    (select d.created_at from sink_deliveries d where d.id = ${row.id}::uuid))`;
+  const [written] = writers.length
+    ? await tx
+        .select({ id: sinkDeliveries.id })
+        .from(sinkDeliveries)
+        .where(
+          and(
+            eq(sinkDeliveries.organisationId, organisationId),
+            eq(sinkDeliveries.action, 'upsert'),
+            eq(sinkDeliveries.status, 'sent'),
+            or(
+              and(eq(sinkDeliveries.sinkId, row.sinkId), gt(sinkDeliveries.sequence, row.sequence)),
+              others.length
+                ? and(
+                    inArray(sinkDeliveries.sinkId, others),
+                    sql`${sinkDeliveries.sentAt} >= ${dissolvedAt}`,
+                  )
+                : undefined,
+            ),
+          ),
+        )
+        .limit(1)
+    : [];
+  return written !== undefined;
+}
+
+/** Whether this sink would write the company as it is now. */
+async function organisationSelected(
+  tx: TenantTx,
+  sink: OrganisationSink,
+  organisationId: string,
+): Promise<boolean> {
+  return sink.kind === 'analytics'
+    ? analyticsGroupSelected(tx, sink, organisationId)
+    : organisationSinkSelects(tx, SinkFilter.parse(sink.filter), organisationId);
 }
 
 /** Attempts are refundable; the exact lease deadline also distinguishes claims. */
@@ -511,51 +601,24 @@ export async function deliverSink(
       return { wait: hold.seconds, sweepWakes: true as const };
     };
     if (subject.kind === 'organisation' && subject.id) {
-      // Sinks with one connection and one mapping write the same record, and an
-      // archived one still owes the cleanup of what it sent. A dissolve claims
-      // under the exclusive fence, so nobody else can claim, and the company
-      // cannot come back, between these checks and its lease.
-      const siblings = await tx
-        .select({ id: sinks.id, filter: sinks.filter, deletedAt: sinks.deletedAt })
-        .from(sinks)
-        .where(
-          sql`(${sinks.connectionId}, ${sinks.mapping}) = (select s.connection_id, s.mapping from sinks s where s.id = ${row.sinkId})`,
-        );
-      const others = siblings.filter((sink) => sink.id !== row.sinkId).map((sink) => sink.id);
-      if (row.action === 'dissolve') {
-        // Another sink reads events at its own speed, so the order of its rows
-        // says nothing about this one: any write it sent may be the newer one.
-        const [written] = await tx
-          .select({ id: sinkDeliveries.id })
-          .from(sinkDeliveries)
-          .where(
-            and(
-              eq(sinkDeliveries.organisationId, subject.id),
-              eq(sinkDeliveries.action, 'upsert'),
-              eq(sinkDeliveries.status, 'sent'),
-              or(
-                and(
-                  eq(sinkDeliveries.sinkId, row.sinkId),
-                  gt(sinkDeliveries.sequence, row.sequence),
-                ),
-                others.length ? inArray(sinkDeliveries.sinkId, others) : undefined,
-              ),
-            ),
-          )
-          .limit(1);
-        // The company came back and was written again. Clearing the record now
-        // would undo that write, and nothing would send it again. A company
-        // that is still gone is cleared, whatever was written before.
-        if (written)
-          for (const sink of siblings)
-            if (
-              sink.deletedAt === null &&
-              (await organisationSinkSelects(tx, SinkFilter.parse(sink.filter), subject.id))
-            ) {
-              await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED, now());
-              return { skipped: SINK_COMPANY_RETURNED };
-            }
-      }
+      // Several sinks can write one record, and an archived one still owes the
+      // cleanup of what it sent. A dissolve claims under the exclusive fence, so
+      // nobody else can claim, and the company cannot come back, between these
+      // checks and its lease.
+      const writers = await sharedOrganisationSinks(tx, row.sinkId);
+      const others = writers.filter((sink) => sink.id !== row.sinkId).map((sink) => sink.id);
+      // The company came back and was written again. Clearing the record now
+      // would undo that write, and nothing would send it again. A company that
+      // is still gone is cleared, whatever was written before.
+      if (
+        row.action === 'dissolve' &&
+        (await organisationWrittenSince(tx, row, subject.id, writers))
+      )
+        for (const sink of writers)
+          if (sink.deletedAt === null && (await organisationSelected(tx, sink, subject.id))) {
+            await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED, now());
+            return { skipped: SINK_COMPANY_RETURNED };
+          }
       if (others.length) {
         const [busy] = await tx
           .select({ id: sinkDeliveries.id })

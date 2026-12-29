@@ -1292,8 +1292,9 @@ function attemptUpdate(tx: TenantTx, automaticJobId?: string) {
           // must not take it away: spent and unowned, it would never be offered
           // again if this call failed. The claim time keeps it claimable, as
           // stale-owner recovery does. Stopped and replayed rows stay manual,
-          // and so do events from before delivery was set up.
-          publishClaimedAt: sql`case when ${automaticClaimable} and ${automaticDeliveryEligible(tx)}
+          // and so do events from before delivery was set up, once it is
+          // known when that was.
+          publishClaimedAt: sql`case when ${automaticClaimable} and (${automaticDeliveryEligible(tx)}) is not false
             then coalesce(${outboundPublications.publishClaimedAt}, now())
             else ${outboundPublications.publishClaimedAt} end`,
         }

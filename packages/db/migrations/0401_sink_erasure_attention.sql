@@ -24,6 +24,7 @@ BEGIN
       NEW.last_error LIKE 'The vendor refused this erasure%'
       OR NEW.last_error LIKE 'The vendor has not completed this erasure%'
       OR NEW.last_error LIKE 'Erasure needs local repair%'
+      OR NEW.last_error LIKE 'Nothing was sent to Segment on this attempt%'
      ) THEN 'failed'
      WHEN NEW.status='pending' AND NEW.attempts>0 AND NEW.last_error IS NOT NULL AND EXISTS (
       SELECT 1 FROM attention_preferences WHERE workspace_id=NEW.workspace_id AND recipient='workspace' AND settings->>'enabled'='true' AND settings->>'first_failure'='true'
