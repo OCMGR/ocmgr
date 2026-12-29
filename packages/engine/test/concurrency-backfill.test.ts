@@ -54,7 +54,7 @@ class Source {
           ingestRunId: ctx.ingestRunId,
           source: 'generic' as const,
         };
-        const observed = new Date(Date.UTC(2026, 0, this.version)).toISOString();
+        const observed = new Date(Date.now() - 86_400_000 + this.version * 1000).toISOString();
         return {
           fragments: [
             {

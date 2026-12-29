@@ -553,7 +553,9 @@ export class World {
 
   /** A webhook: stored, then processed by whichever worker gets there first. */
   private deliver(person: Person, count: number): Op {
-    const at = new Date(Date.UTC(2026, this.below(9), 1 + this.below(27))).toISOString();
+    const at = new Date(
+      Date.now() - (this.below(9) * 30 + 1 + this.below(27)) * 86_400_000,
+    ).toISOString();
     const fact = (field: string, value: string, verified = false) => ({
       source: person.source,
       externalId: person.externalId,
