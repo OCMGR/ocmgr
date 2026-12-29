@@ -430,6 +430,36 @@ it('keeps a delayed validation failure with its original file', async () => {
   }
 });
 
+it('names the file when an import stops after its columns were edited', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { server } = await import('./server.js');
+  const gate = deferredResponse();
+  let started = false;
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [csvSource] })),
+    http.patch('/v1/connections/:id', () => HttpResponse.json({ id: csvSource.id })),
+    http.post('/v1/connections/:id/csv-upload', async () => {
+      started = true;
+      await gate.promise;
+      return HttpResponse.json(
+        { error: { code: 'USAGE', message: 'Batch refused' } },
+        { status: 400 },
+      );
+    }),
+  );
+  const { user } = mountAt('/import');
+  await choose('Email,Full Name\nada@example.test,Ada\n');
+  await user.click(screen.getByText('Use suggested mapping'));
+  await user.selectOptions(await screen.findByLabelText('Import into'), csvSource.id);
+  await user.click(screen.getByRole('button', { name: 'Import rows' }));
+  await waitFor(() => expect(started).toBe(true));
+  await user.selectOptions(screen.getByLabelText('Map Full Name'), '');
+  expect(screen.queryByLabelText('Import into')).toBeNull();
+  gate.resolve();
+  expect(await screen.findByText('contacts.csv was not fully imported')).toBeVisible();
+  expect(screen.getByText('Batch refused')).toBeVisible();
+});
+
 it('validates uploaded rows against an existing source without changing its mapping', async () => {
   const { HttpResponse, http } = await import('msw');
   const { recorded, server } = await import('./server.js');

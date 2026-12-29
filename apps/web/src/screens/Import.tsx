@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Connection, type ConnectionList, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useConnections } from '../api/queries/connections.js';
-import { useScreenScope } from '../api/screen-request.js';
+import { useScreenScope, useSessionScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { csvMappings, importCommands } from '../csv-import.js';
@@ -24,6 +24,7 @@ import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Panel } from '../ui/primitives.js';
 import { Page, PageHeader } from '../ui/Shell.js';
+import { useToast } from '../ui/Toast.js';
 
 export function Import() {
   return useCanWrite() ? (
@@ -317,6 +318,8 @@ function BrowserImport({ file, proposal }: { file: File; proposal: Proposal }) {
   const connections = useConnections();
   const client = useQueryClient();
   const currentScreen = useScreenScope();
+  const currentSession = useSessionScope();
+  const toast = useToast();
   const uploadable = (connections.data?.connections ?? []).filter(acceptsUpload);
   const [target, setTarget] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
@@ -410,7 +413,12 @@ function BrowserImport({ file, proposal }: { file: File; proposal: Proposal }) {
       void client.invalidateQueries({ queryKey: ['connections'] });
     } catch (error) {
       setProgress('');
-      setFailure(error instanceof Error ? error.message : 'The file could not be imported.');
+      const message = error instanceof Error ? error.message : 'The file could not be imported.';
+      setFailure(message);
+      // Editing a column or picking another file closes this section while its
+      // batches are still going. Some rows may be in, so say which file stopped.
+      if (!dryRun && !currentScreen() && currentSession())
+        toast({ message: `${file.name} was not fully imported`, detail: message, tone: 'error' });
     } finally {
       setBusy(false);
     }
