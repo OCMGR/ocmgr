@@ -96,8 +96,12 @@ export function MembersBulk({
   const email = session.data?.user?.email;
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const choices = (connections.data?.connections ?? []).filter(isMessagingConnection);
-  // Once the dialog opens, a change in the connection list isn't a new choice.
-  const slack = confirm ? choices.find((c) => c.id === confirm.connectionId) : choices[0];
+  // The dialog opens on the connection chosen last. Once it is open, a change in
+  // the connection list isn't a new choice.
+  const [chosen, setChosen] = useState('');
+  const slack = confirm
+    ? choices.find((c) => c.id === confirm.connectionId)
+    : (choices.find((c) => c.id === chosen) ?? choices[0]);
   const service = provider(slack);
   const discovery = useDiscoveredTargets(confirm ? slack?.id : undefined);
   const why =
@@ -234,6 +238,7 @@ export function MembersBulk({
             ) : (
               <TagMenu
                 people={selection.ids}
+                choice={selection.choice}
                 onPick={(tag, remove) => apply('tag', tag, tag, remove)}
               />
             )}
@@ -341,7 +346,10 @@ export function MembersBulk({
               label="Messaging connection"
               disabled={cards.isPending}
               value={slack?.id ?? ''}
-              onChange={(e) => setConfirm({ ...confirm, connectionId: e.target.value })}
+              onChange={(e) => {
+                setChosen(e.target.value);
+                setConfirm({ ...confirm, connectionId: e.target.value });
+              }}
             >
               {!slack && (
                 <option disabled value="">
@@ -362,9 +370,11 @@ export function MembersBulk({
 }
 function TagMenu({
   people,
+  choice,
   onPick,
 }: {
   people: ReadonlySet<string>;
+  choice: object;
   onPick: (tag: string, remove: boolean) => void;
 }) {
   const {
@@ -378,7 +388,7 @@ function TagMenu({
     canTag,
     problem,
     submit,
-  } = useTagChoices(people);
+  } = useTagChoices(people, choice);
   return (
     <Menu
       label={

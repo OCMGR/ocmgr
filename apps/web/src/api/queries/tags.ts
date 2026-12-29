@@ -30,20 +30,23 @@ export function useTags(query = '', includeArchived = false) {
 
 /**
  * The tags a bulk Tag menu offers this person, and what the name typed in it
- * means for the people ticked.
+ * means for the people ticked. `choice` changes when the person ticks somebody
+ * else, but not when a reload drops somebody.
  */
-export function useTagChoices(people: ReadonlySet<string>, preview = false) {
+export function useTagChoices(people: ReadonlySet<string>, choice: object, preview = false) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
   const [missing, setMissing] = useState<string>();
-  // Keep a draft when reopening for the same recipients. A new selection
-  // starts a new operation in both the Members and segment menus.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: selection identity is the reset boundary.
+  // Keep a draft when reopening for the same recipients. A selection the person
+  // changes starts a new operation in both the Members and segment menus. When
+  // a reload drops somebody, the draft stays: clearing it would turn a removal
+  // being typed back into an addition.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the person's choice is the reset boundary.
   useLayoutEffect(() => {
     setDraft('');
     setRemove(false);
     setMissing(undefined);
-  }, [people]);
+  }, [choice]);
   const all = useTags();
   const matching = useTags(draft.trim());
   const canTag = useCanTag();

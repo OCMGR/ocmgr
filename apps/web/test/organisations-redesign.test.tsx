@@ -346,6 +346,33 @@ it.each(['rename', 'remove'])('discards the CRM plan on destination %s', async (
   expect(review).toBeEnabled();
 });
 
+it('reads the destinations again when the preview names one renamed elsewhere', async () => {
+  const renamed = { ...accountSink, name: 'Renamed' };
+  let reads = 0;
+  server.use(
+    http.get('/v1/sinks', () => {
+      reads += 1;
+      return HttpResponse.json({
+        sinks: [reads === 1 ? accountSink : renamed],
+        total: 1,
+        limit: 200,
+      });
+    }),
+    http.post('/v1/sinks/:id/send', () => preview(renamed)),
+  );
+  const { user } = mountAt('/organisations');
+  for (const o of companies)
+    await user.click(await screen.findByRole('checkbox', { name: `Select ${o.name}` }));
+  const open = screen.getByRole('button', { name: 'Send to CRM' });
+  await waitFor(() => expect(open).toBeEnabled());
+  await user.click(open);
+  await user.click(screen.getByRole('button', { name: 'Review send' }));
+  await screen.findByRole('option', { name: /^Renamed/ });
+  await user.click(screen.getByRole('button', { name: 'Review send' }));
+  expect(await screen.findByText(/^Write 1 company to Renamed/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send 1' })).toBeEnabled();
+});
+
 it('tracks lost confirmations independently across destinations', async () => {
   const confirmations: string[] = [];
   server.use(

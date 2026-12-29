@@ -447,6 +447,9 @@ describe('Members redesign bulk actions', () => {
     await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
     const picker = () => screen.getByLabelText('Messaging connection');
     await user.selectOptions(picker(), 'South');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
+    expect(picker()).toHaveValue('South');
     const refresh = async (next: typeof choices) => {
       connections = next;
       await act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
