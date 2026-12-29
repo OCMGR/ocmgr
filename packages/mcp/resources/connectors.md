@@ -1034,7 +1034,9 @@ also need a timestamp. Exclusion headers still prevent one export shape from
 claiming another. These scores describe header similarity, not identity evidence.
 For an activity file, a near spelling helps to choose the stream, but only the
 timestamp is proposed from one. Datum leaves other near spellings unmapped,
-because the column could hold message text.
+because the column could hold message text. If the person column is only a near
+spelling, the plan arrives without it and Datum refuses the plan. Assign that
+column first.
 
 Preview without keeping a connection or importing data:
 
@@ -1092,10 +1094,11 @@ Use the actual scores returned by the proposal. To change a field, pass the
 complete `columns` array to `ocmgr connection update CONNECTION_ID --config
 '{"columns":[...]}' --json`. Mark an operator correction with `edited: true`;
 the original score remains the detector's evidence, not a new confidence claim.
-Set `field: null` to retain a column of a contacts file as custom data, or to
-leave out a column of an activity file. Repeated headers, duplicate
-target fields, unknown fields and a plan without a usable key are refused.
-Reordering headers is safe. Adding, deleting or renaming a header requires
+Set `field: null` to remove a column's assignment. The rules above for unmapped
+columns then apply: a contacts file keeps the column as custom data, and an
+activity file leaves it out unless it is one of the exceptions. Repeated headers,
+duplicate target fields, unknown fields and a plan without a usable key are
+refused. Reordering headers is safe. Adding, deleting or renaming a header requires
 reviewing a new plan. To explicitly re-detect an existing connection, update
 with `{"mapping":"auto","columns":null}`; this replaces the saved plans.
 A directory path reads only files directly inside it; subdirectories are not
