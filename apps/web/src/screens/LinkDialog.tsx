@@ -25,6 +25,7 @@ import {
 } from '../api/links.js';
 import { useDraftField } from '../lib/use-draft-field.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, QrIcon, ShuffleIcon, TickIcon } from '../ui/primitives.js';
 import { QrCode } from '../ui/QrCode.js';
@@ -345,9 +346,9 @@ export function LinkDialog({
         </div>
 
         {link && conflict && (
-          <p role="alert">
+          <ErrorLine>
             A field you edited changed elsewhere. Saving will replace the newer value.
-          </p>
+          </ErrorLine>
         )}
         {failure !== null && <p className="text-base text-ink">{failure}</p>}
         <div className="flex items-center justify-end gap-2">

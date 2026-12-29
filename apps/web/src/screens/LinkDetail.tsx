@@ -21,6 +21,7 @@ import { useDraftField } from '../lib/use-draft-field.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
 import { useCopy, useShareLink } from '../ui/Copy.js';
 import { Select, Textarea } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, CopyIcon } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
@@ -248,10 +249,10 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
         className="w-full"
       />
       {!disabled && conflict && (
-        <p role="alert">
+        <ErrorLine>
           The note changed while you were editing. Save to replace it or cancel to see the latest
           note.
-        </p>
+        </ErrorLine>
       )}
       {!disabled && dirty && (
         <div className="flex gap-2">

@@ -206,10 +206,10 @@ function AllFormSettings({
           </Field>
         )}
         {conflict && (
-          <p role="alert">
+          <ErrorLine>
             A saved identity field changed while you were editing. Saving will replace the newer
             value.
-          </p>
+          </ErrorLine>
         )}
         <Control type="submit" disabled={!form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}

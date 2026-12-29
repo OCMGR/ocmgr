@@ -181,3 +181,44 @@ it('refreshes a rejected configuration before retrying without losing the sync e
   await screen.findByText(/Settings saved and access verified/);
   expect(attempts[1]).toEqual({ expectedConfig: latest, config: { enabled: true } });
 });
+
+it('saves again after a verify restores the authorization and rewrites the stored config', async () => {
+  let config: Record<string, unknown> = {
+    messages: false,
+    enabled: false,
+    _reauthPriorStatus: 'active',
+  };
+  const expected: unknown[] = [];
+  server.use(
+    http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })),
+    http.patch('/v1/connections/:id', async ({ request }) => {
+      const body = (await request.json()) as Record<'config' | 'expectedConfig', object>;
+      expected.push(body.expectedConfig);
+      config = { ...config, ...body.config };
+      return HttpResponse.json({ id: 'c1', config });
+    }),
+    http.post('/v1/connections/:id/verify', () => {
+      const { _reauthPriorStatus: _, ...rest } = config;
+      config = rest;
+      return HttpResponse.json({ ok: true, message: 'Connected.' });
+    }),
+  );
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  await user.click(await screen.findByRole('checkbox', { name: 'Read message activity' }));
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['connection', 'c1'])).toMatchObject({
+      config: { messages: true, enabled: false },
+    }),
+  );
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['connection', 'c1'])).not.toHaveProperty(
+      'config._reauthPriorStatus',
+    ),
+  );
+  await user.click(screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' }));
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await waitFor(() => expect(expected).toHaveLength(2));
+  expect(expected[1]).toEqual({ messages: true, enabled: false });
+});

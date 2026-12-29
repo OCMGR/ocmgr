@@ -114,10 +114,10 @@ export function Team({ isOwner }: { isOwner: boolean }) {
         <p className="text-base text-muted">Only a workspace owner can change these settings.</p>
       )}
       {(domainField.conflict || hoursField.conflict) && (
-        <p role="alert">
+        <ErrorLine>
           Workspace settings changed while you were editing. Save to replace the fields you edited
           or cancel to see the latest values.
-        </p>
+        </ErrorLine>
       )}
       <ErrorLine id="team-error">{failure}</ErrorLine>
       <div className="flex flex-wrap items-center justify-between gap-4">

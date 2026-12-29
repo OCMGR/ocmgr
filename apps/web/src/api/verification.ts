@@ -89,7 +89,11 @@ export function useSaveAndVerify({
       if (currentSession()) return verifyConnection(connectionId, kind);
     },
     onSettled: () => {
-      if (currentSession()) void client.invalidateQueries({ queryKey: ['connections'] });
+      if (!currentSession()) return;
+      // A verify that restores a lost authorization rewrites the stored config,
+      // and the next save compares against the whole of it.
+      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+      void client.invalidateQueries({ queryKey: ['connections'] });
     },
   });
   return { save, stored };
