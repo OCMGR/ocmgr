@@ -20,6 +20,35 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.8.1] - 2026-12-30
+
+### Fixed
+
+- Correct text that said message text is never stored ([#238](https://github.com/OCMGR/ocmgr/pull/238)). Activity records hold no message text, but incoming webhook records can hold it until they expire after 14 days.
+- Keep milestones out of busy threads and distinguish failed imports from successful syncs ([#239](https://github.com/OCMGR/ocmgr/pull/239))
+- Fix undone merges, reporter names and report dates in the web app ([#240](https://github.com/OCMGR/ocmgr/pull/240)). In pseudonymous agent privacy mode, `unmerge_link` and `explain_link` no longer return account labels, which could show an account ID.
+- Fix time zone, viewer, manual source and form faults across the web app ([#242](https://github.com/OCMGR/ocmgr/pull/242)). The activity chart works again in browsers that report an old time zone name, such as Asia/Calcutta. Verify passes for the Manual source. Viewers no longer see exports and buttons that the server refuses.
+- Leave out activity CSV columns that could hold message text ([#243](https://github.com/OCMGR/ocmgr/pull/243)). An activity file keeps only the columns that its mapping names, a short title and a few metadata columns. `connection verify` and the Import screen show what is left out. If a server-side import of a Common Room file is part-way through when you upgrade, start it again with `--cursor null`. Activity that is already stored doesn't change.
+- Keep CSV identities, time zone offsets and saved filters intact, and skip incomplete Calendly events ([#244](https://github.com/OCMGR/ocmgr/pull/244))
+- Show times in your own time zone and let you change the morning summary's ([#245](https://github.com/OCMGR/ocmgr/pull/245)). Vanilla, Gainsight, Tightknit, PostHog and connector-app imports now read a time that has no zone as UTC. This changes new imports only if your server isn't set to UTC.
+- Fix missing event and reply links, Slack imports, tone label parsing and routing card titles ([#246](https://github.com/OCMGR/ocmgr/pull/246))
+- Fix an empty strip on Destinations and a rule form that reopens on reload ([#247](https://github.com/OCMGR/ocmgr/pull/247))
+- Fix note recipients, tag archive warnings, outcome forecasts, CLI counts and routine labels ([#248](https://github.com/OCMGR/ocmgr/pull/248)). `--limit` and `--min-members` now take whole numbers only, so `1.5` and `1e2` are refused.
+- Fix cancelled report edits, Circle settings, search selection and emoji in chart exports ([#251](https://github.com/OCMGR/ocmgr/pull/251))
+- Keep drafts and multiline custom fields intact, validate reminder times and accept spaces in network filters ([#252](https://github.com/OCMGR/ocmgr/pull/252)). In a custom field, Shift+Enter starts a new line.
+- Preserve tracked link drafts and avoid overwriting refreshed workspace and source settings ([#253](https://github.com/OCMGR/ocmgr/pull/253))
+- Preserve refreshed Snowflake, HubSpot and enrichment settings and fix activity entry and filters ([#254](https://github.com/OCMGR/ocmgr/pull/254))
+- Keep segment and destination edits, member searches and agent selections intact ([#255](https://github.com/OCMGR/ocmgr/pull/255))
+- Preserve webhook edits and CSV import choices and clear stale filters and drafts ([#256](https://github.com/OCMGR/ocmgr/pull/256)). Removing a column from an inline webhook mapping now removes it from later deliveries.
+- Keep the verify status on one line and shorten verify messages ([#257](https://github.com/OCMGR/ocmgr/pull/257)). `connection verify` returns the shorter messages in REST, the CLI and MCP too. `ok` and `details` don't change.
+- Preserve sync settings, webhook selections and saved workflow instructions during edits ([#258](https://github.com/OCMGR/ocmgr/pull/258))
+- Preserve routing rule filters and member profile corrections across edits and refreshes ([#259](https://github.com/OCMGR/ocmgr/pull/259))
+- Keep alias undo, CRM sends and member cards tied to the choices you reviewed ([#260](https://github.com/OCMGR/ocmgr/pull/260))
+
+### Security
+
+- Sign S3 backups and refuse replaced ones on restore ([#249](https://github.com/OCMGR/ocmgr/pull/249)). This is optional, and backups go on as before if you don't turn it on. To turn it on, run the command in `deploy/.env.example`, which prints `OCMGR_BACKUP_SIGNING_KEY` and `OCMGR_BACKUP_VERIFY_KEYS`. Keep a copy of the verify key with your age private key. To restore a backup from before that, clear `OCMGR_BACKUP_VERIFY_KEYS` for that one command. Datum 0.8.0 and earlier can't restore a signed backup.
+
 ## [0.8.0] - 2026-12-29
 
 ### Breaking changes
@@ -496,6 +525,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.8.1]: https://github.com/OCMGR/ocmgr/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/OCMGR/ocmgr/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/OCMGR/ocmgr/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/OCMGR/ocmgr/compare/v0.6.0...v0.6.1
