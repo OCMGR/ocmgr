@@ -1025,6 +1025,91 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       });
     });
 
+    it.each([
+      ['', undefined],
+      ['%20stage%20', 'stage'],
+    ] as const)('matches a destination term of "%s" as reported by Luma', async (term, trimmed) => {
+      const { ws, connectionId, identityId } = await fixture();
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        {
+          target_url: `https://example.com/conf?utm_term=${term}`,
+          channel: 'email',
+          utm_content: 'session',
+        },
+        user,
+        on,
+      );
+      const record = () =>
+        t.db.tenant(ws, (tx) =>
+          conversion(tx, connectionId, identityId, {
+            at: sql`clock_timestamp()`,
+            reported: {
+              utmSource: 'email',
+              utmMedium: 'email',
+              utmContent: 'session',
+              ...(trimmed ? { utmTerm: trimmed } : {}),
+            },
+          }),
+        );
+      const first = await record();
+      await updateTrackedLink(t.db, ws, { id: link.id, campaign: 'later' }, user, on);
+      await sweep(ws);
+      expect(await storedFor(ws, first)).toMatchObject({ linkId: link.id, basis: 'utm_link' });
+      // Two links now send the same normalized tuple. Neither gets sole credit.
+      await updateTrackedLink(t.db, ws, { id: link.id, campaign: null }, user, on);
+      await createTrackedLink(
+        t.db,
+        ws,
+        {
+          target_url: 'https://example.com/other',
+          channel: 'email',
+          utm_content: 'session',
+          ...(trimmed ? { utm_term: trimmed } : {}),
+        },
+        user,
+        on,
+      );
+      const ambiguous = await record();
+      await sweep(ws);
+      expect(await storedFor(ws, ambiguous)).toBeNull();
+    });
+
+    it('keeps a pre-v7 override answer without granting new credit to the cleared campaign', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        {
+          target_url: 'https://example.com/t?utm_campaign=old',
+          utm_policy: 'override',
+          channel: 'email',
+          utm_content: 'session',
+        },
+        user,
+        on,
+      );
+      const [prior, later] = await t.db.tenant(ws, async (tx) => {
+        const record = () =>
+          conversion(tx, connectionId, identityId, {
+            at: sql`clock_timestamp()`,
+            reported: { ...utmsOf(link.finalUrl), utmCampaign: 'old' },
+          });
+        const id = await record();
+        await tx
+          .insert(schema.conversionAttributions)
+          .values({ activityEventId: id, linkId: link.id, basis: 'utm_link', modelVersion: 6 });
+        return [id, await record()] as const;
+      });
+      await sweep(ws);
+      expect(await storedFor(ws, prior)).toMatchObject({
+        linkId: link.id,
+        modelVersion: ATTRIBUTION_MODEL_VERSION,
+      });
+      expect(await storedFor(ws, later)).toBeNull();
+    });
+
     it('matches an overridden utm_content on the whole tuple, and only that', async () => {
       const { ws, connectionId, identityId } = await fixture();
       const link = await createTrackedLink(

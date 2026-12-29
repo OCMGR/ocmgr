@@ -252,7 +252,8 @@ export type AttributionBasis = z.infer<typeof AttributionBasis>;
 // Explicit Circle registration activities qualify. A reported UTM matches
 // every key a link sent up to the conversion. An unverifiable UTM answer is
 // retained only within its unknown interval.
-export const ATTRIBUTION_MODEL_VERSION = 6;
+// Version 7 matches trimmed UTM tuples, treating blanks as absent.
+export const ATTRIBUTION_MODEL_VERSION = 7;
 export const MEMBER_TIME_WINDOW_MS = Object.freeze({
   event: 7 * 24 * 60 * 60 * 1000,
   other: 24 * 60 * 60 * 1000,

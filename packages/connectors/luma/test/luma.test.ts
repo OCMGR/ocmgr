@@ -19,6 +19,21 @@ const ctx = (trustEmails = false): ConnectorContext<LumaConfig> => ({
   now: () => '2026-09-30T12:00:00Z',
 });
 const sleep = async () => {};
+it.each(['  ', '\t', '\u00a0'])(
+  'falls back to component names for a blank display name %j',
+  (user_name) => {
+    const parsed = parseGuest(
+      ctx(),
+      communityEvent(eventRow('e')),
+      guestRow('g', {
+        user_name,
+        user_first_name: ' June ',
+        user_last_name: ' Hall ',
+      }),
+    );
+    expect(parsed.fragments.find((f) => f.field === 'name')?.value).toBe('June Hall');
+  },
+);
 it('allowlists every fragment and payload field; prefers the earliest check-in over a join', () => {
   const parsed = parseGuest(
     ctx(),
