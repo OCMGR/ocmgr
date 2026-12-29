@@ -12,17 +12,19 @@ it('keeps the correction field bound to the submitted location component', async
     release = resolve;
   });
   let received: unknown;
+  let country = 'IN';
   server.use(
     http.get('/v1/members/mem-1', () =>
       HttpResponse.json({
         ...MEMBER,
-        profile: { location_city: 'Bengaluru', location_country: 'IN' },
-        provenance: [{ field: 'location', value: ['Bengaluru', 'IN'], sentence: 'GitHub' }],
+        profile: { location_city: 'Bengaluru', location_country: country },
+        provenance: [{ field: 'location', value: ['Bengaluru', country], sentence: 'GitHub' }],
       }),
     ),
     http.post('/v1/members/mem-1/fragments', async ({ request }) => {
       received = await request.json();
       await pending;
+      country = (received as { value: string }).value;
       return HttpResponse.json({ memberId: 'mem-1' });
     }),
   );

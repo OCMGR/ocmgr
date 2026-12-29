@@ -1,15 +1,26 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { MEMBER, reset, server } from './server.js';
 
 beforeEach(() => reset());
 it('corrects an observed value with a manual fragment, keeps the old value, and never edits derived company', async () => {
   let body: unknown;
+  let title = MEMBER.title;
   server.use(
+    http.get('/v1/members/mem-1', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        profile: { ...MEMBER.profile, title },
+        provenance: MEMBER.provenance.map((row) =>
+          row.field === 'title' ? { ...row, value: [title] } : row,
+        ),
+      }),
+    ),
     http.post('/v1/members/:id/fragments', async ({ request }) => {
       body = await request.json();
+      title = (body as { value: string }).value;
       return HttpResponse.json({ memberId: 'mem-1' }, { status: 201 });
     }),
   );
@@ -28,7 +39,70 @@ it('corrects an observed value with a manual fragment, keeps the old value, and 
   expect(screen.getByText('Previously: Staff Engineer')).toBeVisible();
   expect(screen.getByText('Principal Engineer')).toBeVisible();
   expect(invalidated).toHaveBeenCalledWith({ queryKey: ['members-table'] });
+  title = 'Design lead';
+  await act(() => queryClient.refetchQueries({ queryKey: ['member', 'mem-1'] }));
+  const panel = within(
+    screen.getByRole('heading', { name: 'Profile' }).closest('section') as HTMLElement,
+  );
+  expect(await panel.findByText(title)).toBeVisible();
+  expect(panel.queryByText('you, just now')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Correct title' }));
+  expect(screen.getByLabelText('New title')).toHaveValue(title);
 });
+it('starts the next correction from the saved title while the new profile is loading', async () => {
+  const gate = deferredResponse();
+  const values: string[] = [];
+  server.use(
+    http.get('/v1/members/mem-1', async () => {
+      if (values.length) await gate.promise;
+      return HttpResponse.json(MEMBER);
+    }),
+    http.post('/v1/members/mem-1/fragments', async ({ request }) => {
+      values.push(((await request.json()) as { value: string }).value);
+      return HttpResponse.json({ memberId: 'mem-1' }, { status: 201 });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
+  try {
+    for (const suffix of [' II', ' (acting)']) {
+      await user.click(await screen.findByRole('button', { name: 'Correct title' }));
+      await user.type(screen.getByLabelText('New title'), suffix);
+      await user.click(screen.getByRole('button', { name: 'Save correction' }));
+      await screen.findByRole('button', { name: 'Correct title' });
+    }
+    expect(values).toEqual(['Staff Engineer II', 'Staff Engineer II (acting)']);
+  } finally {
+    gate.resolve();
+  }
+});
+
+it.each(['\n', '\r\n'])('preserves line breaks when editing a bio (case %#)', async (sep) => {
+  const bio = `First${sep}Second`;
+  let body: unknown;
+  server.use(
+    http.get('/v1/members/mem-1', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        profile: { bio },
+        provenance: [{ field: 'bio', value: [bio] }],
+      }),
+    ),
+    http.post('/v1/members/mem-1/fragments', async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ memberId: 'mem-1' }, { status: 201 });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
+  await user.click(screen.getByRole('button', { name: 'Correct bio' }));
+  await user.type(screen.getByLabelText('New bio'), ' line');
+  await user.click(screen.getByRole('button', { name: 'Save correction' }));
+  await waitFor(() =>
+    expect(body).toEqual({ field: 'bio', source: 'manual', value: `${bio} line` }),
+  );
+});
+
 it('pages 450 events without missing or duplicating any, with source, type and since sent to the server', async () => {
   const requests: URLSearchParams[] = [];
   const events = Array.from({ length: 450 }, (_, n) => ({
@@ -76,16 +150,18 @@ it('pages 450 events without missing or duplicating any, with source, type and s
 
 it('edits only the selected observation in a composite location row', async () => {
   let body: unknown;
+  let country = 'IN';
   server.use(
     http.get('/v1/members/mem-1', () =>
       HttpResponse.json({
         ...MEMBER,
-        profile: { ...MEMBER.profile, location_city: 'Bengaluru', location_country: 'IN' },
-        provenance: [{ field: 'location', value: ['Bengaluru', 'IN'], sentence: 'GitHub' }],
+        profile: { ...MEMBER.profile, location_city: 'Bengaluru', location_country: country },
+        provenance: [{ field: 'location', value: ['Bengaluru', country], sentence: 'GitHub' }],
       }),
     ),
     http.post('/v1/members/mem-1/fragments', async ({ request }) => {
       body = await request.json();
+      country = (body as { value: string }).value;
       return HttpResponse.json({ memberId: 'mem-1' }, { status: 201 });
     }),
   );
@@ -93,16 +169,22 @@ it('edits only the selected observation in a composite location row', async () =
   await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(await screen.findByRole('button', { name: 'Correct location' }));
   expect(screen.getByLabelText('New location')).toHaveValue('Bengaluru');
+  fireEvent.change(screen.getByLabelText('New location'), { target: { value: 'Mumbai' } });
   await user.selectOptions(screen.getByLabelText('Field to correct'), 'location_country');
   expect(screen.getByLabelText('New location')).toHaveValue('IN');
   await user.clear(screen.getByLabelText('New location'));
   await user.type(screen.getByLabelText('New location'), 'India');
+  await user.selectOptions(screen.getByLabelText('Field to correct'), 'location_city');
+  expect(screen.getByLabelText('New location')).toHaveValue('Mumbai');
+  await user.selectOptions(screen.getByLabelText('Field to correct'), 'location_country');
+  expect(screen.getByLabelText('New location')).toHaveValue('India');
   await user.click(screen.getByRole('button', { name: 'Save correction' }));
   await waitFor(() =>
     expect(body).toEqual({ source: 'manual', field: 'location_country', value: 'India' }),
   );
   expect(await screen.findByText('Bengaluru, India')).toBeVisible();
   expect(screen.getByText('Previously: Bengaluru, IN')).toBeVisible();
+  await waitFor(() => expect(screen.getByLabelText('New location')).toHaveValue('Mumbai'));
 });
 
 it('labels fallback profile fields with spaces while corrections retain the observation key', async () => {
