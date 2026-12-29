@@ -410,7 +410,13 @@ function CustomFieldRow({
   const value = field.valueType === 'string' && /[\r\n]/.test(draft) ? draft : draft.trim();
   const save = () =>
     setField.mutate(
-      { memberId, field: field.key, value: draft.trim() === '' ? null : value },
+      {
+        memberId,
+        field: field.key,
+        revealed,
+        expected: { value: field.value },
+        value: draft.trim() === '' ? null : value,
+      },
       {
         onSuccess: () => {
           form.clearSubmitted();

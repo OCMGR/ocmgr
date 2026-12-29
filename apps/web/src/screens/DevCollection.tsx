@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
@@ -9,28 +9,25 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
 export function DevCollection({
   connectionId,
-  enabled: initial,
+  config,
 }: {
   connectionId: string;
-  enabled: boolean;
+  config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
   const record = useRecordConnectionSettings();
-  const form = useEditForm(connectionId, { enabled: initial });
+  const form = useEditForm(connectionId, { enabled: config.enabled === true });
   const { value: enabled, setValue: setEnabled, dirty } = form.field('enabled');
   const save = useMutation({
     mutationFn: async () => {
-      try {
-        const updated = await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: { config: { enabled } },
-          }),
-        );
-        return { updated, enabled };
-      } catch {
-        throw new Error('Could not save daily sync. Retry when connection access is available.');
-      }
+      const updated = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        { enabled },
+        { failure: 'Could not save daily sync. Retry when connection access is available.' },
+      );
+      return { updated, enabled };
     },
     onSuccess: ({ updated }) => {
       record(updated, connectionId);

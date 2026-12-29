@@ -598,6 +598,10 @@ describe('Settings → Routing', () => {
       ?.body as Record<string, unknown>;
     // The event types and the destination did not change, so they are not re-sent.
     expect(body).toEqual({
+      expected: {
+        name: 'New issues → #support',
+        filter: { not_team: true, first_time_contributor: false },
+      },
       name: 'Issues',
       filter: {
         not_team: true,

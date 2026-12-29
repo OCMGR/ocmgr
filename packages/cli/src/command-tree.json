@@ -312,6 +312,10 @@
           {
             "flags": "--input <json>",
             "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
           }
         ],
         "registration": "registerOperations"
@@ -414,6 +418,10 @@
               }
             ],
             "options": [
+              {
+                "flags": "--expected <json>",
+                "description": "Require these fields to still match before saving"
+              },
               {
                 "flags": "--name <name>",
                 "description": "Client display name"
@@ -521,6 +529,10 @@
               }
             ],
             "options": [
+              {
+                "flags": "--expected <json>",
+                "description": "Require these fields to still match before saving"
+              },
               {
                 "flags": "--audiences <audiences>",
                 "description": "Comma-separated accepted audiences"
@@ -951,6 +963,10 @@
           {
             "flags": "--policy <json>",
             "description": "Complete gateway policy JSON"
+          },
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
           }
         ],
         "registration": "registerGateway"
@@ -1013,6 +1029,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
           {
             "flags": "--policy <json>",
             "description": "Policy with fields, approved tools and member limits",
@@ -1295,6 +1315,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
           {
             "flags": "--slug <slug>",
             "description": "Make this slug current"
@@ -2261,6 +2285,10 @@
             "description": ""
           },
           {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
+          {
             "flags": "--add-tags <json>",
             "description": "Append shared tags from a JSON array or @file"
           },
@@ -2407,6 +2435,10 @@
             "name": "set",
             "description": "Replace the team domains, or change the reply window",
             "options": [
+              {
+                "flags": "--expected <json>",
+                "description": "Require these fields to still match before saving"
+              },
               {
                 "flags": "--team-domains [domain...]",
                 "description": "Replaces the list. Bare domains: acme.io, not @acme.io. Use --clear-team-domains to empty it."
@@ -2701,6 +2733,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
           {
             "flags": "--status <status>",
             "description": "active to resume, paused to pause ingestion"
@@ -3712,6 +3748,10 @@
         ],
         "options": [
           {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
+          {
             "flags": "--name <name>",
             "description": "The new name; everybody who carries it keeps it"
           },
@@ -3985,6 +4025,10 @@
         ],
         "options": [
           {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
+          {
             "flags": "--pin",
             "description": "Pin to Home (at most six segments)"
           },
@@ -4228,6 +4272,10 @@
         ],
         "options": [
           {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
+          {
             "flags": "--agent-visible",
             "description": "Allow values in pseudonymous agent outputs"
           },
@@ -4290,6 +4338,10 @@
         ],
         "options": [
           {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
+          {
             "flags": "--name <name>",
             "description": "Display name for a new field"
           },
@@ -4322,6 +4374,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
           {
             "flags": "--subject <subject>",
             "description": "member or both; both shares the definition"
@@ -4424,6 +4480,10 @@
           {
             "flags": "--session-cookie-file <path>",
             "description": "File containing the signed-in session Cookie header; never printed"
+          },
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
           },
           {
             "flags": "--body <text>",
@@ -5138,6 +5198,10 @@
             ],
             "options": [
               {
+                "flags": "--expected <json>",
+                "description": "Require these fields to still match before saving"
+              },
+              {
                 "flags": "--name <name>",
                 "description": "New name"
               },
@@ -5832,6 +5896,10 @@
             ],
             "options": [
               {
+                "flags": "--expected <json>",
+                "description": "Require these fields to still match before saving"
+              },
+              {
                 "flags": "--name <name>",
                 "description": "Rename it"
               },
@@ -6073,6 +6141,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--expected <json>",
+            "description": "Require these fields to still match before saving"
+          },
           {
             "flags": "--config <json>",
             "description": "Replace analytics or warehouse settings (omit event_format to keep current names, changing mark_merges requires verification)"
@@ -6545,6 +6617,10 @@
               }
             ],
             "options": [
+              {
+                "flags": "--expected <json>",
+                "description": "Require these fields to still match before saving"
+              },
               {
                 "flags": "--file <path>",
                 "description": "Private JSON file with topics, config or credentials to change",

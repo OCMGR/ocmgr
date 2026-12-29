@@ -1,6 +1,7 @@
 import type { ChartPalette, ChartTheme } from '@ocmgr/chart-theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import { withReportRenderer } from './report-render-queue.js';
 import { useSessionScope } from './screen-request.js';
 export type Report = Json200<'get_report'>;
@@ -87,6 +88,7 @@ export function useSaveReport() {
   return useMutation({
     mutationFn: async (input: {
       id: string;
+      expected?: { name?: string | null; description?: string | null; params?: ReportParams };
       name?: string;
       description?: string | null;
       params?: ReportParams;
@@ -94,7 +96,11 @@ export function useSaveReport() {
       starred?: boolean;
     }) => {
       const { id, ...body } = input;
-      return unwrap(await api.PATCH('/v1/reports/{id}', { params: { path: { id } }, body }));
+      return await unwrapEdit(
+        cache,
+        ['reports'],
+        await api.PATCH('/v1/reports/{id}', { params: { path: { id } }, body }),
+      );
     },
     onSuccess: async (updated, input) => {
       store(updated);
@@ -180,10 +186,12 @@ export function useReportTags() {
       ids,
       add,
       remove = [],
+      expected,
     }: {
       ids: string[];
       add: string[];
       remove?: string[];
+      expected?: Record<string, string[]>;
     }) => {
       if (!add.length && !remove.length) return;
       for (const [i, id] of ids.entries()) {
@@ -193,6 +201,7 @@ export function useReportTags() {
           const result = await api.PATCH('/v1/reports/{id}', {
             params: { path: { id } },
             body: {
+              ...(expected?.[id] ? { expected: { tags: expected[id] } } : {}),
               ...(add.length ? { add_tags: add } : {}),
               ...(remove.length ? { remove_tags: remove } : {}),
             },
@@ -210,7 +219,7 @@ export function useReportTags() {
           ) {
             throw new ReportTagLimitError(id, progress);
           }
-          const updated = unwrap(result);
+          const updated = await unwrapEdit(cache, ['reports'], result);
           if (ids.length === 1) store(updated);
         } catch (error) {
           if (!i || error instanceof ReportTagLimitError) throw error;

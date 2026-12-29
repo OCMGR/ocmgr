@@ -254,7 +254,12 @@ it('accounts for every write and every candidate selector exactly once', () => {
       .map((t) => t.name)
       .sort(),
   ).toEqual(Object.values(noPreview).flatMap(words).sort());
-  expect([...selectors, ...values].sort()).toEqual([...candidates.keys()].sort());
+  // A precondition can only narrow a write. Its nested selectors must
+  // correspond to an already classified input, never a new selection surface.
+  const comparisons = [...candidates.keys()].filter((name) => name.includes('.expected.'));
+  for (const name of comparisons)
+    expect([...selectors, ...values]).toContain(name.replace('.expected.', '.'));
+  expect([...selectors, ...values, ...comparisons].sort()).toEqual([...candidates.keys()].sort());
 });
 
 function* blanks(inputs: ReturnType<typeof writeInputs>, organisationSink: string) {

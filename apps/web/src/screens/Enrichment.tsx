@@ -62,11 +62,10 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
     save = useSetWorkspaceSettings(),
     client = useQueryClient();
   const currentSession = useSessionScope();
-  const form = useEditForm(
-    useSession().data?.activeWorkspaceId ?? '',
-    settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 },
-    { pending: save.isPending },
-  );
+  const savedCaps = settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 };
+  const form = useEditForm(useSession().data?.activeWorkspaceId ?? '', savedCaps, {
+    pending: save.isPending,
+  });
   const { values: caps, dirty, change: set, conflicts } = form;
   const [error, setError] = useState<string | null>(null);
   return (
@@ -178,7 +177,10 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
           onClick={() => {
             setError(null);
             save.mutate(
-              { enrichmentCaps: caps },
+              {
+                enrichmentCaps: caps,
+                expected: { enrichment_caps: savedCaps },
+              },
               {
                 onSuccess: (updated) => {
                   if (!currentSession()) return;

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, type OrganisationDetail, unwrap } from '../api/client.js';
+import { api, type OrganisationDetail } from '../api/client.js';
+import { unwrapEdit } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useSessionScope } from '../api/screen-request.js';
 import { useEditForm } from '../lib/use-edit-form.js';
@@ -15,7 +16,7 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
   const canWrite = useCanWrite();
   const [field, setField] = useState('');
   const saved = organisation.customFields?.find((f) => f.key === field);
-  const form = useEditForm(`${organisation.id}:${saved?.key ?? ''}`, { value: saved?.value ?? '' });
+  const form = useEditForm(organisation.id, { value: saved?.value ?? '' });
   const { value, setValue } = form.field('value');
   const [both, setBoth] = useState(false);
   const client = useQueryClient();
@@ -30,10 +31,19 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
       value: string | null;
       share?: boolean;
     }) =>
-      unwrap(
+      await unwrapEdit(
+        client,
+        ['organisation'],
         await api.POST('/v1/organisations/{id}/custom-fields', {
           params: { path: { id: organisation.id } },
-          body: { field, value, ...(share ? { subject: 'both' as const } : {}) },
+          body: {
+            field,
+            value,
+            expected: {
+              value: organisation.customFields?.find((f) => f.key === field)?.value ?? null,
+            },
+            ...(share ? { subject: 'both' as const } : {}),
+          },
         }),
       ),
     onSuccess: async (result, variables) => {
@@ -114,7 +124,13 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
             aria-label="Organization field"
             placeholder="Field key"
             value={field}
-            onChange={(e) => setField(e.target.value)}
+            onChange={(e) => {
+              const key = e.target.value;
+              // Selecting a different stored field starts a new edit. If the
+              // current field first appears on refetch, keep its draft.
+              if (saved || organisation.customFields?.some((f) => f.key === key)) form.reset();
+              setField(key);
+            }}
           />
           <CustomFieldInput
             disabled={locked}

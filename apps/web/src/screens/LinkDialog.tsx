@@ -11,6 +11,7 @@
  */
 import { customSlugProblem, normaliseSlug } from '@ocmgr/core';
 import { useEffect, useState } from 'react';
+import { expectedFor } from '../api/edit.js';
 import {
   bare,
   CHANNELS,
@@ -189,7 +190,7 @@ export function LinkDialog({
       onClose();
       return;
     }
-    update.mutate({ id: link.id, body }, done);
+    update.mutate({ id: link.id, body: { ...body, ...expectedFor(body, link) } }, done);
   };
 
   return (

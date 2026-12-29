@@ -22,7 +22,9 @@
  */
 import {
   type Actor,
+  checkExpected,
   customFieldValueProblem,
+  type Expected,
   type LabelAssertion,
   segmentReferencesTag,
 } from '@ocmgr/core';
@@ -537,6 +539,7 @@ async function ensureTag(
 }
 
 export interface UpdateTagInput {
+  expected?: Expected | undefined;
   admin?: boolean;
   tag: string;
   name?: string;
@@ -556,9 +559,12 @@ export async function updateTag(tx: TenantTx, input: UpdateTagInput): Promise<Ta
     throw new RequestRefusedError('USAGE', 'a tag needs a name');
   }
   // A rename re-evaluates segments below, which every such caller does locked.
-  if (input.name !== undefined) await lockWorkspace(tx, 'exclusive', 'labels.update');
+  await lockWorkspace(tx, 'exclusive', 'labels.update');
   const row = await findTagRow(tx, input.tag);
   if (row === undefined) throw new TagNotFoundError(input.tag);
+  checkExpected(input.expected, row, [], (key, v) =>
+    key === 'name' && typeof v === 'string' ? v.trim() : v,
+  );
   if (input.name !== undefined && !sameName(row.name, input.name)) {
     if (isReservedTeamTag(row.name)) throw new ReservedTagError(row.name, 'renamed');
     if (isReservedTeamTag(input.name))
@@ -1164,6 +1170,8 @@ export function normaliseValueType(raw: string | undefined): CustomFieldValueTyp
 }
 
 export interface SetCustomFieldInput {
+  expected?: Expected | undefined;
+  agentChannel?: boolean;
   subject?: 'member' | 'both';
   memberId: string;
   /** The field's key or uuid; an unknown key defines the field. */
@@ -1189,6 +1197,40 @@ export interface SetCustomFieldResult {
   previousValue?: string | null;
 }
 
+// Both value writers hold the exclusive graph fence. Check before
+// defineCustomField can create a definition or extend its subject.
+export async function checkCustomValue(
+  tx: TenantTx,
+  input: { field: string; agentChannel?: boolean; expected?: Expected | undefined },
+  subject: { memberId: string } | { organisationId: string },
+) {
+  if (!input.expected) return;
+  const field = await findCustomFieldRow(tx, input.field.trim());
+  if (input.agentChannel && !field?.agent_visible)
+    throw new RequestRefusedError(
+      'FORBIDDEN',
+      'Cannot compare this custom field on an agent channel.',
+    );
+  if (!field) return checkExpected(input.expected, {});
+  const org = schema.organisationCustomValues;
+  const [current] =
+    'memberId' in subject
+      ? await tx
+          .select({ value: memberCustomValues.value })
+          .from(memberCustomValues)
+          .where(
+            and(
+              eq(memberCustomValues.memberId, subject.memberId),
+              eq(memberCustomValues.fieldId, field.id),
+            ),
+          )
+      : await tx
+          .select({ value: org.value })
+          .from(org)
+          .where(and(eq(org.organisationId, subject.organisationId), eq(org.fieldId, field.id)));
+  checkExpected(input.expected, current ?? {});
+}
+
 export async function setCustomField(
   tx: TenantTx,
   input: SetCustomFieldInput,
@@ -1196,6 +1238,7 @@ export async function setCustomField(
   await lockWorkspace(tx, 'exclusive', 'custom.fields.set');
   const memberId = await resolveMemberId(tx, input.memberId);
   await erasedGuard(tx, [memberId]);
+  await checkCustomValue(tx, input, { memberId });
   await assertCustomFieldWrite(tx, input.field, input.value);
   const field = await defineCustomField(tx, {
     key: input.field,
@@ -1859,6 +1902,7 @@ export async function assertCustomFieldWrite(tx: TenantTx, key: string, value: s
 export async function updateCustomField(
   tx: TenantTx,
   input: {
+    expected?: Expected | undefined;
     field: string;
     agent_visible?: boolean | undefined;
     name?: string | undefined;
@@ -1879,6 +1923,7 @@ export async function updateCustomField(
     );
   const field = await findCustomFieldRow(tx, input.field);
   if (!field) throw new RequestRefusedError('NOT_FOUND', 'No such custom field in this workspace.');
+  checkExpected(input.expected, field);
   const patch: { agentVisible?: boolean; name?: string; description?: string } = {};
   const changed: string[] = [];
   if (input.agent_visible !== undefined && input.agent_visible !== field.agent_visible) {

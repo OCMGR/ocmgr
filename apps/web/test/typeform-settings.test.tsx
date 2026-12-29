@@ -70,6 +70,14 @@ it('changes a saved form with discovery, clears old identity fields and preserve
     recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/connections/c1')?.body,
   ).toEqual({
     config: { form_id: 'NewForm2', email_field_ref: 'new_email', identity_field: null },
+    expected: {
+      config: {
+        form_id: 'OldForm1',
+        email_field_ref: 'old_email',
+        identity_field: 'member_id',
+        form_mode: null,
+      },
+    },
   });
   expect(recorded.filter((r) => r.path === '/v1/connections/c1/verify')).toHaveLength(1);
 });
@@ -82,6 +90,14 @@ it('can remove a saved email question without leaving the old reference stored',
   await screen.findByText(/Selection saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
     config: { form_id: 'OldForm1', email_field_ref: null, identity_field: 'member_id' },
+    expected: {
+      config: {
+        form_id: 'OldForm1',
+        email_field_ref: 'old_email',
+        identity_field: 'member_id',
+        form_mode: null,
+      },
+    },
   });
 });
 
@@ -165,12 +181,10 @@ it('edits all-mode choices per form and clears references without switching the 
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText('Choices saved and form discovery verified.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: {
-      form_mode: 'all',
-      enabled: true,
-      form_overrides: {
-        OldForm1: { email_field_ref: 'old_email', identity_field: 'member_id' },
-        NewForm2: { email_field_ref: 'new_email' },
+    expected: {
+      config: {
+        form_mode: 'all',
+        form_overrides: { OldForm1: { email_field_ref: 'old_email', identity_field: 'member_id' } },
       },
     },
     config: {
@@ -199,7 +213,7 @@ it('saves a first all-forms email override without null placeholders', async () 
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText('Choices saved and form discovery verified.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: { form_mode: 'all', enabled: true },
+    expected: { config: { form_mode: 'all', form_overrides: null } },
     config: { form_overrides: { NewForm2: { email_field_ref: 'new_email' } } },
   });
 });
@@ -228,7 +242,10 @@ it('saves only the edited Typeform property across form refreshes', async () => 
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText('Choices saved and form discovery verified.');
   const body = recorded.find((r) => r.method === 'PATCH')?.body;
-  expect(body).toHaveProperty('expectedConfig', config);
+  expect(body).toHaveProperty('expected.config', {
+    form_mode: 'all',
+    form_overrides: { OldForm1: { identity_field: null } },
+  });
   expect(body).toHaveProperty('config', {
     form_overrides: { OldForm1: { identity_field: 'mine' } },
   });
@@ -245,7 +262,7 @@ it('saves an unsaved override without a conflict after switching forms', async (
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText('Choices saved and form discovery verified.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: config,
+    expected: { config: { form_mode: 'all', form_overrides: { OldForm1: null } } },
     config: { form_overrides: { OldForm1: { identity_field: 'mine' } } },
   });
 });

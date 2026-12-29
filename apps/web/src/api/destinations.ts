@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import type { operations } from './schema.js';
 
 export type DestinationDetail = Json200<'get_destination'>;
@@ -46,12 +47,15 @@ export function useAttempts(id: string, cursor?: string) {
 }
 /** One-time secrets bypass the query/mutation cache and stay in component state. */
 export async function saveDestination(
+  client: import('@tanstack/react-query').QueryClient,
   input: DestinationRequest | ({ id: string } & DestinationPatch),
 ) {
   if ('type' in input) return unwrap(await api.POST('/v1/destinations', { body: input }));
   const { id, ...patch } = input;
   return {
-    destination: unwrap(
+    destination: await unwrapEdit(
+      client,
+      ['destination', id],
       await api.PATCH('/v1/destinations/{id}', { params: { path: { id } }, body: patch }),
     ),
   };

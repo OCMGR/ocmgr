@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
+import { expectedFor, unwrapEdit } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useSessionScope } from '../api/screen-request.js';
 import { counted } from '../lib/counted.js';
@@ -256,8 +257,19 @@ function SetEditor({
         ...(form.field('name').dirty ? { name } : {}),
         ...(form.field('root').dirty ? { filter } : {}),
       };
-      return unwrap(
-        await api.PATCH('/v1/organisation-sets/{id}', { params: { path: { id } }, body }),
+      return await unwrapEdit(
+        cache,
+        ['organisation-sets'],
+        await api.PATCH('/v1/organisation-sets/{id}', {
+          params: { path: { id } },
+          body: {
+            ...body,
+            ...expectedFor(body, {
+              name: latest?.name ?? selection.name,
+              filter: (latest?.filter as SegmentFilter | undefined) ?? toFilter(selection.root),
+            }),
+          },
+        }),
       );
     },
     onSuccess: async (result, submitted) => {

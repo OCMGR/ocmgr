@@ -1,3 +1,4 @@
+import { expectedFields } from '@ocmgr/core';
 import { z } from 'zod';
 import { BulkMemberFilter } from './members.js';
 
@@ -72,7 +73,7 @@ export const CreateTagInput = z.strictObject({
     ),
 });
 
-export const UpdateTagInput = z.strictObject({
+const UpdateTagInputFields = z.strictObject({
   tag: tagRef.describe('The tag to change, by name or id.'),
   name: z
     .string()
@@ -82,6 +83,9 @@ export const UpdateTagInput = z.strictObject({
       'Rename it. Everybody who carries it keeps it under the new name. The reserved "team" tag cannot be renamed, and no tag can be renamed to "team".',
     ),
   description: z.string().optional().describe('What it is for, for whoever reads the list next.'),
+});
+export const UpdateTagInput = UpdateTagInputFields.extend({
+  expected: expectedFields(UpdateTagInputFields.shape, 'name', 'description'),
 });
 
 export const TagMemberInput = z.strictObject({
@@ -215,7 +219,9 @@ const SetCustomFieldFields = z.strictObject({
 });
 
 // The stored field type is authoritative; only the engine can resolve it.
-export const SetCustomFieldInput = SetCustomFieldFields;
+export const SetCustomFieldInput = SetCustomFieldFields.extend({
+  expected: expectedFields(SetCustomFieldFields.shape, 'value'),
+});
 
 export const SetCustomFieldOutput = z.object({
   memberId: z.string().describe('The member, after following merges.'),
@@ -255,29 +261,38 @@ export const DeleteTagOutput = z.object({
   organisations: z.int().describe('Organisation assignments removed with it.'),
 });
 
-export const SetOrganisationCustomFieldInput = SetCustomFieldFields.omit({
+const SetOrganisationCustomFieldInputFields = SetCustomFieldFields.omit({
   member_id: true,
   subject: true,
 }).extend({
   organisation: z.string().min(1),
   subject: z.enum(['organisation', 'both']).optional(),
 });
+export const SetOrganisationCustomFieldInput = SetOrganisationCustomFieldInputFields.extend({
+  expected: expectedFields(SetOrganisationCustomFieldInputFields.shape, 'value'),
+});
 export const SetOrganisationCustomFieldOutput = SetCustomFieldOutput.omit({
   memberId: true,
 }).extend({ organisationId: z.string() });
 
-export const UpdateCustomFieldInput = z
-  .strictObject({
-    field: z.string().trim().min(1),
-    agent_visible: z.boolean().optional(),
-    name: z.string().trim().min(1).max(200).optional(),
-    description: z.string().max(4000).optional(),
-  })
-  .refine(
-    (input) =>
-      input.agent_visible !== undefined ||
-      input.name !== undefined ||
-      input.description !== undefined,
-    { message: 'Supply at least one of agent_visible, name or description.' },
-  );
+const UpdateCustomFieldInputFields = z.strictObject({
+  field: z.string().trim().min(1),
+  agent_visible: z.boolean().optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(4000).optional(),
+});
+export const UpdateCustomFieldInput = UpdateCustomFieldInputFields.extend({
+  expected: expectedFields(
+    UpdateCustomFieldInputFields.shape,
+    'name',
+    'description',
+    'agent_visible',
+  ),
+}).refine(
+  (input) =>
+    input.agent_visible !== undefined ||
+    input.name !== undefined ||
+    input.description !== undefined,
+  { message: 'Supply at least one of agent_visible, name or description.' },
+);
 export const UpdateCustomFieldOutput = CustomFieldView;

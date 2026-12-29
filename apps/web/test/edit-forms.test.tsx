@@ -1,6 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  AnalyticsSinkConfig,
+  COMPANY_PROPERTIES,
+  CONTACT_PROPERTIES,
+} from '@ocmgr/connector-catalogue/browser';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
@@ -57,7 +63,12 @@ vi.mock('../src/ui/EditConflicts.js', async (importOriginal) => {
   };
 });
 
+type Tools = Map<string, { input: { shape: { expected: { parse(value: unknown): unknown } } } }>;
+let tools: Tools;
 beforeAll(async () => {
+  // Import the server's actual schemas only in this suite, never in the SPA.
+  // Load in Node so server modules resolve file URLs outside jsdom.
+  tools = createRequire(import.meta.url)('../../../packages/mcp/dist/tools/index.js').TOOLS_BY_NAME;
   // Pay the lazy route imports once, outside the first case's timeout.
   await Promise.all([
     import('../src/screens/Account.js'),
@@ -200,7 +211,7 @@ const connectors: Row[] = [
     binary: two,
     other: ['Sync automatically every 15 minutes', 'true'],
     save: 'Save and verify',
-    body: { config: { messages: true }, expectedConfig: { messages: false, enabled: true } },
+    body: { config: { messages: true } },
   }),
   connector('piece:zoom', (v) => ({ webinar_attendance: v, product: 'webinars' }), {
     form: 'ZoomAttendanceSettings',
@@ -241,8 +252,8 @@ const connectors: Row[] = [
       body: {
         config: {
           hubspotProperties: {
-            company: expect.objectContaining({ employees: 'mine' }),
-            contact: expect.objectContaining({ title: 'job' }),
+            company: { ...COMPANY_PROPERTIES, employees: 'mine' },
+            contact: { ...CONTACT_PROPERTIES, title: 'job' },
           },
         },
       },
@@ -275,7 +286,7 @@ const connectors: Row[] = [
     field: 'Delivery ID JSON pointer',
     other: ['Trust pushed email verification', 'true'],
     save: 'Save mapping settings',
-    body: { config: { dedupeKey: '/mine' }, expectedConfig: { dedupeKey: '/new', trusted: true } },
+    body: { config: { dedupeKey: '/mine' } },
   }),
   connector('circle', (v, o) => ({ courseIds: [v], headlessMemberId: o ? '3' : '2' }), {
     form: 'CircleCourses',
@@ -372,14 +383,6 @@ const connectors: Row[] = [
         other: ['Email question', 'home'],
         save: 'Save and verify',
         body: {
-          ...(all
-            ? {
-                expectedConfig: {
-                  form_mode: 'all',
-                  form_overrides: { survey: { identity_field: 'new', email_field_ref: 'home' } },
-                },
-              }
-            : {}),
           config: all
             ? { form_overrides: { survey: { identity_field: 'mine' } } }
             : { form_id: 'survey', email_field_ref: 'home', identity_field: 'mine' },
@@ -426,7 +429,7 @@ function connections(label: string, first: string, kind = 'slack'): Choices {
 }
 const preferences = (time: string, enabled: boolean) => ({
   target: 'personal',
-  connection: 'conn-slack',
+  connection: room,
   destination: 'U1',
   enabled,
   events: ['opened'],
@@ -1231,7 +1234,7 @@ const rows: Row[] = [
     setup: () => {
       setAuth({ attentionAlerts: true, workflows: true });
       get('/v1/attention', { items: [] });
-      get('/v1/connections', { connections: [{ id: 'conn-slack', kind: 'slack', name: 'Slack' }] });
+      get('/v1/connections', { connections: [{ id: room, kind: 'slack', name: 'Slack' }] });
     },
     data: (v, o) => ({
       settings: {
@@ -1243,7 +1246,7 @@ const rows: Row[] = [
     choices: {
       label: 'My account',
       ids: ['U1', 'U2'],
-      url: '/v1/connections/conn-slack/discover',
+      url: `/v1/connections/${room}/discover`,
       data: (ids) => ({
         targets: ids.map((id) => ({ id, kind: 'user', name: id, selectable: true })),
       }),
@@ -1257,7 +1260,7 @@ const rows: Row[] = [
   },
   {
     form: 'Preferences',
-    choices: connections('Send to', 'conn-slack'),
+    choices: connections('Send to', room),
     route: '/attention?preferences=true',
     read: '/v1/attention-notifications',
     method: 'put',
@@ -1357,7 +1360,7 @@ const rows: Row[] = [
     conflict: 'User ID',
     save: 'Save',
     body: {
-      config: expect.objectContaining({
+      config: AnalyticsSinkConfig.parse({
         user_key: 'custom_field:mine',
         event_format: 'descriptive',
       }),
@@ -1395,6 +1398,124 @@ const rows: Row[] = [
   },
 ];
 
+// Every screen must specify an exact precondition or explain why its write
+// uses a different contract. Values here come from the fixture's read.
+const excluded: Record<string, string> = {
+  SamlProviderSheet: 'SSO provider replacement includes write-only credentials.',
+  SsoProviderSheet: 'SSO provider replacement includes write-only credentials.',
+  Builder: 'Outcome plans already require their revision.',
+  Existing: 'Protected gateway actions submit a proposal against its revision.',
+  PresenceSettings: 'Presence uses a separate source upsert without expected.',
+  SourcePresence: 'Presence uses a separate source upsert without expected.',
+  Profile: 'The authentication service owns account profiles.',
+  RenamePasskey: 'The authentication service owns passkeys.',
+  CorrectValue: 'Manual observations append a fragment.',
+};
+const guards: Record<string, [string, (base: string) => object]> = {
+  DevCollection: ['update_connection', () => ({ config: { enabled: false } })],
+  CollectionSettings: ['update_connection', () => ({ config: { messages: false } })],
+  ZoomAttendanceSettings: [
+    'update_connection',
+    () => ({ config: { webinar_attendance: 'latest' } }),
+  ],
+  CrmClearsSetting: ['update_connection', () => ({ config: { crmClears: 'retain' } })],
+  HubspotSettings: [
+    'update_connection',
+    (v) => ({
+      config: {
+        hubspotProperties: {
+          contact: {
+            ...Object.fromEntries(Object.keys(CONTACT_PROPERTIES).map((k) => [k, null])),
+            title: 'job',
+          },
+          company: {
+            ...Object.fromEntries(Object.keys(COMPANY_PROPERTIES).map((k) => [k, null])),
+            employees: v,
+          },
+        },
+      },
+    }),
+  ],
+  SnowflakeSettings: ['update_connection', (v) => ({ config: { schema: v } })],
+  BettermodeSettings: ['update_connection', (v) => ({ config: { spaceIds: [v] } })],
+  AccessSettings: ['update_connection', (v) => ({ config: { path: v } })],
+  GenericSourceSettings: ['update_connection', (v) => ({ config: { dedupeKey: v } })],
+  CircleCourses: [
+    'update_connection',
+    (v) => ({ config: { headlessMemberId: '3', courseIds: [v] } }),
+  ],
+  CircleChatCheck: [
+    'update_connection',
+    (v) => ({
+      config: {
+        headlessMemberId: '2',
+        chatEnabled: null,
+        chatAccessCheck: { spaceId: v, roomUuid: room, threadId: '3' },
+      },
+    }),
+  ],
+  CircleAttendance: [
+    'update_connection',
+    (v) => ({
+      config: { headlessMemberId: v, attendanceEvents: [{ eventId: '2', spaceId: '30' }] },
+    }),
+  ],
+  SettingsForm: ['update_connection', (v) => ({ config: { pageSize: Number(v) } })],
+  SingleFormSettings: [
+    'update_connection',
+    (v) => ({
+      config: { form_mode: null, form_id: 'survey', identity_field: v, email_field_ref: 'home' },
+    }),
+  ],
+  AllFormSettings: [
+    'update_connection',
+    (v) => ({ config: { form_mode: 'all', form_overrides: { survey: { identity_field: v } } } }),
+  ],
+  ReportTagEditor: ['update_report', () => ({ tags: ['Board'] })],
+  LinkDialog: ['update_tracked_link', (v) => ({ campaign: v })],
+  Note: ['update_tracked_link', (v) => ({ note: v })],
+  DestinationForm: ['update_destination', (v) => ({ config: { workflow: v } })],
+  GatewayClientSheet: ['update_enterprise_client', (v) => ({ name: v })],
+  TrustedProviderSheet: ['update_trusted_issuer', (v) => ({ acceptedAudiences: [v] })],
+  DataAccess: ['set_gateway_policy', (v) => ({ policy: policy(v, true) })],
+  Settings: ['update_gateway_server', (v) => ({ display_name: v })],
+  JudgmentControl: ['set_workspace_settings', () => ({ judgment: { enabled: false } })],
+  useTeamSettings: ['set_workspace_settings', (v) => ({ team_domains: [v] })],
+  Enrichment: [
+    'set_workspace_settings',
+    (v) => ({ enrichment_caps: { pdl: Number(v), apollo: 30, mcp: 0 } }),
+  ],
+  Row: ['update_tag', (v) => ({ name: v })],
+  CustomFieldRow: ['set_custom_field', (v) => ({ value: v })],
+  OrganisationCustomFields: ['set_organisation_custom_field', (v) => ({ value: v })],
+  SetEditor: ['update_organisation_set', (v) => ({ name: v })],
+  ReportDetail: ['update_report', (v) => ({ name: v })],
+  'Notes.NoteCard': ['update_note', (v) => ({ body: v })],
+  'member/notes.NoteCard': ['update_note', (v) => ({ body: v })],
+  'Preferences.events': [
+    'set_attention_preferences',
+    (v) => {
+      const { target, ...base } = preferences('08:00', true);
+      return { ...base, events: v === 'now' ? ['opened', 'claim'] : ['claim'], daily: [] };
+    },
+  ],
+  Preferences: [
+    'set_attention_preferences',
+    (v) => {
+      const { target, ...base } = preferences(v, true);
+      return base;
+    },
+  ],
+  useRoutingSettings: ['update_routing_rule', (v) => ({ name: v })],
+  Detail: ['update_segment', (v) => ({ name: v })],
+  'SinkForm.project': ['update_connection', (v) => ({ config: { projectId: v } })],
+  'SinkForm.activity': [
+    'update_sink',
+    (v) => ({ config: { user_key: `custom_field:${v}`, event_format: 'descriptive' } }),
+  ],
+  SinkForm: ['update_sink', (v) => ({ name: v })],
+};
+
 function value(el: HTMLElement) {
   if (el.getAttribute('role') === 'switch') return el.getAttribute('aria-checked');
   return el instanceof HTMLInputElement && el.type === 'checkbox'
@@ -1410,7 +1531,20 @@ it.each(rows)('$form preserves edits through refresh and save', async (row) => {
   const read = deferredResponse();
   let reading = false;
   let answered = false;
-  const writes: unknown[] = [];
+  const writes: { expected?: unknown }[] = [];
+  const guard = guards[row.form];
+  let refusal = '';
+  let reads = 0;
+  function checkBody(base: string) {
+    const request = writes.at(-1);
+    expect(writes).toHaveLength(1);
+    expect(request).toEqual(guard ? { ...row.body, expected: guard[1](base) } : row.body);
+    if (guard) {
+      const tool = tools.get(guard[0]);
+      if (!tool) throw new Error(guard[0]);
+      tool.input.shape.expected.parse(request?.expected);
+    }
+  }
   let ids: string[] = row.choices?.ids ?? [];
   row.setup?.();
   get('/v1/activity/tone-summary', { threads: 0, by_label: {}, unclear: 0, negative_threads: [] });
@@ -1421,6 +1555,7 @@ it.each(rows)('$form preserves edits through refresh and save', async (row) => {
   }
   server.use(
     http.get(row.read, async () => {
+      reads++;
       if (answered) {
         reading = true;
         await read.promise;
@@ -1435,7 +1570,12 @@ it.each(rows)('$form preserves edits through refresh and save', async (row) => {
       );
     }),
     http[row.method ?? 'patch'](row.write ?? row.read, async ({ request }) => {
-      writes.push(await request.json());
+      writes.push((await request.json()) as { expected?: unknown });
+      if (refusal)
+        return HttpResponse.json(
+          { error: { code: 'CONFLICT', message: refusal } },
+          { status: 409 },
+        );
       await hold.promise;
       current = mine;
       answered = true;
@@ -1513,9 +1653,30 @@ it.each(rows)('$form preserves edits through refresh and save', async (row) => {
     );
   }
   await check(mine);
+  const rejectSave = async (base: string, message: string) => {
+    refusal = message;
+    const count = reads;
+    await view.user.click(scope().getByRole('button', { name: row.save }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    checkBody(base);
+    await waitFor(() => expect(reads, 'automatic conflict refetch').toBeGreaterThan(count));
+    await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    await check(mine);
+    expect(writes).toHaveLength(1);
+    writes.length = 0;
+    refusal = '';
+  };
+  if (guard) {
+    await row.beforeSave?.(view);
+    await rejectSave(original, 'That choice is taken');
+    await waitFor(() => expect(document.body.textContent).toContain('That choice is taken'));
+    await waitFor(() => expect(scope().getByRole('button', { name: row.save })).toBeEnabled());
+  }
   if (!row.binary) {
     current = remote;
-    await refresh();
+    if (guard) await rejectSave(original, 'That choice is taken');
+    else await refresh();
     await check(mine);
     const reset = await scope().findByRole('button', {
       name: /Reset conflicting edits|Reset protected actions/,
@@ -1570,7 +1731,8 @@ it.each(rows)('$form preserves edits through refresh and save', async (row) => {
   expect(dirty.size).toBeGreaterThan(0);
   try {
     await view.user.click(scope().getByRole('button', { name: row.save }));
-    await waitFor(() => expect(writes).toEqual([row.body]));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    checkBody(current);
     if (row.proposal) expect(scope().getByRole('button', { name: row.save })).toBeDisabled();
     else expect(field()).toBeDisabled();
     await refresh();
@@ -1639,6 +1801,10 @@ it('covers every screen component using useEditForm', () => {
     }
     found.push(...components);
   }
+  expect([...Object.keys(guards), ...Object.keys(excluded)].sort()).toEqual(
+    rows.map((r) => r.form).sort(),
+  );
+  for (const reason of Object.values(excluded)) expect(reason.trim()).not.toBe('');
   expect(found.sort()).toEqual(
     rows
       .map((row) => row.form)
@@ -1646,3 +1812,76 @@ it('covers every screen component using useEditForm', () => {
       .sort(),
   );
 });
+
+it.each([true, false])(
+  'keeps a summary edit when another notification changes (failed refetch: %s)',
+  async (failRead) => {
+    const row = rows.find((r) => r.form === 'Preferences');
+    if (!row?.choices) throw new Error('Missing preferences fixture');
+    row.setup?.();
+    const { url, ids, data } = row.choices;
+    get(url, data(ids));
+    const initial = preferences('08:00', true);
+    let saved = initial;
+    const requests: unknown[] = [];
+    let reads = 0;
+    server.use(
+      http.get(row.read, () => {
+        reads++;
+        if (failRead && requests.length)
+          return HttpResponse.json(
+            { error: { code: 'DATABASE', message: 'Unavailable' } },
+            { status: 500 },
+          );
+        return HttpResponse.json({ settings: saved });
+      }),
+      http.put(row.read, async ({ request }) => {
+        const body = (await request.json()) as typeof initial & {
+          expected: Partial<typeof initial>;
+        };
+        requests.push(body);
+        const { expected, ...next } = body;
+        if (expected?.events?.join() !== saved.events.join())
+          return HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Changed fields: events.' } },
+            { status: 409 },
+          );
+        saved = next;
+        return HttpResponse.json({ settings: saved });
+      }),
+    );
+    const { user } = mountAt(row.route);
+    const time = await screen.findByLabelText('Summary time');
+    fireEvent.change(time, { target: { value: '09:00' } });
+    saved = { ...initial, events: ['opened', 'claim'] };
+    const button = screen.getByRole('button', { name: row.save });
+    const before = reads;
+    await user.click(button);
+    await waitFor(() => expect(document.body.textContent).toContain('Changed fields: events.'));
+    expect(reads).toBeGreaterThan(before);
+    expect(screen.getByLabelText('Summary time')).toHaveValue('09:00');
+    expect(button).toBeEnabled();
+    expect(screen.queryByText('Reset conflicting edits')).toBeNull();
+    expect(saved.time).toBe('08:00');
+    expect(saved.events).toEqual(['opened', 'claim']);
+    const expectedRequest = ({ target, ...fields }: typeof initial) => ({
+      target,
+      ...fields,
+      time: '09:00',
+      expected: fields,
+    });
+    expect(requests).toEqual([expectedRequest(initial)]);
+    if (!failRead) {
+      const refreshed = saved;
+      await user.click(button);
+      await waitFor(() =>
+        expect(requests).toEqual([expectedRequest(initial), expectedRequest(refreshed)]),
+      );
+      expect(saved).toEqual({ ...refreshed, time: '09:00' });
+    }
+    const tool = tools.get('set_attention_preferences');
+    if (!tool) throw new Error('Missing preferences schema');
+    for (const body of requests)
+      tool.input.shape.expected.parse((body as { expected: unknown }).expected);
+  },
+);

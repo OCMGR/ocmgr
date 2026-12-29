@@ -1,16 +1,24 @@
 import { type InfiniteData, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type Json200, unwrap } from './client.js';
+import { api, type Json200 } from './client.js';
+import { unwrapEdit } from './edit.js';
 import { useSessionScope } from './screen-request.js';
 
-export function useUpdateNote(id: string, body: string, saved: () => void) {
+export function useUpdateNote(
+  id: string,
+  body: string,
+  expected: { body: string | null },
+  saved: () => void,
+) {
   const client = useQueryClient();
   const current = useSessionScope();
   return useMutation({
     mutationFn: async () =>
-      unwrap(
+      await unwrapEdit(
+        client,
+        ['notes'],
         await api.PATCH('/v1/notes/{note_id}', {
           params: { path: { note_id: id } },
-          body: { body },
+          body: { body, expected },
         }),
       ),
     onSuccess: (updated) => {

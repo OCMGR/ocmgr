@@ -4,6 +4,7 @@
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import type { operations } from './schema.js';
 import { useSessionScope } from './screen-request.js';
 import { useSecretRequest } from './secret-request.js';
@@ -66,7 +67,9 @@ export function useUpdateGateway(id: string) {
   return useSecretRequest<GatewayUpdate, Gateway>(
     async (body) =>
       store(
-        unwrap(
+        await unwrapEdit(
+          client,
+          GATEWAYS,
           await api.PATCH('/v1/gateway-servers/{id}', {
             params: { path: { id } },
             body,
@@ -77,16 +80,18 @@ export function useUpdateGateway(id: string) {
   );
 }
 
-export function useSetGatewayPolicy(id: string) {
+export function useSetGatewayPolicy(id: string, saved: GatewayPolicy) {
   const client = useQueryClient();
   const store = useStoreGateway();
   return useMutation<Gateway, Error, GatewayPolicy>({
     mutationFn: async (policy) =>
       store(
-        unwrap(
+        await unwrapEdit(
+          client,
+          GATEWAYS,
           await api.PUT('/v1/gateway-servers/{id}/policy', {
             params: { path: { id } },
-            body: { policy },
+            body: { policy, expected: { policy: saved } },
           }),
         ),
       ),

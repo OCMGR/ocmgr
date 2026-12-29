@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ApiError, api, type Json200, unwrap } from '../api/client.js';
+import { api, type Json200 } from '../api/client.js';
+import { connectionEdit, unwrapEdit } from '../api/edit.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { docsUrl } from '../lib/docs.js';
 import { useEditForm } from '../lib/use-edit-form.js';
@@ -78,6 +79,7 @@ export function GenericSourceSettings({
     body: {
       config: Record<string, unknown>;
       expectedConfig?: Record<string, unknown>;
+      expected?: { config: Record<string, unknown> };
       replace?: boolean;
       credentials?: { secret: string };
     },
@@ -86,7 +88,9 @@ export function GenericSourceSettings({
     setBusy(true);
     setError('');
     try {
-      const result = unwrap(
+      const result = await unwrapEdit(
+        client,
+        ['connection', connectionId],
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
           body,
@@ -94,7 +98,7 @@ export function GenericSourceSettings({
       );
       if (!currentScreen()) return;
       // Keep the server's normalized mapping even if the subsequent read fails.
-      if (body.expectedConfig && result.config) {
+      if ((body.expectedConfig || body.expected) && result.config) {
         client.setQueryData<Json200<'get_connection'>>(
           ['connection', connectionId],
           (current) => current && { ...current, config: result.config },
@@ -104,9 +108,6 @@ export function GenericSourceSettings({
       if (currentScreen()) onSaved();
     } catch (err) {
       if (!currentScreen()) return;
-      if (body.expectedConfig && err instanceof ApiError && err.code === 'CONFLICT') {
-        await refresh();
-      }
       setError(
         body.credentials
           ? 'Could not replace the webhook secret. Check connection access and retry.'
@@ -147,7 +148,9 @@ export function GenericSourceSettings({
       if (next.dedupeKey === null) delete next.dedupeKey;
     }
     void patch(
-      { config: next, expectedConfig: config, ...(replace ? { replace: true } : {}) },
+      replace
+        ? { config: next, expectedConfig: config, replace: true }
+        : connectionEdit(config, next),
       () => {
         form.clearSubmitted();
         setNotice(
@@ -159,14 +162,17 @@ export function GenericSourceSettings({
   const switchAuthentication = () => {
     setSaying('secret');
     setNotice('');
-    void patch({ config: { signature: { algorithm: secretUrl ? 'hmac-sha256' : 'none' } } }, () => {
-      setNotice(
-        secretUrl
-          ? 'HMAC-SHA256 signing is enabled. To retire the previous secret URL, replace the webhook secret, refresh the webhook URL and configure the sender with the new address and signing secret.'
-          : 'Deliveries are now authenticated by a secret URL. Refresh the webhook URL below and give the new address to the sender.',
-      );
-      onUrlChanged();
-    });
+    void patch(
+      connectionEdit(config, { signature: { algorithm: secretUrl ? 'hmac-sha256' : 'none' } }),
+      () => {
+        setNotice(
+          secretUrl
+            ? 'HMAC-SHA256 signing is enabled. To retire the previous secret URL, replace the webhook secret, refresh the webhook URL and configure the sender with the new address and signing secret.'
+            : 'Deliveries are now authenticated by a secret URL. Refresh the webhook URL below and give the new address to the sender.',
+        );
+        onUrlChanged();
+      },
+    );
   };
   const replaceSecret = () => {
     setSaying('secret');

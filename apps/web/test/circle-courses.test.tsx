@@ -46,7 +46,17 @@ it('keeps Headless fields hidden until opted in and clears unsaved credentials o
   expect(screen.queryByLabelText('Headless Auth token')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await waitFor(() => expect(requests).toHaveLength(1));
-  expect(requests[0]).toEqual({ config: { headlessMemberId: null, courseIds: [] } });
+  expect(requests[0]).toEqual({
+    expected: {
+      config: {
+        attendanceEvents: null,
+        chatAccessCheck: null,
+        courseIds: ['10'],
+        headlessMemberId: '2',
+      },
+    },
+    config: { headlessMemberId: null, courseIds: [] },
+  });
   await screen.findByRole('status');
   refreshConfig({ courseIds: [] });
   expect(screen.getByRole('button', { name: 'Save course settings' })).toBeDisabled();
@@ -83,6 +93,7 @@ it('stores optional access through the existing vault path and never renders raw
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await screen.findByRole('alert');
   expect(requests[0]).toEqual({
+    expected: { config: { courseIds: null, headlessMemberId: null } },
     config: { headlessMemberId: '2', courseIds: ['10', '11'] },
     credentials: { headlessAuthToken: 'synthetic-secret' },
   });
@@ -183,7 +194,19 @@ it('preserves the shared fixed actor when courses are disabled with a chat diagn
   await user.click(screen.getByLabelText('Import quiz results'));
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await waitFor(() =>
-    expect(requests).toEqual([{ config: { headlessMemberId: '2', courseIds: [] } }]),
+    expect(requests).toEqual([
+      {
+        expected: {
+          config: {
+            attendanceEvents: null,
+            chatAccessCheck: { spaceId: '11', roomUuid: '78491644-48b5-4c66-9248-fb4287e5dcf9' },
+            courseIds: ['10'],
+            headlessMemberId: '2',
+          },
+        },
+        config: { headlessMemberId: '2', courseIds: [] },
+      },
+    ]),
   );
 });
 
@@ -204,7 +227,19 @@ it('keeps the fixed actor when courses are disabled while attendance events are 
   await user.click(screen.getByLabelText('Import quiz results'));
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await waitFor(() =>
-    expect(requests).toEqual([{ config: { headlessMemberId: '2', courseIds: [] } }]),
+    expect(requests).toEqual([
+      {
+        expected: {
+          config: {
+            attendanceEvents: [{ eventId: '30', spaceId: '20' }],
+            chatAccessCheck: null,
+            courseIds: ['10'],
+            headlessMemberId: '2',
+          },
+        },
+        config: { headlessMemberId: '2', courseIds: [] },
+      },
+    ]),
   );
 });
 

@@ -8,6 +8,7 @@
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, type Json201, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import { useStats } from './queries.js';
 import type { operations } from './schema.js';
 import { useScreenScope } from './screen-request.js';
@@ -204,10 +205,13 @@ export function useCreateTrackedLink() {
 }
 
 export function useUpdateTrackedLink() {
+  const client = useQueryClient();
   return useMutation<TrackedLink, Error, { id: string; body: UpdateLinkBody }, number>({
     ...useLinkCacheUpdates(),
     mutationFn: async ({ id, body }) =>
-      unwrap(
+      await unwrapEdit(
+        client,
+        ['tracked-link', id],
         await api.PATCH('/v1/tracked-links/{id}', {
           params: { path: { id } },
           body: { ...body, id },

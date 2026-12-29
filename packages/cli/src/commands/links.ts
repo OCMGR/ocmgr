@@ -170,6 +170,7 @@ export function registerLinks(program: Command) {
 
   links
     .command('update <id>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Set a custom slug (earlier slugs keep redirecting), the note, labels or event')
     .option('--slug <slug>', 'Make this slug current')
     .option('--note <text>', 'Replace the private team note')
@@ -201,6 +202,7 @@ export function registerLinks(program: Command) {
               db,
               ws,
               only({
+                expected: opts.expectedFields,
                 id,
                 slug: opts.slug,
                 note: opts.clearNote ? null : opts.note,

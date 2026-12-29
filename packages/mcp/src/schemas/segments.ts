@@ -1,4 +1,4 @@
-import { SegmentChange } from '@ocmgr/core';
+import { expectedFields, SegmentChange } from '@ocmgr/core';
 import { SegmentOwner, SegmentRefreshState } from '@ocmgr/engine';
 import { z } from 'zod';
 import { BulkMemberFilter } from './members.js';
@@ -368,27 +368,37 @@ export const PreviewSegmentOutput = z.object({
     ),
 });
 
-export const UpdateSegmentInput = z
-  .strictObject({
-    filter: SegmentFilterSchema.optional().describe(
-      'The same filter tree as preview_segment and search_members. Use either filter or definition, not both.',
+const UpdateSegmentInputFields = z.strictObject({
+  filter: SegmentFilterSchema.optional().describe(
+    'The same filter tree as preview_segment and search_members. Use either filter or definition, not both.',
+  ),
+  append_status: SegmentStatusDefSchema.optional().describe(
+    'Append one status atomically, keeping the existing vocabulary and automatic filters. Mutually exclusive with statuses.',
+  ),
+  pinned: z.boolean().optional().describe('Pin or unpin on Home. At most six segments.'),
+  segment: segmentRef.describe('The segment to change, by name or id.'),
+  name: z.string().min(1).optional().describe('Rename it. Its id and its history are kept.'),
+  description: z.string().optional().describe('What it is for.'),
+  definition: SegmentDefinitionSchema.optional().describe(
+    'The saved filter, **replaced whole** rather than merged — send the definition you want the segment to have. `{}` clears it, which leaves a segment whose members are only the ones somebody added. A definition that actually changed re-walks the membership, so people enter and leave as a result of this call.',
+  ),
+  statuses: segmentStatuses
+    .optional()
+    .describe(
+      'The status vocabulary, replaced whole; `[]` clears it. Statuses already set on people are kept.',
     ),
-    append_status: SegmentStatusDefSchema.optional().describe(
-      'Append one status atomically, keeping the existing vocabulary and automatic filters. Mutually exclusive with statuses.',
-    ),
-    pinned: z.boolean().optional().describe('Pin or unpin on Home. At most six segments.'),
-    segment: segmentRef.describe('The segment to change, by name or id.'),
-    name: z.string().min(1).optional().describe('Rename it. Its id and its history are kept.'),
-    description: z.string().optional().describe('What it is for.'),
-    definition: SegmentDefinitionSchema.optional().describe(
-      'The saved filter, **replaced whole** rather than merged — send the definition you want the segment to have. `{}` clears it, which leaves a segment whose members are only the ones somebody added. A definition that actually changed re-walks the membership, so people enter and leave as a result of this call.',
-    ),
-    statuses: segmentStatuses
-      .optional()
-      .describe(
-        'The status vocabulary, replaced whole; `[]` clears it. Statuses already set on people are kept.',
-      ),
-  })
+});
+export const UpdateSegmentInput = UpdateSegmentInputFields.extend({
+  expected: expectedFields(
+    UpdateSegmentInputFields.shape,
+    'name',
+    'description',
+    'definition',
+    'filter',
+    'statuses',
+    'pinned',
+  ),
+})
   .refine((input) => input.statuses === undefined || input.append_status === undefined, {
     message: 'Use statuses or append_status, not both.',
   })

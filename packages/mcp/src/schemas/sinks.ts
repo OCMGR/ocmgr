@@ -1,4 +1,4 @@
-import { DeliveryStats, DeliveryWindowDays } from '@ocmgr/core';
+import { DeliveryStats, DeliveryWindowDays, expectedFields } from '@ocmgr/core';
 import { IdempotencyEventId, IdempotencyKey, IdempotencyResult } from '@ocmgr/engine';
 /**
  * Shapes for the sink tools (ADR 0031).
@@ -298,7 +298,7 @@ export const ListSinksOutput = z.object({
 
 export const GetSinkInput = z.strictObject({ sink: sinkRef });
 
-export const UpdateSinkInput = z.strictObject({
+const UpdateSinkInputFields = z.strictObject({
   sink: sinkRef,
   name: z.string().min(1).optional().describe('Rename it.'),
   topics: sinkTopics.optional().describe('Replace the topic list whole; it is never merged.'),
@@ -316,6 +316,17 @@ export const UpdateSinkInput = z.strictObject({
     .describe(
       'Switching one on is refused until it has verified. That is the only place the two are coupled, and it is the one that matters: without the key property every delivery creates a new record.',
     ),
+});
+export const UpdateSinkInput = UpdateSinkInputFields.extend({
+  expected: expectedFields(
+    UpdateSinkInputFields.shape,
+    'name',
+    'topics',
+    'filter',
+    'fields',
+    'config',
+    'enabled',
+  ),
 });
 
 export const DeleteSinkInput = z.strictObject({ sink: sinkRef });

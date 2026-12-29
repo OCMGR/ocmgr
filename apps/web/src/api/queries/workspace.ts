@@ -7,6 +7,7 @@ import {
   unwrap,
   type WorkspaceSettings,
 } from '../client.js';
+import { unwrapEdit } from '../edit.js';
 import { SESSION_KEY } from '../session-cache.js';
 import { SEGMENT_PREDICATE_TOUCHES, TEAM_DERIVED_TOUCHES } from './keys.js';
 import { invalidate } from './shared.js';
@@ -83,6 +84,11 @@ export function useSetWorkspaceSettings() {
     UpdatedWorkspaceSettings,
     Error,
     {
+      expected?: {
+        team_domains?: string[];
+        reply_sla_hours?: number;
+        enrichment_caps?: WorkspaceSettings['enrichmentCaps'];
+      };
       requireTwoFactor?: boolean;
       ssoDefaultRole?: WorkspaceSettings['ssoDefaultRole'];
       teamDomains?: string[];
@@ -93,9 +99,12 @@ export function useSetWorkspaceSettings() {
     }
   >({
     mutationFn: async (input) =>
-      unwrap(
+      await unwrapEdit(
+        client,
+        ['workspace-settings'],
         await api.PATCH('/v1/settings', {
           body: {
+            ...(input.expected ? { expected: input.expected } : {}),
             ...(input.requireTwoFactor !== undefined
               ? { requireTwoFactor: input.requireTwoFactor }
               : {}),

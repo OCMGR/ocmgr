@@ -460,7 +460,10 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
   await user.click(screen.getByRole('button', { name: 'Add 1 tag to 2 reports' }));
   await screen.findByText('Tags added to 2 reports.');
-  expect(calls).toEqual([{ add_tags: ['Weekly'] }, { add_tags: ['Weekly'] }]);
+  expect(calls).toEqual([
+    { add_tags: ['Weekly'], expected: { tags: ['Growth'] } },
+    { add_tags: ['Weekly'], expected: { tags: [] } },
+  ]);
   await user.click(screen.getByRole('button', { name: 'Replies' }));
   await user.click(await screen.findByRole('button', { name: 'Edit tags' }));
   await user.click(screen.getByRole('button', { name: 'Remove tag Weekly' }));
@@ -470,7 +473,7 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   await user.click(screen.getByRole('button', { name: 'Remove tag Growth' }));
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
-  expect(calls[2]).toEqual({ remove_tags: ['Weekly'] });
+  expect(calls[2]).toEqual({ expected: { tags: ['Weekly'] }, remove_tags: ['Weekly'] });
   expect(reports[0]?.tags).toEqual(['Growth', 'Weekly']);
 });
 
@@ -623,7 +626,9 @@ it('keeps a tag somebody else added while a single report’s tag editor was ope
   await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Board{Enter}');
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
-  expect(calls).toEqual([{ remove_tags: ['Weekly'], add_tags: ['Board'] }]);
+  expect(calls).toEqual([
+    { remove_tags: ['Weekly'], expected: { tags: ['Growth', 'Weekly'] }, add_tags: ['Board'] },
+  ]);
   expect(report.tags).toEqual(['Growth', 'Agent', 'Board']);
 });
 
@@ -645,7 +650,7 @@ it('sends only additions when a single edit removes nothing', async () => {
   await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Board{Enter}');
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
-  expect(calls).toEqual([{ add_tags: ['Board'] }]);
+  expect(calls).toEqual([{ add_tags: ['Board'], expected: { tags: ['Growth'] } }]);
 });
 
 it('selects only the reports on screen and never tags rows past the page', async () => {

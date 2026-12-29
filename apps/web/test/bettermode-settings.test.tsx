@@ -57,6 +57,7 @@ it('saves only a normalized scope and restarts separately with a null cursor', a
   await user.click(screen.getByRole('button', { name: 'Save scope' }));
   await screen.findByText(/Space scope saved/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { spaceIds: ['space-a'] } },
     config: { spaceIds: ['space-a', 'space-b'] },
   });
   expect(recorded.some((r) => r.method === 'POST')).toBe(false);
@@ -86,7 +87,10 @@ it('clears the scope to all readable spaces without replacing credentials or net
   await user.clear(await screen.findByLabelText('Space IDs'));
   await user.click(screen.getByRole('button', { name: 'Save scope' }));
   await screen.findByText(/Space scope saved/);
-  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({ config: { spaceIds: [] } });
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { spaceIds: ['space-a'] } },
+    config: { spaceIds: [] },
+  });
 });
 
 it('refuses malformed and oversized scope lists locally', async () => {

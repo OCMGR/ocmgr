@@ -30,7 +30,12 @@ import type { ShownToneLabel } from '@ocmgr/engine';
 
 import { checkRoutingDestination, connectorForConnection, credentialsFor } from '@ocmgr/connectors';
 
-import { type Actor, filterInstant, type LinkSettings, linkSettingsFrom } from '@ocmgr/core';
+import {
+  type Actor,
+  type LinkSettings,
+  linkSettingsFrom,
+  publicSegmentDefinition,
+} from '@ocmgr/core';
 
 import {
   AccessServiceUnavailableError,
@@ -204,38 +209,10 @@ export function segmentDefinitionFor(
   };
 }
 
-/**
- * The other direction: a stored definition, in the spelling the tools take.
- *
- * The engine keeps `activeSince`, and the output schema is the input's strict
- * one, so a definition handed back as stored would fail output validation for
- * every segment saved with a cut-off, including the whole `list_segments` call.
- * `ocmgr segments create --seen-since` stores the flag as typed, so a bare date
- * is widened to the instant it names, as the filter reads it.
- */
 export function segmentDefinitionView(
   definition: SegmentDefinition | null | undefined,
 ): z.infer<typeof SegmentDefinitionSchema> {
-  const d = definition ?? {};
-  let since = filterInstant(d.activeSince)?.text;
-  let filter = d.filter;
-  // The CLI and the filter language also admit expanded years; the flat
-  // public seen_since field is a four-digit ISO datetime.
-  if (since && /^[+-]/.test(since)) {
-    const cutoff = { field: 'contact.last_seen', op: 'after', value: since } as const;
-    filter = filter ? { all: [filter, cutoff] } : cutoff;
-    since = undefined;
-  }
-  return {
-    ...(filter !== undefined
-      ? { filter: filter as z.infer<typeof SegmentDefinitionSchema>['filter'] }
-      : {}),
-    ...(d.query !== undefined ? { query: d.query } : {}),
-    ...(d.source !== undefined ? { source: d.source } : {}),
-    ...(d.company !== undefined ? { company: d.company } : {}),
-    ...(since === undefined ? {} : { seen_since: since }),
-    ...(d.tags !== undefined ? { tags: d.tags } : {}),
-  };
+  return publicSegmentDefinition(definition) as z.infer<typeof SegmentDefinitionSchema>;
 }
 
 export function reviewItemView(item: ReviewQueueItem) {

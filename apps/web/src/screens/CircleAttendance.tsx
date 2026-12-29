@@ -1,6 +1,7 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
@@ -36,6 +37,7 @@ export function CircleAttendance({
   config: Record<string, unknown>;
   onScopeChange?: () => void;
 }) {
+  const client = useQueryClient();
   const record = useRecordConnectionSettings();
   const initial = Array.isArray(config.attendanceEvents)
     ? config.attendanceEvents.filter(pair)
@@ -105,21 +107,22 @@ export function CircleAttendance({
     mutationFn: async () => {
       if (selected.length && !positiveId(member))
         throw new Error('Enter the numeric community member ID of the admin saving the workflows.');
-      try {
-        return await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: {
-              config: {
-                attendanceEvents: selected,
-                ...(memberNext === initialMember ? {} : { headlessMemberId: memberNext || null }),
-              },
-            },
-          }),
-        );
-      } catch {
-        throw new Error('Could not save attendance events. Refresh the connection and try again.');
-      }
+
+      return saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        {
+          attendanceEvents: selected,
+          ...(memberNext === initialMember ? {} : { headlessMemberId: memberNext || null }),
+        },
+        {
+          failure: 'Could not save attendance events. Refresh the connection and try again.',
+          dependencies: selected.length
+            ? ['headlessMemberId']
+            : ['headlessMemberId', 'chatAccessCheck', 'courseIds'],
+        },
+      );
     },
     onSuccess: (updated) => {
       setChoices([]);

@@ -45,7 +45,10 @@ it('explains how to retire a shared secret URL when enabling HMAC signing', asyn
   expect(
     await panel.findByText(/To retire the previous secret URL, replace the webhook secret/),
   ).toBeVisible();
-  expect(patches()).toContainEqual({ config: { signature: { algorithm: 'hmac-sha256' } } });
+  expect(patches()).toContainEqual({
+    config: { signature: { algorithm: 'hmac-sha256' } },
+    expected: { config: { signature: { algorithm: 'none' } } },
+  });
 });
 
 it('lets an owner change the mapping, switch to a secret URL and replace the secret', async () => {
@@ -59,14 +62,17 @@ it('lets an owner change the mapping, switch to a secret URL and replace the sec
   await waitFor(() =>
     expect(patches()).toContainEqual({
       config: { mapping: 'webhook-github-star' },
-      expectedConfig: { mapping: 'generic-users-activities' },
+      expected: { config: { mapping: 'generic-users-activities' } },
     }),
   );
   expect(await within(panel).findByText(/Replay a failed delivery/)).toBeVisible();
 
   await user.click(within(panel).getByRole('button', { name: 'Use a secret URL instead' }));
   await waitFor(() =>
-    expect(patches()).toContainEqual({ config: { signature: { algorithm: 'none' } } }),
+    expect(patches()).toContainEqual({
+      config: { signature: { algorithm: 'none' } },
+      expected: { config: { signature: null } },
+    }),
   );
   expect(await screen.findByText(/to\s+get the current address/)).toBeVisible();
 
@@ -184,7 +190,9 @@ it('preserves pointer spaces and a refreshed mapping, then drops success on the 
   const save = screen.getByRole('button', { name: 'Save mapping settings' });
   await user.click(save);
   await screen.findByText(/Replay a failed delivery/);
-  expect(writes).toEqual([{ expectedConfig: updated, config: { dedupeKey: '/delivery id  ' } }]);
+  expect(writes).toEqual([
+    { expected: { config: { dedupeKey: '/old' } }, config: { dedupeKey: '/delivery id  ' } },
+  ]);
   expect(input).toHaveValue('/delivery id  ');
   expect(save).toBeDisabled();
   fireEvent.change(input, { target: { value: '/next' } });
@@ -230,7 +238,7 @@ it('reloads a conflict at save time and lets the owner retain independent change
   expect(input).toHaveValue('/theirs');
   await user.click(save);
   await screen.findByText(/Replay a failed delivery/);
-  expect(writes).toEqual([{ expectedConfig: { dedupeKey: '/theirs' }, config: { trusted: true } }]);
+  expect(writes).toEqual([{ expected: { config: { trusted: null } }, config: { trusted: true } }]);
 });
 
 it('follows later refreshes once the stored value agrees with a local edit', async () => {

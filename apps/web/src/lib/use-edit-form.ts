@@ -36,6 +36,7 @@ export function useEditForm<T extends object>(id: string, saved: T, options: Opt
   const [state, setState] = useState<{ id: string; edits: Edits<T> }>({ id, edits: {} });
   const { edits } = state;
   const patch: Partial<T> = {};
+  const expected: Partial<T> = {};
   const values = { ...saved };
   const conflicts: (keyof T)[] = [];
   const next = { ...edits };
@@ -73,7 +74,10 @@ export function useEditForm<T extends object>(id: string, saved: T, options: Opt
       conflicts.push(key);
     } else if (edit.conflict && !equal(value, current)) conflicts.push(key);
     values[key] = value;
-    if (!equal(value, current)) patch[key] = value;
+    if (!equal(value, current)) {
+      patch[key] = value;
+      expected[key] = edit.base;
+    }
   }
 
   // Reconcile before committing a submit handler, especially for revoked grants.
@@ -114,10 +118,12 @@ export function useEditForm<T extends object>(id: string, saved: T, options: Opt
       return { ...prev, edits: updated };
     });
   }
+  const dirty = Object.keys(patch).length > 0;
   return {
     values,
     patch,
-    dirty: Object.keys(patch).length > 0,
+    expected: dirty ? expected : undefined,
+    dirty,
     conflicts,
     change,
     field<K extends keyof T>(key: K) {

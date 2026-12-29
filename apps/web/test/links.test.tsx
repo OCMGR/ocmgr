@@ -707,7 +707,9 @@ describe('tracked link edits during a refresh', () => {
     await user.type(dialog.getByLabelText('Campaign'), 'Spring');
     await refresh();
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(writes).toEqual([{ id: LINK.id, campaign: 'Spring' }]));
+    await waitFor(() =>
+      expect(writes).toEqual([{ id: LINK.id, campaign: 'Spring', expected: { campaign: null } }]),
+    );
   });
   it('warns about a concurrent change to the same field and keeps the local edit', async () => {
     const { user, refresh } = open();
@@ -727,7 +729,11 @@ describe('tracked link edits during a refresh', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Edit link' }));
     await user.selectOptions(dialog.getByLabelText('Channel'), 'docs');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(writes).toEqual([{ id: LINK.id, channel: 'docs' }]));
+    await waitFor(() =>
+      expect(writes).toEqual([
+        { id: LINK.id, channel: 'docs', expected: { channel: 'newsletter' } },
+      ]),
+    );
   });
   it('keeps an inline note draft through a refresh and cancels to the latest note', async () => {
     const { user, refresh } = open();

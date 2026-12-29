@@ -28,6 +28,7 @@
 import { segmentReferencesTag } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
+import { expectedFor } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useUpdateTag } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
@@ -392,6 +393,7 @@ function Row({
               update.mutate(
                 {
                   tag: tag.id,
+                  ...expectedFor(form.patch, tag),
                   ...(form.field('name').dirty ? { name: name.trim() } : {}),
                   ...(form.field('description').dirty ? { description } : {}),
                 },

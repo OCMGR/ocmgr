@@ -2,6 +2,7 @@ import type { ChartPalette } from '@ocmgr/chart-theme';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useId, useMemo, useRef, useState } from 'react';
 import type { WorkspaceMember } from '../api/auth.js';
+import { expectedFor } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import {
   exportReport,
@@ -203,7 +204,14 @@ export function Reports() {
       onSave={(add, remove) => {
         const ids = selection.kind === 'edit' ? [selection.report.id] : (bulk ?? []);
         saveTags.mutate(
-          { ids, add, remove },
+          {
+            ids,
+            add,
+            remove,
+            expected: Object.fromEntries(
+              all.filter((r) => ids.includes(r.id)).map((r) => [r.id, r.tags ?? []]),
+            ),
+          },
           {
             onSuccess: () => {
               cancel();
@@ -777,6 +785,17 @@ function ReportDetail({
                 // `description ?? …` fallback would then read as a blank line.
                 {
                   id: report.id,
+                  ...(form.dirty || parameters.dirty
+                    ? {
+                        expected: {
+                          ...expectedFor(form.patch, {
+                            name: report.name,
+                            description: report.description ?? null,
+                          }).expected,
+                          ...(parameters.dirty ? { params: report.params } : {}),
+                        },
+                      }
+                    : {}),
                   ...(form.field('name').dirty ? { name: editing.name } : {}),
                   ...(form.field('description').dirty
                     ? {

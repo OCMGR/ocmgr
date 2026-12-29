@@ -6931,6 +6931,34 @@ export interface operations {
            * @description Set the event, or null to re-derive it.
            */
           event_id?: string | null;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            slug?: string | null;
+            note?: string | null;
+            /** @enum {string|null} */
+            channel?:
+              | 'newsletter'
+              | 'email'
+              | 'slack'
+              | 'discord'
+              | 'social'
+              | 'forum'
+              | 'event_page'
+              | 'docs'
+              | 'print'
+              | 'partner'
+              | 'paid'
+              | 'other'
+              | null;
+            source?: string | null;
+            campaign?: string | null;
+            content?: string | null;
+            /** @enum {string|null} */
+            utm_policy?: 'append' | 'override' | 'off' | null;
+            pass_click_token?: boolean | null;
+            /** Format: uuid */
+            event_id?: string | null;
+          };
         };
       };
     };
@@ -9189,6 +9217,12 @@ export interface operations {
           acceptedAudiences?: string[];
           allowedGrants?: ('jwt_bearer' | 'token_exchange')[];
           enabled?: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            acceptedAudiences?: string[] | null;
+            allowedGrants?: ('jwt_bearer' | 'token_exchange')[] | null;
+            enabled?: boolean | null;
+          };
           dry_run?: boolean;
         };
       };
@@ -9520,6 +9554,13 @@ export interface operations {
           allowedGrants?: ('jwt_bearer' | 'token_exchange')[];
           enabled?: boolean;
           jwksUri?: string;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            allowedGrants?: ('jwt_bearer' | 'token_exchange')[] | null;
+            enabled?: boolean | null;
+            jwksUri?: string | null;
+          };
           dry_run?: boolean;
         };
       };
@@ -10523,6 +10564,14 @@ export interface operations {
           /** @description Organisation-only filter tree: {all:[...]}, {any:[...]} or {field,op,value}. Fields and operators: organisation.search (text; contains; example {"field":"organisation.search","op":"contains","value":"acme"}); organisation.corporate (boolean; is; example {"field":"organisation.corporate","op":"is","value":true}); organisation.key (list; any_of, none_of; example {"field":"organisation.key","op":"any_of","value":["domain:acme.io"]}); organisation.members (number; eq, ne, gt, gte, lt, lte, between; example {"field":"organisation.members","op":"gte","value":3}); organisation.activity_90d (number; eq, ne, gt, gte, lt, lte, between; example {"field":"organisation.activity_90d","op":"gt","value":0}); organisation.kind (enum; any_of, none_of; example {"field":"organisation.kind","op":"any_of","value":["email_domain"]}); organisation.domain (text; is, is_not, contains, not_contains, starts_with, is_empty, is_not_empty; example {"field":"organisation.domain","op":"is","value":"acme.io"}); organisation.tags (list; any_of, none_of, is_empty; example {"field":"organisation.tags","op":"any_of","value":["customer"]}); organisation.first_seen (date; before, after, within_last, not_within_last, within_next, is_empty, is_not_empty; example {"field":"organisation.first_seen","op":"within_last","value":{"days":90}}); organisation.last_seen (date; before, after, within_last, not_within_last, within_next, is_empty, is_not_empty; example {"field":"organisation.last_seen","op":"not_within_last","value":{"days":180}}). These differ from member filters returned by list_segment_fields. */
           filter?: {
             [key: string]: unknown;
+          };
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            description?: string | null;
+            filter?: {
+              [key: string]: unknown;
+            } | null;
           };
         };
       };
@@ -14005,6 +14054,31 @@ export interface operations {
           /** @default UTC */
           timezone?: string;
           enabled: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            /** Format: uuid */
+            connection?: string | null;
+            destination?: string | null;
+            events?:
+              | (
+                  | 'opened'
+                  | 'reopened'
+                  | 'claim'
+                  | 'assign'
+                  | 'comment'
+                  | 'review'
+                  | 'resolved'
+                  | 'resolve'
+                  | 'mention'
+                )[]
+              | null;
+            daily?: ('opened' | 'assign')[] | null;
+            first_failure?: boolean | null;
+            summary?: boolean | null;
+            time?: string | null;
+            timezone?: string | null;
+            enabled?: boolean | null;
+          };
         };
       };
     };
@@ -14489,6 +14563,44 @@ export interface operations {
             /** @default 10 */
             require_plan_over?: number;
           };
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            slug?: string | null;
+            display_name?: string | null;
+            /** Format: uri */
+            url?: string | null;
+            /** Format: uuid */
+            connection_id?: string | null;
+            mapping?: string | null;
+            /** @enum {string|null} */
+            auth_mode?: 'none' | 'oauth2' | 'cimd' | null;
+            policy?: {
+              /** @enum {number} */
+              version?: 2;
+              generation?: number;
+              rules?: {
+                tool: string;
+                fingerprint: string;
+                inputs: {
+                  [key: string]: string[];
+                };
+              }[];
+              /** @default [] */
+              fields?: string[];
+              /** @default false */
+              embed?: boolean;
+              /** @default [] */
+              tools?: string[];
+              /** @default 50 */
+              max_members_per_call?: number;
+              /** @default false */
+              act_only?: boolean;
+              act_max_calls?: number;
+              act_max_members?: number;
+              /** @default 10 */
+              require_plan_over?: number;
+            } | null;
+          };
         };
       };
     };
@@ -14654,6 +14766,35 @@ export interface operations {
             act_max_members?: number;
             /** @default 10 */
             require_plan_over?: number;
+          };
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            policy?: {
+              /** @enum {number} */
+              version?: 2;
+              generation?: number;
+              rules?: {
+                tool: string;
+                fingerprint: string;
+                inputs: {
+                  [key: string]: string[];
+                };
+              }[];
+              /** @default [] */
+              fields?: string[];
+              /** @default false */
+              embed?: boolean;
+              /** @default [] */
+              tools?: string[];
+              /** @default 50 */
+              max_members_per_call?: number;
+              /** @default false */
+              act_only?: boolean;
+              act_max_calls?: number;
+              act_max_members?: number;
+              /** @default 10 */
+              require_plan_over?: number;
+            } | null;
           };
         };
       };
@@ -14906,6 +15047,12 @@ export interface operations {
           agent_visible?: boolean;
           name?: string;
           description?: string;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            description?: string | null;
+            agent_visible?: boolean | null;
+          };
         };
       };
     };
@@ -15876,6 +16023,21 @@ export interface operations {
           /** @description Set the caller’s personal star without changing Home pins. */
           starred?: boolean;
           pinned?: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            description?: string | null;
+            sql?: string | null;
+            params?: {
+              [key: string]: string | number | boolean | null;
+            } | null;
+            chart?: {
+              [key: string]: unknown;
+            } | null;
+            tags?: string[] | null;
+            starred?: boolean | null;
+            pinned?: boolean | null;
+          };
         };
       };
     };
@@ -17365,6 +17527,10 @@ export interface operations {
            * @default false
            */
           dry_run?: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            body?: string | null;
+          };
         };
       };
     };
@@ -18632,6 +18798,13 @@ export interface operations {
           /** @description Apply the update only if the stored config still equals this complete config from get_connection. On conflict, read it again before retrying. */
           expectedConfig?: {
             [key: string]: unknown;
+          };
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            status?: string | null;
+            config?: {
+              [key: string]: unknown;
+            } | null;
           };
         };
       };
@@ -21592,6 +21765,11 @@ export interface operations {
           name?: string;
           /** @description What it is for, for whoever reads the list next. */
           description?: string;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            description?: string | null;
+          };
         };
       };
     };
@@ -23123,6 +23301,74 @@ export interface operations {
              */
             tone: 'accent' | 'healthy' | 'danger' | 'muted';
           }[];
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            description?: string | null;
+            definition?: {
+              /** @description The filter language (ADR 0025): a tree over the fields list_segment_fields returns. This is the one to use; the five keys below are what a segment could be saved with before the language existed and are still accepted. */
+              filter?: {
+                [key: string]: unknown;
+              };
+              /** @description Free text over name, handle, company and email. */
+              query?: string;
+              /**
+               * @description Only members with an identity on this source.
+               * @enum {string}
+               */
+              source?:
+                | 'self'
+                | 'github'
+                | 'slack'
+                | 'discourse'
+                | 'vanilla'
+                | 'bevy'
+                | 'gainsight-cc'
+                | 'gradual'
+                | 'bettermode'
+                | 'circle'
+                | 'flarum'
+                | 'verint'
+                | 'dev'
+                | 'stackoverflow'
+                | 'meetup'
+                | 'luma'
+                | 'discord'
+                | 'generic'
+                | 'csv'
+                | 'enrichment';
+              /** @description Only members whose golden record names this company. */
+              company?: string;
+              /**
+               * Format: date-time
+               * @description Only members seen at or after this instant.
+               */
+              seen_since?: string;
+              /** @description Only members carrying at least one of these tags. */
+              tags?: string[];
+            } | null;
+            filter?: {
+              [key: string]: unknown;
+            } | null;
+            statuses?:
+              | {
+                  /** @description Set automatically when this member filter matches, first matching status wins. A person-held status is preserved. Cannot reference this segment directly or indirectly. */
+                  filter?: {
+                    [key: string]: unknown;
+                  };
+                  /** @description What a write names: lower case letters, digits, - and _, e.g. `contacted`. */
+                  key: string;
+                  /** @description What a person reads, e.g. "Contacted". */
+                  label: string;
+                  /**
+                   * @description The colour, from the theme’s four: accent (new, act on it), healthy (done, going well), danger (blocked, lost), muted (parked).
+                   * @enum {string}
+                   */
+                  tone: 'accent' | 'healthy' | 'danger' | 'muted';
+                }[]
+              | null;
+            pinned?: boolean | null;
+          };
         };
       };
     };
@@ -23784,6 +24030,10 @@ export interface operations {
           value_type?: 'string' | 'url' | 'int' | 'number' | 'date' | 'boolean' | 'enum';
           /** @description Only used when this call defines the field. */
           name?: string;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            value?: string | null;
+          };
         };
       };
     };
@@ -23858,6 +24108,10 @@ export interface operations {
           name?: string;
           /** @enum {string} */
           subject?: 'organisation' | 'both';
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            value?: string | null;
+          };
         };
       };
     };
@@ -25866,6 +26120,40 @@ export interface operations {
           eventsIncludePersonalData?: boolean;
           /** @description Allow instance judgment and thread tone for this workspace. Default true; false sends nothing. */
           judgmentEnabled?: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            requireTwoFactor?: boolean | null;
+            /** @enum {string|null} */
+            ssoDefaultRole?: 'member' | 'viewer' | null;
+            /** @enum {string|null} */
+            agent_privacy?: 'standard' | 'masked' | 'pseudonymous' | null;
+            judgment?: {
+              enabled: boolean;
+            } | null;
+            judgmentEnabled?: boolean | null;
+            enrichmentCaps?: {
+              /** @default 0 */
+              pdl?: number;
+              /** @default 0 */
+              mcp?: number;
+              /** @default 0 */
+              apollo?: number;
+            } | null;
+            enrichment_caps?: {
+              /** @default 0 */
+              pdl?: number;
+              /** @default 0 */
+              mcp?: number;
+              /** @default 0 */
+              apollo?: number;
+            } | null;
+            teamDomains?: string[] | null;
+            team_domains?: string[] | null;
+            replySlaHours?: number | null;
+            reply_sla_hours?: number | null;
+            eventsIncludePersonalData?: boolean | null;
+            events_include_personal_data?: boolean | null;
+          };
         };
       };
     };
@@ -28382,6 +28670,50 @@ export interface operations {
           template?: string | null;
           /** @description Switching a rule on checks that its destination can post. */
           enabled?: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            event_types?: string[] | null;
+            filter?: {
+              /** @description Unanswered community thread roots older than after_hours (1–168), excluding handled threads. Evaluated every five minutes; null thread references never match. */
+              needs_reply?: {
+                after_hours: number;
+              };
+              /** @description Any of these tags on the actor’s derived organisations, by case-insensitive name or id. Source may be omitted to watch all sources. */
+              organisation_tags?: string[];
+              /** @description Any of these event tone labels. Unjudged events, and labels under 0.5 confidence (unclear), never match. */
+              tone?: ('positive' | 'neutral' | 'negative' | 'mixed')[];
+              /** @description Any of these activity thread tags, by name or id; not actor tags. */
+              activity_tags?: string[];
+              /** @description Slack channels this rule cares about, by id (C…) or by name (support, or #support). Ids are what the channel picker stores, because a renamed channel keeps its id. */
+              channel_ids?: string[];
+              /** @description Discourse categories, by numeric id or by name. */
+              category_ids?: string[];
+              /** @description GitHub repositories, as owner/name. */
+              repo_names?: string[];
+              /** @description Only people carrying one of these tags. Case-insensitive. Tags are the community’s own labels, so this is how "tell me when a champion does anything" is expressed. */
+              tags?: string[];
+              /** @description Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working. */
+              not_team?: boolean;
+              /** @description Only somebody’s first activity on this source, not counting badges. The "a new person just showed up" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new. */
+              first_time_contributor?: boolean;
+              /**
+               * Format: uuid
+               * @description Only this member, following merges. Source may be omitted to watch all sources. Cannot combine with a segment trigger.
+               */
+              member?: string;
+              /** @description The segment a **segment rule** watches, by id or name (stored as the id): with event_types `segment.entered` and/or `segment.left`, the rule posts the member card — never message text — when somebody enters or leaves it. Only with those event types, and they only with it; a segment rule takes `not_team` and `tags` and no source clause. */
+              segment?: string;
+            } | null;
+            /** Format: uuid */
+            destination_connection_id?: string | null;
+            destination_channel_id?: string | null;
+            destination_channel_name?: string | null;
+            destination_user_id?: string | null;
+            destination_user_name?: string | null;
+            template?: string | null;
+            enabled?: boolean | null;
+          };
         };
       };
     };
@@ -32044,6 +32376,53 @@ export interface operations {
           credentials?: {
             [key: string]: string;
           };
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            topics?:
+              | '*'
+              | (
+                  | 'organisation_set.entered'
+                  | 'organisation_set.left'
+                  | 'member.created'
+                  | 'member.tagged'
+                  | 'member.untagged'
+                  | 'activity.tagged'
+                  | 'member.merged'
+                  | 'member.split'
+                  | 'member.updated'
+                  | 'member.redacted'
+                  | 'segment.member_entered'
+                  | 'segment.member_left'
+                  | 'identity.created'
+                  | 'activity.created'
+                  | 'review.item_created'
+                  | 'review.item_decided'
+                  | 'import.completed'
+                  | 'organisation.created'
+                  | 'organisation.updated'
+                  | 'organisation.dissolved'
+                  | 'connection.unhealthy'
+                  | 'routing.delivered'
+                  | 'commonroom.contact'
+                  | 'commonroom.organization'
+                  | 'commonroom.activity'
+                  | 'commonroom.contacts-matching'
+                )[]
+              | ['*']
+              | null;
+            filters?: {
+              [key: string]: {
+                [key: string]: string;
+              };
+            } | null;
+            config?: {
+              [key: string]:
+                | string
+                | {
+                    [key: string]: string;
+                  };
+            } | null;
+          };
         };
       };
     };
@@ -33991,6 +34370,90 @@ export interface operations {
               };
           /** @description Switching one on is refused until it has verified. That is the only place the two are coupled, and it is the one that matters: without the key property every delivery creates a new record. */
           enabled?: boolean;
+          /** @description Compare only these fields before writing. A stale value returns CONFLICT. */
+          expected?: {
+            name?: string | null;
+            topics?:
+              | (
+                  | 'member.created'
+                  | 'member.updated'
+                  | 'member.merged'
+                  | 'member.split'
+                  | 'member.redacted'
+                  | 'organisation.created'
+                  | 'organisation.updated'
+                  | 'organisation.dissolved'
+                  | 'activity.created'
+                  | 'segment.member_entered'
+                  | 'segment.member_left'
+                )[]
+              | null;
+            filter?: {
+              /**
+               * Format: uuid
+               * @description Alias for segment_id, matching the read response. Supply only one spelling.
+               */
+              segmentId?: string;
+              /**
+               * Format: uuid
+               * @description Only members of this segment. A CRM usually wants customers and champions. Refused on an organisation sink: a segment is a list of people, and a company is not in one.
+               */
+              segment_id?: string;
+              /** @description A saved-filter tree for an audience nobody has made a segment of, in the language of the mapping’s subject: the member vocabulary (ADR 0025), as `segments.definition` holds one, or the organisation one — `{"field":"organisation.members","op":"gte","value":3}` is "accounts with three or more people in this community", over `organisation.search`, `organisation.corporate`, `organisation.key`, `organisation.members`, `organisation.activity_90d`, `organisation.kind`, `organisation.domain`, `organisation.tags`, `organisation.first_seen` and `organisation.last_seen`. Give this or `segment_id`, never both. */
+              filter?: unknown;
+            } | null;
+            fields?: string[] | null;
+            config?:
+              | {
+                  /** @description Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling. */
+                  mark_merges?: boolean;
+                }
+              | {
+                  /**
+                   * @description Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+                   * @default false
+                   */
+                  workflow_events?: boolean;
+                  /** @default false */
+                  include_titles?: boolean;
+                }
+              | {
+                  /** @default verified_email */
+                  user_key?: ('verified_email' | 'member_id') | string;
+                  /**
+                   * @default skip
+                   * @enum {string}
+                   */
+                  missing_key?: 'skip' | 'member_id';
+                  /** @default true */
+                  lowercase_email?: boolean;
+                  /** @default false */
+                  include_titles?: boolean;
+                  /** @default false */
+                  groups?: boolean;
+                  /** @default ocmgr_organisation */
+                  group_type?: string;
+                  /**
+                   * @description New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.
+                   * @enum {string}
+                   */
+                  event_format?: 'descriptive' | 'classic';
+                  /** @default false */
+                  segment_events?: boolean;
+                  /**
+                   * @description Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days.
+                   * @default false
+                   */
+                  workflow_events?: boolean;
+                  /**
+                   * @description Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong.
+                   * @default false
+                   */
+                  outcome_tests?: boolean;
+                }
+              | null;
+            enabled?: boolean | null;
+          };
         };
       };
     };

@@ -1,4 +1,5 @@
 import { usesDiscordInstanceApp } from '@ocmgr/connector-discord';
+import { assertComparableConfig, checkExpected, type Expected } from '@ocmgr/core';
 import { parseConnectorConfig, storedConnectorSettings } from './connector-config.js';
 import { assertConnectionEgress } from './egress.js';
 import { editEnrichmentCredentials, enrichmentSignInAfterEdit } from './enrichment-credentials.js';
@@ -80,6 +81,26 @@ import { assertConnectionKeepsTablesApart, releaseSharedTableHolds } from './sin
 
 const { connections } = schema;
 
+// Record-valued settings merge recursively. Arrays and scalar values
+// remain whole. An absent optional setting reads as null.
+function namedSettings(keys: unknown, current: unknown, raw: unknown): unknown {
+  if (!isPlainObject(keys) || !isPlainObject(current)) return current ?? null;
+  return Object.fromEntries(
+    Object.keys(keys).map((key) => [
+      key,
+      // A null copied from an absent setting guards absence, even when
+      // today's connector schema would inject a non-null default.
+      keys[key] === null && (!isPlainObject(raw) || !Object.hasOwn(raw, key))
+        ? null
+        : namedSettings(
+            keys[key],
+            Object.hasOwn(current, key) ? current[key] : null,
+            isPlainObject(raw) ? raw[key] : undefined,
+          ),
+    ]),
+  );
+}
+
 /** The credential inputs this config names, if any. */
 export function secretsInConfig(
   connector: Connector,
@@ -153,6 +174,7 @@ export function mergeConfig(
 }
 
 export interface UpdateConnectionInput {
+  expected?: Expected | undefined;
   agentChannel?: boolean;
   status?: 'active' | 'paused';
   /** Prepared outside the transaction, then checked against the locked row. */
@@ -587,6 +609,50 @@ export async function updateConnection(
   // Privacy changes take the graph lock. A new destination reference must also
   // wait for our connection row lock, so this check covers the committed write.
   if (input.agentChannel) await assertAgentConnectionWrite(tx, row.id);
+  if (input.expected) {
+    const config = input.expected.config;
+    if (config !== undefined) {
+      assertComparableConfig(config);
+      if (
+        !config ||
+        typeof config !== 'object' ||
+        secretsInConfig(candidateConnector, config as Expected).length ||
+        Object.keys(config).some(
+          (k) =>
+            k.startsWith('_') ||
+            k === candidateConnector.webhookSecretKey ||
+            k === candidateConnector.webhookUrlSecretKey ||
+            candidateConnector.setup.ownApp?.inputs?.some(
+              (i) => i.kind === 'secret' && i.name === k,
+            ),
+        )
+      )
+        throw new RequestRefusedError('FORBIDDEN', 'Cannot compare sensitive configuration.');
+    }
+    const stored = storedConnectorSettings(row.config);
+    checkExpected(
+      input.expected,
+      row,
+      ['config.channels', 'config.categories', 'config.repos', 'config.spaceIds', 'config.tags'],
+      (key, value) => {
+        if (key !== 'config' || !config) return value;
+        // Apply the connector's defaults/transforms to both snapshots. Never
+        // return a validator error for a guess (it could quote the value).
+        const raw = value as Expected;
+        let normalized: Expected;
+        try {
+          normalized = parseConnectorConfig(candidateConnector, {
+            ...stored,
+            ...storedConnectorSettings(raw),
+          });
+        } catch {
+          // Old configs can predate today's validation rules.
+          normalized = raw;
+        }
+        return namedSettings(config, { ...raw, ...normalized }, raw);
+      },
+    );
+  }
   if (row.kind !== snapshot.kind || !isDeepStrictEqual(row.config, snapshot.config))
     throw new ConnectionConfigChangedError();
   // Only a reconnect, an OAuth completion or a verify that reached the source

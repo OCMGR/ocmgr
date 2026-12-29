@@ -95,7 +95,7 @@ it('requires a fresh preview before saving and offers editing saved organization
   await region.findByText('2 organizations match.');
   await user.click(region.getByRole('button', { name: 'Save set' }));
   await region.findByText('Organization set saved.');
-  expect(saved).toEqual([{ filter: { all: [{ ...filter, value: 5 }] } }]);
+  expect(saved).toEqual([{ expected: { filter }, filter: { all: [{ ...filter, value: 5 }] } }]);
 });
 
 it.each(['Acme', undefined])(

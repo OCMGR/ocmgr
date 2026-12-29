@@ -159,7 +159,10 @@ export function registerNotes(program: Command) {
         '--session-cookie-file <path>',
         'File containing the signed-in session Cookie header; never printed',
       );
-    if (operation === 'update') command.requiredOption('--body <text>');
+    if (operation === 'update')
+      command
+        .option('--expected <json>', 'Require these fields to still match before saving')
+        .requiredOption('--body <text>');
     command.action(
       withOutput(
         async (
@@ -189,6 +192,7 @@ export function registerNotes(program: Command) {
                   await updateNoteWithMentions(
                     (fn) => h.db.tenant(ws, fn),
                     UpdateNoteInput.parse({
+                      expected: opts.expectedFields,
                       note_id: noteId,
                       body: opts.body,
                       dry_run: opts.dryRun,
@@ -224,7 +228,12 @@ export function registerNotes(program: Command) {
             throw new CliError('CONFIG', 'Use HTTPS or a loopback instance URL.');
           const input =
             operation === 'update'
-              ? UpdateNoteInput.parse({ note_id: noteId, body: opts.body, dry_run: opts.dryRun })
+              ? UpdateNoteInput.parse({
+                  expected: opts.expectedFields,
+                  note_id: noteId,
+                  body: opts.body,
+                  dry_run: opts.dryRun,
+                })
               : DeleteNoteInput.parse({ note_id: noteId, dry_run: opts.dryRun });
           const cookie = (await readFile(opts.sessionCookieFile, 'utf8')).trim();
           if (!cookie || /[\r\n]/.test(cookie))
@@ -247,7 +256,13 @@ export function registerNotes(program: Command) {
                 'x-ocmgr-workspace': requireWorkspace(opts.workspace),
               },
               ...(operation === 'update'
-                ? { body: JSON.stringify({ body: opts.body, dry_run: input.dry_run }) }
+                ? {
+                    body: JSON.stringify({
+                      body: opts.body,
+                      dry_run: input.dry_run,
+                      expected: opts.expectedFields,
+                    }),
+                  }
                 : {}),
             });
           } catch (err) {

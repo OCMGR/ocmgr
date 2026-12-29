@@ -65,6 +65,7 @@ it('updates only changed table settings and preserves credentials and SQL contex
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText('Table settings saved. Verify each destination before sending records.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { table: 'TEST_MEMBERS' } },
     config: { table: 'TEST_MEMBERS_REPAIRED' },
   });
   expect(recorded.some((r) => r.path.endsWith('/verify'))).toBe(false);
@@ -85,6 +86,7 @@ it('preserves the effective organisation target when changing an implicit member
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText('Table settings saved. Verify each destination before sending records.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { organisations_table: null, table: 'ocmgr_members' } },
     config: {
       table: 'NEW_MEMBERS',
       organisations_table: 'OCMGR_ORGANISATIONS',
@@ -102,6 +104,7 @@ it('shows a legacy organisation-only table accurately without changing it when e
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText('Table settings saved. Verify each destination before sending records.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { schema: null } },
     config: { schema: 'NEW_SCHEMA' },
   });
 });
@@ -189,6 +192,7 @@ it('preserves an explicit organizations table added while editing the members ta
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText(/Table settings saved/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { table: 'OCMGR_MEMBERS' } },
     config: { table: 'OCMGR_MEMBERS_V2' },
   });
 });

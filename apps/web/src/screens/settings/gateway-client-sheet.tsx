@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { expectedFor } from '../../api/edit.js';
 import {
   addGatewayClient,
   type GatewayClient,
@@ -127,7 +128,11 @@ export function GatewayClientSheet({
     if (!valid || busy) return;
     if (!initial) return issue();
     try {
-      await update.mutateAsync({ id: initial.id, ...edits });
+      await update.mutateAsync({
+        id: initial.id,
+        ...edits,
+        ...expectedFor(edits ?? {}, initial),
+      });
       close();
     } catch {
       // Keep the form and API refusal available for correction.

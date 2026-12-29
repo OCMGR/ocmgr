@@ -636,7 +636,10 @@ it('imports a newer file by saving its path then resetting the backfill cursor',
   await user.click(screen.getByRole('button', { name: 'Import newer export' }));
   expect(await screen.findByText('Run queued.')).toBeVisible();
   expect(calls).toEqual([
-    { method: 'PATCH', body: { config: { path: '/imports/new.csv' } } },
+    {
+      method: 'PATCH',
+      body: { config: { path: '/imports/new.csv' }, expected: { config: { path: null } } },
+    },
     { method: 'POST', body: { cursor: null } },
   ]);
 });

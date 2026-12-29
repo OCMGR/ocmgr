@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { expectedFields } from './expected.js';
 
 // Public routing and DNS checks belong to auth's pinned egress transport.
 const issuerUrl = z
@@ -23,19 +24,25 @@ export const AddTrustedIssuerInput = z.strictObject({
   enabled: z.boolean().default(false),
 });
 export const CopyTrustedIssuerInput = AddTrustedIssuerInput.omit({ issuer: true });
-export const UpdateTrustedIssuerInput = z
-  .strictObject({
-    acceptedAudiences: AddTrustedIssuerInput.shape.acceptedAudiences,
-    allowedGrants: AddTrustedIssuerInput.shape.allowedGrants.optional(),
-    enabled: z.boolean().optional(),
-  })
-  .refine(
-    (value) =>
-      value.enabled !== undefined ||
-      value.acceptedAudiences !== undefined ||
-      value.allowedGrants !== undefined,
-    'Supply enabled, acceptedAudiences or allowedGrants.',
-  );
+const UpdateTrustedIssuerInputFields = z.strictObject({
+  acceptedAudiences: AddTrustedIssuerInput.shape.acceptedAudiences,
+  allowedGrants: AddTrustedIssuerInput.shape.allowedGrants.optional(),
+  enabled: z.boolean().optional(),
+});
+export const UpdateTrustedIssuerInput = UpdateTrustedIssuerInputFields.extend({
+  expected: expectedFields(
+    UpdateTrustedIssuerInputFields.shape,
+    'acceptedAudiences',
+    'allowedGrants',
+    'enabled',
+  ),
+}).refine(
+  (value) =>
+    value.enabled !== undefined ||
+    value.acceptedAudiences !== undefined ||
+    value.allowedGrants !== undefined,
+  'Supply enabled, acceptedAudiences or allowedGrants.',
+);
 export const TrustedIssuerView = z.strictObject({
   id: z.string(),
   workspaceId: z.uuid(),
