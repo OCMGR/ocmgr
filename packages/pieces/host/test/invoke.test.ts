@@ -258,6 +258,8 @@ describe('piece subprocess isolation', () => {
       OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: 'a'.repeat(64),
       OCMGR_HUBSPOT_APP_CLIENT_SECRET: 'hubspot-secret-value',
       OCMGR_HUBSPOT_APP_GRANT_KEY: 'b'.repeat(64),
+      OCMGR_TYPEFORM_APP_GRANT_KEY: 'c'.repeat(64),
+      OCMGR_CALENDLY_APP_GRANT_KEY: 'd'.repeat(64),
       OCMGR_WORKSPACE: '00000000-0000-4000-8000-000000000000',
       POLAR_ACCESS_TOKEN: 'polar-token-value',
       SLACK_BOT_TOKEN: 'xoxb-token-value',

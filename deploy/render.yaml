@@ -331,6 +331,9 @@ envVarGroups:
       # Optional: OCMGR_HUBSPOT_APP_GRANT_KEY
       # Optional: OCMGR_TYPEFORM_APP_CLIENT_ID
       # Optional: OCMGR_TYPEFORM_APP_CLIENT_SECRET
+      # For Typeform, also set the client pair and the derived key described
+      # in .env.example directly on ocmgr-pieces-worker, outside this group.
+      # Optional: OCMGR_TYPEFORM_APP_GRANT_KEY
       # Optional: OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID
       # Optional: OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET
       # For Sheets, also set the client pair and the derived key described
@@ -340,6 +343,9 @@ envVarGroups:
       # Optional: OCMGR_CALENDLY_APP_CLIENT_ID
       # Optional: OCMGR_CALENDLY_APP_CLIENT_SECRET
       # Optional: OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY
+      # On ocmgr-pieces-worker, set the client pair and the derived key from
+      # .env.example, without the webhook signing key, outside this group.
+      # Optional: OCMGR_CALENDLY_APP_GRANT_KEY
       # Discord instance app: all three or none; requires OCMGR_AUTH_SECRET.
       # Optional: OCMGR_DISCORD_APP_ID
       # Optional: OCMGR_DISCORD_APP_CLIENT_SECRET
