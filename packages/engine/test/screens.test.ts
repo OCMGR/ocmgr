@@ -419,15 +419,15 @@ describe.skipIf(databaseUrl() === null)('the four screens', () => {
   });
 
   it('compares links using canonical hosts and case-sensitive paths', () => {
-    const sentence = (other: string) =>
+    const sentence = (other: string, value = 'https://notes.test/Event') =>
       provenanceSentence(
         'links',
         {
-          value: 'https://notes.test/Event',
+          value,
           rule: 'source_rank',
           chosen_obs: 'one',
           considered: [
-            { obs: 'one', source: 'github:a', value: 'https://notes.test/Event', lost_on: 'won' },
+            { obs: 'one', source: 'github:a', value, lost_on: 'won' },
             { obs: 'two', source: 'slack:b', value: other, lost_on: 'source_rank' },
           ],
         },
@@ -442,6 +442,7 @@ describe.skipIf(databaseUrl() === null)('the four screens', () => {
     expect(sentence('https://notes.test/event')).toBe(
       'Code · Chat says “https://notes.test/event”',
     );
+    expect(sentence('github.com/ada', 'https://github.com/Ada')).toBe('Code, agrees with Chat');
   });
 
   it('turns the golden record’s why into a sentence', () => {

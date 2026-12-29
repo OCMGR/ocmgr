@@ -35,6 +35,7 @@ import {
   asciiDnsSeparators,
   companyDomainFromEmail,
   emailDomain,
+  samePageKey,
   type WhyRecord,
 } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
@@ -112,7 +113,7 @@ function head(ref: string, field: string): string {
 function comparisonKey(field: string, value: string): string {
   // The links row combines url and profile_url, both normalized as URLs.
   if (field === 'links' || field === 'url' || field === 'profile_url')
-    return valueNorm('url', value);
+    return samePageKey(valueNorm('url', value));
   return value.trim().toLowerCase();
 }
 

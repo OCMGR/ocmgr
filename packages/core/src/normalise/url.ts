@@ -135,8 +135,7 @@ function canonicalPath(url: URL): string {
 
 /**
  * `host/path` with no scheme, `www.`, query, fragment or trailing slash. The host is
- * lowercased; the path keeps its case except on platforms whose ids are
- * case-insensitive. `null` when unparseable.
+ * lowercased; the path keeps its case. `null` when unparseable.
  */
 export function canonicalUrl(raw: string): string | null {
   const url = parseUrl(raw);
@@ -193,6 +192,16 @@ export function profileRefFromUrl(raw: string): ProfileRef | null {
   }
 
   return { platform: 'site', id: host, ref: `site:${host}` };
+}
+
+/**
+ * Whether two links are one page, from their `canonicalUrl` form. Paths differ
+ * by case (`/Event` and `/event`), except where the path is a GitHub, Twitter
+ * or LinkedIn login: `github.com/Ada` and `github.com/ada` are one profile.
+ */
+export function samePageKey(canonical: string): string {
+  const ref = profileRefFromUrl(canonical);
+  return ref === null || ref.platform === 'site' ? canonical : canonical.toLowerCase();
 }
 
 /**

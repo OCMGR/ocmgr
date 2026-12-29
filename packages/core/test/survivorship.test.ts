@@ -125,6 +125,18 @@ describe('buildProfile', () => {
     ).toEqual([lower, 'https://www.NOTES.test/Event/']);
   });
 
+  it.each([
+    ['https://github.com/Ada', 'http://www.github.com/ada/'],
+    ['https://twitter.com/Ada_L', 'https://twitter.com/ada_l'],
+    ['https://www.linkedin.com/in/Ada-L', 'https://linkedin.com/in/ada-l/'],
+  ])('lists one profile page once however its login is capitalised: %s', (first, second) => {
+    const gh = ident('gh', 'github', [['url', first]]);
+    const slack = ident('sl', 'slack', [['url', second]]);
+    for (const obs of [...gh.observations, ...slack.observations])
+      obs.valueNorm = canonicalUrl(obs.value) ?? '';
+    expect(buildProfile({ memberId: 'm', identities: [gh, slack] }).attrs.url).toEqual([first]);
+  });
+
   it('is idempotent and independent of identity order', () => {
     const a = ident('a', 'slack', [
       ['name', 'A'],
