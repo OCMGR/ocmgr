@@ -39144,10 +39144,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said."
+              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said."
             },
             "required": false,
-            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said.",
+            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said.",
             "name": "title",
             "in": "query"
           },
@@ -39572,7 +39572,7 @@
       "get": {
         "operationId": "list_activity",
         "summary": "List activity",
-        "description": "What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned — Datum does not store it — so this answers \"who is active, where\" and not \"what did they say\". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.\n\nNeeds the `read` scope. The same capability is `list_activity` over MCP and `ocmgr activity` at a terminal.",
+        "description": "What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned, so this answers \"who is active, where\" and not \"what did they say\". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.\n\nNeeds the `read` scope. The same capability is `list_activity` over MCP and `ocmgr activity` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -39775,10 +39775,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said."
+              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said."
             },
             "required": false,
-            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said.",
+            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said.",
             "name": "title",
             "in": "query"
           },
@@ -40214,7 +40214,7 @@
                           },
                           "title": {
                             "type": "string",
-                            "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007)."
+                            "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007)."
                           },
                           "threadRef": {
                             "type": "string",
@@ -40444,7 +40444,7 @@
       "get": {
         "operationId": "list_member_activity",
         "summary": "List activity",
-        "description": "What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned — Datum does not store it — so this answers \"who is active, where\" and not \"what did they say\". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.\n\nNeeds the `read` scope. The same capability is `list_activity` over MCP and `ocmgr activity` at a terminal.",
+        "description": "What people have been doing: one member’s activity or the whole workspace’s, newest or oldest first. Filter first contributions or exclude handled threads; request daily for local calendar counts. Include routing_draft for create_routing_rule inputs with correctly translated activity versus actor tags and a list of conditions that cannot be carried over. Each event says who (which account), where (source and a reference such as a channel, repo or URL), what kind of event, and when. Message and post text is never returned, so this answers \"who is active, where\" and not \"what did they say\". While OCMGR_LINKS=on, a conversion credited to a tracked link carries attribution; link clicks are never activity.\n\nNeeds the `read` scope. The same capability is `list_activity` over MCP and `ocmgr activity` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -40647,10 +40647,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said."
+              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said."
             },
             "required": false,
-            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said.",
+            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said.",
             "name": "title",
             "in": "query"
           },
@@ -41075,7 +41075,7 @@
                           },
                           "title": {
                             "type": "string",
-                            "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007)."
+                            "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007)."
                           },
                           "threadRef": {
                             "type": "string",
@@ -53893,7 +53893,7 @@
                               },
                               "title": {
                                 "type": "string",
-                                "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007)."
+                                "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007)."
                               },
                               "threadRef": {
                                 "type": "string",
@@ -54021,7 +54021,7 @@
                     },
                     "activityEvents": {
                       "type": "integer",
-                      "description": "Activity rows; no message text is stored (ADR 0007)."
+                      "description": "Activity rows; they hold no message text (ADR 0007)."
                     },
                     "members": {
                       "type": "object",
@@ -54462,10 +54462,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said."
+              "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said."
             },
             "required": false,
-            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: message text is not stored (ADR 0007), so there is nothing else to search, and this never matches what somebody said.",
+            "description": "Only events whose thread **title** contains this, case-insensitively — a pull request’s, an issue’s, a topic’s. Titles only: activity records do not hold message text (ADR 0007), so this never matches what somebody said.",
             "name": "title",
             "in": "query"
           },
@@ -54724,7 +54724,7 @@
                               },
                               "title": {
                                 "type": "string",
-                                "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body is not stored and never appears here (ADR 0007)."
+                                "description": "What the thread is called — a pull request’s title, an issue’s, a forum topic’s. A title is metadata the source publishes about a thread. The body never appears here (ADR 0007)."
                               },
                               "threadRef": {
                                 "type": "string",
@@ -54876,7 +54876,7 @@
                               "occurredAt"
                             ]
                           },
-                          "description": "Events in the requested sort order (newest by default). Message text is never included — Datum does not store it (ADR 0007)."
+                          "description": "Events in the requested sort order (newest by default). Message text is never included (ADR 0007)."
                         }
                       },
                       "required": [

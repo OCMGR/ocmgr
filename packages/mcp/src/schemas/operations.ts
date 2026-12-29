@@ -160,7 +160,7 @@ export const WorkspaceStatsOutput = z.object({
       .describe('`total` without carrier rows (facts added by hand, an agent or enrichment).'),
   }),
   observations: z.int().describe('Profile facts recorded across every account.'),
-  activityEvents: z.int().describe('Activity rows; no message text is stored (ADR 0007).'),
+  activityEvents: z.int().describe('Activity rows; they hold no message text (ADR 0007).'),
   members: z.object({
     active: z
       .int()

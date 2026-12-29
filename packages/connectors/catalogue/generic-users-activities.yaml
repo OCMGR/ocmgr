@@ -2,7 +2,7 @@ id: generic-users-activities
 format: json
 version: 1
 title: Generic users and activities
-description: Canonical push shape; activity bodies are not stored, and a title is a short label of at most 200 characters.
+description: Canonical push shape; message bodies are not kept on activities, and a title is a short label of at most 200 characters.
 source_kind: generic
 streams:
   users:
