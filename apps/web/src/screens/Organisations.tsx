@@ -1088,6 +1088,17 @@ function OrganisationSelectionBar({
                     onSuccess: (result) => {
                       if (!confirm) return;
                       unsettled.current = undefined;
+                      if (result.replayed) {
+                        // The answer to the earlier send, whose own was lost. Their
+                        // data may have changed since, so a new one is theirs to make.
+                        toast({
+                          message: 'The earlier send did arrive. Nothing new was queued.',
+                          detail: 'To send these companies again, review the send again.',
+                        });
+                        sending.reset();
+                        setRequestId(crypto.randomUUID());
+                        return;
+                      }
                       toast({
                         message: `Queued ${result.queued} for ${sink?.name}`,
                         ...(result.skipped.length

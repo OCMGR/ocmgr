@@ -357,7 +357,15 @@ it('repeats the request of a confirmed send that may have arrived', async () => 
         await held;
         return HttpResponse.error();
       }
-      return HttpResponse.json({ sink: 'sink-3', queued: 2, skipped: [], deliveryIds: [] });
+      // The first arrived, so its own request is answered from the record.
+      const first = writes.find((w) => w.confirm);
+      return HttpResponse.json({
+        sink: 'sink-3',
+        queued: 2,
+        skipped: [],
+        deliveryIds: [],
+        replayed: body.idempotency_key === first?.idempotency_key,
+      });
     }),
   );
   const { user, queryClient } = mountAt('/organisations');
@@ -385,9 +393,18 @@ it('repeats the request of a confirmed send that may have arrived', async () => 
   await act(() => queryClient.invalidateQueries({ queryKey: ['organisations'] }));
   // Ticked the other way round, they are still the same companies.
   await send(['Beta', 'Acme']);
+  expect(
+    await screen.findByText('The earlier send did arrive. Nothing new was queued.'),
+  ).toBeVisible();
+  expect(screen.queryByText(/^Queued/)).toBeNull();
+  // Still ticked and open, for a send of what they hold now.
+  await user.click(screen.getByRole('button', { name: 'Review send' }));
+  await user.click(await screen.findByRole('button', { name: 'Send 2' }));
   expect(await screen.findByText('Queued 2 for Accounts → HubSpot')).toBeVisible();
-  const [first, again] = writes.filter((w) => w.confirm);
+  const [first, again, anew] = writes.filter((w) => w.confirm);
   expect(again).toEqual(first);
+  expect(anew?.organisation_ids).toEqual(first?.organisation_ids);
+  expect(anew?.idempotency_key).not.toBe(first?.idempotency_key);
 });
 
 it('starts the CRM review again when one of the previewed companies leaves', async () => {
