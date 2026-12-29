@@ -8,6 +8,7 @@ import { acceptsActivityOption } from './activity-options.js';
 import { parseJsonFlag } from './context.js';
 import { isoDate } from './date-flag.js';
 import { CliError } from './errors.js';
+import { isIntegerFlag } from './number-flag.js';
 
 // Some options use the exact empty string to clear a value or override a default.
 const emptyOptions: Record<string, string[]> = {
@@ -97,6 +98,13 @@ export async function validateToolFlags(command: Command, options: object): Prom
     names.unshift(current.name());
   const path = names.join(' ');
   refuseBlankValues(command, path);
+  for (const [value, flag] of [
+    [flags.limit, '--limit'],
+    [flags.minMembers, '--min-members'],
+  ] as const) {
+    if (typeof value === 'string' && !isIntegerFlag(value))
+      throw new CliError('USAGE', `${flag}: expected a whole number.`);
+  }
   const explicit = (key: string) => command.getOptionValueSource(key) === 'cli';
   if (
     path === 'events destination create' &&

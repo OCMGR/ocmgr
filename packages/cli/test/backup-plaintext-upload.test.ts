@@ -13,6 +13,7 @@ import pg from 'pg';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { runBackup } from '../src/commands/backup.js';
 import type { S3Target } from '../src/commands/backup-s3.js';
+import { pqRecipient } from './backup-tools.js';
 
 const tempDirs: string[] = [];
 afterEach(() => vi.restoreAllMocks());
@@ -68,6 +69,29 @@ describe('a bucket without a recipient', () => {
       message: expect.stringContaining('OCMGR_BACKUP_PUBKEY'),
     });
     expect(query).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unusable signing key before reading the database', async () => {
+    const query = vi.spyOn(pg.Pool.prototype, 'query');
+    await expect(
+      runBackup(
+        'postgres://ocmgr@127.0.0.1:9/none',
+        { recipient: pqRecipient, s3: target },
+        { OCMGR_BACKUP_SIGNING_KEY: 'not-a-key' },
+      ),
+    ).rejects.toMatchObject({
+      code: 'CONFIG',
+      message: expect.stringContaining('OCMGR_BACKUP_SIGNING_KEY'),
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('goes on to take a remote backup when no signing key is set', async () => {
+    const stop = new Error('reached the database');
+    vi.spyOn(pg.Pool.prototype, 'query').mockImplementation(() => Promise.reject(stop));
+    await expect(
+      runBackup('postgres://ocmgr@127.0.0.1:9/none', { recipient: pqRecipient, s3: target }, {}),
+    ).rejects.toBe(stop);
   });
 
   it('allows an explicit local-only backup even when an environment bucket is configured', async () => {

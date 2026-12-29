@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { connectionStartHref } from '../api/browser-session.js';
 import { api, unwrap } from '../api/client.js';
+import { useDraftField } from '../lib/use-draft-field.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -17,18 +18,19 @@ export function ZoomAttendanceSettings({
 }) {
   const client = useQueryClient();
   const initial = config.webinar_attendance === 'all-occurrences' ? 'all-occurrences' : 'latest';
-  const [selection, setSelection] = useState(initial);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string>(initial);
+  useEffect(() => setSaved(initial), [initial]);
+  const { value: selection, setValue: setSelection, dirty } = useDraftField(saved);
   const save = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (attendance: string) =>
       unwrap(
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
-          body: { config: { webinar_attendance: selection } },
+          body: { config: { webinar_attendance: attendance } },
         }),
       ),
-    onSuccess: () => {
-      setSaved(true);
+    onSuccess: (_, attendance) => {
+      setSaved(attendance);
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['connection', connectionId] });
     },
@@ -39,17 +41,17 @@ export function ZoomAttendanceSettings({
         className="flex flex-col items-start gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (selection !== initial && !save.isPending) save.mutate();
+          if (dirty && !save.isPending) save.mutate(selection);
         }}
       >
-        <SettingsLeaveGuard dirty={!saved && selection !== initial} pending={save.isPending} />
+        <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
         <Field label="Webinar attendance history">
           <Select
             value={selection}
             disabled={save.isPending}
             onChange={(event) => {
               setSelection(event.target.value);
-              setSaved(false);
+              save.reset();
             }}
           >
             <option value="latest">Latest occurrence</option>
@@ -65,12 +67,14 @@ export function ZoomAttendanceSettings({
             reconnect Zoom.
           </p>
         )}
-        <Control type="submit" disabled={selection === initial || save.isPending}>
+        <Control type="submit" disabled={!dirty || save.isPending}>
           Save attendance settings
         </Control>
         {save.error && <ErrorLine>Could not save attendance settings. Please try again.</ErrorLine>}
-        {saved && <p role="status">Attendance settings saved. Existing history is preserved.</p>}
-        {selection === 'all-occurrences' && (saved || selection === initial) && (
+        {save.isSuccess && save.variables === saved && (
+          <p role="status">Attendance settings saved. Existing history is preserved.</p>
+        )}
+        {selection === 'all-occurrences' && !dirty && (
           <a className="text-accent-text" href={connectionStartHref('piece:zoom', connectionId)}>
             Reconnect for occurrence history
           </a>

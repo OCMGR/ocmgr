@@ -6,7 +6,7 @@ import { serviceValue } from '../src/lib/destination-name.js';
 import { agentSessionHref } from '../src/lib/href.js';
 import { agentSendToast } from '../src/screens/member/send-card.js';
 import { eventSummary } from '../src/screens/OutboxHistory.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, server, setAuth } from './server.js';
 
 const at = new Date().toISOString();
@@ -424,6 +424,50 @@ it('narrows a member’s history with one row of choices', async () => {
   expect(await screen.findByRole('link', { name: 'Activity filters' })).toBeInTheDocument();
 });
 
+it.each(['Workflow', 'Runs in'])(
+  'waits for composition to finish before applying the %s filter',
+  async (label) => {
+    setAuth({ workflows: true });
+    server.use(
+      http.get('/v1/automations', () =>
+        HttpResponse.json({
+          runs: [
+            {
+              id: '018f0000-0000-7000-8000-000000000101',
+              type: 'run',
+              origin: 'datum',
+              executor: 'Agent',
+              name: 'Welcome',
+              state: 'completed',
+              evidence: 'agent_report',
+              at,
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    const { user, router } = mountAt('/automations');
+    await screen.findByText('Welcome');
+    if (label === 'Runs in') await user.click(screen.getByRole('button', { name: 'More filters' }));
+    const field = screen.getByLabelText(label);
+    await user.click(field);
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: '招' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(field).toHaveFocus();
+    fireEvent.compositionEnd(field);
+    fireEvent.change(field, { target: { value: '招待' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() =>
+      expect(router.state.location.search).toHaveProperty(
+        label === 'Workflow' ? 'workflow' : 'executor',
+        '招待',
+      ),
+    );
+  },
+);
+
 it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
   setAuth({ workflows: true });
   const filters: (string | null)[] = [];
@@ -721,6 +765,78 @@ it('uses a bounded 31-day window when opening a receipt from Needs attention', a
   const month = 31 * 86400000;
   await waitFor(() => expect(ranges).toEqual([month, month]));
   expect(screen.getByLabelText('Time range')).toHaveValue('31');
+});
+
+it('keeps an unsent comment after following and a newer draft after posting', async () => {
+  setAuth({ role: 'owner', workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  const item = {
+    id,
+    shared: true,
+    kind: 'issue',
+    reason: 'failed',
+    service: 'Welcome',
+    state: 'open',
+    impact: 1,
+    assignee: null,
+    version: 1,
+    updatedAt: at,
+  };
+  const hold = deferredResponse();
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/workspace-users', () =>
+      HttpResponse.json({
+        callerId: 'user-1',
+        users: [{ userId: 'user-2', role: 'member', name: 'Grace' }],
+        invitations: [],
+      }),
+    ),
+    http.get('/v1/attention', () => HttpResponse.json({ items: [item] })),
+    http.get(`/v1/attention/${id}`, () =>
+      HttpResponse.json({ item, occurrences: [], activity: [] }),
+    ),
+    http.post(`/v1/attention/issues/${id}`, async ({ request }) => {
+      const body = (await request.json()) as { action: string };
+      writes.push(body);
+      if (body.action === 'comment') await hold.promise;
+      return HttpResponse.json({ item });
+    }),
+  );
+  const { user, queryClient } = mountAt(`/attention?item=${id}`);
+  const panel = within(await screen.findByRole('dialog', { name: 'Issue' }));
+  const comment = panel.getByLabelText('Comment');
+  const recipient = panel.getByLabelText('Notify with comment');
+  await user.selectOptions(
+    recipient,
+    await within(recipient).findByRole('option', { name: 'Grace' }),
+  );
+  await user.type(comment, 'Checking');
+  await user.click(panel.getByRole('button', { name: 'Follow' }));
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  expect(writes[0]).toMatchObject({ action: 'follow' });
+  expect(writes[0]).not.toHaveProperty('comment');
+  expect(writes[0]).not.toHaveProperty('mention');
+  expect(recipient).toHaveValue('user:user-2');
+  expect(comment).toHaveValue('Checking');
+  try {
+    await user.click(panel.getByRole('button', { name: 'Comment' }));
+    await waitFor(() =>
+      expect(writes[1]).toMatchObject({
+        action: 'comment',
+        comment: 'Checking',
+        mention: 'user:user-2',
+      }),
+    );
+    await user.type(comment, ' again');
+  } finally {
+    hold.resolve();
+  }
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  expect(comment).toHaveValue('Checking again');
+  await user.click(panel.getByRole('button', { name: 'Comment' }));
+  await waitFor(() => expect(comment).toHaveValue(''));
+  expect(recipient).toHaveValue('');
 });
 
 it.each([true, false])(
@@ -1095,6 +1211,13 @@ it.each([
 ])('keeps invalid routine target %s as a plain label', (target) => {
   expect(routinePage({ target })).toBeUndefined();
   expect(routineLabel({ target })).toBe('Claude routine');
+});
+
+it('keeps emoji intact when shortening a routine name', () => {
+  const prefix = 'a'.repeat(58);
+  const label = (instructions: string) => routineLabel({ target: null, config: { instructions } });
+  expect(label(`${prefix}🎯`)).toBe(`${prefix}🎯`);
+  expect(label(`${prefix}🎯 now`)).toBe(`${prefix}…`);
 });
 
 it('keeps a bad session and a lookalike Fire URL out of receipt links and send actions', async () => {

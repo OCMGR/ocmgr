@@ -258,9 +258,7 @@ export interface SegmentStatusDef {
   tone: 'accent' | 'healthy' | 'danger' | 'muted';
 }
 
-export interface SaveSegmentInput {
-  /** Absent creates; present updates in place. */
-  id?: string;
+interface SegmentFields {
   name: string;
   description?: string;
   definition: SegmentDefinition;
@@ -268,26 +266,25 @@ export interface SaveSegmentInput {
   statuses?: SegmentStatusDef[];
 }
 
-/**
- * Create, or update in place.
- *
- * The definition is sent **whole** rather than merged, which is what the route
- * says it does and what `updateSegment` compares against to decide whether the
- * membership has to be re-walked. Sending a partial one would clear the keys it
- * left out, silently.
- */
+// Each supplied definition or status list is a complete replacement. Omit
+// untouched fields on update so a rename cannot revert a newer set of rules.
+export type SaveSegmentInput =
+  | (SegmentFields & { id?: never })
+  | (Partial<SegmentFields> & { id: string });
+
 export function useSaveSegment() {
   const client = useQueryClient();
   return useMutation<{ id: string; name: string }, Error, SaveSegmentInput>({
     mutationFn: async (input) => {
       const body = {
-        name: input.name,
         // An empty box clears the description; omitting it from the PATCH
         // would keep the existing description.
         ...(input.description !== undefined && (input.description !== '' || input.id !== undefined)
           ? { description: input.description }
           : {}),
-        definition: input.definition as Record<string, unknown>,
+        ...(input.definition !== undefined
+          ? { definition: input.definition as Record<string, unknown> }
+          : {}),
         ...(input.statuses !== undefined ? { statuses: input.statuses } : {}),
       };
       if (input.id === undefined) {
@@ -326,14 +323,19 @@ export function useSaveSegment() {
             `A segment called “${existing}” already exists. Choose another name, or open that one and change its filter.`,
           );
         if (same !== undefined) throw taken(same.name);
-        const created = unwrap(await api.POST('/v1/segments', { body }));
+        const created = unwrap(
+          await api.POST('/v1/segments', { body: { ...body, name: input.name } }),
+        );
         // The server also finds a segment created since that check, and reads as
         // the same some letters that the check does not, such as “İ” and “i”.
         if (created.created === false) throw taken(created.name);
         return created;
       }
       return unwrap(
-        await api.PATCH('/v1/segments/{id}', { params: { path: { id: input.id } }, body }),
+        await api.PATCH('/v1/segments/{id}', {
+          params: { path: { id: input.id } },
+          body: { ...body, ...(input.name !== undefined ? { name: input.name } : {}) },
+        }),
       );
     },
     onSuccess: (segment) => {

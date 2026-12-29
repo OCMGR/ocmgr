@@ -1,6 +1,36 @@
 import { expect, it } from 'vitest';
-import { outcomeClashes } from '../src/outcome-groups.js';
+import { forecastGroups, outcomeClashes } from '../src/outcome-groups.js';
 import { outcomeDefinition } from '../src/outcomes.js';
+
+it('uses a conservative sample when there is too little history', () => {
+  const q = { eligible: 120, measured: 0, met: 0, days: 60 };
+  const forecast = forecastGroups(q, 2, 720);
+  expect(forecast.sizes.find((s) => s.change === 40)).toEqual({
+    change: 40,
+    people: 48,
+    joinDays: 24,
+    days: 54,
+  });
+  for (const met of [0, 30, 50, 70, 100]) {
+    const known = forecastGroups({ ...q, measured: 100, met }, 2, 720);
+    for (const size of known.sizes)
+      expect(forecast.sizes.find((s) => s.change === size.change)?.people).toBeGreaterThanOrEqual(
+        size.people,
+      );
+  }
+});
+
+it('includes a requested custom change once and keeps large changes finite', () => {
+  const q = { eligible: 120, measured: 100, met: 50, days: 60 };
+  for (let change = 1; change <= 90; change++) {
+    const forecast = forecastGroups(q, 3, 720, change);
+    const selected = forecast.sizes.filter((s) => s.change === change);
+    expect(selected).toHaveLength(1);
+    const people = selected[0]?.people ?? 0;
+    expect(people).toBeGreaterThanOrEqual(30);
+    expect(people % 3).toBe(0);
+  }
+});
 
 const old = {
   start: 'first',

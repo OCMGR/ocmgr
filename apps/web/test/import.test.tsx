@@ -1,15 +1,16 @@
 import { proposalFor } from '@ocmgr/connector-catalogue/browser';
 import { CSV_UPLOAD_MAX_BATCH_BYTES } from '@ocmgr/core';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { csvMappings, csvMappingsFrom, importCommands, shellQuote } from '../src/csv-import.js';
 import { csvUploadBatches } from '../src/lib/csv-upload.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 
 async function choose(content: string, name = 'contacts.csv') {
   const file = new File([content], name, { type: 'text/csv' });
   fireEvent.change(await screen.findByLabelText('Choose a CSV'), { target: { files: [file] } });
   await waitFor(() => expect(screen.getByText(new RegExp(`${name} ·`))).toBeInTheDocument());
+  return file;
 }
 describe('Import column proposal', () => {
   it('keeps the import commands visible when the browser denies copying', async () => {
@@ -303,6 +304,162 @@ it.each([
   },
 );
 
+const csvSource = {
+  id: 'csv-existing',
+  name: 'Saved CSV',
+  kind: 'csv',
+  connector: 'csv',
+  browserUpload: true,
+};
+
+it('keeps browser mapping and target independent of the terminal path', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { server } = await import('./server.js');
+  server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [csvSource] })));
+  const { user } = mountAt('/import');
+  await choose('Email,Full Name\nada@example.test,Ada\n');
+  const path = screen.getByLabelText('CSV path on the machine running Datum');
+  await user.clear(path);
+  const accept = screen.getByRole('button', { name: 'Use suggested mapping' });
+  await user.click(accept);
+  expect(screen.queryByText('Copy commands')).toBeNull();
+  const picker = await screen.findByLabelText('Import into');
+  await user.selectOptions(picker, csvSource.id);
+  fireEvent.change(path, { target: { value: '/tmp/contacts.csv' } });
+  expect(screen.getByLabelText('Import into')).toHaveValue(csvSource.id);
+  await user.click(accept);
+  expect(screen.getByText(/ocmgr connection create/, { selector: 'pre' })).toHaveTextContent(
+    '/tmp/contacts.csv',
+  );
+  expect(screen.getByLabelText('Import into')).toHaveValue(csvSource.id);
+});
+
+it('requires a new choice when the selected source stops accepting browser uploads', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { server, recorded } = await import('./server.js');
+  let connections = [csvSource];
+  server.use(http.get('/v1/connections', () => HttpResponse.json({ connections })));
+  const { user, queryClient } = mountAt('/import');
+  await choose('Email,Full Name\nada@example.test,Ada\n');
+  await user.click(screen.getByRole('button', { name: 'Use suggested mapping' }));
+  const picker = await screen.findByLabelText('Import into');
+  await user.selectOptions(picker, csvSource.id);
+  connections = [{ ...csvSource, browserUpload: false }];
+  await act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
+  const upload = screen.getByRole('button', { name: 'Import rows' });
+  await waitFor(() => expect(upload).toBeDisabled());
+  expect(picker).toHaveDisplayValue(/Source unavailable/);
+  expect(
+    screen.getByRole('button', { name: 'Validate rows with saved source mapping' }),
+  ).toBeDisabled();
+  await user.click(upload);
+  expect(recorded.some((r) => r.path.startsWith('/v1/connections') && r.method !== 'GET')).toBe(
+    false,
+  );
+  await user.selectOptions(picker, '');
+  expect(upload).toBeEnabled();
+});
+
+it('rechecks the selected CSV source after reading the file and before writing its plan', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { server, recorded } = await import('./server.js');
+  let connections = [csvSource];
+  server.use(http.get('/v1/connections', () => HttpResponse.json({ connections })));
+  const { user, queryClient } = mountAt('/import');
+  const file = await choose('Email,Full Name\nada@example.test,Ada\n');
+  await user.click(screen.getByText('Use suggested mapping'));
+  await user.selectOptions(await screen.findByLabelText('Import into'), csvSource.id);
+  const gate = deferredResponse();
+  const read = file.arrayBuffer.bind(file);
+  vi.spyOn(file, 'arrayBuffer').mockImplementationOnce(async () => {
+    await gate.promise;
+    return read();
+  });
+  await user.click(screen.getByRole('button', { name: 'Import rows' }));
+  expect(file.arrayBuffer).toHaveBeenCalled();
+  connections = [];
+  await act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
+  gate.resolve();
+  expect(await screen.findByText(/selected CSV source is no longer available/)).toBeVisible();
+  expect(recorded.some((r) => r.path.startsWith('/v1/connections') && r.method !== 'GET')).toBe(
+    false,
+  );
+});
+
+it('keeps a delayed validation failure with its original file', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { server } = await import('./server.js');
+  const gate = deferredResponse(),
+    sent = deferredResponse();
+  let started = false;
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [csvSource] })),
+    http.post('/v1/connections/:id/csv-upload', async () => {
+      started = true;
+      await gate.promise;
+      return HttpResponse.json(
+        { error: { code: 'USAGE', message: 'Old file failed' } },
+        { status: 400 },
+      );
+    }),
+  );
+  const onResponse = ({ request }: { request: Request }) => {
+    if (request.url.endsWith('/csv-upload')) sent.resolve();
+  };
+  server.events.on('response:mocked', onResponse);
+  try {
+    const { user } = mountAt('/import');
+    await choose('Email,Full Name\nada@example.test,Ada\n');
+    await user.click(screen.getByText('Use suggested mapping'));
+    await user.selectOptions(await screen.findByLabelText('Import into'), csvSource.id);
+    await user.click(
+      screen.getByRole('button', { name: 'Validate rows with saved source mapping' }),
+    );
+    await waitFor(() => expect(started).toBe(true));
+    await choose('Email,Full Name\nlee@example.test,Lee\n', 'other.csv');
+    await user.click(screen.getByText('Use suggested mapping'));
+    await act(async () => {
+      gate.resolve();
+      await sent.promise;
+    });
+    expect(screen.queryByText('Old file failed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Import rows' })).toBeEnabled();
+  } finally {
+    gate.resolve();
+    server.events.removeListener('response:mocked', onResponse);
+  }
+});
+
+it('names the file when an import stops after its columns were edited', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { server } = await import('./server.js');
+  const gate = deferredResponse();
+  let started = false;
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [csvSource] })),
+    http.patch('/v1/connections/:id', () => HttpResponse.json({ id: csvSource.id })),
+    http.post('/v1/connections/:id/csv-upload', async () => {
+      started = true;
+      await gate.promise;
+      return HttpResponse.json(
+        { error: { code: 'USAGE', message: 'Batch refused' } },
+        { status: 400 },
+      );
+    }),
+  );
+  const { user } = mountAt('/import');
+  await choose('Email,Full Name\nada@example.test,Ada\n');
+  await user.click(screen.getByText('Use suggested mapping'));
+  await user.selectOptions(await screen.findByLabelText('Import into'), csvSource.id);
+  await user.click(screen.getByRole('button', { name: 'Import rows' }));
+  await waitFor(() => expect(started).toBe(true));
+  await user.selectOptions(screen.getByLabelText('Map Full Name'), '');
+  expect(screen.queryByLabelText('Import into')).toBeNull();
+  gate.resolve();
+  expect(await screen.findByText('contacts.csv was not fully imported')).toBeVisible();
+  expect(screen.getByText('Batch refused')).toBeVisible();
+});
+
 it('validates uploaded rows against an existing source without changing its mapping', async () => {
   const { HttpResponse, http } = await import('msw');
   const { recorded, server } = await import('./server.js');
@@ -310,15 +467,7 @@ it('validates uploaded rows against an existing source without changing its mapp
   server.use(
     http.get('/v1/connections', () =>
       HttpResponse.json({
-        connections: [
-          {
-            id: 'csv-existing',
-            name: 'Saved CSV',
-            kind: 'csv',
-            connector: 'csv',
-            browserUpload: true,
-          },
-        ],
+        connections: [csvSource, { ...csvSource, id: 'second', name: 'Another CSV' }],
       }),
     ),
     http.post('/v1/connections/:id/csv-upload', async ({ request }) => {
@@ -338,6 +487,9 @@ it('validates uploaded rows against an existing source without changing its mapp
   fireEvent.click(screen.getByRole('button', { name: 'Validate rows with saved source mapping' }));
   expect(await screen.findByText(/1 row validated. Nothing saved./)).toBeInTheDocument();
   expect(uploads).toEqual([expect.objectContaining({ dry_run: true })]);
+  fireEvent.change(screen.getByLabelText('Import into'), { target: { value: 'second' } });
+  expect(screen.queryByText(/validated. Nothing saved/)).toBeNull();
+  expect(screen.queryByRole('link', { name: /View the source/ })).toBeNull();
   expect(
     recorded.filter(
       (r) =>

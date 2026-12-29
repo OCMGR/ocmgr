@@ -40,7 +40,9 @@ export function CircleAttendance({
   const [choices, setChoices] = useState<EventChoice[]>([]);
   const [eventId, setEventId] = useState(initial[0]?.eventId ?? '');
   const initialMember = typeof config.headlessMemberId === 'string' ? config.headlessMemberId : '';
-  const [member, setMember] = useState(initialMember);
+  const [memberDraft, setMemberDraft] = useState<string>();
+  // A saved draft follows later changes to the shared ID made elsewhere.
+  if (memberDraft !== undefined && memberDraft === initialMember) setMemberDraft(undefined);
   // History stays after an event is deselected, so the picker cannot be the only way in.
   const [retained, setRetained] = useState(false);
   const [retainedEvent, setRetainedEvent] = useState('');
@@ -49,6 +51,8 @@ export function CircleAttendance({
   const memberShared =
     Boolean(config.chatAccessCheck) ||
     (Array.isArray(config.courseIds) && config.courseIds.length > 0);
+  const memberLocked = memberShared && Boolean(initialMember);
+  const member = memberLocked ? initialMember : (memberDraft ?? initialMember);
   const memberNext = selected.length ? member : memberShared ? initialMember : '';
   const dirty =
     JSON.stringify(selected) !== JSON.stringify(initial) || memberNext !== initialMember;
@@ -227,8 +231,8 @@ export function CircleAttendance({
             <TextInput
               value={member}
               inputMode="numeric"
-              disabled={pending || (memberShared && Boolean(initialMember))}
-              onChange={(event) => setMember(event.target.value)}
+              disabled={pending || memberLocked}
+              onChange={(event) => setMemberDraft(event.target.value)}
             />
           </Field>
         )}

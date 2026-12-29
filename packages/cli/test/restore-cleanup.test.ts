@@ -2,9 +2,13 @@ import { existsSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { resolveDump, runRestoreTest } from '../src/commands/restore.js';
+import {
+  signBackupManifest,
+  type UnsignedBackupManifest,
+} from '../src/commands/backup-manifest.js';
+import { resolveDump, runRestoreTest, signatureNote, takenNote } from '../src/commands/restore.js';
 import { CliError } from '../src/errors.js';
-import { legacyManifest } from './backup-tools.js';
+import { backupSigningKey, backupVerifyKey, legacyManifest } from './backup-tools.js';
 
 const mocks = vi.hoisted(() => ({
   download: vi.fn(),
@@ -55,6 +59,56 @@ function expectDownloadedFileRemoved() {
   expect(existsSync(dirname(mocks.paths[0] ?? ''))).toBe(false);
 }
 
+function signedRemoteManifest(
+  bytes: Buffer,
+  key: string,
+  encryption: { encrypted: boolean; recipient: string | null } = {
+    encrypted: false,
+    recipient: null,
+  },
+) {
+  const legacy = legacyManifest(bytes);
+  const manifest: UnsignedBackupManifest = {
+    ...legacy,
+    version: 3,
+    format: 'postgresql-custom',
+    file: key.slice(key.lastIndexOf('/') + 1),
+    ...encryption,
+    snapshot: false,
+    remote: {
+      url: `https://storage.example.invalid/${key}`,
+      bucket: 'test',
+      key,
+      verified: true,
+      etag: null,
+    },
+    onlyTables: null,
+  };
+  return signBackupManifest(manifest, backupSigningKey);
+}
+
+function serveSignedBackup(bytes: Buffer, key: string, encrypted = false) {
+  mocks.download.mockImplementation(async (_target, requested: string, path: string) => {
+    if (requested.endsWith('.manifest.json')) {
+      await writeFile(
+        path,
+        JSON.stringify(
+          signedRemoteManifest(
+            bytes,
+            key,
+            encrypted
+              ? { encrypted: true, recipient: `age1pq1${'q'.repeat(60)}` }
+              : { encrypted: false, recipient: null },
+          ),
+        ),
+      );
+      return;
+    }
+    mocks.paths.push(path);
+    await writeFile(path, bytes);
+  });
+}
+
 afterEach(async () => {
   for (const path of mocks.paths) await rm(dirname(path), { recursive: true, force: true });
 });
@@ -76,9 +130,9 @@ it('removes a completed download when its manifest is unsupported', async () => 
       await writeFile(path, 'backup');
     })
     .mockImplementationOnce(async (_target, _key, path: string) => {
-      await writeFile(path, JSON.stringify({ version: 3 }));
+      await writeFile(path, JSON.stringify({ version: 4 }));
     });
-  await expect(resolveDump('s3://test/backup.dump', {})).rejects.toThrow('manifest is version 3');
+  await expect(resolveDump('s3://test/backup.dump', {})).rejects.toThrow('manifest is version 4');
   expectDownloadedFileRemoved();
 });
 
@@ -88,17 +142,27 @@ it('refuses an automatic restore when the manifest disappears after listing', as
 });
 
 it('removes a downloaded encrypted dump when no key was supplied', async () => {
+  serveSignedBackup(Buffer.from('backup bytes'), 'backup.dump.age', true);
   await expect(
-    runRestoreTest('postgres://localhost/test', { spec: 's3://test/backup.dump.age' }, {}),
+    runRestoreTest(
+      'postgres://localhost/test',
+      { spec: 's3://test/backup.dump.age' },
+      { OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey },
+    ),
   ).rejects.toThrow('no age identity');
   expectDownloadedFileRemoved();
   expect(mocks.connect).not.toHaveBeenCalled();
 });
 
 it('closes the database client and removes a downloaded dump when connection fails', async () => {
+  serveSignedBackup(Buffer.from('backup bytes'), 'backup.dump');
   mocks.connect.mockRejectedValueOnce(new Error('connection failed'));
   await expect(
-    runRestoreTest('postgres://localhost/test', { spec: 's3://test/backup.dump' }, {}),
+    runRestoreTest(
+      'postgres://localhost/test',
+      { spec: 's3://test/backup.dump' },
+      { OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey },
+    ),
   ).rejects.toThrow('connection failed');
   expect(mocks.end).toHaveBeenCalledOnce();
   expectDownloadedFileRemoved();
@@ -111,7 +175,7 @@ it.each(['permission', 'malformed', 'size', 'hash'] as const)(
     mocks.download.mockImplementation(async (_target, key: string, path: string) => {
       if (key.endsWith('.manifest.json')) {
         if (failure === 'permission') throw new CliError('CONFIG', 'Storage denied access');
-        const manifest = legacyManifest(original);
+        const manifest = signedRemoteManifest(original, 'backup.dump');
         await writeFile(path, failure === 'malformed' ? '{' : JSON.stringify(manifest));
       } else {
         mocks.paths.push(path);
@@ -128,9 +192,54 @@ it.each(['permission', 'malformed', 'size', 'hash'] as const)(
       hash: 'SHA-256',
     };
     await expect(
-      runRestoreTest('postgres://localhost/test', { spec: 's3://test/backup.dump' }, {}),
+      runRestoreTest(
+        'postgres://localhost/test',
+        { spec: 's3://test/backup.dump' },
+        { OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey },
+      ),
     ).rejects.toThrow(messages[failure]);
     expect(mocks.connect).not.toHaveBeenCalled();
     expectDownloadedFileRemoved();
   },
 );
+
+it('rejects a self-consistent unsigned remote pair before opening the database', async () => {
+  const bytes = Buffer.from('attacker-selected archive');
+  mocks.download.mockImplementation(async (_target, key: string, path: string) => {
+    if (key.endsWith('.manifest.json'))
+      await writeFile(path, JSON.stringify(legacyManifest(bytes)));
+    else {
+      mocks.paths.push(path);
+      await writeFile(path, bytes);
+    }
+  });
+
+  await expect(
+    runRestoreTest(
+      'postgres://localhost/test',
+      { spec: 's3://test/backup.dump' },
+      { OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey },
+    ),
+  ).rejects.toThrow('This backup is not signed');
+  expect(mocks.connect).not.toHaveBeenCalled();
+  expectDownloadedFileRemoved();
+});
+
+it('says when a signature was not checked, for a local file as well', () => {
+  const keys = { OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey };
+  const remote = 's3://test/nightly.dump.age';
+  expect(signatureNote({ origin: remote, authenticated: true }, keys)).toBeNull();
+  expect(signatureNote({ origin: remote, authenticated: false }, {})).toContain('is not set');
+  expect(signatureNote({ origin: '/tmp/a.dump.age', authenticated: false }, keys)).toContain(
+    'applies only to a backup read from the bucket',
+  );
+  // Without trusted keys nobody expects a local file to be checked.
+  expect(signatureNote({ origin: '/tmp/a.dump.age', authenticated: false }, {})).toBeNull();
+});
+
+it('prints when the backup was taken', () => {
+  const now = Date.parse('2026-12-03T03:00:00Z');
+  expect(takenNote({ startedAt: '2026-12-03T01:00:00Z' }, now)).toContain('(2 hour(s) ago)');
+  expect(takenNote({ startedAt: '2026-11-23T03:00:00Z' }, now)).toContain('(10 days ago)');
+  expect(takenNote(null, now)).toBeNull();
+});

@@ -53,7 +53,13 @@ import {
   toolVersion,
 } from '../commands/backup.js';
 import { hasUsableIdentity } from '../commands/backup-identity.js';
-import { BackupManifestSchema } from '../commands/backup-manifest.js';
+import {
+  BackupTimestampSchema,
+  backupKeyPairProblem,
+  backupSigningConfigured,
+  backupVerificationConfigured,
+  backupVerificationKeysProblem,
+} from '../commands/backup-manifest.js';
 import { backupNameMatcher, backupSnapshotTime, newestLocalDump } from '../commands/backup-name.js';
 import {
   headObject,
@@ -1198,7 +1204,7 @@ async function newestBackupRun(url: string, target: S3Target | null, dir: string
      * snapshot time falls back to the run's start. Use the manifest's validator:
      * Date.parse alone accepts local times and normalizes impossible dates.
      */
-    const snapshot = BackupManifestSchema.shape.startedAt.safeParse(row.snapshot_at);
+    const snapshot = BackupTimestampSchema.safeParse(row.snapshot_at);
     return {
       at: snapshot.success ? new Date(snapshot.data) : row.started_at,
       offMachine: row.off_machine,
@@ -1277,10 +1283,14 @@ export async function backupTargetCheck(
       'backups',
     );
   }
-  const uploadProblem = backupUploadProblem(target, recipient);
+  const uploadProblem = backupUploadProblem(target, recipient, env.OCMGR_BACKUP_SIGNING_KEY);
   if (uploadProblem)
     return failed('backup_target', uploadProblem.detail, uploadProblem.hint, 'backups');
   if (target !== null) {
+    const keyProblem =
+      backupVerificationKeysProblem(env.OCMGR_BACKUP_VERIFY_KEYS) ??
+      backupKeyPairProblem(env.OCMGR_BACKUP_SIGNING_KEY, env.OCMGR_BACKUP_VERIFY_KEYS);
+    if (keyProblem) return failed('backup_target', keyProblem.detail, keyProblem.hint, 'backups');
     try {
       await headObject(target, keyFor(target, '.ocmgr-doctor-probe'));
     } catch (err) {
@@ -1434,7 +1444,13 @@ export async function backupTargetCheck(
     'backup_target',
     `newest successful backup ${Math.round(hours)}h ago, ${
       offMachine ? 'verified off-machine' : `local only in ${dir}`
-    }, encrypted`,
+    }, encrypted${
+      target === null
+        ? ''
+        : backupSigningConfigured(env.OCMGR_BACKUP_SIGNING_KEY)
+          ? ', backups taken by this process are signed'
+          : ', backups taken by this process are not signed (set OCMGR_BACKUP_SIGNING_KEY so a restore can tell if one was replaced)'
+    }`,
     'backups',
   );
 }
@@ -1623,6 +1639,17 @@ export async function restoreReadyCheck(
       'restore-ready',
     );
   }
+  if ((env.OCMGR_BACKUP_S3_URL ?? '') !== '') {
+    const verificationProblem = backupVerificationKeysProblem(env.OCMGR_BACKUP_VERIFY_KEYS);
+    if (verificationProblem !== null) {
+      return failed(
+        'restore_ready',
+        verificationProblem.detail,
+        verificationProblem.hint,
+        'restore-ready',
+      );
+    }
+  }
   if ((env.OCMGR_BACKUP_S3_URL ?? '') === '') {
     return failed(
       'restore_ready',
@@ -1633,7 +1660,11 @@ export async function restoreReadyCheck(
   }
   return ok(
     'restore_ready',
-    `pg_restore present${createdb === true ? ', the role may create the scratch database' : ''}, and an age identity is configured`,
+    `pg_restore present${createdb === true ? ', the role may create the scratch database' : ''}, and an age identity is configured${
+      backupVerificationConfigured(env.OCMGR_BACKUP_VERIFY_KEYS)
+        ? '; from the bucket, only signed backups are accepted'
+        : '; backup signatures are not checked (OCMGR_BACKUP_VERIFY_KEYS is not set)'
+    }`,
     'restore-ready',
   );
 }

@@ -458,7 +458,7 @@ export function createVerintConnector(
         }
         return {
           ok: true,
-          message: `Verint user and forum lists are accessible; tenant version and full history coverage still require operator validation${unzoned ? '. Some sampled member join dates have no time zone. An import skips threads, replies and joins without a time zone until unqualifiedDateOffset is set' : ''}`,
+          message: `Verint user and forum lists are readable. Full history was not checked.${unzoned ? ' Some sampled member join dates have no time zone. An import skips threads, replies and joins without a time zone until unqualifiedDateOffset is set.' : ''}`,
           details: {
             coverage,
             userCount: users.total,

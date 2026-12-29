@@ -7,6 +7,7 @@ import {
   type ReactNode,
   Suspense,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -87,6 +88,7 @@ import {
   AgentPane,
   agentSendToast,
   SendTargetTabs,
+  useAgentDraft,
   useCanSendToAgent,
 } from './member/send-card.js';
 import { useSendCard } from './member/use-send-card.js';
@@ -513,6 +515,7 @@ function ActivityList({
             ),
           ),
         });
+  const [filtersCleared, setFiltersCleared] = useState(0);
   const [phoneFilters, setPhoneFilters] = useState(false);
   const [presenceSummary, setPresenceSummary] = useState<string>();
   const [presenceExport, setPresenceExport] = useState<string>();
@@ -688,16 +691,13 @@ function ActivityList({
               options={typeOptions(search.source ? [search.source] : workspaceSources(stats.data))}
               onChange={(type) => set({ type })}
             />
-            <Menu
-              label={
-                <span className="flex items-center gap-2">
-                  <FilterIcon />
-                  Filter{extraCount ? ` · ${extraCount}` : ''}
-                </span>
-              }
-              align="left"
+            <FilterMenu
+              key={filtersCleared}
+              count={extraCount}
+              title={search.title}
+              onTitle={(title) => set({ title })}
             >
-              {() => (
+              {(titleBox) => (
                 <div className="flex w-64 flex-col gap-3 p-3">
                   <ChoiceMenu
                     label="Tone"
@@ -718,7 +718,7 @@ function ActivityList({
                     value={search.tag}
                     onChange={(tag) => set({ tag })}
                   />
-                  <TitleBox value={search.title} onChange={(title) => set({ title })} />
+                  {titleBox}
                   <FilterToggle
                     label="Started by the member"
                     on={initiatedByMember === true}
@@ -726,7 +726,7 @@ function ActivityList({
                   />
                 </div>
               )}
-            </Menu>
+            </FilterMenu>
             <div className="grow" />
             <span className="text-fine text-muted">
               {view === 'reply' ? (
@@ -816,7 +816,9 @@ function ActivityList({
           replyHours={hours}
           olderTotal={range.since && range.since >= olderThan ? 0 : older.data?.total}
           noSources={stats.isSuccess && Object.keys(stats.data.identities.bySource).length === 0}
-          clear={() =>
+          clear={() => {
+            // A new menu drops a title search still waiting to apply.
+            setFiltersCleared((n) => n + 1);
             set({
               source: undefined,
               type: undefined,
@@ -835,8 +837,8 @@ function ActivityList({
               reply: undefined,
               team: undefined,
               ...(!scoped ? { segment: undefined } : {}),
-            })
-          }
+            });
+          }}
         />
       )}
     </>
@@ -1013,32 +1015,60 @@ function ChoiceMenu({
   );
 }
 
-function TitleBox({
-  value,
-  onChange,
+/**
+ * The popover's contents unmount when it closes, so the title being typed is
+ * kept here: the last keystroke still applies, with any filter chosen since.
+ * Not in the list above it, which would redraw every row on every keystroke.
+ */
+function FilterMenu({
+  count,
+  title,
+  onTitle,
+  children,
 }: {
-  value: string | undefined;
-  onChange: (value: string | undefined) => void;
+  count: number;
+  title: string | undefined;
+  onTitle: (title: string | undefined) => void;
+  children: (titleBox: ReactNode) => ReactNode;
 }) {
-  const [draft, setDraft] = useState(value ?? '');
-  useEffect(() => setDraft(value ?? ''), [value]);
+  const [draft, setDraft] = useState(title ?? '');
+  useEffect(() => setDraft(title ?? ''), [title]);
+  const next = draft.trim() || undefined;
+  function apply() {
+    if (next !== title) onTitle(next);
+  }
+  const afterPause = useEffectEvent(apply);
   useEffect(() => {
-    if (draft.trim() === (value ?? '')) return;
-    const timer = setTimeout(() => onChange(draft.trim() === '' ? undefined : draft.trim()), 350);
+    if (next === title) return;
+    const timer = setTimeout(() => afterPause(), 350);
     return () => clearTimeout(timer);
-  }, [draft, value, onChange]);
+  }, [next, title]);
   return (
-    <SearchInput
-      label="Title contains"
-      placeholder="Search titles"
-      title="Searches thread titles only, not message text."
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onChange(draft.trim() === '' ? undefined : draft.trim());
-      }}
-      className="w-[220px]"
-    />
+    <Menu
+      label={
+        <span className="flex items-center gap-2">
+          <FilterIcon />
+          Filter{count ? ` · ${count}` : ''}
+        </span>
+      }
+      align="left"
+    >
+      {() =>
+        children(
+          <SearchInput
+            label="Title contains"
+            placeholder="Search titles"
+            title="Searches thread titles only, not message text."
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) apply();
+            }}
+            className="w-[220px]"
+          />,
+        )
+      }
+    </Menu>
   );
 }
 
@@ -1659,6 +1689,7 @@ function RouteActivity({
   const phone = usePhone();
   const [targetSearch, setTargetSearch] = useState('');
   const picker = useSendCard();
+  const agentDraft = useAgentDraft();
   const connections = useConnections();
   const toast = useToast();
   // Slack, or (owners only, as on the server) an agent: the member and one
@@ -1806,6 +1837,7 @@ function RouteActivity({
       )}
       {target === 'agent' ? (
         <AgentPane
+          draft={agentDraft}
           subject="activity"
           busy={sendToAgent.isPending}
           onClose={onClose}

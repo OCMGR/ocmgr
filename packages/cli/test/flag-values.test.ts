@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cliText } from '../src/cli-text.js';
+import { nonNegativeInt, positiveInt } from '../src/number-flag.js';
 import { run } from '../src/program.js';
 
 vi.mock('../src/workspace-selection.js', () => ({ validateSelectedWorkspace: async () => {} }));
@@ -162,8 +163,20 @@ describe('a date', () => {
   );
 });
 
+it('checks the integer text before conversion can round it', () => {
+  for (const raw of ['', '  ', '1.00000000000000001', '1e-400']) {
+    expect(() => positiveInt(raw, '--limit')).toThrow('--limit');
+    expect(() => nonNegativeInt(raw, '--min-members', 2)).toThrow('--min-members');
+  }
+  expect(positiveInt('0012', '--limit')).toBe(12);
+  expect(nonNegativeInt('0', '--min-members', 2)).toBe(0);
+  expect(nonNegativeInt(undefined, '--min-members', 2)).toBe(2);
+});
+
 describe('a refusal names the flag', () => {
   it.each([
+    ['--limit', ['tags', 'list', '--limit', '1.00000000000000001']],
+    ['--min-members', ['organisations', 'list', '--min-members', '1e-400']],
     ['--limit', ['tags', 'list', '--limit', '9999']],
     ['--status', ['connection', 'update', ID, '--status', 'asleep']],
     ['--event-id', ['notes', 'add', 'member', ID, '--body', 'x', '--event-id', 'nope']],

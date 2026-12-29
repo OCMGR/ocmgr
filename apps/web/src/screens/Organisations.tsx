@@ -806,6 +806,7 @@ function OrganisationSelectionBar({
         : undefined;
   const reset = () => {
     setMode(undefined);
+    setTag('');
     sending.reset();
     tagging.reset();
     setAliasError('');
@@ -995,7 +996,6 @@ function OrganisationSelectionBar({
                     });
                     reset();
                     selection.setPage(ids, false);
-                    setTag('');
                   },
                 },
               );

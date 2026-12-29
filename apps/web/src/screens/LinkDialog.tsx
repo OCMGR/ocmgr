@@ -23,7 +23,9 @@ import {
   useSlugCheck,
   useUpdateTrackedLink,
 } from '../api/links.js';
+import { useDraftField } from '../lib/use-draft-field.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, QrIcon, ShuffleIcon, TickIcon } from '../ui/primitives.js';
 import { QrCode } from '../ui/QrCode.js';
@@ -101,10 +103,17 @@ export function LinkDialog({
   const busy = create.isPending || update.isPending;
   const [target, setTarget] = useState(start?.targetUrl ?? '');
   const [host, setHost] = useState(startHost ?? ordered[0]?.host ?? '');
-  const [slug, setSlug] = useState(link?.slug ?? '');
-  const [channel, setChannel] = useState<LinkChannel>(start?.channel ?? 'newsletter');
-  const [campaign, setCampaign] = useState(start?.campaign ?? '');
-  const [note, setNote] = useState(start?.note ?? '');
+  const slugField = useDraftField(link?.slug ?? '');
+  const channelField = useDraftField<LinkChannel>(start?.channel ?? 'newsletter');
+  const campaignField = useDraftField(start?.campaign ?? '');
+  const noteField = useDraftField(start?.note ?? '');
+  const { value: slug, setValue: setSlug } = slugField;
+  const { value: channel, setValue: setChannel } = channelField;
+  const { value: campaign, setValue: setCampaign } = campaignField;
+  const { value: note, setValue: setNote } = noteField;
+  const conflict = [slugField, channelField, campaignField, noteField].some(
+    (field) => field.conflict,
+  );
   const [failure, setFailure] = useState<string | null>(null);
   // Opened from a link (`/links?new=true`), the dialog can mount before the
   // hosts arrive; take the default as soon as they do.
@@ -163,13 +172,11 @@ export function LinkDialog({
     }
     const body: UpdateLinkBody = {
       ...(custom ? { slug: wanted } : {}),
-      ...(channel !== link.channel ? { channel } : {}),
-      ...(campaign.trim() !== (link.campaign ?? '')
+      ...(channelField.dirty ? { channel } : {}),
+      ...(campaignField.dirty && campaign.trim() !== (link.campaign ?? '')
         ? { campaign: campaign.trim() === '' ? null : campaign.trim() }
         : {}),
-      ...(note.trim() !== (link.note ?? '')
-        ? { note: note.trim() === '' ? null : note.trim() }
-        : {}),
+      ...(noteField.dirty ? { note: note.trim() === '' ? null : note } : {}),
     };
     if (Object.keys(body).length === 0) {
       onClose();
@@ -338,6 +345,11 @@ export function LinkDialog({
           </div>
         </div>
 
+        {link && conflict && (
+          <ErrorLine>
+            A field you edited changed elsewhere. Saving will replace the newer value.
+          </ErrorLine>
+        )}
         {failure !== null && <p className="text-base text-ink">{failure}</p>}
         <div className="flex items-center justify-end gap-2">
           <Control variant="ghost" disabled={busy} onClick={onClose}>

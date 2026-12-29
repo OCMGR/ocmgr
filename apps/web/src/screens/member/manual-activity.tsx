@@ -7,14 +7,14 @@ import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control } from '../../ui/primitives.js';
 
 /** "Conference talk" as the stored type `conference_talk`; empty when it has no letters to use. */
-const typeKey = (typed: string) =>
-  /^[a-z][a-z0-9_]{0,79}$/.test(typed)
-    ? typed
-    : typed
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^[^a-z]+|_+$/g, '');
+function typeKey(typed: string) {
+  const key = typed.trim();
+  if (/^[a-z][a-z0-9_]{0,79}$/.test(key)) return key;
+  return key
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^[^a-z]+|_+$/g, '');
+}
 
 export function AddActivity({ memberId }: { memberId: string }) {
   const [open, setOpen] = useState(false);
@@ -31,6 +31,14 @@ export function AddActivity({ memberId }: { memberId: string }) {
   const client = useQueryClient();
   const rereads = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => () => rereads.current.forEach(clearTimeout), []);
+  function clearDraft() {
+    setOpen(false);
+    setType('');
+    setTitle('');
+    setRef('');
+    setDate('');
+    submission.current = null;
+  }
   const mutation = useMutation({
     mutationFn: async (body: {
       member_id: string;
@@ -51,12 +59,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
       );
     },
     onSuccess: async () => {
-      setOpen(false);
-      setType('');
-      setTitle('');
-      setRef('');
-      setDate('');
-      submission.current = null;
+      clearDraft();
       setReceipt(true);
       const reread = () =>
         Promise.all([
@@ -158,7 +161,13 @@ export function AddActivity({ memberId }: { memberId: string }) {
           >
             Add activity
           </Control>
-          <Control disabled={mutation.isPending} onClick={() => setOpen(false)}>
+          <Control
+            disabled={mutation.isPending}
+            onClick={() => {
+              clearDraft();
+              mutation.reset();
+            }}
+          >
             Cancel
           </Control>
           <ErrorLine>

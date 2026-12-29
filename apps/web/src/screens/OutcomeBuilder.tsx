@@ -495,21 +495,28 @@ export function Builder({
   const test = isTest(d);
   // The size of change to look for does not change who would have qualified.
   const { change: _change, people: _people, ...matching } = d;
+  // Include the saved change so the preview can offer it alongside the presets.
+  // Switching among these estimates requires no new audience query.
+  const previewDefinition =
+    test && plan?.definition.change ? { ...matching, change: plan.definition.change } : matching;
   const [settled, settle] = useState<Definition>();
   useEffect(() => {
     const timer = setTimeout(() => settle(d), 450);
     return () => clearTimeout(timer);
   }, [d]);
   const preview = useQuery({
-    queryKey: ['outcome-preview', workspace, matching],
+    queryKey: ['outcome-preview', workspace, previewDefinition],
     enabled: ready && settled === d,
     staleTime: 60000,
     retry: false,
     queryFn: async ({ signal }) =>
-      unwrap(await api.POST('/v1/outcomes/preview', { signal, body: { definition: matching } })),
+      unwrap(
+        await api.POST('/v1/outcomes/preview', { signal, body: { definition: previewDefinition } }),
+      ),
   });
   const forecast = test ? preview.data?.forecast : undefined;
-  const people = forecast?.sizes.find((s) => s.change === (d.change ?? usualChange))?.people;
+  const people =
+    d.people ?? forecast?.sizes.find((s) => s.change === (d.change ?? usualChange))?.people;
   const save = useMutation({
     mutationFn: async (state: Plan['state']) =>
       unwrap(
@@ -529,6 +536,8 @@ export function Builder({
   });
   function update(change: Partial<Definition>, drop: (keyof Definition)[] = []) {
     const next = { ...d, ...change };
+    // Keep the saved sample on a rename or unchanged save. Recompute it for a new design.
+    delete next.people;
     for (const k of drop) delete next[k];
     if (draft) stage(next);
     else set(next);
