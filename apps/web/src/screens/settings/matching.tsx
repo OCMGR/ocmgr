@@ -28,7 +28,7 @@ export function Matching({ isOwner }: { isOwner: boolean }) {
         <>
           <SettingsSection
             title="Judgment and thread tone"
-            description="Sends account descriptions and message text to TypeSafe. The tone result holds only the label, not the message. Judgment only records what it would have decided: it never merges anyone or changes a score."
+            description="Sends account descriptions and message text to TypeSafe. Tone results include a label and confidence, not the message. Judgment only records what it would have decided: it never merges anyone or changes a score."
           >
             <JudgmentControl settings={settings.data} isOwner={isOwner} />
           </SettingsSection>

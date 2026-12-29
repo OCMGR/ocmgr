@@ -556,7 +556,7 @@
           "available": true
         },
         "authKind": "oauth2",
-        "description": "One activity per form response; no answer text is stored.",
+        "description": "One activity per form response, without the answer text.",
         "credential": "OAuth",
         "scheduledWalk": null
       },

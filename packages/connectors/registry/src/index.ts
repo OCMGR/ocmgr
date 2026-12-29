@@ -188,7 +188,7 @@ function registerPiece(mapping: ReturnType<typeof allPieceMappings>[number]): Re
         idScope: 'instance',
         name: 'Typeform',
         category: 'data',
-        description: 'One activity per form response; no answer text is stored.',
+        description: 'One activity per form response, without the answer text.',
         credential: 'OAuth',
         direction: 'source',
       });

@@ -27,7 +27,7 @@ probabilistic tier and the human review queue.
 | **Zoom piece** (kind `piece:zoom`) | unverified registration and attendee addresses | none | none | webinar or Zoom Events registrations and attendance with one event per webinar or Zoom Event; session attendance for Events and, opt-in, past webinar occurrences; backfill and hourly polling; no registration answers | customer OAuth app |
 | **Calendly piece** (kind `piece:calendly`) | unverified invitee addresses | none | none | bookings and cancellations by webhook, backfill walk, one event per scheduled event; no answers | personal access token |
 | **YouTube piece** (kind `piece:youtube`) | none — YouTube exposes no address | commenter channel URLs | channel avatars | comments and inline replies on the channel's uploads; backfill and hourly polling; words never stored | customer OAuth app |
-| **Typeform piece** (kind `piece:typeform`) | the one email answer the operator names, unverified | none | none | one activity per response by webhook and backfill; no answer text stored | customer OAuth app |
+| **Typeform piece** (kind `piece:typeform`) | the one email answer the operator names, unverified | none | none | one activity per response by webhook and backfill, without the answer text | customer OAuth app |
 | **Salesforce piece** (kind `piece:salesforce`) | none: sink-only | none | none | writes Contacts and Accounts | customer connected app |
 | **Segment** (kind `segment`) | none: sink-only | none | none | none — community events and user properties | source write key and optional Public API token |
 | **Mixpanel** (kind `mixpanel`) | none: sink-only | none | none | none — community events and user properties | project token and GDPR OAuth token |
@@ -835,7 +835,7 @@ a `title`: a short label such as the topic's title, at most 200 characters, stor
 as the activity's title for Title contains, routing cards and Needs a reply. It is
 the same `ActivityTitle` schema as the Manual source's, so a longer one refuses the
 push with `activities[N].title: …` and stores nothing. Never put message text in
-it; `text` is read once and not stored.
+it; `text` is not kept on the activity.
 
 An `event_registered` or `event_attended` activity can also carry an `event`
 object: `{"id":"workshop-1","name":"Community workshop","startsAt":"2026-12-09T00:00:00Z","capacity":20}`.
