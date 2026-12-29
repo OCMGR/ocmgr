@@ -6,12 +6,12 @@ describe('member view count labels', () => {
     expect(memberTotalLabel({ total: 10000, totalCapped: false })).toBe('10,000');
     expect(memberTotalLabel({ total: 10000, totalCapped: true })).toBe('10,000+');
   });
-  it('shows the timestamp of an estimate in UTC, and can suppress estimates for search', () => {
+  it('shows an estimate on the reader’s clock, and can suppress estimates for search', () => {
     const page = {
       total: 10000,
       totalCapped: true,
       estimatedTotal: 553214,
-      estimatedAt: '2026-12-11T21:00:00+01:00',
+      estimatedAt: new Date(2026, 11, 11, 20).toISOString(),
     };
     expect(memberTotalLabel(page)).toBe('About 553,214 · as of 20:00');
     expect(memberTotalLabel(page, false)).toBe('10,000+');

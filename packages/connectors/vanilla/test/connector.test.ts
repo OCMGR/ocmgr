@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConnectorContext, WebhookRequest } from '@ocmgr/core';
 import { BackfillPage, ConnectorRateLimitError } from '@ocmgr/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import {
   createVanillaConnector,
@@ -881,6 +881,13 @@ describe('Vanilla', () => {
     // The same instant, three spellings a provider might switch between.
     expect(await run('2024-01-01T09:30:00Z')).toBe(iso);
     expect(await run('2024-01-01T09:30:00+00:00')).toBe(iso);
+    // With no zone it is UTC, wherever the process runs.
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      expect(await run('2024-01-01 09:30:00')).toBe(iso);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it('defers rate limits without consuming a cursor or leaking provider responses', async () => {
     const connector = createVanillaConnector({

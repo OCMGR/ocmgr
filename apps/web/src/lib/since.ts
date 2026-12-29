@@ -169,9 +169,29 @@ const utcMonthYear = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
   timeZone: 'UTC',
 });
-
-export function monthYear(value?: string) {
+const utcDayMonthYear = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const utcDate = (format: Intl.DateTimeFormat) => (value?: string) => {
   if (!value) return '—';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Invalid Date' : utcMonthYear.format(date);
-}
+  return Number.isNaN(date.getTime()) ? 'Invalid Date' : format.format(date);
+};
+
+// A join date can be a day with no time, stored as UTC midnight. The reader's
+// own zone would show the day before it anywhere west of Greenwich.
+export const monthYear = utcDate(utcMonthYear);
+export const joinedDay = utcDate(utcDayMonthYear);
+
+const canonicalZone = (zone: string) => {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    return zone;
+  }
+};
+/** Whether two names mean one zone: Asia/Kolkata and Asia/Calcutta do. */
+export const sameZone = (a: string, b: string) => canonicalZone(a) === canonicalZone(b);

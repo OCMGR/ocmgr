@@ -335,6 +335,22 @@ describe('Verint Community13 REST', () => {
     const result = await connector.verify(ctx);
     expect(result.ok).toBe(true);
     expect(JSON.stringify(result.details)).toContain('operator-declared');
+    expect(result.details).toMatchObject({ timestampsNeedOffset: false });
+  });
+  it('says during verification that timestamps with no zone need an offset', async () => {
+    const pages = () => [
+      doc('Users', [{ ...user(1), JoinDate: '2020-01-01T00:00:00' }]),
+      doc('Forums', [{ Id: 10, Name: 'Forum' }]),
+    ];
+    const unset = await mock(...pages()).connector.verify(ctx);
+    expect(unset).toMatchObject({ ok: true, details: { timestampsNeedOffset: true } });
+    expect(unset.message).toContain('until unqualifiedDateOffset is set');
+    const set = await mock(...pages()).connector.verify({
+      ...ctx,
+      config: { ...config, unqualifiedDateOffset: '+02:00' },
+    });
+    expect(set).toMatchObject({ ok: true, details: { timestampsNeedOffset: false } });
+    expect(set.message).not.toContain('unqualifiedDateOffset');
   });
 });
 

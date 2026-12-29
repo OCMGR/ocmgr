@@ -1,4 +1,5 @@
 import { grouped } from '../ui/Shell.js';
+import { localHourMinute } from './since.js';
 
 export interface MemberTotal {
   total: number;
@@ -7,7 +8,7 @@ export interface MemberTotal {
   estimatedAt?: string;
 }
 
-/** Hourly counts are as-of aggregates, never exact live list totals. Times are UTC. */
+/** Hourly counts are as-of aggregates, never exact live list totals. */
 export function memberTotalLabel(page: MemberTotal, estimate = true, withTime = true): string {
   if (estimate && page.estimatedTotal !== undefined && page.estimatedAt !== undefined)
     return withTime
@@ -16,8 +17,8 @@ export function memberTotalLabel(page: MemberTotal, estimate = true, withTime = 
   return `${grouped(page.total)}${page.totalCapped ? '+' : ''}`;
 }
 
-/** "as of 20:00" for an hourly size, or undefined when the total is live. */
+/** "as of 20:00", on the reader's clock, for an hourly size, or undefined when the total is live. */
 export function memberTotalAsOf(page: MemberTotal): string | undefined {
   if (page.estimatedTotal === undefined || page.estimatedAt === undefined) return undefined;
-  return `as of ${new Date(page.estimatedAt).toISOString().slice(11, 16)}`;
+  return `as of ${localHourMinute(new Date(page.estimatedAt))}`;
 }

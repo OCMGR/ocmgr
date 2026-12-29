@@ -10,6 +10,7 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorRequestError,
+  filterInstant,
   GAINSIGHT_BADGE_EVENT,
   gainsightWebhookReferences,
   gainsightContentHidden as hidden,
@@ -274,7 +275,8 @@ function activity(
     externalId: id,
     identityExternalId: actor,
     type: `gainsight-cc.${type}`,
-    occurredAt: new Date(at).toISOString(),
+    // A timestamp with no zone is UTC, whatever zone this process runs in.
+    occurredAt: (filterInstant(at)?.at ?? new Date(at)).toISOString(),
     ...transientHtmlBody(body),
     payload,
     ...(ref ? { ref } : {}),

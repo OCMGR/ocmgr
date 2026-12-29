@@ -10,6 +10,7 @@ import {
   ConnectorRateLimitError,
   ConnectorRequestError,
   connectionTrustsEmailVerification,
+  filterInstant,
   type IdentityFragment,
   stripTrailingCharacters,
   verificationFailure,
@@ -97,6 +98,8 @@ const Id = z.number().int().nonnegative();
 const DateValue = z
   .string()
   .refine((v) => Number.isFinite(Date.parse(v)), 'Invalid provider timestamp');
+/** A timestamp with no zone is UTC, whatever zone this process runs in. */
+const providerInstant = (at: string) => (filterInstant(at)?.at ?? new Date(at)).toISOString();
 const User = z.object({
   userID: Id,
   name: z.string().optional(),
@@ -258,7 +261,7 @@ function event(
     externalId,
     identityExternalId: String(actor),
     type,
-    occurredAt: new Date(at).toISOString(),
+    occurredAt: providerInstant(at),
     ...transientHtmlBody(body),
     payload,
     ...(safeUrl(ref) ? { ref: safeUrl(ref) } : {}),
@@ -717,7 +720,7 @@ export function createVanillaConnector(
           // same reaction a different `externalId` on the next `fullSyncHours`
           // re-walk — a duplicate activity row and double-counted engagement.
           // `occurredAt` is normalised the same way inside `event`.
-          const reactedAt = new Date(reaction.dateInserted).toISOString();
+          const reactedAt = providerInstant(reaction.dateInserted);
           page.activities.push(
             event(
               ctx,

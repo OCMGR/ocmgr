@@ -409,7 +409,7 @@ describe('Home digest', () => {
       result.kpis.active_members.quiet_source = {
         connection_id: 'c-github',
         name: 'GitHub',
-        last_event_at: '2026-09-01T00:00:00Z',
+        last_event_at: new Date(2026, 8, 1).toISOString(),
       };
       result.kpis.median_first_reply.seconds = null;
       result.kpis.new_members = { value: 3, previous: 0 };

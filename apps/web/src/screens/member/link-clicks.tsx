@@ -9,11 +9,11 @@ import { Link } from '@tanstack/react-router';
 import { api, type Member, unwrap } from '../../api/client.js';
 import { useLinkSettings } from '../../api/links.js';
 import { sourceName } from '../../lib/language.js';
+import { localDayMonth } from '../../lib/since.js';
 import { basisWord, reportedLabel, viaLabel } from '../../ui/LinkVia.js';
 import { railHeading } from './parts.js';
 
-const day = (value: string) =>
-  new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const day = (value: string) => localDayMonth(new Date(value));
 
 /** How they first came, off the member read: a tracked link, or what the source reported. */
 export function FirstVia({ first }: { first: Member['firstCameVia'] }) {

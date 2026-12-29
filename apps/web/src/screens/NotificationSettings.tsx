@@ -6,6 +6,7 @@ import { useCanWrite } from '../api/permissions.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
 import { useSession } from '../api/session.js';
 import { isMessagingConnection, provider } from '../lib/messaging.js';
+import { sameZone } from '../lib/since.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -105,7 +106,10 @@ function Preferences({
   const [daily, setDaily] = useState<NonNullable<Settings['daily']>>(saved?.daily ?? []);
   const [summary, setSummary] = useState(saved?.summary ?? false);
   const [time, setTime] = useState(saved?.time ?? '09:00');
-  const timezone = saved?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const savedZone = saved?.timezone ?? deviceZone;
+  // The saved zone stays until the reader picks another: they may be travelling.
+  const [timezone, setTimezone] = useState(savedZone);
   const save = useMutation({
     mutationFn: async () =>
       unwrap(
@@ -258,7 +262,18 @@ function Preferences({
                   value={time}
                   onChange={(e) => setTime(e.target.value)}
                 />
-                <span className="text-muted">{timezone}</span>
+                {sameZone(savedZone, deviceZone) ? (
+                  <span className="text-muted">{savedZone}</span>
+                ) : (
+                  <Select
+                    aria-label="Summary time zone"
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                  >
+                    <option value={savedZone}>{savedZone}</option>
+                    <option value={deviceZone}>{deviceZone} (this device)</option>
+                  </Select>
+                )}
               </div>
             </>
           )}

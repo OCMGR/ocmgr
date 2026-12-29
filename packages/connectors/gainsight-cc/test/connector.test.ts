@@ -4,7 +4,7 @@ import {
   ConnectorRateLimitError,
   type WebhookRequest,
 } from '@ocmgr/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import {
   type GainsightCcConfig as Config,
@@ -1037,6 +1037,24 @@ describe('Gainsight CC stranded records and truncated streams are visible, never
    * controls could point a card and a golden record anywhere, even with a
    * valid scheme and no credentials.
    */
+  it('reads a time with no zone as UTC, wherever the process runs', async () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      const { connector } = server((url) =>
+        url.pathname.endsWith('/replies')
+          ? { result: [] }
+          : { result: { ...topic('conversation'), createdAt: '2018-01-01 10:00:00' } },
+      );
+      const page = await connector.backfill(
+        small(),
+        curse({ pending: [{ id: '1', publicId: '100', kind: 'conversation' }] }, { pageSize: 2 }),
+      );
+      expect(page.activities[0]?.occurredAt).toBe('2018-01-01T10:00:00.000Z');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   describe('a ref must be on the community it came from', () => {
     it('refuses a permalink on a foreign host and falls back to the canonical URL', async () => {
       const at = '2018-01-01T10:00:00Z';
