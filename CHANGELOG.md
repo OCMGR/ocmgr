@@ -52,6 +52,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Fix Bevy and Luma imports, daily activity counts and campaign attribution ([#271](https://github.com/OCMGR/ocmgr/pull/271)). If a tracked link is set to `override` and has no campaign, it now removes a `utm_campaign` that its target URL already has. Before, it passed that value on.
 - Fix Circle quiz results, Tightknit journey details, Slack workflow timing and Gradual registrations ([#272](https://github.com/OCMGR/ocmgr/pull/272))
 - Fix reply times, weekly post counts, Circle attendance and missing thread titles ([#273](https://github.com/OCMGR/ocmgr/pull/273)). Reactions from your team, and Discord threads that your team opens on a post, no longer count as the first reply. Signups and attendance alone no longer count as conversations. Reply times and post counts can change after the upgrade, also for past weeks. The upgrade reads past thread activity once, so a large instance takes longer to start.
+- Keep Circle RSVPs, points and levels accurate and restore tone report titles and Stack Overflow text ([#274](https://github.com/OCMGR/ocmgr/pull/274)). Activity that you already imported does not change.
 
 ### Security
 
