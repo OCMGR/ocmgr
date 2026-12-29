@@ -723,6 +723,7 @@ function applyRows(
       bump('droppedRows');
       continue;
     }
+    bump('rejectedValues', record.rejected.length);
     // No readable timestamp, so there is no event to store.
     if (stream.kind === 'activity' && record.activities.length === 0) {
       bump('droppedRows');
@@ -750,7 +751,6 @@ function applyRows(
       mappingBudget.charge(Buffer.byteLength(record.externalId) * custom.length, custom.length);
       out.labels.push(...labelsFor(record.externalId, custom, bump));
     }
-    bump('rejectedValues', record.rejected.length);
   }
 }
 

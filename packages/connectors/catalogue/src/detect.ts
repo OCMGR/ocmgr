@@ -163,27 +163,34 @@ export function csvActivityStreams(mappings: Iterable<Mapping>): StreamMapping[]
     .filter((stream) => stream.kind === 'activity');
 }
 
+/** `activity_timestmp` passes; `Activity Name` against `activity_time` does not. */
+const TIMESTAMP_SIMILARITY = 0.8;
+
 /**
  * Whether these headers are a list of events, however many person columns stand
- * beside them: a timestamp, near spellings included, and a header such as
+ * beside them: a timestamp, misspelt or not, and a header such as
  * `activity_type` that an activity stream names. Read as people, such a file
  * would keep an unrecognised message column on the member. Either header alone
- * proves nothing, because a contacts file can have a custom one.
+ * proves nothing, because a contacts file can have a custom one. Every header
+ * is asked, not the one that won its column, because `id` beside `activity_id`
+ * would hide the evidence.
  */
 export function describesActivities(
   activities: readonly StreamMapping[],
   headers: readonly string[],
 ): boolean {
+  const folded = headers.map(foldHeader);
   return activities.some((stream) => {
-    const columns = matchColumns(stream, headers);
-    const event = [stream.activity_id, stream.activity_type, stream.activity_ref];
+    const names = (field: string | undefined): string[] =>
+      field === undefined ? [] : [field, ...(stream.columns[field]?.aliases ?? [])].map(foldHeader);
+    const times = names(stream.occurred_at);
+    const events = [stream.activity_id, stream.activity_type, stream.activity_ref]
+      .flatMap(names)
+      .filter((name) => words(name).has('activity'));
     return (
-      columns.some((column) => column.field !== null && column.field === stream.occurred_at) &&
-      columns.some(
-        (column) =>
-          column.how === 'exact' &&
-          event.includes(column.field ?? undefined) &&
-          words(column.header).has('activity'),
+      folded.some((header) => events.includes(header)) &&
+      folded.some((header) =>
+        times.some((name) => name === header || similarity(name, header) >= TIMESTAMP_SIMILARITY),
       )
     );
   });
