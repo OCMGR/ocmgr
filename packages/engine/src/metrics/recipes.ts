@@ -1,4 +1,19 @@
 // Canonical recipes. Regenerate the plugin copies with scripts/generate-metric-recipes.ts.
+import { QUESTION_EVENT_TYPES } from '../activity-types.js';
+
+// Only closed type inventories enter the generated SQL.
+const literals = (types: Iterable<string>) =>
+  [...types].map((t) => `'${t.replaceAll("'", "''")}'`).join(',');
+
+// Union evidence before counting distinct members so repeated events, linked accounts
+// and confirmations without a registration all use the same week/venue population.
+const participation = `(
+ select thread_id, member_id, type, is_event_registration from analytics.activity
+ where not is_team and (is_event_registration or type = 'event_attended')
+ union all
+ select thread_id, member_id, 'event_attended', false from analytics.event_attendance where not is_team
+)`;
+
 export const METRIC_RECIPES = {
   'active-member': `select count(distinct member_id)::int as members
 from analytics.activity
@@ -24,7 +39,7 @@ with held as (
  select e.week, e.venue, count(distinct e.event_id)::int as events,
  count(distinct case when a.is_event_registration and (a.type <> 'event_rsvp' or r.is_registered) then a.member_id else null end)::int as registrations,
  count(distinct case when a.type = 'event_attended' then a.member_id else null end)::int as attendees
- from held e left join analytics.activity a on a.thread_id = e.thread_id and not a.is_team
+ from held e left join ${participation} a on a.thread_id = e.thread_id
  left join analytics.event_rsvps r on r.thread_id = a.thread_id and r.member_id = a.member_id
  group by e.week, e.venue
 )
@@ -65,11 +80,11 @@ left join gap g on g.member_id = c.member_id where g.member_id is null;
 `,
   responsiveness: `with starts as (
  select thread_id, min(occurred_at) as started_at from analytics.activity
- where not is_team and thread_id is not null group by thread_id
+ where not is_team and thread_id is not null and is_thread_post group by thread_id
 ), replies as (
  select s.thread_id, s.started_at, min(a.occurred_at) as replied_at
  from starts s left join analytics.activity a
- on a.thread_id = s.thread_id and a.is_team and a.occurred_at > s.started_at
+ on a.thread_id = s.thread_id and a.is_team and a.is_thread_post and a.occurred_at > s.started_at
  and a.occurred_at < $2::timestamptz
  where s.started_at >= $1::timestamptz and s.started_at < $2::timestamptz
  group by s.thread_id, s.started_at
@@ -134,7 +149,9 @@ with bounds as (
  select a.source, a.thread_id, min(a.occurred_at) as created_at,
  min(a.occurred_at) filter (where not a.is_team) as community_at
  from analytics.activity a
- where a.thread_id is not null and a.type in ('message','topic','topic_created','question','issue','discussion')
+ where a.thread_id is not null and (a.type in (${literals(QUESTION_EVENT_TYPES)})
+   or (a.source = 'circle' and a.type = 'post_created')
+   or (a.source = 'dev' and a.type = 'article'))
  and a.connection_id not in (select connection_id from described)
  group by a.source, a.thread_id
 ), content_rows as (
@@ -153,7 +170,7 @@ with bounds as (
  count(distinct case when a.is_event_registration and (a.type <> 'event_rsvp' or r.is_registered) then a.member_id else null end)::int as registrations,
  count(distinct case when a.type = 'event_attended' then a.member_id else null end)::int as attendees
  from analytics.events e cross join bounds b
- left join analytics.activity a on a.thread_id = e.thread_id and not a.is_team
+ left join ${participation} a on a.thread_id = e.thread_id
  left join analytics.event_rsvps r on r.thread_id = a.thread_id and r.member_id = a.member_id
  where e.starts_at >= b.lo and e.starts_at < b.hi and e.status = 'scheduled'
  group by e.venue

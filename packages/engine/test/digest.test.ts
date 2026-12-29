@@ -41,7 +41,7 @@ const LEGACY_KPI_SQL = `with bounds as (
     select 'current' as period, $1::timestamptz as lo, $2::timestamptz as hi
     union all select 'previous', $3::timestamptz, $1::timestamptz
   ), act as (
-    select activity_id, member_id, occurred_at, thread_id, type, is_team, is_contribution from analytics.activity
+    select activity_id, member_id, occurred_at, thread_id, type, is_team, is_contribution, is_thread_post from analytics.activity
   ), firsts as (
     select member_id, min(occurred_at) as first_at from act
     where not is_team and type not in (${PASSIVE_SQL}) group by member_id
@@ -56,14 +56,14 @@ const LEGACY_KPI_SQL = `with bounds as (
     left join firsts f on f.member_id=a.member_id group by b.period
   ), starts as (
     select thread_id, min(occurred_at) as started_at from act
-    where not is_team and thread_id in (
+    where not is_team and is_thread_post and thread_id in (
       select thread_id from act where not is_team and thread_id is not null
         and occurred_at >= $3::timestamptz and occurred_at < $2::timestamptz)
     group by thread_id having min(occurred_at) >= $3::timestamptz
   ), replies as (
     select b.period, s.thread_id, s.started_at, min(a.occurred_at) as replied_at
     from bounds b join starts s on s.started_at >= b.lo and s.started_at < b.hi
-    left join act a on a.thread_id=s.thread_id and a.is_team and a.occurred_at > s.started_at and a.occurred_at < b.hi
+    left join act a on a.thread_id=s.thread_id and a.is_team and a.is_thread_post and a.occurred_at > s.started_at and a.occurred_at < b.hi
     group by b.period, s.thread_id, s.started_at
   ), reply_stats as (
     select period, count(*)::int as known, count(replied_at)::int as answered,
@@ -1329,7 +1329,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       await add('merged', '2026-10-06');
       await add('merged', '2026-10-14');
       await add('passive', '2026-10-06', 'membership');
-      // Passive activity still starts threads and supplies last_event_at.
+      // Passive activity can supply last_event_at but cannot start a conversation.
       await add('passive', '2026-10-14', 'joined', 'passive-thread');
       await add('passive', '2026-10-20', 'membership');
       await add('team', '2026-01-01', 'issue', 'inside');
@@ -1477,10 +1477,10 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       returning_members: { value: 3, previous: 2 },
       contributions: { value: 7, previous: 3 },
       median_first_reply: {
-        seconds: 7200,
+        seconds: null,
         previous_seconds: 3600,
-        known_threads: 4,
-        answered_threads: 1,
+        known_threads: 2,
+        answered_threads: 0,
       },
       last_event_at: '2026-10-20T00:00:00.000Z',
     });

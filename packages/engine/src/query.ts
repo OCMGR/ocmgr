@@ -105,9 +105,10 @@ import {
   threadReplyContributionSql,
   unansweredThreadSql,
 } from './thread-activity.js';
-import { titleWithFactSql } from './thread-facts.js';
+import { discordThreadTitleSql, titleWithFactSql } from './thread-facts.js';
 import { databaseTimeZone } from './time-zones.js';
 import { type ShownToneLabel, shownToneSql, type ToneLabel, toneSureSql } from './tone-state.js';
+import { trimmedTextSql } from './trim-sql.js';
 
 const { activityEvents, identities, links, memberProfiles, members, reviewItems } = schema;
 
@@ -2175,10 +2176,10 @@ async function listBusyThreadsPage(
     from (
     select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
-           -- The root's own title, else the thread fact's, else the event's
-           -- name, which only its signups carry.
+           -- Prefer the root title, including Discord's separate opening
+           -- metadata. Then try a thread fact or an event signup.
            coalesce(
-             (select nullif(btrim(e.payload->>'title'), '') from roots r
+             (select nullif(${trimmedTextSql(sql`e.payload->>'title'`)}, '') from roots r
                ${
                  boundedRoots
                    ? sql`cross join lateral (
@@ -2188,13 +2189,14 @@ async function listBusyThreadsPage(
                    : sql`join ${activityEvents} e on e.id = r.id`
 }
               where r.connection_id = ranked.connection_id and r.thread_ref = ranked.thread_ref),
-             (select nullif(btrim(tf.title), '') from thread_facts tf
+             ${discordThreadTitleSql(sql`ranked.connection_id`, sql`ranked.thread_ref`, sql`${asOf}`)},
+             (select nullif(${trimmedTextSql(sql`tf.title`)}, '') from thread_facts tf
               where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref),
-             (select nullif(btrim(e.payload->>'title'), '') from ${activityEvents} e
+             (select nullif(${trimmedTextSql(sql`e.payload->>'title'`)}, '') from ${activityEvents} e
               where e.thread_ref = ranked.thread_ref and e.connection_id = ranked.connection_id
                 ${boundedRoots ? sql`and e.workspace_id = ${tx.workspaceId}::uuid` : sql``}
                 and not (${conversationTypeSql(sql`e.type`)}) and e.created_at <= ${asOf}::timestamptz
-                and nullif(btrim(e.payload->>'title'), '') is not null
+                and nullif(${trimmedTextSql(sql`e.payload->>'title'`)}, '') is not null
               order by e.occurred_at desc, e.id desc limit 1)
            ) as title,
            exists (select 1 from thread_facts tf

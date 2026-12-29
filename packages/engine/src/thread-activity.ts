@@ -2,7 +2,11 @@ import { MILESTONE_ACTIVITY_TYPES } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { activityTaggedWithSql } from './activity-tag-predicate.js';
-import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
+import {
+  initiatedByMemberSql,
+  PASSIVE_EVENT_TYPES,
+  QUESTION_EVENT_TYPES,
+} from './activity-types.js';
 import { threadScope } from './thread-scope.js';
 
 const { activityEvents } = schema;
@@ -22,6 +26,11 @@ const NON_CONVERSATION_TYPES = [
   'attended_event',
   'form_submitted',
 ];
+
+// The analytics rollup migration carries a matching copy, checked by tests.
+export const NON_POST_TYPES = [
+  ...new Set([...PASSIVE_EVENT_TYPES, ...NON_CONVERSATION_TYPES]),
+].sort();
 
 /** Whether an event of this type says something in its thread. */
 export function conversationTypeSql(type: SQL): SQL {

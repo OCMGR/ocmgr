@@ -13,6 +13,7 @@ import {
 } from '../../db/test/harness.js';
 import { METRIC_NAMES, refreshAnalytics, runQuery } from '../src/analytics.js';
 import { DEFAULT_REPORTS } from '../src/default-reports.js';
+import { tagMember } from '../src/labels.js';
 import {
   getMetric,
   METRIC_OPTIONS,
@@ -21,6 +22,7 @@ import {
   MetricOutput,
   metricQuery,
 } from '../src/metrics/index.js';
+import { NON_POST_TYPES } from '../src/thread-activity.js';
 import { liveMetricQuery } from './helpers/live-metric-query.js';
 
 const recipeRoot = new URL(
@@ -422,7 +424,7 @@ describe.skipIf(databaseUrl() === null)(
       const starts = new Map<string, string>();
       for (const a of activity) {
         const ref = (a.payload as Record<string, unknown> | undefined)?.thread_ref;
-        if (typeof ref !== 'string') continue;
+        if (typeof ref !== 'string' || NON_POST_TYPES.includes(a.type)) continue;
         const key = `${a.connectionId}/${ref}`;
         if (!starts.has(key) || a.occurredAt < (starts.get(key) ?? ''))
           starts.set(key, a.occurredAt);
@@ -934,6 +936,74 @@ describe.skipIf(databaseUrl() === null)('event and closed-week scorecards', () =
     expect(line('visited')).toBe(2);
     expect(line('visited_without_posting')).toBe(1);
     expect(line('active_members')).toBe(2);
+  });
+
+  it('counts native roots without mistaking replies for this week’s community posts', async () => {
+    const ws = await seedWorkspace(t.system);
+    const roots = [
+      ['flarum', 'discussion_created'],
+      ['verint', 'discussion_created'],
+      ['vanilla', 'vanilla.discussion.created'],
+      ['gainsight-cc', 'gainsight-cc.question.created'],
+      ['discord', 'thread_created'],
+      ['bettermode', 'bettermode.post.published'],
+      ['gradual', 'gradual.forum_post_created'],
+      ['circle', 'post_created'],
+      ['dev', 'article'],
+    ] as const;
+    await t.db.tenant(ws, async (tx) => {
+      for (const [sourceKind, type] of roots) {
+        const connectionId = await seedConnection(tx, sourceKind);
+        const account = async (externalId: string) => {
+          const [member] = await tx.insert(schema.members).values({}).returning();
+          if (!member) throw new Error('Missing member');
+          const [identity] = await tx
+            .insert(schema.identities)
+            .values({ connectionId, sourceKind, externalId, memberId: member.id })
+            .returning();
+          if (!identity) throw new Error('Missing identity');
+          return identity;
+        };
+        const author = await account('member');
+        const root = {
+          connectionId,
+          identityId: author.id,
+          type,
+          externalId: 'new',
+          threadRef: 'new',
+          occurredAt: new Date('2026-08-04T09:00:00Z'),
+        };
+        await tx.insert(schema.activityEvents).values(root);
+        if (sourceKind === 'flarum')
+          await tx
+            .insert(schema.activityEvents)
+            .values({ ...root, externalId: 'orphan', threadRef: 'orphan', type: 'post_created' });
+        if (sourceKind === 'discord') {
+          const staff = await account('staff');
+          await tagMember(tx, { memberId: staff.memberId, tag: 'team' });
+          await tx.insert(schema.activityEvents).values([
+            { ...root, externalId: 'old', threadRef: 'old', occurredAt: new Date('2026-07-01') },
+            { ...root, externalId: 'staff', threadRef: 'staff', identityId: staff.id },
+            ...['old', 'staff'].map((threadRef) => ({
+              ...root,
+              threadRef,
+              type: 'message',
+              externalId: `reply-${threadRef}`,
+              occurredAt: new Date('2026-08-05'),
+            })),
+          ]);
+        }
+      }
+    });
+    const report = await runQuery(t.db, ws, {
+      sql: recipe('weekly-scorecard'),
+      params: { 1: monday, 2: 'Example' },
+    });
+    expect(
+      Object.fromEntries(
+        report.rows.filter((r) => r.line === 'content').map((r) => [String(r.source), r.total]),
+      ),
+    ).toEqual(Object.fromEntries(roots.map(([kind]) => [kind, 1])));
   });
 
   it('counts content from first-known roots for a connection no thread fact describes, and never twice', async () => {

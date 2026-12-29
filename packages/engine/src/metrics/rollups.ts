@@ -8,10 +8,10 @@ import type { MetricInput } from './query.js';
  *   days, since then no row's day holds both bounds. A window inside one UTC day
  *   reads `analytics.activity` instead; the other branch is a one-time filter
  *   and never runs.
- * - A thread's first non-team event is the least of its non-team accounts'
- *   first events (`analytics.thread_firsts`). It starts in [lo, hi) iff one of
+ * - A thread's first non-team post is the least of its non-team accounts'
+ *   first posts (`analytics.thread_firsts.first_post_at`). It starts in [lo, hi) iff one of
  *   those is in [lo, hi) and none is before lo, so the candidates are the
- *   rows from lo (an index range on `first_at`) whose least is before hi, and
+ *   rows from lo (an index range on `first_post_at`) whose least is before hi, and
  *   earlier rows are restricted to the candidate IDs in one array subquery.
  *   Deduplicated earlier IDs are anti-joined to candidates. Both reads use the
  *   view so dirty keys are recounted whole and erasure, twins, bots and current
@@ -37,11 +37,11 @@ type Grain = 'day' | 'week' | 'month';
 // One-sided candidate range avoids poor aggregate estimates on dirty rollups.
 // Restrict the earlier read to a single candidate set, not a correlated probe.
 const threadReplies = `with candidates as (
- select thread_id, min(first_at) as started_at from analytics.thread_firsts
- where not is_team and first_at >= ${LO} group by thread_id having min(first_at) < ${HI}
+ select thread_id, min(first_post_at) as started_at from analytics.thread_firsts
+ where not is_team and first_post_at >= ${LO} group by thread_id having min(first_post_at) < ${HI}
 ), earlier as (
  select distinct p.thread_id from analytics.thread_firsts p
- where not p.is_team and p.first_at < ${LO}
+ where not p.is_team and p.first_post_at < ${LO}
  and p.thread_id = any(array(select c.thread_id from candidates c))
 ), starts as (
  select c.thread_id, c.started_at from candidates c
@@ -51,7 +51,7 @@ const threadReplies = `with candidates as (
  select thread_id, started_at as at, true as is_start from starts
  union all
  select thread_id, occurred_at, false from analytics.activity
- where is_team and thread_id is not null
+ where is_team and thread_id is not null and is_thread_post
  and occurred_at >= ${LO} and occurred_at < ${HI}
 ), marked as (
  select thread_id, at, is_start,

@@ -20,6 +20,10 @@ import {
 import { refreshAnalytics, runQuery } from '../src/analytics.js';
 import { NON_CONTRIBUTION_TYPES } from '../src/analytics-contribution.js';
 import { DEFAULT_REPORT_SQL } from '../src/default-report-sql.js';
+import { tagMember } from '../src/labels.js';
+import { getMetric } from '../src/metrics/index.js';
+import { METRIC_RECIPES } from '../src/metrics/recipes.js';
+import { NON_POST_TYPES } from '../src/thread-activity.js';
 
 describe.skipIf(databaseUrl() === null)('contribution rollups', () => {
   let t: TestDatabase;
@@ -95,6 +99,58 @@ describe.skipIf(databaseUrl() === null)('contribution rollups', () => {
     );
     expect(rows[0]).toEqual({ days: 0, threads: 0, dirty_days: 0, dirty_threads: 0 });
   }
+
+  it('agrees on conversation starts and replies before and after rollup refresh', async () => {
+    const f = await seed();
+    await t.db.tenant(f.ws, async (tx) => {
+      const staff = await seedIdentity(tx, f.connection);
+      await tagMember(tx, { memberId: staff.memberId, tag: 'team' });
+      const team = { ...f, identity: staff };
+      await tx
+        .insert(schema.activityEvents)
+        .values([
+          { ...event(f, 'joined', '2026-08-01T00:00:00Z', 'mixed'), type: 'membership' },
+          event(f, 'post', '2026-09-02T09:00:00Z', 'mixed'),
+          { ...event(team, 'react', '2026-09-02T09:00:10Z', 'mixed'), type: 'reaction' },
+          event(team, 'reply', '2026-09-02T09:05:00Z', 'mixed'),
+          { ...event(f, 'signup', '2026-09-02T10:00:00Z', 'event'), type: 'event_registered' },
+          { ...event(team, 'checkin', '2026-09-02T10:05:00Z', 'event'), type: 'event_attended' },
+          event(f, 'open', '2026-09-02T11:00:00Z', 'unanswered'),
+          { ...event(team, 'liked', '2026-09-02T11:00:02Z', 'unanswered'), type: 'like' },
+        ]);
+    });
+    const period = { start: '2026-09-01', end: '2026-09-03' };
+    const expected = [{ known_threads: 2, answered_threads: 1, median_seconds: 300 }];
+    for (const phase of ['dirty', 'refreshed']) {
+      if (phase === 'refreshed') await refreshAndCheck(f.ws);
+      expect((await getMetric(t.db, f.ws, { name: 'responsiveness', period })).rows, phase).toEqual(
+        expected,
+      );
+      expect(
+        (
+          await runQuery(t.db, f.ws, {
+            sql: METRIC_RECIPES.responsiveness,
+            params: { 1: period.start, 2: period.end },
+          })
+        ).rows,
+        phase,
+      ).toEqual(expected);
+      expect(
+        await read(
+          f.ws,
+          "select first_at,first_post_at from analytics.thread_firsts where first_at < '2026-09-01'",
+        ),
+      ).toEqual([{ first_at: '2026-08-01 00:00:00+00', first_post_at: '2026-09-02 09:00:00+00' }]);
+    }
+  });
+
+  it('keeps the database post predicate aligned with passive and non-conversation types', async () => {
+    const { rows } = await t.superuser.query<{ body: string }>(
+      "select pg_get_functiondef('analytics_private.is_thread_post(text)'::regprocedure) as body",
+    );
+    const excluded = [...(rows[0]?.body ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
+    expect(excluded).toEqual(NON_POST_TYPES);
+  });
 
   it('keeps one row per account and day, and per account and thread, rolled and live', async () => {
     const f = await seed();
