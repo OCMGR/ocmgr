@@ -342,6 +342,9 @@ export async function setDestinationHeld(
       return destinationWithHeld(run, disabled, now());
     }
     if (!current.disabledAt) return { ...current, held: null };
+    // A refused enable must leave no decision behind: a saved one can't be
+    // changed, and the sweep would apply it once the destination is corrected.
+    await client.assertDestinationEnableable?.(workspaceId, id);
     const view = await destinationWithHeld(run, current, now());
     const count = view.held?.count ?? 0;
     if (count > 0 && choice === undefined) {

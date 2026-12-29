@@ -186,6 +186,8 @@ export interface EventsClient {
     decidedAt: string | null,
     ownedFences?: readonly string[],
   ): Promise<void>;
+  /** Rejects when enabling would be refused. Call it before saving a held decision. */
+  assertDestinationEnableable?(workspaceId: string, id: string): Promise<void>;
   setDestinationEnabled(
     workspaceId: string,
     id: string,
@@ -444,6 +446,11 @@ function requireHttpsWebhook(value: string) {
       'Set the destination URL to the final https:// endpoint before sending events.',
     );
   return url;
+}
+
+function assertEnableable(d: Destination): void {
+  assertBoundaryKind(d.type);
+  if (d.type === 'webhook') requireHttpsWebhook(d.config.url);
 }
 
 function outsideBoundary(
@@ -1466,16 +1473,19 @@ function createOutpostClientImpl(
         );
       });
     },
+    async assertDestinationEnableable(workspaceId, id) {
+      workspaceId = tenantId(workspaceId);
+      await safe(async () =>
+        assertEnableable(requireOrdinary(await sdk.destinations.get(workspaceId, id))),
+      );
+    },
     async setDestinationEnabled(workspaceId, id, enabled) {
       workspaceId = tenantId(workspaceId);
       return safe(async () => {
         const current = requireOrdinary(await sdk.destinations.get(workspaceId, id));
         // Disabling is always allowed: it is how an operator stops a queue
         // destination the boundary does not cover. Enabling one is not.
-        if (enabled) {
-          assertBoundaryKind(current.type);
-          if (current.type === 'webhook') requireHttpsWebhook(current.config.url);
-        }
+        if (enabled) assertEnableable(current);
         beforeDestinationWrite();
         // Enabling an archived destination brings it back as a live one.
         if (enabled && current.metadata?.[ARCHIVED_KEY])

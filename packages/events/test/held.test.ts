@@ -22,8 +22,14 @@ import {
   setDestinationHeld,
 } from '../src/held.js';
 import { getEvent, recordEvent, recordEvents } from '../src/log.js';
-import type { EventsClient, PublishInput } from '../src/outpost.js';
+import {
+  createOutpostClient,
+  destinationStateClient,
+  type EventsClient,
+  type PublishInput,
+} from '../src/outpost.js';
 import { PUBLICATION_SLOTS, publicationSlotState } from '../src/publish.js';
+import { fakeDeliveryServer } from './fake-server.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 // Run by the maintainer: no Postgres or Docker is started by the unit config.
@@ -459,6 +465,67 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     expect(mutations).toEqual(['filter', 'enable', 'disable']);
     expect(d.disabledAt).not.toBeNull();
   });
+
+  it.each([
+    { held: 0, attempts: [undefined, 'skip'] as const },
+    { held: 1, attempts: [undefined, 'skip', 'deliver'] as const },
+  ])(
+    'saves no decision when an HTTP webhook with $held held events is refused, then delivers once it uses HTTPS',
+    async ({ held, attempts }) => {
+      const ws = await seedWorkspace(t.system);
+      const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+      const record = () =>
+        run((tx) =>
+          recordEvent(tx, {
+            topic: 'member.created',
+            data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+          }),
+        );
+      const fake = await fakeDeliveryServer();
+      try {
+        const full = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
+        // The client the enable route uses: its view carries no URL.
+        const client = destinationStateClient(full);
+        const actor = { type: 'system' as const };
+        const {
+          destination: { id },
+        } = await full.createDestination(ws, {
+          type: 'webhook',
+          topics: ['member.created'],
+          config: { url: 'https://example.com/hook' },
+        });
+        const legacy = fake.tenants.get(ws)?.get(id);
+        if (!legacy) throw new Error('Missing fake destination');
+        legacy.config = { url: 'http://example.com/hook' };
+        await setDestinationHeld(run, client, ws, id, false, actor);
+        const ids: string[] = [];
+        for (let i = 0; i < held; i++) ids.push((await record()).id);
+
+        for (const choice of attempts)
+          await expect(
+            setDestinationHeld(run, client, ws, id, true, actor, choice),
+          ).rejects.toThrow(/must use HTTPS/);
+        const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+        expect(hold).toMatchObject({ choice: null, decidedAt: null, enabledAt: null });
+        expect(legacy.filter ?? null).toBeNull();
+
+        await full.updateDestination(ws, id, { config: { url: 'https://example.com/hook' } });
+        // The background job must not turn it on, or skip anything, by itself.
+        await processHeldPage(run, client, ws, hold?.id as string, () => new Date());
+        expect(legacy.disabled_at).toBeTruthy();
+
+        if (!held) ids.push((await record()).id);
+        const enabled = await setDestinationHeld(run, client, ws, id, true, actor, 'deliver');
+        expect(enabled.disabledAt).toBeNull();
+        await processHeldPage(run, client, ws, hold?.id as string, () => new Date());
+        expect(fake.attempts.map((a) => a.event_id)).toEqual(
+          ids.map((event) => heldDeliveryId(hold?.id as string, event, 'member.created')),
+        );
+      } finally {
+        await fake.close();
+      }
+    },
+  );
 
   it('fences a late commit using database creation time, retaining all six digits', async () => {
     const ws = await seedWorkspace(t.system);
