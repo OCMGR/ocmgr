@@ -15,6 +15,7 @@ export default defineConfig({
           include: ['*.test.ts'],
           exclude: [
             'api-artifacts.test.ts',
+            'fuzz-inputs.test.ts',
             'redaction-inventory.test.ts',
             'cli-startup.test.ts',
             'docker-required.test.ts',
@@ -29,6 +30,7 @@ export default defineConfig({
           globalSetup: ['./binary-setup.ts'],
           include: [
             'api-artifacts.test.ts',
+            'fuzz-inputs.test.ts',
             'redaction-inventory.test.ts',
             'cli-startup.test.ts',
             'docker-required.test.ts',
