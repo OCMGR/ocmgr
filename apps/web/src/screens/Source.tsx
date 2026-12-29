@@ -1635,8 +1635,8 @@ function capabilityRows(
       action: 'reconnect',
       tip:
         history === false
-          ? "History is off, so channel messages aren't read and no contributions are counted."
-          : 'Channel joins and, when enabled, channel history are read from Slack.',
+          ? "History is off, so past messages aren't imported. New messages in public channels are still counted if Slack sends live events to Datum."
+          : 'Datum reads channel joins, new messages if Slack sends live events, and past messages when history is on.',
     },
     {
       key: 'email',
@@ -2008,7 +2008,7 @@ function SourceStats({ connection: c }: { connection: Connection }) {
       suffix: d?.historyEnabled === false && !empty ? 'history is off' : undefined,
       tip:
         kindOf(c) === 'slack'
-          ? 'Messages and threads counted from this source in the last 30 days. Needs channel history on.'
+          ? 'Messages and threads counted from this source in the last 30 days. With channel history off, Datum adds only new messages that Slack sends as live events. Team excluded.'
           : 'Contributions counted from this source in the last 30 days. Team excluded.',
       doc: kindOf(c) === 'slack' ? docsUrl('sources/slack', 'what-comes-in') : docsUrl('activity'),
     },

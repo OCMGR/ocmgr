@@ -452,6 +452,17 @@ it('pins through PATCH then verifies and requires confirmation before re-pinning
   await waitFor(() => expect(recorded.some((r) => r.method === 'PATCH')).toBe(true));
 });
 
+it('says that live Slack messages still count while channel history is off', async () => {
+  mountAt('/sources/c1');
+  const status = await screen.findByText('Channel joins · history off');
+  keyboardFocus(within(status.closest('li') as HTMLElement).getByText('Activity'));
+  expect(
+    await screen.findByText(
+      /past messages aren't imported\. New messages in public channels are still counted if Slack sends live events/,
+    ),
+  ).toBeVisible();
+});
+
 it('updates the checklist from Verify now, and exposes tooltips through keyboard focus', async () => {
   const { user, queryClient } = mountAt('/sources/c1');
   const grant = await screen.findByRole('button', { name: 'Grant email scope' });

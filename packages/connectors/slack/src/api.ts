@@ -322,7 +322,7 @@ export const apiSetup: ConnectorSetup = {
       kind: 'boolean',
       required: false,
       description:
-        'Off by default. On, message metadata and the references a message carries are ingested; the text is not (ADR 0007).',
+        'Off by default. On, Datum imports the metadata of past messages and the references they carry, but not the text (ADR 0007). New messages that Slack sends as live events are ingested whether this is on or off.',
     },
     {
       name: 'channels',
