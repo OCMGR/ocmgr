@@ -117,6 +117,12 @@ describe('literal text on the routes that read text', () => {
     expect(router.state.location.search).toEqual(search);
   });
 
+  it('keeps a whole workflow name of 128 emoji and shortens a longer one', async () => {
+    const { router } = mountAt(`/automations?workflow=${encodeURIComponent('🎓'.repeat(129))}`);
+    await waitFor(() => expect(router.state.status).toBe('idle'));
+    expect(router.state.location.search).toEqual({ workflow: '🎓'.repeat(128) });
+  });
+
   it('does not turn a null selection into an organization detail link', async () => {
     const { router } = mountAt('/organisations?open=null&tag=null');
     await waitFor(() => expect(sent('/v1/organisations')).toBeDefined());
