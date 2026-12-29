@@ -82,7 +82,9 @@ export function TrustedProviderSheet({
     (edits ? Object.keys(edits).length > 0 : discovered);
 
   function toggleGrant(grant: TrustedIssuer['allowedGrants'][number], checked: boolean) {
-    form.change('grants', checked ? [...grants, grant] : grants.filter((value) => value !== grant));
+    form.change('grants', (current) =>
+      checked ? [...current, grant] : current.filter((value) => value !== grant),
+    );
   }
   async function save() {
     if (!valid || busy) return;
@@ -202,7 +204,11 @@ export function TrustedProviderSheet({
         <ErrorLine>{failure && message(failure)}</ErrorLine>
         <EditConflicts
           conflicts={form.conflicts}
-          labels={{ audience: 'Accepted audiences', grants: 'Allowed grants' }}
+          labels={{
+            audience: 'Accepted audiences',
+            grants: 'Allowed grants',
+            enabled: 'Enable now',
+          }}
           disabled={busy}
           reset={form.resetConflicts}
           overwrite

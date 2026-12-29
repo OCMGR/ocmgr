@@ -243,12 +243,9 @@ export function GatewayClientSheet({
               label={label}
               description={hint}
               checked={grants.includes(grant)}
-              onChange={(event) =>
-                form.change(
-                  'grants',
-                  event.target.checked
-                    ? [...grants, grant]
-                    : grants.filter((value) => value !== grant),
+              onChange={({ target: { checked } }) =>
+                form.change('grants', (current) =>
+                  checked ? [...current, grant] : current.filter((value) => value !== grant),
                 )
               }
             />
@@ -264,7 +261,12 @@ export function GatewayClientSheet({
         <ErrorLine>{(error ?? update.error) != null && message(error ?? update.error)}</ErrorLine>
         <EditConflicts
           conflicts={form.conflicts}
-          labels={{ name: 'Name', url: 'JWKS URL', grants: 'Allowed grants' }}
+          labels={{
+            name: 'Name',
+            url: 'JWKS URL',
+            grants: 'Allowed grants',
+            enabled: 'Enable now',
+          }}
           disabled={busy}
           reset={form.resetConflicts}
           overwrite

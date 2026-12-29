@@ -156,7 +156,11 @@ export function CircleCourses({
         )}
         <EditConflicts
           conflicts={form.conflicts}
-          labels={{ member: 'Admin community member ID', courses: 'Course IDs' }}
+          labels={{
+            enabled: 'Import quiz results',
+            member: 'Admin community member ID',
+            courses: 'Course IDs',
+          }}
           disabled={save.isPending}
           reset={form.resetConflicts}
           overwrite

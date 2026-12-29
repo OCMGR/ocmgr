@@ -653,13 +653,20 @@ function CorrectValue({
       />
       <EditConflicts
         conflicts={form.conflicts.map(String)}
-        labels={{
-          bio: 'Bio',
-          location_country: 'Country',
-          location_city: 'City',
-          url: 'URL',
-          profile_url: 'Profile URL',
-        }}
+        labels={
+          {
+            name: 'Name',
+            title: 'Title',
+            company: 'Company',
+            email: 'Email',
+            handle: 'Handle',
+            bio: 'Bio',
+            location_country: 'Country',
+            location_city: 'City',
+            url: 'URL',
+            profile_url: 'Profile URL',
+          } satisfies Record<FragmentField, string>
+        }
         disabled={mutation.isPending}
         reset={form.resetConflicts}
         overwrite

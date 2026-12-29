@@ -361,6 +361,8 @@ export function LinkDialog({
             conflicts={form.conflicts}
             labels={{
               target: 'Destination URL',
+              host: 'Domain',
+              slug: 'Slug',
               channel: 'Channel',
               campaign: 'Campaign',
               note: 'Note',

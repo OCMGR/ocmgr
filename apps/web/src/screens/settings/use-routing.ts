@@ -242,7 +242,11 @@ export function useRoutingSettings({
         if (value !== undefined) form.change(key, value);
       }
       if (channel !== undefined || connectionId !== undefined || destinationKind !== undefined)
-        form.change('destination', fields({ ...draft, ...patch }).destination);
+        form.change('destination', (current) => ({
+          channel: channel ?? current.channel,
+          connectionId: connectionId ?? current.connectionId,
+          destinationKind: destinationKind ?? current.destinationKind,
+        }));
       return;
     }
     setCreating((d) => ({

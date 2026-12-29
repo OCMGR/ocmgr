@@ -20,6 +20,13 @@ type Options<T> = {
   };
 };
 
+type Change<V> = V | ((current: V) => V);
+
+// Draft fields are data. A function always describes an update.
+function isUpdater<V>(change: Change<V>): change is (current: V) => V {
+  return typeof change === 'function';
+}
+
 type Edits<T> = {
   [K in keyof T]?: { base: T[K]; value: T[K]; revision: symbol; conflict?: boolean };
 };
@@ -76,19 +83,21 @@ export function useEditForm<T extends object>(id: string, saved: T, options: Opt
     if (rebased) setState({ id, edits: next });
   }
 
-  function change<K extends keyof T>(key: K, value: T[K]) {
+  function change<K extends keyof T>(key: K, update: Change<T[K]>) {
     if (options.pending) return;
+    const revision = Symbol();
     setState((prev) => {
       if (prev.id !== id) return prev;
       const updated = { ...prev.edits };
+      const prior = updated[key];
+      const value = isUpdater(update) ? update(prior ? prior.value : saved[key]) : update;
       if (same(value, saved[key])) delete updated[key];
       else {
-        const prior = updated[key];
         updated[key] = {
           ...prior,
           base: prior ? prior.base : saved[key],
           value,
-          revision: Symbol(),
+          revision,
         };
       }
       return { id, edits: updated };
@@ -114,7 +123,7 @@ export function useEditForm<T extends object>(id: string, saved: T, options: Opt
     field<K extends keyof T>(key: K) {
       return {
         value: values[key],
-        setValue: (value: T[K]) => change(key, value),
+        setValue: (value: Change<T[K]>) => change(key, value),
         dirty: Object.hasOwn(patch, key),
         conflict: conflicts.includes(key),
       };

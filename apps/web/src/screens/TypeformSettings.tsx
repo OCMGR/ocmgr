@@ -147,9 +147,11 @@ function AllFormSettings({
     Partial<Record<IdentityKey, string>>
   >;
   const [form, setForm] = useState('');
-  const values: Record<string, string> = {};
-  for (const id of new Set([...Object.keys(saved), form])) {
-    for (const key of identityKeys) values[`${id}:${key}`] = saved[id]?.[key] ?? '';
+  // Selection only changes which fields are visible. An absent override stays
+  // undefined both before its first edit and after clearing it.
+  const values: Record<string, string | undefined> = {};
+  for (const [id, overrides] of Object.entries(saved)) {
+    for (const key of identityKeys) values[`${id}:${key}`] = overrides[key] || undefined;
   }
   const editor = useEditForm(connectionId, values);
   const selected = (key: IdentityKey) => editor.values[`${form}:${key}`] ?? '';
@@ -171,7 +173,7 @@ function AllFormSettings({
   };
   const update = (key: IdentityKey, value: string) => {
     save.reset();
-    editor.change(`${form}:${key}`, value);
+    editor.change(`${form}:${key}`, value || undefined);
   };
   return (
     <section aria-label="Typeform selection" className="flex flex-col gap-3">

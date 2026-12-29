@@ -20,6 +20,8 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
 
 const defaults = { contact: CONTACT_PROPERTIES, company: COMPANY_PROPERTIES };
+const propertyLabel = (kind: keyof typeof defaults, key: string) =>
+  `${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`;
 type Choices = Record<'contact' | 'company', Record<string, string>>;
 function savedChoices(config: Record<string, unknown>): Choices {
   const parsed = HubSpotPropertyMap.safeParse(config.hubspotProperties ?? {});
@@ -114,10 +116,11 @@ export function HubspotSettings({
   const contact = useEditForm(connectionId, saved.contact);
   const company = useEditForm(connectionId, saved.company);
   const choices = { contact, company };
-  const conflicts = [
-    ...contact.conflicts.map((key) => `Contact ${key}`),
-    ...company.conflicts.map((key) => `Company ${key}`),
-  ];
+  const labels = Object.fromEntries([
+    ...contact.conflicts.map((key) => [`contact.${key}`, propertyLabel('contact', key)]),
+    ...company.conflicts.map((key) => [`company.${key}`, propertyLabel('company', key)]),
+  ]);
+  const conflicts = Object.keys(labels);
   const [stored, setStored] = useState(false);
   const dirty = contact.dirty || company.dirty;
   const save = useMutation({
@@ -178,10 +181,7 @@ export function HubspotSettings({
             >
               <div className="grid gap-3 sm:grid-cols-2">
                 {Object.entries(defaults[kind]).map(([key, fallback]) => (
-                  <Field
-                    key={key}
-                    label={`${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`}
-                  >
+                  <Field key={key} label={propertyLabel(kind, key)}>
                     <TextInput
                       value={choices[kind].values[key] ?? ''}
                       placeholder={fallback}
@@ -208,7 +208,7 @@ export function HubspotSettings({
           </a>
           <EditConflicts
             conflicts={conflicts}
-            labels={{}}
+            labels={labels}
             disabled={save.isPending}
             reset={() => {
               contact.resetConflicts();

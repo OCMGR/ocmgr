@@ -9,12 +9,12 @@ import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
-const fields = [
-  { key: 'schema', label: 'Schema' },
-  { key: 'table', label: 'Members table' },
-  { key: 'organisations_table', label: 'Organizations table' },
-] as const;
-type Tables = Record<(typeof fields)[number]['key'], string>;
+const labels = {
+  schema: 'Schema',
+  table: 'Members table',
+  organisations_table: 'Organizations table',
+};
+type Tables = Record<keyof typeof labels, string>;
 
 /** Table destinations can be repaired without copying or replacing a service token. */
 export function SnowflakeSettings({
@@ -80,8 +80,8 @@ export function SnowflakeSettings({
           if (dirty && !save.isPending && !conflicts.length) save.mutate();
         }}
       >
-        {fields.map(({ key, label }) => (
-          <Field key={key} label={label} className="w-full">
+        {(Object.keys(labels) as (keyof Tables)[]).map((key) => (
+          <Field key={key} label={labels[key]} className="w-full">
             <TextInput
               value={selection[key]}
               required
@@ -98,7 +98,7 @@ export function SnowflakeSettings({
         ))}
         <EditConflicts
           conflicts={form.conflicts}
-          labels={{ ...Object.fromEntries(fields.map((f) => [f.key, f.label])) }}
+          labels={labels}
           disabled={save.isPending}
           reset={form.resetConflicts}
         />

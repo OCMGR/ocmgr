@@ -1757,7 +1757,7 @@ export function SourcePresence({ connection }: { connection: Connection }) {
         />
         <EditConflicts
           conflicts={form.conflicts}
-          labels={{ host: 'Community hostname' }}
+          labels={{ host: 'Community hostname', enabled: 'Collect presence' }}
           disabled={save.isPending}
           reset={form.resetConflicts}
           overwrite

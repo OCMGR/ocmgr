@@ -190,14 +190,13 @@ export function CircleAttendance({
               (selected.length >= MAX_EVENTS &&
                 !selected.some((item) => item.eventId === event.eventId))
             }
-            onChange={(change) =>
-              form.change(
-                'selected',
-                change.target.checked
-                  ? selected.length < MAX_EVENTS
-                    ? [...selected, { eventId: event.eventId, spaceId: event.spaceId }]
-                    : selected
-                  : selected.filter((item) => item.eventId !== event.eventId),
+            onChange={({ target: { checked } }) =>
+              form.change('selected', (current) =>
+                checked
+                  ? current.length < MAX_EVENTS
+                    ? [...current, { eventId: event.eventId, spaceId: event.spaceId }]
+                    : current
+                  : current.filter((item) => item.eventId !== event.eventId),
               )
             }
           />
@@ -210,9 +209,8 @@ export function CircleAttendance({
               <Control
                 disabled={pending}
                 onClick={() =>
-                  form.change(
-                    'selected',
-                    selected.filter((event) => event.eventId !== item.eventId),
+                  form.change('selected', (current) =>
+                    current.filter((event) => event.eventId !== item.eventId),
                   )
                 }
               >

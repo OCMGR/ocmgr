@@ -370,7 +370,7 @@ export function DestinationForm({
         onSubmit={(e) => {
           e.preventDefault();
           if (busy || !schema || needsTopic || urlProblem !== null) return;
-          if (existing && conflicts.length) return;
+          if (conflicts.length) return;
           setBusy(true);
           setError(null);
           const nonEmptyCredentials = Object.fromEntries(
@@ -493,11 +493,9 @@ export function DestinationForm({
                     description={routine ? undefined : t.description}
                     disabled={busy || selected.includes('*')}
                     checked={selected.includes('*') || selected.includes(t.topic)}
-                    onChange={(e) => {
-                      setSelected(
-                        e.target.checked
-                          ? [...selected, t.topic]
-                          : selected.filter((x) => x !== t.topic),
+                    onChange={({ target: { checked } }) => {
+                      setSelected((current) =>
+                        checked ? [...current, t.topic] : current.filter((x) => x !== t.topic),
                       );
                     }}
                   />
@@ -531,15 +529,15 @@ export function DestinationForm({
                             busy={busy}
                             value={filters[t.topic]?.[key] ?? ''}
                             onChange={(value) => {
-                              form.change('filters', {
-                                ...filters,
+                              form.change('filters', (current) => ({
+                                ...current,
                                 [t.topic]: Object.fromEntries(
                                   Object.entries({
-                                    ...filters[t.topic],
+                                    ...current[t.topic],
                                     [key]: value,
                                   }).filter(([, value]) => value !== ''),
                                 ),
-                              });
+                              }));
                             }}
                           />
                         </Field>
@@ -571,11 +569,13 @@ export function DestinationForm({
         <EditConflicts
           subject="This destination"
           conflicts={conflicts}
-          labels={{
-            topics: 'Topics',
-            filters: 'Filters',
-            ...Object.fromEntries((schema?.configFields ?? []).map((f) => [f.key, f.label])),
-          }}
+          labels={
+            {
+              topics: 'Topics',
+              filters: 'Filters',
+              ...Object.fromEntries((schema?.configFields ?? []).map((f) => [f.key, f.label])),
+            } satisfies Record<keyof typeof form.values, string>
+          }
           disabled={busy}
           reset={() => {
             form.resetConflicts();
@@ -595,7 +595,14 @@ export function DestinationForm({
           <Control
             type="submit"
             variant="accent"
-            disabled={busy || !schema || needsTopic || !topics.data || urlProblem !== null}
+            disabled={
+              busy ||
+              conflicts.length > 0 ||
+              !schema ||
+              needsTopic ||
+              !topics.data ||
+              urlProblem !== null
+            }
           >
             {busy
               ? 'Saving…'

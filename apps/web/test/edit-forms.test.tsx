@@ -5,7 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { useLayoutEffect } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Connection } from '../src/api/client.js';
 import { SourcePresence } from '../src/screens/Presence.js';
 import { deferredResponse, mountAt } from './render.js';
@@ -44,6 +44,37 @@ vi.mock('../src/lib/use-edit-form.js', async (importOriginal) => {
     },
   };
 });
+
+// For runtime keys (connector settings, report parameters, etc.) TypeScript
+// cannot check that a label was supplied for each conflicting field.
+vi.mock('../src/ui/EditConflicts.js', async (importOriginal) => {
+  const { EditConflicts } = await importOriginal<typeof import('../src/ui/EditConflicts.js')>();
+  return {
+    EditConflicts(props: Parameters<typeof EditConflicts>[0]) {
+      for (const key of props.conflicts) expect(props.labels[key], key).toBeTruthy();
+      return <EditConflicts {...props} />;
+    },
+  };
+});
+
+beforeAll(async () => {
+  // Pay the lazy route imports once, outside the first case's timeout.
+  await Promise.all([
+    import('../src/screens/Account.js'),
+    import('../src/screens/Attention.js'),
+    import('../src/screens/Destinations.js'),
+    import('../src/screens/LinkDetail.js'),
+    import('../src/screens/Member.js'),
+    import('../src/screens/Organisation.js'),
+    import('../src/screens/Organisations.js'),
+    import('../src/screens/Outcomes.js'),
+    import('../src/screens/Reports.js'),
+    import('../src/screens/Segments.js'),
+    import('../src/screens/Settings.js'),
+    import('../src/screens/Source.js'),
+    import('../src/screens/Tags.js'),
+  ]);
+}, 30_000);
 
 beforeEach(reset);
 type View = ReturnType<typeof mountAt>;
@@ -1496,6 +1527,18 @@ it.each(rows)('$form preserves edits through refresh and save', async (row) => {
         .join(' ')
         .toLowerCase(),
     ).toContain((row.conflict ?? row.field).toLowerCase());
+    if (['Detail', 'DestinationForm', 'useRoutingSettings'].includes(row.form)) {
+      expect(scope().getByRole('button', { name: row.save })).toBeDisabled();
+      if (row.form === 'Detail') {
+        expect(reset.closest('header')).toContainElement(
+          scope().getByRole('button', { name: row.save }),
+        );
+      }
+      await view.user.click(field());
+      await view.user.keyboard('{Enter}');
+      expect(view.queryClient.isMutating()).toBe(0);
+      expect(writes).toEqual([]);
+    }
     await view.user.click(reset);
     await check(remote);
     change();

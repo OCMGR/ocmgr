@@ -394,9 +394,8 @@ function DataAccess({
   useReportGuard(onGuard, dirty, save.isPending);
 
   const toggle = (field: string, on: boolean) =>
-    form.change(
-      'fields',
-      on ? [...new Set([...fields, field])] : fields.filter((f) => f !== field),
+    form.change('fields', (current) =>
+      on ? [...new Set([...current, field])] : current.filter((f) => f !== field),
     );
   const summary = [
     `${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`,
@@ -591,12 +590,17 @@ function FieldGroupCard({
   );
 }
 
-function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: string[]) => void }) {
+function ToolChips({
+  tools,
+  onChange,
+}: {
+  tools: string[];
+  onChange: (update: (tools: string[]) => string[]) => void;
+}) {
   const [draft, setDraft] = useState('');
   const add = () => {
     const name = draft.trim();
-    if (name === '' || tools.includes(name)) return setDraft('');
-    onChange([...tools, name]);
+    if (name !== '') onChange((current) => (current.includes(name) ? current : [...current, name]));
     setDraft('');
   };
   return (
@@ -605,7 +609,7 @@ function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: str
         <Tag
           key={t}
           removeLabel={`Remove ${t}`}
-          onRemove={() => onChange(tools.filter((x) => x !== t))}
+          onRemove={() => onChange((current) => current.filter((x) => x !== t))}
         >
           <span className="font-mono">{t}</span>
         </Tag>

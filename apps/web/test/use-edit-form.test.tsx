@@ -1,6 +1,7 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { missingChoice, useEditForm } from '../src/lib/use-edit-form.js';
+import { EditConflicts } from '../src/ui/EditConflicts.js';
 import { HeldOption } from '../src/ui/HeldOption.js';
 
 const saved = { name: 'One', note: 'Original' };
@@ -11,6 +12,38 @@ function editor() {
     initialProps,
   });
 }
+
+it('composes functional changes in one batch under StrictMode', () => {
+  const { result } = renderHook(() => useEditForm('one', saved), { reactStrictMode: true });
+  act(() => {
+    result.current.change('name', (name) => `${name} two`);
+    result.current.field('name').setValue((name) => `${name} three`);
+  });
+  expect(result.current.patch).toEqual({ name: 'One two three' });
+});
+
+it('releases a draft when an updater restores the saved value', () => {
+  const { result, rerender } = editor();
+  act(() => result.current.change('name', 'One!'));
+  act(() => result.current.change('name', (name) => name.slice(0, -1)));
+  expect(result.current.dirty).toBe(false);
+  rerender({ ...initialProps, saved: { ...saved, name: 'New' } });
+  expect(result.current.values.name).toBe('New');
+});
+
+it('ignores functional changes while pending', () => {
+  const { result, rerender } = editor();
+  act(() => result.current.change('name', 'Draft'));
+  rerender({ ...initialProps, pending: true });
+  const blocked = () => {
+    throw new Error('Updater called during submission');
+  };
+  act(() => {
+    result.current.change('name', blocked);
+    result.current.field('note').setValue(blocked);
+  });
+  expect(result.current.patch).toEqual({ name: 'Draft' });
+});
 
 it('follows untouched fields and releases both reverted and matched edits', () => {
   const { result, rerender } = editor();
@@ -168,6 +201,18 @@ it('keeps ordered lists ordered by default', () => {
   const { result } = renderHook(() => useEditForm('segment', { statuses: ['a', 'b'] }));
   act(() => result.current.change('statuses', ['b', 'a']));
   expect(result.current.patch.statuses).toEqual(['b', 'a']);
+});
+
+it('lists each conflict label once, in first-seen order', () => {
+  render(
+    <EditConflicts
+      conflicts={['audienceRoot', 'name', 'segmentId']}
+      labels={{ audienceRoot: 'Audience', name: 'Name', segmentId: 'Audience' }}
+      reset={() => {}}
+      disabled={false}
+    />,
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('Audience, Name changed elsewhere.');
 });
 
 it('shows a removed choice without substituting the first option', () => {

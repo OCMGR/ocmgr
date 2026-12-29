@@ -870,8 +870,29 @@ function Detail({
   const toMembers = () =>
     void navigate({ to: '/segments', search: { open: id, ...teamParam(search.team) } });
 
+  const saveDisabled =
+    !loaded ||
+    save.isPending ||
+    !name.trim() ||
+    !ready ||
+    filterRefused ||
+    form.conflicts.length > 0;
+  const conflictNotice = (
+    <EditConflicts
+      conflicts={form.conflicts}
+      labels={{
+        definition: 'Conditions',
+        statuses: 'Statuses',
+        name: 'Name',
+        description: 'Description',
+      }}
+      disabled={save.isPending}
+      reset={form.resetConflicts}
+      subject="This segment"
+    />
+  );
   const submit = () => {
-    if (!loaded || form.conflicts.length || save.isPending) return;
+    if (saveDisabled) return;
     save.mutate(
       creating
         ? { name: name.trim(), description, definition: nextDefinition, statuses }
@@ -951,14 +972,11 @@ function Detail({
           editing ? (
             <>
               {!creating && status.data && <MoreActions id={id} pinned={status.data.pinned} />}
+              {conflictNotice}
               <Control onClick={cancel} disabled={save.isPending}>
                 Cancel
               </Control>
-              <Control
-                variant="accent"
-                disabled={!loaded || save.isPending || !name.trim() || !ready || filterRefused}
-                onClick={submit}
-              >
+              <Control variant="accent" disabled={saveDisabled} onClick={submit}>
                 {save.isPending ? 'Saving…' : 'Save'}
               </Control>
             </>
@@ -998,11 +1016,12 @@ function Detail({
                 </span>
               )}
             </div>
+            {conflictNotice}
             <Control
               variant="accent"
               className="h-12 w-full justify-center rounded-sheet"
               onClick={submit}
-              disabled={!loaded || save.isPending || !name.trim() || !ready || filterRefused}
+              disabled={saveDisabled}
             >
               {save.isPending ? 'Saving…' : creating ? 'Create segment' : 'Save rules'}
             </Control>
@@ -1050,18 +1069,6 @@ function Detail({
                 disabled={save.isPending}
                 className="flex min-w-0 flex-col gap-5 px-4 pt-4 pb-6 md:gap-7 md:px-6 md:pt-7"
               >
-                <EditConflicts
-                  conflicts={form.conflicts}
-                  labels={{
-                    definition: 'Conditions',
-                    statuses: 'Statuses',
-                    name: 'Name',
-                    description: 'Description',
-                  }}
-                  disabled={save.isPending}
-                  reset={form.resetConflicts}
-                  subject="This segment"
-                />
                 {creating && seed && !seedFilter && !filter && (
                   <ErrorLine>
                     Couldn’t apply the advanced filter in this link. Add conditions or use a new
@@ -1107,16 +1114,17 @@ function Detail({
                     rows={legacy}
                     onConvert={() => {
                       const converted = legacyToFilter(definition);
-                      form.change('definition', {
-                        source: definition.filter ? { filter: definition.filter } : {},
-                        root: toBuilderRoot(
-                          definition.filter === undefined
-                            ? converted
-                            : converted === null
-                              ? definition.filter
-                              : { all: [definition.filter, converted] },
-                        ),
-                      });
+                      const nextRoot = toBuilderRoot(
+                        definition.filter === undefined
+                          ? converted
+                          : converted === null
+                            ? definition.filter
+                            : { all: [definition.filter, converted] },
+                      );
+                      form.change('definition', ({ source }) => ({
+                        source: source.filter ? { filter: source.filter } : {},
+                        root: nextRoot,
+                      }));
                     }}
                   />
                 )}
@@ -1133,7 +1141,7 @@ function Detail({
                     root={root}
                     fields={fields}
                     onChange={(next) => {
-                      form.change('definition', { source: definition, root: next });
+                      form.change('definition', ({ source }) => ({ source, root: next }));
                       save.reset();
                     }}
                     error={preview.error?.message ?? save.error?.message}
@@ -1819,7 +1827,7 @@ function StatusesEditor({
   referenceLabels,
 }: {
   value: SegmentStatusDef[];
-  onChange: (next: SegmentStatusDef[]) => void;
+  onChange: (update: (current: SegmentStatusDef[]) => SegmentStatusDef[]) => void;
   referenceLabels: Record<string, string>;
 }) {
   const [draft, setDraft] = useState('');
@@ -1827,8 +1835,12 @@ function StatusesEditor({
   const add = () => {
     const label = draft.trim();
     const key = keyOf(label);
-    if (key === '' || value.some((s) => s.key === key) || value.length >= 8) return;
-    onChange([...value, { key, label, tone: 'accent' }]);
+    const canAdd = (items: SegmentStatusDef[]) =>
+      items.length < 8 && !items.some((s) => s.key === key);
+    if (key === '' || !canAdd(value)) return;
+    onChange((current) =>
+      canAdd(current) ? [...current, { key, label, tone: 'accent' }] : current,
+    );
     setDraft('');
   };
   return (
@@ -1840,16 +1852,16 @@ function StatusesEditor({
         <h3 className="text-base font-semibold text-ink">Statuses</h3>
       </div>
       {value.length === 0 && <p className="text-fine text-muted">No statuses yet.</p>}
-      {value.map((s, n) => (
+      {value.map((s) => (
         <div key={s.key} className="flex flex-wrap items-center gap-2">
           <StatusChip status={s.key} vocabulary={value} />
           <AutomaticStatusEditor
             status={s}
             referenceLabels={referenceLabels}
             onChange={(filter) =>
-              onChange(
-                value.map((v, i) => {
-                  if (i !== n) return v;
+              onChange((current) =>
+                current.map((v) => {
+                  if (v.key !== s.key) return v;
                   const { filter: _old, ...rest } = v;
                   return filter === undefined ? rest : { ...rest, filter };
                 }),
@@ -1865,13 +1877,10 @@ function StatusesEditor({
             <Select
               id={`status-tone-${s.key}`}
               value={s.tone}
-              onChange={(e) =>
-                onChange(
-                  value.map((v, i) =>
-                    i === n ? { ...v, tone: e.target.value as SegmentStatusDef['tone'] } : v,
-                  ),
-                )
-              }
+              onChange={(e) => {
+                const tone = e.target.value as SegmentStatusDef['tone'];
+                onChange((current) => current.map((v) => (v.key === s.key ? { ...v, tone } : v)));
+              }}
             >
               {STATUS_TONES.map((tone) => (
                 <option key={tone} value={tone}>
@@ -1883,7 +1892,7 @@ function StatusesEditor({
           <Control
             variant="ghost"
             aria-label={`Remove status ${s.label}`}
-            onClick={() => onChange(value.filter((_, i) => i !== n))}
+            onClick={() => onChange((current) => current.filter((v) => v.key !== s.key))}
           >
             Remove
           </Control>

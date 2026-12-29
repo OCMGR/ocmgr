@@ -235,7 +235,12 @@ function Preferences({
           <Field label={personal ? 'My account' : 'Channel'}>
             <Select
               value={dest}
-              onChange={(e) => form.change('delivery', { connection, dest: e.target.value })}
+              onChange={({ target: { value } }) =>
+                form.change('delivery', (current) => ({
+                  connection: current.connection || services[0]?.id || '',
+                  dest: value,
+                }))
+              }
             >
               <option value="">Choose…</option>
               <HeldOption
@@ -338,12 +343,17 @@ function Preferences({
           </div>
           <EditConflicts
             conflicts={[...form.conflicts, ...modes.conflicts.map(String)]}
-            labels={{
-              time: 'Summary time',
-              ...Object.fromEntries(choices),
-              delivery: personal ? 'Send to / My account' : 'Send to / Channel',
-              timezone: 'Summary time zone',
-            }}
+            labels={
+              {
+                ...Object.fromEntries(choices),
+                enabled: 'Send notifications',
+                first: 'Open issues for sink and routine retries',
+                summary: 'Morning summary',
+                time: 'Summary time',
+                delivery: personal ? 'Send to / My account' : 'Send to / Channel',
+                timezone: 'Summary time zone',
+              } satisfies Record<keyof typeof form.values, string>
+            }
             disabled={pending}
             reset={() => {
               form.resetConflicts();
