@@ -2212,11 +2212,12 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
   );
 
   it.each([
-    ['ocmgr_organisation', 'skipped'],
-    ['employers', 'sent'],
+    ['writes group type', 'ocmgr_organisation', 'skipped'],
+    ['writes group type', 'employers', 'sent'],
+    ['has a filter that names a deleted tag, and writes', 'ocmgr_organisation', 'retry_after'],
   ])(
-    'K3: an old group cleanup beside a replacement that writes group type %s is %s',
-    async (group_type, expected) => {
+    'K3: an old group cleanup beside a replacement that %s %s is %s',
+    async (_l, group_type, expected) => {
       const f = await fixture({ user_key: 'member_id', groups: true });
       const organisationId = randomUUID();
       await t.db.tenant(f.ws, async (tx) => {
@@ -2256,7 +2257,24 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         await updateSink(tx, second.id, { enabled: true });
       });
       expect(await send(await next('organisation.updated'))).toBe('sent');
+      if (expected === 'retry_after')
+        await t.db.tenant(f.ws, (tx) =>
+          tx
+            .update(schema.sinks)
+            .set({
+              filter: { filter: { field: 'contact.tags', op: 'any_of', value: ['gone'] } } as never,
+            })
+            .where(eq(schema.sinks.name, 'Next')),
+        );
       expect(await send(cleanup)).toBe(expected);
+      const [row] = await t.db.tenant(f.ws, (tx) =>
+        tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, cleanup)),
+      );
+      if (expected === 'retry_after')
+        expect(row).toMatchObject({
+          status: 'pending',
+          lastError: expect.stringContaining('Correct the filter of the sink "Next"'),
+        });
     },
   );
 });

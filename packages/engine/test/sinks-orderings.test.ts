@@ -510,11 +510,8 @@ describe.skipIf(databaseUrl() === null)('sink orderings', () => {
     expect(s.far).toEqual({ members: 14, writes: 2 });
     for (const id of [s.sink.id, next.id])
       await s.run((tx) => updateSink(tx, id, { enabled: false }));
-    // The company is back before either cleanup runs, but nothing wrote it since.
-    // This clock runs ahead of the database's, so date the two writes back.
-    await s.run((tx) =>
-      tx.update(schema.sinkDeliveries).set({ sentAt: new Date(Date.now() - HOUR) }),
-    );
+    // The company is back before either cleanup runs, but nothing wrote it
+    // since. This worker's clock is a minute ahead, so both writes look newer.
     await s.record('organisation.dissolved');
     await s.settle();
     const rows = await s.run((tx) => tx.select().from(schema.sinkDeliveries));

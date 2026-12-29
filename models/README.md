@@ -112,7 +112,6 @@ What the model leaves out:
 
 - A destination that carries out a request after our call to it has ended. A late write can then replace a newer one.
 - A sink that is replaced while a call of the old one is still running, and two live sinks that write the same record at the same time. Two connections to the same table do not see each other.
-- A small difference between our clock and the database's, when the code asks if another sink wrote a company after it was dissolved.
 - Other rows of the same person. For a warehouse of activities, each activity is a record of its own, and the rules compare rows of one activity.
 - Merges. A merge that fails six times stays failed until a person retries it.
 - Filters, backfills, batches of rows in one statement, and analytics destinations, which receive events and not one record.

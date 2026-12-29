@@ -577,20 +577,91 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     expect(s.remote.arrived().sort()).toEqual([failed, delivered].sort());
   });
 
-  it('M5: a page full of events that wait does not hold up a ready one', async () => {
+  it.each([64, 63])('M5: %i events that wait do not hold up the ready ones', async (waiting) => {
     const s = await setup();
-    for (let n = 0; n < 64; n++) {
+    for (let n = 0; n < waiting; n++) {
       const id = await s.record(20 * MINUTE);
       await s.publish(id, 20 * MINUTE);
       s.fail(id, 4, 7.5 * MINUTE);
     }
     s.remote.clear();
     await s.toggle(false);
-    const ready = await s.record();
-    await s.publish(ready);
+    const ready: string[] = [];
+    for (let n = 0; n < 5; n++) ready.push(await s.record());
+    await s.toggle(true, 'deliver');
+    const [hold] = await s.holds();
+    const page = () =>
+      processHeldPage(s.run, s.remote.client, s.ws, hold?.id as string, () => new Date());
+    await page(); // Records the first page.
+    await page();
+    const states = Object.fromEntries(await s.receipts());
+    expect(ready.map((id) => states[id])).toEqual(ready.map(() => 'published'));
+  });
+
+  it('M5: leaves a retry to Outpost when somebody chooses while the job reads the history', async () => {
+    const s = await setup();
+    const id = await s.record(2 * HOUR);
+    await s.publish(id, 40 * MINUTE);
+    s.remote.clear();
+    // Attempt 8 is due in about 23 minutes, after the destination is on again.
+    s.fail(id, 7, 40 * MINUTE);
+    await s.toggle(false);
+    const attempts = s.remote.client.attempts;
+    s.remote.client.attempts = async (...args) => {
+      // The choice is saved, and the destination is not on yet.
+      await t.superuser.query(
+        `update destination_holds set choice = 'deliver', decided_at = now()
+         where workspace_id = $1`,
+        [s.ws],
+      );
+      return attempts(...args);
+    };
+    const [hold] = await s.holds();
+    await processHeldPage(s.run, s.remote.client, s.ws, hold?.id as string, () => new Date());
+    s.remote.client.attempts = attempts;
     await s.toggle(true, 'deliver');
     await s.settle();
-    expect(Object.fromEntries(await s.receipts())[ready]).toBe('published');
+    expect(s.remote.arrived()).toEqual([]);
+    expect(await s.receipts()).toEqual([[id, 'attempted']]);
+  });
+
+  it('M5: asks when there are too many failures to read them all', async () => {
+    const s = await setup();
+    const id = await s.record(HOUR);
+    await s.publish(id, HOUR);
+    s.remote.clear();
+    s.fail(id, 6, HOUR);
+    await s.toggle(false);
+    const attempts = s.remote.client.attempts;
+    let page = 0;
+    s.remote.client.attempts = async (ws, q) => ({
+      ...(await attempts(ws, q)),
+      ...(q.status === 'failed' ? { nextCursor: `page-${++page}` } : {}),
+    });
+    await expect(s.toggle(true)).rejects.toThrow('events were held');
+    expect(s.remote.view().disabledAt).not.toBeNull();
+  });
+
+  it('M5: counts an old failure beside a newer held event', async () => {
+    const s = await setup();
+    const id = await s.record(HOUR);
+    await s.publish(id, HOUR);
+    s.remote.clear();
+    s.fail(id, 6, HOUR);
+    await s.toggle(false);
+    await s.record();
+    await expect(s.toggle(true)).rejects.toThrow('Up to 2 events were held');
+  });
+
+  it('M1: does not wait for the history of an event that is about to expire', async () => {
+    const s = await setup();
+    const id = await s.record(72 * HOUR - 2 * MINUTE);
+    await s.publish(id);
+    await s.toggle(false);
+    s.remote.drain(); // Outpost drops the task: the destination is off.
+    await s.toggle(true, 'deliver');
+    await s.settle(0);
+    expect(s.remote.arrived()).toEqual([id]);
   });
 
   it('M5: waits for the delivery history when a retry was due as the destination came on', async () => {

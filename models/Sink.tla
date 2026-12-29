@@ -99,7 +99,7 @@ Replace ==
 (* cleanup is owed only if an attempt may have left a copy (sinkHasCopy).  *)
 Live(s) == s = sink /\ enabled
 Reads(s, i) == s <= sink /\ s \notin events[i].read /\ (Live(s) \/ events[i].kind = "cleanup")
-(* Which cleanup a row is, or after how many of them a write was sent.     *)
+(* Which cleanup a row is, or after how many of them a write was queued.    *)
 Cuts(n) == Cardinality({i \in 1..n : events[i].kind = "cleanup"})
 Copied(s) == \E i \in DOMAIN rows : rows[i].tried /\ rows[i].sink = s
 Sweep(s) ==
@@ -109,7 +109,7 @@ Sweep(s) ==
     /\ rows' = IF (events[i].kind = "upsert" /\ alive) \/ (events[i].kind = "cleanup" /\ Copied(s))
                  THEN Append(rows, [kind |-> events[i].kind, sink |-> s, status |-> "pending",
                                     attempts |-> 0, tried |-> FALSE, lease |-> Nobody,
-                                    cuts |-> IF events[i].kind = "cleanup" THEN Cuts(i) ELSE 0])
+                                    cuts |-> IF events[i].kind = "cleanup" THEN Cuts(i) ELSE Cuts(Len(events))])
                  ELSE rows
     /\ UNCHANGED <<sink, version, alive, enabled, pc, far, switches, retries>>
 
@@ -130,7 +130,7 @@ Behind(i, all) ==
 
 (* The same record through another sink. A dissolution claims under the     *)
 (* exclusive fence, so one step checks and claims. What another sink sent  *)
-(* counts only if it was sent after the company was dissolved.             *)
+(* counts only if it was queued after the company was dissolved.           *)
 CameBack(i) ==
   /\ ReturnChecked /\ rows[i].kind = "cleanup" /\ alive
   /\ \E j \in DOMAIN rows : /\ rows[j].kind = "upsert" /\ rows[j].status = "sent"
@@ -177,8 +177,7 @@ Settle(w) ==
          last == rows[i].attempts >= MaxAttempts IN
      rows' = IF rows[i].lease # w THEN rows
              ELSE IF pc[w].at = "ok"
-               THEN [rows EXCEPT ![i].status = "sent", ![i].lease = Nobody,
-                                 ![i].cuts = IF rows[i].kind = "upsert" THEN Cuts(Len(events)) ELSE @]
+               THEN [rows EXCEPT ![i].status = "sent", ![i].lease = Nobody]
              ELSE IF ~last \/ Unbounded(rows[i]) THEN [rows EXCEPT ![i].lease = Nobody]
              ELSE [rows EXCEPT ![i].status = "failed", ![i].lease = Nobody]
   /\ pc' = [pc EXCEPT ![w] = Idle]

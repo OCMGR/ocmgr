@@ -518,7 +518,6 @@ describe('held destination delivery', () => {
       message: expect.stringContaining('12'),
       hint: expect.stringMatching(/deliver.*skip/),
     });
-    expect(remote.fake.attempts).not.toHaveBeenCalled();
     expect(remote.fake.setDestinationEnabled).not.toHaveBeenCalled();
     expect(state.audits).toEqual([]);
   });

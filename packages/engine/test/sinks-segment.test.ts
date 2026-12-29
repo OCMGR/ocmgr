@@ -884,4 +884,46 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     ).toBe(true);
     expect(stored.some((r) => r.key.includes('amplitude'))).toBe(false);
   });
+
+  it('K3: an old group cleanup is skipped when a replacement with another group type wrote the group', async () => {
+    const f = await fixture({ user_key: 'member_id', groups: true });
+    const organisationId = randomUUID();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.insert(schema.organisations).values({
+        id: organisationId,
+        key: 'domain:acme.io',
+        kind: 'email_domain',
+        name: 'Acme',
+        domain: 'acme.io',
+        memberCount: 1,
+      });
+      await tx.insert(schema.organisationMembers).values({ organisationId, memberId: f.memberId });
+      await setEventsIncludePersonalData(tx, true);
+    });
+    const next = async (topic: string) => {
+      const [row] = await enqueue(f, topic, { organisation_id: organisationId });
+      if (!row) throw new Error('missing delivery');
+      return row.deliveryId;
+    };
+    const send = async (id: string) => (await deliverSink(t.db, f.ws, id, f.runtime)).status;
+    expect(await send(await next('organisation.updated'))).toBe('sent');
+    const cleanup = await next('organisation.dissolved');
+    await t.db.tenant(f.ws, async (tx) => {
+      await deleteSink(tx, f.sink.id);
+      const second = await createSink(tx, {
+        name: 'Next',
+        mapping: 'segment',
+        connectionId: f.connection.id,
+        config: { user_key: 'member_id', groups: true, group_type: 'employers' },
+      });
+      await tx
+        .update(schema.sinks)
+        .set({ verifiedAt: new Date() })
+        .where(eq(schema.sinks.id, second.id));
+      await updateSink(tx, second.id, { enabled: true });
+    });
+    expect(await send(await next('organisation.updated'))).toBe('sent');
+    // Segment's group call names the group and no type: it is one record.
+    expect(await send(cleanup)).toBe('skipped');
+  });
 });

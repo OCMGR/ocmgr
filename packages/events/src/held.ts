@@ -1,7 +1,7 @@
 /** Disabled-destination accounting. No payload is copied into this ledger. */
 import type { Actor } from '@ocmgr/core';
 import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
-import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { assertEventRetryable } from './availability.js';
 import { renderCommonRoom } from './commonroom.js';
@@ -605,9 +605,9 @@ export async function setDestinationHeld(
     // the window back to them may not have run yet. A delivery history that
     // cannot be read must not keep the destination off; the job reads it again
     // before it delivers.
-    if (!view.held?.count && choice === undefined && !hold.choice) {
+    if (choice === undefined && !hold.choice) {
       const found = await withFailures(run, client, hold, now()).catch(() => null);
-      if (found?.owed.length) {
+      if (found) {
         hold = found.hold;
         view = await destinationWithHeld(run, current, now(), found.owed);
       }
@@ -1145,19 +1145,29 @@ async function runHeldChunk(
   return true;
 }
 
-/** Which of these events ordinary publishing handed to Outpost. */
-async function publishedIds(run: TenantRunner, ids: string[]): Promise<Set<string>> {
-  if (!ids.length) return new Set();
-  const { outboundPublications } = schema;
+/**
+ * Which of these events can still wait to see whether they arrived, and whether
+ * ordinary publishing handed them to Outpost. One that is about to expire can't.
+ */
+async function ableToWait(
+  run: TenantRunner,
+  ids: string[],
+  now: Date,
+): Promise<Map<string, boolean>> {
+  if (!ids.length) return new Map();
+  const { outboundPublications: p } = schema;
   const rows = await run((tx) =>
     tx
-      .select({ id: outboundPublications.id })
-      .from(outboundPublications)
+      .select({ id: p.id, published: sql<boolean>`${p.publishedAt} is not null` })
+      .from(p)
       .where(
-        and(inArray(outboundPublications.id, ids), isNotNull(outboundPublications.publishedAt)),
+        and(
+          inArray(p.id, ids),
+          gt(p.createdAt, new Date(now.getTime() - HELD_MS + 5 * IN_FLIGHT_MS)),
+        ),
       ),
   );
-  return new Set(rows.map((row) => row.id));
+  return new Map(rows.map((row) => [row.id, row.published]));
 }
 /** A short slice; the durable window is also the enqueue outbox and recovery checkpoint. */
 export async function processHeldPage(
@@ -1223,6 +1233,9 @@ export async function processHeldPage(
 
   if (!Object.keys(hold.prunedCounts).length)
     ({ hold } = await withFailures(run, client, hold, now()));
+  // Somebody chose while the history was read, and the destination is not on
+  // yet. Which retries were dropped depends on when it is.
+  if (hold.choice && !hold.enabledAt) return false;
   // Manual recovery may reopen a partly pruned hold. Its summary is also a
   // durable scan fence: never recreate the receipts already compacted away.
   const recorded = Object.keys(hold.prunedCounts).length ? 0 : await recordPage(run, hold, now());
@@ -1243,11 +1256,11 @@ export async function processHeldPage(
     !!options.signal?.aborted ||
     now().getTime() - startedAt >= HELD_SLICE_MS ||
     !!options.sliceExpired?.();
-  /** Receipts that may have been delivered without a trace yet: left for a later page. */
-  const parked: string[] = [];
+  /** Receipts this page has looked at already, when it had to look past some that wait. */
+  const looked: string[] = [];
   const readPending = () =>
     run(async (tx) => {
-      const ready = parked.length ? notInArray(deliveries.id, parked) : undefined;
+      const ready = looked.length ? notInArray(deliveries.id, looked) : undefined;
       const queries = [
         ...pendingStates.map((state) =>
           tx
@@ -1301,9 +1314,11 @@ export async function processHeldPage(
     });
   const outcomes: Outcomes = {};
   let pending: Receipt[] = [];
-  let unseen: Receipt[] = [];
+  const unseen: Receipt[] = [];
   let undecided = 0;
-  // A page full of receipts that must wait would hide the ready ones behind it.
+  let decided = 0;
+  // Receipts that may have been delivered without a trace yet stay pending for a
+  // later page. Look past them, or they would hide the ready ones behind them.
   do {
     pending = await readPending();
     // A second disable window must also recognize attempts from earlier catch-ups.
@@ -1345,12 +1360,12 @@ export async function processHeldPage(
     // Handed to Outpost just before the disable, and no word of it yet.
     const recent =
       hold.choice === 'deliver' && now().getTime() < hold.disabledAt.getTime() + IN_FLIGHT_MS;
-    const published = recent
-      ? await publishedIds(run, [...new Set(pending.map((r) => r.eventId))])
-      : new Set<string>();
+    const able = recent
+      ? await ableToWait(run, [...new Set(pending.map((r) => r.eventId))], now())
+      : new Map<string, boolean>();
     const inFlight = (receipt: Receipt) =>
-      recent &&
-      ((published.has(receipt.eventId) && !seen.has(receipt.originalId)) ||
+      able.has(receipt.eventId) &&
+      ((able.get(receipt.eventId) && !seen.has(receipt.originalId)) ||
         aliases.some(
           (a) =>
             a.sent &&
@@ -1360,7 +1375,8 @@ export async function processHeldPage(
             !seen.has(a.id),
         ));
     undecided = 0;
-    unseen = pending.filter((receipt) => {
+    for (const receipt of pending) {
+      looked.push(receipt.id);
       const isIn = (ids: Set<string>) =>
         ids.has(receipt.originalId) ||
         aliases.some(
@@ -1368,17 +1384,16 @@ export async function processHeldPage(
         );
       if (isIn(settled)) {
         add(outcomes, 'attempted', receipt.id);
-        return false;
-      }
-      // Stays pending for a later page. A skip sends nothing, so it can't repeat.
-      if (hold.choice === 'deliver' && (isIn(waiting) || inFlight(receipt))) {
+        decided++;
+      } else if (hold.choice === 'deliver' && (isIn(waiting) || inFlight(receipt))) {
+        // A skip sends nothing, so it can't repeat and never waits.
         undecided++;
-        parked.push(receipt.id);
-        return false;
+      } else {
+        unseen.push(receipt);
+        decided++;
       }
-      return true;
-    });
-  } while (undecided === HELD_PAGE && !stopped());
+    }
+  } while (pending.length === HELD_PAGE && undecided && decided < HELD_PAGE && !stopped());
   // Only senders need a body. Other paths check expiry from timestamps alone.
   const events =
     (hold.choice === 'deliver' && !paused) || !unseen.length
@@ -1427,7 +1442,7 @@ export async function processHeldPage(
   }
   const fullPage =
     pending.length === HELD_PAGE &&
-    undecided < HELD_PAGE &&
+    decided > 0 &&
     (!paused || pending.every((receipt) => receipt.topic === 'member.redacted'));
   const more = yielded || recorded === HELD_PAGE || fullPage;
   // Keep scanning for late commits for 72 hours after enable. Resolve only

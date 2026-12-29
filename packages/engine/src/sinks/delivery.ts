@@ -1,5 +1,5 @@
 import { OAuthClientError } from '@ocmgr/connector-oauth';
-import { type ConnectorContext, PieceCredentialError } from '@ocmgr/core';
+import { type ConnectorContext, PieceCredentialError, SegmentFilterError } from '@ocmgr/core';
 import {
   type ErasureScope,
   lockWorkspace,
@@ -289,12 +289,13 @@ export async function skipSinkDelivery(
 
 type OrganisationSink = Pick<
   typeof sinks.$inferSelect,
-  'id' | 'kind' | 'filter' | 'config' | 'deletedAt'
+  'id' | 'name' | 'kind' | 'filter' | 'config' | 'deletedAt'
 >;
 
 /**
  * The sinks that write the same company record as this one, itself included:
- * one connection and one mapping, and for an analytics group one group type.
+ * one connection and one mapping, and for an analytics group one group type,
+ * except at Segment, whose groups have no type.
  * None for S3, where every delivery is an object of its own and a cleanup
  * clears only the objects of its own sink.
  */
@@ -302,6 +303,7 @@ async function sharedOrganisationSinks(tx: TenantTx, sinkId: string): Promise<Or
   const found = await tx
     .select({
       id: sinks.id,
+      name: sinks.name,
       kind: sinks.kind,
       mapping: sinks.mapping,
       filter: sinks.filter,
@@ -314,7 +316,7 @@ async function sharedOrganisationSinks(tx: TenantTx, sinkId: string): Promise<Or
     );
   const own = found.find((sink) => sink.id === sinkId);
   if (!own || own.mapping === 's3-organisations') return [];
-  if (own.kind !== 'analytics') return found;
+  if (own.kind !== 'analytics' || own.mapping === 'segment') return found;
   const groupType = (sink: OrganisationSink) => AnalyticsSinkConfig.parse(sink.config).group_type;
   return found.filter((sink) => groupType(sink) === groupType(own));
 }
@@ -322,8 +324,10 @@ async function sharedOrganisationSinks(tx: TenantTx, sinkId: string): Promise<Or
 /**
  * Whether one of these sinks sent the company again after this dissolve. In
  * its own sink the sequence says so. Another sink reads events at its own
- * speed, so the order of its rows says nothing: what it sent after the company
- * was dissolved may be the newer write.
+ * speed, so the order of its rows says nothing: a row it was given after the
+ * company was dissolved is the newer write. Both times are the database's, and
+ * a row from before the dissolve does not count, however late it was sent: if
+ * the company is back, that sink gets a row for its return as well.
  */
 async function organisationWrittenSince(
   tx: TenantTx,
@@ -350,7 +354,7 @@ async function organisationWrittenSince(
               others.length
                 ? and(
                     inArray(sinkDeliveries.sinkId, others),
-                    sql`${sinkDeliveries.sentAt} >= ${dissolvedAt}`,
+                    sql`${sinkDeliveries.createdAt} > ${dissolvedAt}`,
                   )
                 : undefined,
             ),
@@ -613,12 +617,29 @@ export async function deliverSink(
       if (
         row.action === 'dissolve' &&
         (await organisationWrittenSince(tx, row, subject.id, writers))
-      )
-        for (const sink of writers)
-          if (sink.deletedAt === null && (await organisationSelected(tx, sink, subject.id))) {
+      ) {
+        let broken: string | undefined;
+        for (const sink of writers) {
+          if (sink.deletedAt !== null) continue;
+          let selected = false;
+          try {
+            selected = await organisationSelected(tx, sink, subject.id);
+          } catch (error) {
+            // It names a tag or a segment that is gone, so nobody can say
+            // whether this sink still keeps the record.
+            if (!(error instanceof SegmentFilterError)) throw error;
+            broken ??= sink.name;
+          }
+          if (selected) {
             await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED, now());
             return { skipped: SINK_COMPANY_RETURNED };
           }
+        }
+        if (broken !== undefined)
+          return holdLocal(
+            `Correct the filter of the sink "${broken}", which writes this record too.`,
+          );
+      }
       if (others.length) {
         const [busy] = await tx
           .select({ id: sinkDeliveries.id })
