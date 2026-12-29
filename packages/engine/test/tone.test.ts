@@ -370,6 +370,72 @@ describe.skipIf(databaseUrl() === null)('thread tone after commit', () => {
       expect(scoped.threads[0]).toMatchObject({ tone: 'negative', negative: 1 });
     });
   });
+  it('resolves negative reply titles from visible roots and thread facts without counting unjudged roots', async () => {
+    const { ws } = await page();
+    await t.db.tenant(ws, async (tx) => {
+      const [author] = await tx.select().from(schema.identities);
+      if (!author) throw new Error('missing test author');
+      const { connectionId } = author;
+      const segment = await createSegment(tx, { name: 'Support' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [author.memberId] });
+      const expected = new Map<string, string | null>();
+      for (const [channel, root, title, expectedTitle] of [
+        ['C2', undefined, undefined, 'Fact title'],
+        ['C3', 'Root title', '\t\u00a0', 'Root title'],
+        ['C4', 'Root title', 12, 'Root title'],
+        ['C5', 'Root title', 'Reply title', 'Reply title'],
+        ['C6', '\t\u00a0', undefined, null],
+      ] as const) {
+        const threadRef = `slack:${channel}:1`;
+        const event = { connectionId, identityId: author.id, type: 'message', threadRef };
+        if (root === undefined)
+          await tx.insert(schema.threadFacts).values({
+            connectionId,
+            threadRef,
+            title: 'Fact title',
+            origin: 'slack',
+            source: 'tightknit',
+            postedAt: new Date(at),
+            rootIdentityId: author.id,
+          });
+        else
+          await tx.insert(schema.activityEvents).values({
+            ...event,
+            externalId: `msg:${channel}:1`,
+            occurredAt: new Date(Date.parse(at) - 1000),
+            payload: { title: root },
+          });
+        const [reply] = await tx
+          .insert(schema.activityEvents)
+          .values({
+            ...event,
+            externalId: `msg:${channel}:2`,
+            occurredAt: new Date(at),
+            payload: { title },
+          })
+          .returning();
+        if (!reply) throw new Error('missing reply');
+        await tx.insert(schema.activityTone).values({
+          activityEventId: reply.id,
+          threadRef,
+          label: 'negative',
+          probability: 0.95,
+          confidence: 0.95,
+          provider: 'fake',
+          model: 'fixture',
+          requestedModel: 'fixture',
+          textHash: reply.id,
+        });
+        expected.set(threadRef, expectedTitle);
+      }
+      const report = await toneSummary(tx, { segment: segment.id }, new Date(at));
+      expect(report.threads).toBe(expected.size);
+      expect(new Map(report.negative_threads.map((t) => [t.thread_ref, t.title]))).toEqual(
+        expected,
+      );
+    });
+  });
+
   it('summarises only surviving conversations in exactly one scope', async () => {
     const { ws, events } = await page();
     await runTonePass(t.db, ws, events, { provider: fake() });

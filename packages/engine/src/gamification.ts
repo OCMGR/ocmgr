@@ -1,4 +1,11 @@
-import { GamificationSnapshot, type GamificationView } from '@ocmgr/core';
+import {
+  compareInstants,
+  GamificationSnapshot,
+  type GamificationView,
+  instantMillis,
+  microsecondBound,
+  preciseIsoTimestamp,
+} from '@ocmgr/core';
 import { requireGraphFence, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -13,7 +20,7 @@ export async function recordGamification(
   input: readonly GamificationSnapshot[],
 ) {
   const records = z.array(GamificationSnapshot).max(1000).parse(input);
-  if (records.some((r) => Date.parse(r.observedAt) > Date.now()))
+  if (records.some((r) => instantMillis(r.observedAt) > Date.now()))
     throw new Error('Gamification snapshot cannot be in the future.');
   // Vault fence shared: only excludes erasure and rotation (ADR 0053).
   await lockVault(tx, 'shared');
@@ -50,7 +57,7 @@ export async function recordGamification(
       connectionId,
       batch.map((r) => r.externalId),
     );
-    const rows = new Map<string, typeof t.$inferInsert>();
+    const rows = new Map<string, GamificationSnapshot>();
     for (const record of batch) {
       const account = known.get(record.externalId);
       if (tombstones.has(record.externalId) || (account && erased.has(account.memberId))) {
@@ -62,19 +69,22 @@ export async function recordGamification(
         continue;
       }
       const prior = rows.get(account.id);
-      const observedAt = new Date(record.observedAt);
-      if (!prior?.observedAt || prior.observedAt < observedAt)
-        rows.set(account.id, {
-          connectionId,
-          identityId: account.id,
-          stats: record.stats,
-          observedAt,
-        });
+      // Compare at the same precision as the upsert, including across page boundaries.
+      const observedAt = microsecondBound(preciseIsoTimestamp(record.observedAt), 'floor');
+      if (!prior || compareInstants(observedAt, prior.observedAt) > 0)
+        rows.set(account.id, { ...record, observedAt });
     }
     if (!rows.size) continue;
     const written = await tx
       .insert(t)
-      .values([...rows.values()])
+      .values(
+        Array.from(rows, ([identityId, { stats, observedAt }]) => ({
+          connectionId,
+          identityId,
+          stats,
+          observedAt: sql`${observedAt}::timestamptz`,
+        })),
+      )
       .onConflictDoUpdate({
         target: [t.workspaceId, t.connectionId, t.identityId],
         set: { stats: sql`excluded.stats`, observedAt: sql`excluded.observed_at` },
@@ -94,12 +104,19 @@ export async function readGamification(
   const t = schema.identityGamification;
   for (const ids of chunk(identityIds)) {
     const rows = await tx
-      .select()
+      .select({
+        identityId: t.identityId,
+        stats: t.stats,
+        observedAt: sql<string | null>`${t.observedAt}::text`,
+      })
       .from(t)
       .where(and(inArray(t.identityId, ids), isNull(t.redactedAt)));
     for (const row of rows)
       if (row.observedAt)
-        result.set(row.identityId, { observedAt: row.observedAt.toISOString(), stats: row.stats });
+        result.set(row.identityId, {
+          observedAt: preciseIsoTimestamp(row.observedAt),
+          stats: row.stats,
+        });
   }
   return result;
 }

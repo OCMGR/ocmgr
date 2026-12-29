@@ -867,6 +867,28 @@ describe('a complete RSVP roster', () => {
     expect(last.nextCursor).toBeNull();
   });
 
+  it.each([
+    ['2026-09-13T13:00:00.000536+01:00', false, 'no'],
+    ['2026-09-13T13:00:00.000536+01:00', true, 'no'],
+    ['2026-09-13T13:00:00.0002780+01:00', true, 'yes'],
+  ] as const)(
+    'settles same-page responses by instant (%s, reverse %s)',
+    async (date, reverse, status) => {
+      const h = harness();
+      known(h);
+      const rows = [
+        { ...attendee, rsvp_date: '2026-09-13T12:00:00.000278Z' },
+        { ...attendee, id: 10, rsvp_status: 'no', rsvp_date: date },
+      ];
+      h.responses.push(h.page(reverse ? rows.reverse() : rows));
+      const result = await h.step(start(h));
+      expect(result.eventRosters?.[0]?.listed).toEqual([{ externalId: '1:user:30', status }]);
+      expect(result.activities.find((a) => a.externalId === `1:rsvp:9:${T}:yes`)?.occurredAt).toBe(
+        '2026-09-13T12:00:00.000278Z',
+      );
+    },
+  );
+
   it('keeps the later page’s known answer even with an older RSVP date, and checks counts before grouping', async () => {
     const h = harness();
     known(h);

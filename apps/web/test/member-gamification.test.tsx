@@ -5,7 +5,11 @@ import { mountAt } from './render.js';
 import { MEMBER, reset, server } from './server.js';
 
 beforeEach(reset);
-it('shows source-account points and freshness without treating unavailable stats as zero', async () => {
+it.each([
+  ['New member', 'New member'],
+  [' \t\u00a0', 'Level 1'],
+  ['', 'Level 1'],
+])('shows points, level and freshness for %j', async (name, level) => {
   const fields: string[] = [];
   server.use(
     http.get('/v1/members/:id', ({ request }) => {
@@ -21,7 +25,7 @@ it('shows source-account points and freshness without treating unavailable stats
               stats: {
                 totalPoints: 0,
                 currentLevel: 1,
-                currentLevelName: 'New member',
+                currentLevelName: name,
                 pointsToNextLevel: 10,
                 levelProgress: 0,
               },
@@ -41,7 +45,9 @@ it('shows source-account points and freshness without treating unavailable stats
   );
   mountAt('/members/mem-1?tab=accounts');
   expect(
-    await screen.findByText(/0 points · New member · 0% to next level · 10 points to go · synced/),
+    await screen.findByText(
+      new RegExp(`0 points · ${level} · 0% to next level · 10 points to go · synced`),
+    ),
   ).toBeVisible();
   expect(screen.getByText(/Gamification unavailable · synced/)).toBeVisible();
   expect(fields.some((value) => value.includes('gamification'))).toBe(true);
