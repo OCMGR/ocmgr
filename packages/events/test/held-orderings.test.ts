@@ -442,6 +442,24 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     expect(s.remote.arrived()).toEqual([id]);
   });
 
+  it('M5: comes on when the delivery history cannot be read, and sends the failure later', async () => {
+    const s = await setup();
+    const id = await s.record(HOUR);
+    await s.publish(id, HOUR);
+    s.remote.clear();
+    s.fail(id, 6, HOUR);
+    await s.toggle(false);
+    const attempts = s.remote.client.attempts;
+    s.remote.client.attempts = async () => {
+      throw new Error('the history store does not answer');
+    };
+    await s.toggle(true);
+    expect(s.remote.view().disabledAt).toBeNull();
+    s.remote.client.attempts = attempts;
+    await s.settle();
+    expect(s.remote.arrived()).toEqual([id]);
+  });
+
   it('M5: waits for the delivery history when a retry was due as the destination came on', async () => {
     const s = await setup();
     const kept = await s.record(20 * MINUTE);

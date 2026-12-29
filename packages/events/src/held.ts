@@ -560,9 +560,13 @@ export async function setDestinationHeld(
       await run((tx) => audit(tx, actor, 'destination.enabled', id));
       return { ...result, held: null };
     }
+    let hold = await retainWindow(run, current, now());
     // Failures still owed are sent too, so ask about them: the job that opens
-    // the window back to them may not have run yet.
-    const hold = await withFailures(run, client, await retainWindow(run, current, now()));
+    // the window back to them may not have run yet. With a choice there is
+    // nothing to ask. A delivery history that cannot be read must not keep the
+    // destination off; the job reads it again before it delivers.
+    if (choice === undefined && !hold.choice)
+      hold = await withFailures(run, client, hold).catch(() => hold);
     const view = await destinationWithHeld(run, current, now());
     const count = view.held?.count ?? 0;
     if (count > 0 && choice === undefined) {
