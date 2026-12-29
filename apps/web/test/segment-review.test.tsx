@@ -60,11 +60,7 @@ describe('PR 99 segment review regressions', () => {
     await user.type(name, 'Renamed champions');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves()).toHaveLength(1));
-    expect(bodyOf(saves()[0])).toMatchObject({
-      name: 'Renamed champions',
-      definition: SEGMENTS[0]?.definition,
-      statuses: SEGMENTS[0]?.statuses,
-    });
+    expect(bodyOf(saves()[0])).toEqual({ name: 'Renamed champions' });
   });
 
   it('labels snoozing as inclusive and keeps status, search, table and export in agreement', async () => {

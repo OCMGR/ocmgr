@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
 import {
@@ -15,6 +15,7 @@ import { useScreenScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { compareFieldEdit } from '../lib/field-edit.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Disclosure } from '../ui/Disclosure.js';
@@ -140,6 +141,16 @@ function RoutineSegmentControl({ topic, field, value, busy, onChange }: RoutineF
   );
 }
 
+// Topic order and empty filter groups are not edits.
+const topicsKey = (topics: string[]) => hashKey([...topics].sort());
+function filtersKey(filters: DestinationDetail['filters']) {
+  return hashKey([
+    Object.fromEntries(
+      Object.entries(filters ?? {}).filter(([, fields]) => Object.keys(fields).length),
+    ),
+  ]);
+}
+
 export function DestinationForm({
   existing,
   type,
@@ -159,22 +170,24 @@ export function DestinationForm({
   const routine = kind === 'claude_routine';
   const automation = Object.hasOwn(automationNames, kind);
   const native = automation || routine;
-  const [filters, setFilters] = useState<Record<string, Record<string, string>>>(
-    existing?.filters ?? {},
-  );
+  // Diff against the values the user opened, not the latest background fetch.
+  const [initial] = useState(() => ({
+    topics: existing?.topics ?? (native ? [] : ['member.created', 'activity.created']),
+    filters: existing?.filters ?? {},
+    config: existing?.config ?? {},
+  }));
+  const [filters, setFilters] = useState<Record<string, Record<string, string>>>(initial.filters);
   const triggers = useQuery({
     queryKey: ['event-triggers'],
     enabled: native,
     queryFn: async () => unwrap(await api.GET('/v1/events/subscriptions/triggers', {})),
   });
-  const [config, setConfig] = useState<Record<string, string>>(existing?.config ?? {});
+  const [config, setConfig] = useState<Record<string, string>>(initial.config);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   // A new Claude routine starts on demand only: pre-selecting `member.created`
   // would spend the owner's plan on every new member without an explicit
   // choice. A webhook keeps the two common topics.
-  const [selected, setSelected] = useState<string[]>(
-    existing?.topics ?? (native ? [] : ['member.created', 'activity.created']),
-  );
+  const [selected, setSelected] = useState<string[]>(initial.topics);
   const needsTopic = !routine && !(automation && existing) && !selected.length;
   const selection = {
     topics: (selected.includes('*')
@@ -189,9 +202,27 @@ export function DestinationForm({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const schema = types.data?.types.find((t) => t.type === kind);
+  const topicEdit = compareFieldEdit(
+    topicsKey(initial.topics),
+    topicsKey(selected),
+    topicsKey(existing?.topics ?? []),
+  );
+  const filterEdit = compareFieldEdit(
+    filtersKey(initial.filters),
+    filtersKey(filters),
+    filtersKey(existing?.filters),
+  );
+  const changedConfig = Object.entries(config).filter(([key, value]) => {
+    const checkbox = schema?.configFields.some((f) => f.key === key && f.type === 'checkbox');
+    return value !== (initial.config[key] ?? (checkbox ? 'false' : ''));
+  });
+  const dirty =
+    topicEdit.changed ||
+    filterEdit.changed ||
+    changedConfig.length > 0 ||
+    Object.values(credentials).some((value) => value !== '');
   const urlProblem = routine ? fireUrlProblem(config.url) : null;
   const fields = (group: 'config' | 'credentials', definitions: DestinationType['configFields']) =>
     definitions.map((field) => {
@@ -199,7 +230,6 @@ export function DestinationForm({
       const values = group === 'config' ? config : credentials;
       const set = group === 'config' ? setConfig : setCredentials;
       const change = (value: string) => {
-        setDirty(true);
         set((v) => ({ ...v, [field.key]: value }));
       };
       if (automation && field.key === 'reporter_key')
@@ -315,38 +345,57 @@ export function DestinationForm({
         onSubmit={(e) => {
           e.preventDefault();
           if (busy || !schema || needsTopic || urlProblem !== null) return;
+          if (
+            existing &&
+            (topicEdit.conflict ||
+              filterEdit.conflict ||
+              changedConfig.some(
+                ([key, value]) =>
+                  compareFieldEdit(initial.config[key], value, existing.config[key]).conflict,
+              ))
+          ) {
+            setError(
+              'This destination changed while you were editing. Reopen it to review the latest settings before saving.',
+            );
+            return;
+          }
           setBusy(true);
           setError(null);
           const nonEmptyCredentials = Object.fromEntries(
             Object.entries(credentials).filter(([, value]) => value !== ''),
           );
-          const input: DestinationRequest = {
-            type: schema.type,
-            ...(native ? { filters } : {}),
-            topics: selected.includes('*')
-              ? '*'
-              : (selected as Exclude<DestinationRequest['topics'], '*'>),
+          const topics: DestinationRequest['topics'] = selected.includes('*')
+            ? '*'
+            : (selected as Exclude<DestinationRequest['topics'], '*'>);
+          const input = {
             config: Object.fromEntries(
-              Object.entries(config).filter(
+              (existing ? changedConfig : Object.entries(config)).filter(
                 ([k, v]) =>
-                  (v !== '' ||
-                    (routine && k === 'instructions') ||
-                    (automation &&
-                      !!existing &&
-                      ['steps', 'reporter_key', 'instructions'].includes(k))) &&
-                  (!existing || v !== existing.config[k]),
+                  v !== '' ||
+                  (routine && k === 'instructions') ||
+                  (automation &&
+                    !!existing &&
+                    ['steps', 'reporter_key', 'instructions'].includes(k)),
               ),
             ),
             ...(Object.keys(nonEmptyCredentials).length
               ? { credentials: nonEmptyCredentials }
               : {}),
           };
-          void saveDestination(input, existing?.id)
+          void saveDestination(
+            existing
+              ? {
+                  id: existing.id,
+                  ...input,
+                  ...(topicEdit.changed ? { topics } : {}),
+                  ...(native && filterEdit.changed ? { filters } : {}),
+                }
+              : { type: schema.type, ...input, topics, ...(native ? { filters } : {}) },
+          )
             .then((result) => {
               if (!currentScreen()) return;
               setConfig({});
               setCredentials({});
-              setDirty(false);
               onSaved('signingSecret' in result ? result.signingSecret : undefined);
             })
             .catch((err) => {
@@ -401,7 +450,6 @@ export function DestinationForm({
               disabled={busy}
               checked={selected.length === 0}
               onChange={(e) => {
-                setDirty(true);
                 setSelected(e.target.checked ? [] : ['member.created']);
               }}
             />
@@ -411,7 +459,6 @@ export function DestinationForm({
             disabled={busy}
             checked={selected.includes('*')}
             onChange={(e) => {
-              setDirty(true);
               setSelected(e.target.checked ? ['*'] : []);
             }}
           />
@@ -426,7 +473,6 @@ export function DestinationForm({
                     disabled={busy || selected.includes('*')}
                     checked={selected.includes('*') || selected.includes(t.topic)}
                     onChange={(e) => {
-                      setDirty(true);
                       setSelected((v) =>
                         e.target.checked ? [...v, t.topic] : v.filter((x) => x !== t.topic),
                       );
@@ -462,7 +508,6 @@ export function DestinationForm({
                             busy={busy}
                             value={filters[t.topic]?.[key] ?? ''}
                             onChange={(value) => {
-                              setDirty(true);
                               setFilters((previous) => ({
                                 ...previous,
                                 [t.topic]: Object.fromEntries(
