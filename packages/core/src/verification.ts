@@ -49,7 +49,7 @@ const advice = new Map<string, string>([
   ['mixpanel', 'Check the Mixpanel region, project and GDPR token.'],
   [
     'posthog-analytics',
-    'Check the PostHog project, region and personal API key for read access to persons.',
+    'Check the PostHog project, region or host, and personal API key for read access to persons.',
   ],
   ['piece:hubspot', 'Check that HubSpot grants read access to contacts and companies.'],
   ['piece:reddit', 'Check the Reddit app credentials and access to the selected subreddit.'],
