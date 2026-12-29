@@ -1,3 +1,4 @@
+import { assertComparableConfig } from '@ocmgr/core';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
@@ -119,6 +120,55 @@ function mappingFixture(initial: Record<string, unknown>) {
     },
   };
 }
+it('saves a named mapping over an inline mapping with a click attribution column', async () => {
+  const mapping = {
+    id: 'attributed',
+    version: 1,
+    title: 'Attributed events',
+    format: 'json',
+    source_kind: 'generic',
+    streams: {
+      activities: {
+        kind: 'activity',
+        records: '/activities',
+        external_id: { from: ['event_id'], fallback: 'drop' },
+        actor_from: ['id'],
+        activity_id: 'event_id',
+        activity_type: 'type',
+        occurred_at: 'occurred_at',
+        activity_attribution: { click_token_from: 'attribution' },
+        unknown_columns: 'ignore',
+        columns: Object.fromEntries(
+          ['event_id', 'id', 'type', 'occurred_at', 'attribution'].map((k) => [
+            k,
+            { aliases: [k], skip: true },
+          ]),
+        ),
+      },
+    },
+    samples: [
+      {
+        stream: 'activities',
+        name: 'Activity',
+        json: { event_id: '1', id: 'ada', type: 'joined', occurred_at: '2026-09-10T00:00:00Z' },
+        expect: { activity: { externalId: '1', type: 'joined' } },
+      },
+    ],
+  };
+
+  const { user, writes } = mappingFixture({ mapping });
+  fireEvent.change(await screen.findByLabelText(/^JSON mapping/), {
+    target: { value: 'generic-users-activities' },
+  });
+  await user.click(screen.getByRole('button', { name: 'Save mapping settings' }));
+  await screen.findByText(/Replay a failed delivery/);
+  expect(writes).toEqual([
+    { config: { mapping: 'generic-users-activities' }, expected: { config: { mapping } } },
+  ]);
+  const [body] = writes as { expected: { config: unknown } }[];
+  assertComparableConfig(body?.expected.config);
+});
+
 it('replaces an edited inline mapping as a unit without writing engine metadata', async () => {
   const columns = {
     id: { aliases: ['id'], skip: true },

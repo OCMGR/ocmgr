@@ -191,6 +191,8 @@ export function useSetCustomField(privateClient?: QueryClient) {
     {
       mutationFn: async (input: {
         memberId: string;
+        // After a merge the profile URL can still use the old member ID.
+        readId?: string;
         field: string;
         value: string | null;
         expected?: { value: string | null };
@@ -198,7 +200,9 @@ export function useSetCustomField(privateClient?: QueryClient) {
       }) =>
         unwrapEdit(
           input.revealed && privateClient ? privateClient : client,
-          [input.revealed ? 'revealed-member' : 'member', input.memberId],
+          input.revealed
+            ? ['revealed-member', input.memberId]
+            : ['member', input.readId ?? input.memberId],
           await api.POST('/v1/members/{id}/custom-fields', {
             params: { path: { id: input.memberId } },
             body: {
@@ -225,8 +229,11 @@ export function useSetCustomField(privateClient?: QueryClient) {
           update,
         );
         // A write can echo an unmasked address. Only the masked read may publish it.
-        if (!value?.includes('@'))
+        if (!value?.includes('@')) {
           client.setQueriesData<Member>({ queryKey: ['member', input.memberId] }, update);
+          if (input.readId && input.readId !== input.memberId)
+            client.setQueriesData<Member>({ queryKey: ['member', input.readId] }, update);
+        }
       },
       onSettled: () => {
         // A custom field is a segment condition too (`contact.custom.*`), and

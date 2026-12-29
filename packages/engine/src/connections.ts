@@ -101,17 +101,37 @@ function namedSettings(keys: unknown, current: unknown, raw: unknown): unknown {
   );
 }
 
-/** The credential inputs this config names, if any. */
-export function secretsInConfig(
-  connector: Connector,
-  config: Record<string, unknown>,
-): { name: string; env: string | null }[] {
+function credentialInputs(connector: Connector) {
   const declared = connector.setup.inputs
     .filter((i) => i.kind === 'secret')
     .map((i) => ({ name: i.name, env: i.env ?? null }));
   if (connector.setup.auth?.kind === 'oauth2')
     declared.push({ name: 'clientId', env: null }, { name: 'clientSecret', env: null });
-  return declared.filter((i) => Object.hasOwn(config, i.name));
+  return declared;
+}
+
+/** The credential inputs this config names, if any. */
+export function secretsInConfig(
+  connector: Connector,
+  config: Record<string, unknown>,
+): { name: string; env: string | null }[] {
+  return credentialInputs(connector).filter((i) => Object.hasOwn(config, i.name));
+}
+
+// Use declared names, independent of whether this connection holds a credential.
+export function assertComparableConnectionConfig(connector: Connector, config: unknown) {
+  if (!isPlainObject(config) || Object.keys(config).some((key) => key.startsWith('_')))
+    throw new RequestRefusedError('FORBIDDEN', 'Cannot compare sensitive configuration.');
+  const names = new Set([
+    ...credentialInputs(connector).map((i) => i.name),
+    ...(connector.setup.ownApp?.inputs ?? []).filter((i) => i.kind === 'secret').map((i) => i.name),
+    connector.webhookSecretKey ?? 'secret',
+    connector.webhookUrlSecretKey ?? 'secret',
+    'webhookSigningKey',
+    'hookdeckState',
+    'hookdeckDeliveryToken',
+  ]);
+  assertComparableConfig(config, names);
 }
 
 /**
@@ -493,6 +513,21 @@ export async function assertAgentConnectionWrite(
     );
 }
 
+// Both preparation and the transaction may check a whole-config snapshot.
+// Refuse sensitive guesses before either comparison, even if both guards were supplied.
+function connectorForUpdate(
+  input: UpdateConnectionInput,
+  row: { id: string; kind: string; config: Record<string, unknown> },
+) {
+  const connector = input.connectorFor(row);
+  if (connector && input.expected?.config !== undefined)
+    assertComparableConnectionConfig(connector, input.expected.config);
+  if (input.expectedConfig && !isDeepStrictEqual(row.config, input.expectedConfig))
+    throw new ConnectionConfigChangedError();
+  if (!connector) throw new UnknownConnectorError(row.id, row.kind);
+  return connector;
+}
+
 /** Read a snapshot, release its transaction, then inspect external files. */
 export async function prepareConnectionUpdate(
   run: <T>(fn: (tx: TenantTx) => Promise<T>) => Promise<T>,
@@ -508,10 +543,7 @@ export async function prepareConnectionUpdate(
     if (!row) throw new ConnectionNotFoundError(input.connectionId);
     return row;
   });
-  if (input.expectedConfig && !isDeepStrictEqual(row.config, input.expectedConfig))
-    throw new ConnectionConfigChangedError();
-  const connector = input.connectorFor(row);
-  if (!connector) throw new UnknownConnectorError(row.id, row.kind);
+  const connector = connectorForUpdate(input, row);
   // Connectors with no preparation or remote paths retain their single-transaction merge semantics.
   if (
     !connector.prepareConfig &&
@@ -575,12 +607,7 @@ export async function updateConnection(
     .where(eq(connections.id, input.connectionId))
     .limit(1);
   if (!snapshot) throw new ConnectionNotFoundError(input.connectionId);
-  // The caller may have built a replacement from an earlier GET. The row lock
-  // below then checks this snapshot again before any changes can commit.
-  if (input.expectedConfig && !isDeepStrictEqual(snapshot.config, input.expectedConfig))
-    throw new ConnectionConfigChangedError();
-  const candidateConnector = input.connectorFor(snapshot);
-  if (!candidateConnector) throw new UnknownConnectorError(snapshot.id, snapshot.kind);
+  const candidateConnector = connectorForUpdate(input, snapshot);
   const candidateSecrets = secretsInConfig(candidateConnector, input.config);
   if (candidateSecrets.length > 0) throw new SecretInConfigError(candidateSecrets);
   const candidate = parseConnectorConfig(
@@ -611,24 +638,6 @@ export async function updateConnection(
   if (input.agentChannel) await assertAgentConnectionWrite(tx, row.id);
   if (input.expected) {
     const config = input.expected.config;
-    if (config !== undefined) {
-      assertComparableConfig(config);
-      if (
-        !config ||
-        typeof config !== 'object' ||
-        secretsInConfig(candidateConnector, config as Expected).length ||
-        Object.keys(config).some(
-          (k) =>
-            k.startsWith('_') ||
-            k === candidateConnector.webhookSecretKey ||
-            k === candidateConnector.webhookUrlSecretKey ||
-            candidateConnector.setup.ownApp?.inputs?.some(
-              (i) => i.kind === 'secret' && i.name === k,
-            ),
-        )
-      )
-        throw new RequestRefusedError('FORBIDDEN', 'Cannot compare sensitive configuration.');
-    }
     const stored = storedConnectorSettings(row.config);
     checkExpected(
       input.expected,

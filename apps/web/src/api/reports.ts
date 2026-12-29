@@ -186,12 +186,10 @@ export function useReportTags() {
       ids,
       add,
       remove = [],
-      expected,
     }: {
       ids: string[];
       add: string[];
       remove?: string[];
-      expected?: Record<string, string[]>;
     }) => {
       if (!add.length && !remove.length) return;
       for (const [i, id] of ids.entries()) {
@@ -201,7 +199,6 @@ export function useReportTags() {
           const result = await api.PATCH('/v1/reports/{id}', {
             params: { path: { id } },
             body: {
-              ...(expected?.[id] ? { expected: { tags: expected[id] } } : {}),
               ...(add.length ? { add_tags: add } : {}),
               ...(remove.length ? { remove_tags: remove } : {}),
             },
@@ -219,7 +216,7 @@ export function useReportTags() {
           ) {
             throw new ReportTagLimitError(id, progress);
           }
-          const updated = await unwrapEdit(cache, ['reports'], result);
+          const updated = unwrap(result);
           if (ids.length === 1) store(updated);
         } catch (error) {
           if (!i || error instanceof ReportTagLimitError) throw error;

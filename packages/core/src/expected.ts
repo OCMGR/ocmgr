@@ -3,16 +3,19 @@ import { RequestRefusedError } from './request-refused.js';
 
 export type Expected = Record<string, unknown>;
 
-export function assertComparableConfig(value: unknown): void {
+export function assertComparableConfig(value: unknown, secretNames?: ReadonlySet<string>): void {
   const pending = [value];
   while (pending.length) {
     const item = pending.pop();
     if (!item || typeof item !== 'object') continue;
     for (const [key, v] of Object.entries(item)) {
       if (
-        /secret|password|token|credential|authorization|api[_-]?key|private[_-]?key|custom_headers/i.test(
-          key,
-        )
+        secretNames?.has(key) ||
+        // The catalogue stores a column name here, never the click token itself.
+        (key !== 'click_token_from' &&
+          /secret|password|token|credential|authorization|api[_-]?key|private[_-]?key|custom_headers/i.test(
+            key,
+          ))
       )
         throw new RequestRefusedError('FORBIDDEN', 'Cannot compare sensitive configuration.');
       pending.push(v);

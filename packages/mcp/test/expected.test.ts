@@ -1,8 +1,11 @@
-import { checkExpected, ExpectedConflictError } from '@ocmgr/core';
+import { CONNECTORS } from '@ocmgr/connectors';
+import { assertComparableConfig, checkExpected, ExpectedConflictError } from '@ocmgr/core';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { toApiError } from '../../../apps/api/src/errors.js';
 import { toCliError } from '../../cli/src/errors.js';
+import { Mapping } from '../../connectors/catalogue/src/schema.js';
+import { assertComparableConnectionConfig } from '../../engine/src/connections.js';
 import { invokeTool } from '../src/agent-privacy.js';
 import type { ToolContext } from '../src/context.js';
 import { publicError } from '../src/public-error.js';
@@ -176,5 +179,95 @@ it('allows a legacy reply window only as the saved value', () => {
   for (const key of ['replySlaHours', 'reply_sla_hours']) {
     expect(input.safeParse({ [key]: 8760, expected: { [key]: 9000 } }).success).toBe(true);
     expect(input.safeParse({ [key]: 9000 }).success).toBe(false);
+  }
+});
+
+it('allows an inline mapping to name its click attribution column in expected.config', () => {
+  expect(() =>
+    assertComparableConfig({
+      mapping: {
+        streams: { activities: { activity_attribution: { click_token_from: 'attribution' } } },
+      },
+    }),
+  ).not.toThrow();
+});
+
+it('refuses nested secret and vault names independently of the guess', () => {
+  for (const [kind, names] of Object.entries({
+    github: ['pem', 'client_id', 'api_key', 'clientSecret', 'hookdeckState', 'webhookSigningKey'],
+    'piece:s3': ['accessKeyId'],
+    generic: [
+      'click_token_from_backup',
+      'CLICK_TOKEN_FROM',
+      'clickToken',
+      'api_key',
+      'clientSecret',
+    ],
+  })) {
+    const connector = CONNECTORS[kind];
+    if (!connector) throw new Error(kind);
+    for (const key of names)
+      for (const guess of ['right', 'wrong']) {
+        expect(
+          () => assertComparableConnectionConfig(connector, { outer: [{ [key]: guess }] }),
+          key,
+        ).toThrow(
+          expect.objectContaining({
+            code: 'FORBIDDEN',
+            message: 'Cannot compare sensitive configuration.',
+          }),
+        );
+      }
+  }
+  expect(() =>
+    assertComparableConfig({ click_token_from: 'column' }, new Set(['click_token_from'])),
+  ).toThrow();
+});
+
+it('reviews every catalogue and readable connector schema key caught by the credential guard', () => {
+  // Piece installation metadata names credentials and OAuth token handling.
+  // The sample assertion holds a token itself, unlike a mapped column name.
+  const protectedPaths = [
+    'piece.auth_props.credential',
+    'piece.setup.auth.tokenAuth',
+    'piece.setup.auth.tokenInputs',
+    'piece.setup.auth.tokenUrl',
+    'piece.triggers.signature.credential',
+    'samples.expect.activity.attribution.clickToken',
+  ];
+  for (const kind of [...Object.keys(CONNECTORS), 'catalogue']) {
+    const connector = CONNECTORS[kind];
+    const refused = new Set<string>();
+    function walk(node: unknown, path: string) {
+      if (!node || typeof node !== 'object') return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== 'properties') {
+          walk(value, path);
+          continue;
+        }
+        for (const [name, child] of Object.entries(value)) {
+          const probe = { [name]: 'probe' };
+          try {
+            if (connector) assertComparableConnectionConfig(connector, probe);
+            else assertComparableConfig(probe);
+          } catch (error) {
+            expect(error).toMatchObject({ code: 'FORBIDDEN' });
+            refused.add(path + name);
+          }
+          walk(child, `${path}${name}.`);
+        }
+      }
+    }
+    walk(
+      z.toJSONSchema(connector?.configSchema ?? Mapping, { io: 'input', unrepresentable: 'any' }),
+      '',
+    );
+    expect([...refused].sort(), kind).toEqual(
+      kind === 'catalogue'
+        ? protectedPaths
+        : kind === 'generic'
+          ? protectedPaths.map((k) => `mapping.${k}`)
+          : [],
+    );
   }
 });

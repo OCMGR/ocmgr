@@ -438,7 +438,10 @@ describe.skipIf(databaseUrl() === null)('conditional edits from public reads', (
             const id = await seedConnection(tx, 'enrichment');
             await tx
               .update(schema.connections)
-              .set({ config: { connector: 'enrichment', provider }, credentialsEnc: 'stored' })
+              .set({
+                config: { connector: 'enrichment', provider },
+                credentialsEnc: Buffer.from('stored'),
+              })
               .where(eq(schema.connections.id, id));
           }
         });

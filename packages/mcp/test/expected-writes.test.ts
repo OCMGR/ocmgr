@@ -3,6 +3,7 @@ import { createSink, updateTrackedLink } from '@ocmgr/engine';
 import { eq, type SQL, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type AuthHarness, authHarness } from '../../auth/test/harness.js';
+import { mappingById } from '../../connectors/catalogue/src/load.js';
 import { databaseUrl, seedConnection } from '../../db/test/harness.js';
 import { invokeTool } from '../src/agent-privacy.js';
 import type { ToolContext } from '../src/context.js';
@@ -29,6 +30,35 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
   afterAll(async () => {
     vi.unstubAllEnvs();
     await h?.close();
+  });
+
+  it('replaces an inline attribution mapping using the config returned by get_connection', async () => {
+    const tools = sweepTools(h.t, '');
+    const ws = await h.workspace('Attribution mapping');
+    const ctx = { ...tools.context(ws, false), surface: 'web' as const };
+    const mapping = structuredClone(mappingById('generic-users-activities'));
+    const activities = mapping.streams.activities;
+    if (!activities) throw new Error('Missing activities stream');
+    activities.activity_attribution = { click_token_from: 'event_id' };
+    // Keep the canonical examples, without the separate token-value assertions.
+    mapping.samples = mapping.samples.slice(0, 2);
+    const { id } = (await call(ctx, 'create_connection', {
+      kind: 'generic',
+      name: 'Events',
+      config: { mapping },
+    })) as { id: string };
+    const read = async () =>
+      (await call(ctx, 'get_connection', { id })) as { config: { mapping: unknown } };
+    const saved = await read();
+    expect(saved.config.mapping).toMatchObject({
+      streams: { activities: { activity_attribution: { click_token_from: 'event_id' } } },
+    });
+    await call(ctx, 'update_connection', {
+      id,
+      config: { mapping: 'generic-users-activities' },
+      expected: { config: { mapping: saved.config.mapping } },
+    });
+    expect((await read()).config.mapping).toBe('generic-users-activities');
   });
 
   it('checks only named fields in every writer, including preview and missing rows', async () => {
@@ -209,17 +239,40 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
         sentinel,
       );
     });
-    for (const token of ['right', 'wrong'])
-      await expect(
-        call(ctx, 'update_connection', {
-          id: ids.connection,
-          status: 'paused',
-          expected: { config: { token } },
-        }),
-      ).rejects.toMatchObject({
-        code: 'FORBIDDEN',
-        message: 'Cannot compare sensitive configuration.',
-      });
+    // Simulate a legacy row with nested secrets. Equal and unequal guesses
+    // must be indistinguishable, even if preparation checks expectedConfig.
+    const legacy = await ctx.run(async (tx) => {
+      const id = await seedConnection(tx, 'github');
+      await tx
+        .update(schema.connections)
+        .set({
+          config: {
+            connector: 'github',
+            org: 'sweep',
+            token: 'test-token',
+            nested: { clientSecret: 'test-token', api_key: 'test-token' },
+          },
+        })
+        .where(eq(schema.connections.id, id));
+      return id;
+    });
+    for (const token of ['test-token', 'wrong'])
+      for (const guards of [
+        { expected: { config: { token } } },
+        { expected: { config: { nested: { clientSecret: token } } } },
+        { expected: { config: { nested: { api_key: token } } } },
+        { expected: { config: { nested: { api_key: token } } }, expectedConfig: {} },
+      ])
+        await expect(
+          call(ctx, 'update_connection', {
+            id: legacy,
+            status: 'paused',
+            ...guards,
+          }),
+        ).rejects.toMatchObject({
+          code: 'FORBIDDEN',
+          message: 'Cannot compare sensitive configuration.',
+        });
     const changes = await watchTables(h.t);
     for (const [name, ref, before, after, other, context = ctx] of rows) {
       const edit = (patch: Input) => call(context, name, { ...ref, ...patch });

@@ -92,6 +92,7 @@ type View = ReturnType<typeof mountAt>;
 type Data = (value: string, other: boolean) => object;
 type Row = {
   form: string;
+  entry?: string;
   route: string;
   read: string;
   write?: string;
@@ -661,9 +662,39 @@ const rows: Row[] = [
     closes: 'Returns to report',
   },
 
+  {
+    form: 'LinkDialog',
+    entry: 'list',
+    route: '/links',
+    read: '/v1/tracked-links',
+    write: `/v1/tracked-links/${room}`,
+    setup: () =>
+      get('/v1/stats', {
+        ...STATS,
+        trackedLinks: { enabled: true, hosts: [{ host: 'go.example.org', kind: 'pool' }] },
+      }),
+    data: (v, o) => ({
+      links: [{ ...link, channel: o ? 'docs' : 'newsletter', note: 'abc', campaign: v }],
+    }),
+    item: 'links',
+    scope: 'Edit link',
+    open: async ({ user }) => {
+      await user.click(
+        await screen.findByRole('button', { name: 'Actions for go.example.org/news' }),
+      );
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    },
+    cancel: 'Cancel',
+    closes: 'Returns to list',
+    field: 'Campaign',
+    other: ['Channel', 'docs'],
+    save: 'Save',
+    body: { id: room, campaign: 'mine' },
+  },
   ...[true, false].map(
     (dialog): Row => ({
       form: dialog ? 'LinkDialog' : 'Note',
+      entry: 'detail',
       route: `/links/${room}`,
       read: `/v1/tracked-links/${room}`,
       setup: () =>
@@ -1017,26 +1048,35 @@ const rows: Row[] = [
     body: { name: 'mine' },
     closes: 'Returns to tag list',
   },
-  {
-    form: 'CustomFieldRow',
-    item: 'customFields',
-    route: member,
-    read: person,
-    write: `${person}/custom-fields`,
-    method: 'post',
-    data: (v) => ({
-      ...MEMBER,
-      customFields: [{ key: 'plan', name: 'Plan', valueType: 'string', value: v }],
+  ...['profile', 'merged', 'revealed'].map(
+    (entry): Row => ({
+      entry,
+      form: 'CustomFieldRow',
+      item: 'customFields',
+      route: entry === 'merged' ? '/members/old-id' : member,
+      read: entry === 'merged' ? '/v1/members/old-id' : person,
+      write: `${person}/custom-fields`,
+      method: 'post',
+      data: (v) => ({
+        ...MEMBER,
+        ...(entry === 'merged' ? { requestedMemberId: 'old-id' } : {}),
+        emailsMasked: ['a***@example.com'],
+        customFields: [{ key: 'plan', name: 'Plan', valueType: 'string', value: v }],
+      }),
+      open: async (v) => {
+        if (entry === 'revealed') await button('Show addresses')(v);
+        await button('Edit Plan')(v);
+      },
+      reopen: button('Edit Plan'),
+      field: 'Edit Plan',
+      conflict: 'Plan',
+      other: one,
+      cancel: 'Cancel',
+      save: 'Save',
+      body: { field: 'plan', value: 'mine' },
+      closes: 'Returns to profile',
     }),
-    open: button('Edit Plan'),
-    field: 'Edit Plan',
-    conflict: 'Plan',
-    other: one,
-    cancel: 'Cancel',
-    save: 'Save',
-    body: { field: 'plan', value: 'mine' },
-    closes: 'Returns to profile',
-  },
+  ),
   {
     form: 'CorrectValue',
     cancel: 'Cancel',
@@ -1152,14 +1192,16 @@ const rows: Row[] = [
     body: { name: 'mine' },
     closes: 'Returns to report',
   },
-  ...['Notes.NoteCard', 'member/notes.NoteCard'].map(
-    (form): Row => ({
-      form,
-      route: form === 'Notes.NoteCard' ? org : member,
+  ...[org, member, '/segments?open=seg-1&tab=notes', 'All notes'].map(
+    (route): Row => ({
+      form: route === member ? 'member/notes.NoteCard' : 'Notes.NoteCard',
+      route: route === 'All notes' ? org : route,
+      entry: route,
       read: '/v1/notes',
       item: 'notes',
       write: '/v1/notes/n1',
       data: (v) => ({
+        nextCursor: route === 'All notes' ? 'next' : null,
         notes: [
           {
             id: 'n1',
@@ -1169,7 +1211,21 @@ const rows: Row[] = [
           },
         ],
       }),
-      open: button('Edit'),
+      ...(route === 'All notes'
+        ? {
+            scope: 'All notes',
+            open: async ({ user }) => {
+              if (!screen.queryByRole('dialog', { name: 'All notes' }))
+                await user.click(await screen.findByRole('button', { name: 'All notes' }));
+              await user.click(
+                await within(await screen.findByRole('dialog', { name: 'All notes' })).findByRole(
+                  'button',
+                  { name: 'Edit' },
+                ),
+              );
+            },
+          }
+        : { open: button('Edit') }),
       field: 'Edit note',
       conflict: 'Note',
       other: one,
@@ -1401,6 +1457,8 @@ const rows: Row[] = [
 // Every screen must specify an exact precondition or explain why its write
 // uses a different contract. Values here come from the fixture's read.
 const excluded: Record<string, string> = {
+  ReportTagEditor:
+    'add_tags and remove_tags merge under the report lock, preserving concurrent tags across the batch.',
   SamlProviderSheet: 'SSO provider replacement includes write-only credentials.',
   SsoProviderSheet: 'SSO provider replacement includes write-only credentials.',
   Builder: 'Outcome plans already require their revision.',
@@ -1471,7 +1529,6 @@ const guards: Record<string, [string, (base: string) => object]> = {
     'update_connection',
     (v) => ({ config: { form_mode: 'all', form_overrides: { survey: { identity_field: v } } } }),
   ],
-  ReportTagEditor: ['update_report', () => ({ tags: ['Board'] })],
   LinkDialog: ['update_tracked_link', (v) => ({ campaign: v })],
   Note: ['update_tracked_link', (v) => ({ note: v })],
   DestinationForm: ['update_destination', (v) => ({ config: { workflow: v } })],
@@ -1523,7 +1580,7 @@ function value(el: HTMLElement) {
     : (el as HTMLInputElement).value;
 }
 
-it.each(rows)('$form preserves edits through refresh and save', async (row) => {
+it.each(rows)('$form $entry preserves edits through refresh and save', async (row) => {
   const [original, mine, remote] = row.values ?? ['old', 'mine', 'new'];
   let current = original;
   let other = false;
@@ -1802,12 +1859,11 @@ it('covers every screen component using useEditForm', () => {
     found.push(...components);
   }
   expect([...Object.keys(guards), ...Object.keys(excluded)].sort()).toEqual(
-    rows.map((r) => r.form).sort(),
+    [...new Set(rows.map((r) => r.form))].sort(),
   );
   for (const reason of Object.values(excluded)) expect(reason.trim()).not.toBe('');
   expect(found.sort()).toEqual(
-    rows
-      .map((row) => row.form)
+    [...new Set(rows.map((row) => row.form))]
       .filter((name) => !name.startsWith('SinkForm.') && name !== 'Preferences.events')
       .sort(),
   );
@@ -1883,5 +1939,57 @@ it.each([true, false])(
     if (!tool) throw new Error('Missing preferences schema');
     for (const body of requests)
       tool.input.shape.expected.parse((body as { expected: unknown }).expected);
+  },
+);
+
+it.each(['Row', 'ReportDetail'])(
+  '%s keeps the draft when a rename no longer matches the search',
+  async (form) => {
+    const row = rows.find((r) => r.form === form);
+    if (!row?.write) throw new Error(form);
+    row.setup?.();
+    const tag = form === 'Row';
+    let name = 'October';
+    const sent: unknown[] = [];
+    server.use(
+      http.get(row.read, ({ request }) => {
+        const query = new URL(request.url).searchParams.get('query') ?? '';
+        return HttpResponse.json(
+          tag && !name.includes(query) ? { tags: [], total: 0, limit: 200 } : row.data(name, false),
+        );
+      }),
+      http.patch(row.write, async ({ request }) => {
+        sent.push(await request.json());
+        if (sent.length === 1) {
+          name = 'November';
+          return HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Review name' } },
+            { status: 409 },
+          );
+        }
+        name = 'December';
+        return HttpResponse.json(
+          (row.data(name, false) as Record<string, object[]>)[tag ? 'tags' : 'reports']?.[0],
+        );
+      }),
+    );
+    const view = mountAt(row.route);
+    const search = await screen.findByLabelText(tag ? 'Search tags' : 'Search reports');
+    fireEvent.change(search, { target: { value: 'October' } });
+    await row.open?.(view, name);
+    const field = await screen.findByLabelText(row.field);
+    const save = screen.getByRole('button', { name: row.save });
+    fireEvent.change(field, { target: { value: 'December' } });
+    await view.user.click(save);
+    const reset = await screen.findByRole('button', { name: /Reset conflicting edits/ });
+    expect(field).toHaveValue('December');
+    await view.user.click(reset);
+    expect(field).toHaveValue('November');
+    fireEvent.change(field, { target: { value: 'December' } });
+    await view.user.click(save);
+    await waitFor(() => expect(field).not.toBeInTheDocument());
+    expect(sent).toEqual(
+      ['October', 'November'].map((base) => ({ name: 'December', expected: { name: base } })),
+    );
   },
 );
