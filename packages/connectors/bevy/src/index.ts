@@ -221,7 +221,7 @@ export function createBevyConnector(
         );
         return {
           ok: true,
-          message: 'Bevy user and chapter reads succeeded; production coverage remains unverified.',
+          message: 'Bevy users and chapters are readable. Full coverage was not checked.',
           details: {
             users: users.rows.length,
             chapters: chapters.rows.length,

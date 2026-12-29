@@ -500,13 +500,14 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
           <div className="flex items-center gap-2 px-3 py-2">
             <TextInput
               aria-label="New status"
+              disabled={busy}
               placeholder="e.g. Contacted"
               value={draft}
               maxLength={40}
               autoFocus
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   add();
                 }

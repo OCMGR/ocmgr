@@ -247,6 +247,12 @@ compromise away from both. Tell the user in those words, and tell them where it
 belongs: a password manager. `ocmgr restore-test` is how it is proved, and
 that is the one moment the private half comes near the machine.
 
+Offer to sign the backups too: it is what lets a restore tell that nobody
+replaced one in the bucket. `deploy/.env.example` has the command that prints
+`OCMGR_BACKUP_SIGNING_KEY` and `OCMGR_BACKUP_VERIFY_KEYS`. Put both in
+`deploy/.env`, and have the user keep the second beside the age private half.
+`backup_target` then says the backups `are signed`.
+
 ## Step 8 — the agent connector
 
 With a `--domain`, the instance is its own OAuth authorization server and every

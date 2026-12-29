@@ -971,3 +971,63 @@ it('places since/until on the strip by date, clipping a range that starts before
     rangeLabel: `Showing up to ${fmt(day(-45))}`,
   });
 });
+
+it('applies the last title edit even if the filter menu closes before the debounce', async () => {
+  const { user, router } = mountAt('/activity?view=all&title=old');
+  const trigger = await screen.findByRole('button', { name: 'Filter · 1' });
+  await user.click(trigger);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Title contains' }), {
+    target: { value: ' New topic ' },
+  });
+  await user.click(trigger);
+  expect(screen.queryByRole('searchbox', { name: 'Title contains' })).toBeNull();
+  await waitFor(() => expect(router.state.location.search.title).toBe('New topic'));
+  await waitFor(() =>
+    expect(
+      calls.some(
+        ({ url }) =>
+          url.searchParams.get('title') === 'New topic' &&
+          url.searchParams.get('include')?.includes('actor'),
+      ),
+    ).toBe(true),
+  );
+});
+
+it('cancels a pending title search when clearing filters', async () => {
+  rows = [];
+  const { user, router } = mountAt('/activity?view=all&source=github');
+  const clear = await screen.findByRole('button', { name: 'Clear filters' });
+  await user.click(screen.getByRole('button', { name: 'Filter' }));
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Title contains' }), {
+    target: { value: 'Discarded' },
+  });
+  await user.click(clear);
+  await waitFor(() => expect(router.state.location.search).toEqual({ view: 'all' }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  });
+  expect(calls.some(({ url }) => url.searchParams.has('title'))).toBe(false);
+});
+
+it('does not redraw the feed while a title is being typed', async () => {
+  const { user, queryClient } = mountAt('/activity?view=all');
+  await screen.findByText('Question a');
+  await user.click(screen.getByRole('button', { name: 'Filter' }));
+  const box = screen.getByRole('searchbox', { name: 'Title contains' });
+  let reads = 0;
+  const feeds = queryClient.getQueriesData<{ pages?: { events: ActivityEvent[] }[] }>({
+    queryKey: ['activity-feed'],
+  });
+  const shown = feeds.flatMap(([, data]) => data?.pages?.flatMap((page) => page.events) ?? []);
+  expect(shown).not.toEqual([]);
+  for (const row of shown)
+    Object.defineProperty(row, 'title', {
+      get: () => {
+        reads += 1;
+        return 'Question a';
+      },
+    });
+  fireEvent.change(box, { target: { value: 'Launch' } });
+  expect(box).toHaveValue('Launch');
+  expect(reads).toBe(0);
+});

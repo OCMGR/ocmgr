@@ -49,7 +49,8 @@ export function routingDraftSearch(search: Record<string, unknown>) {
   const actorTag = filterText(search.actor_tag);
   return {
     ...(isDraftField(source) ? { source } : {}),
-    ...(isDraftField(type) ? { type } : {}),
+    // Activity types have no length cap. Dropping one would match every event.
+    ...(type !== undefined ? { type } : {}),
     ...(tones.includes(search.tone as Tone) ? { tone: search.tone as Tone } : {}),
     ...(isDraftField(tag) ? { tag } : {}),
     ...(isDraftField(actorTag) ? { actor_tag: actorTag } : {}),

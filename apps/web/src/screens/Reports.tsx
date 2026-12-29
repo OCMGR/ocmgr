@@ -674,9 +674,7 @@ function ReportDetail({
   // the saved definition, so saving a title cannot freeze a run's dates.
   const caption = result.data?.caption ?? report.description;
   const definition = caption?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report';
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(report.name);
-  const [description, setDescription] = useState(report.description ?? '');
+  const [editing, setEditing] = useState<{ name: string; description: string }>();
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState<string>();
   const [error, setError] = useState<string>();
@@ -745,7 +743,9 @@ function ReportDetail({
                   <MenuItem
                     onClick={() => {
                       close();
-                      setEditing(true);
+                      setEditing(
+                        editing ?? { name: report.name, description: report.description ?? '' },
+                      );
                     }}
                   >
                     Edit report
@@ -779,30 +779,30 @@ function ReportDetail({
                 // `description ?? …` fallback would then read as a blank line.
                 {
                   id: report.id,
-                  name,
-                  description: description.trim() === '' ? null : description,
+                  name: editing.name,
+                  description: editing.description.trim() === '' ? null : editing.description,
                   params: draft,
                 },
-                { onSuccess: () => setEditing(false) },
+                { onSuccess: () => setEditing(undefined) },
               );
             }}
           >
             <Field label="Name">
               <TextInput
                 disabled={save.isPending}
-                value={name}
+                value={editing.name}
                 maxLength={160}
                 required
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
               />
             </Field>
             <Field label="Definition">
               <Textarea
                 disabled={save.isPending}
-                value={description}
+                value={editing.description}
                 maxLength={1000}
                 rows={3}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => setEditing({ ...editing, description: e.target.value })}
               />
             </Field>
             {Object.keys(draft).length > 0 && (
@@ -814,7 +814,11 @@ function ReportDetail({
               <Control type="submit" variant="solid" disabled={save.isPending || incomplete}>
                 Save changes
               </Control>
-              <Control variant="ghost" disabled={save.isPending} onClick={() => setEditing(false)}>
+              <Control
+                variant="ghost"
+                disabled={save.isPending}
+                onClick={() => setEditing(undefined)}
+              >
                 Cancel
               </Control>
             </div>

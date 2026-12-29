@@ -2,7 +2,7 @@
  * The rule form's Source list comes from the workspace's own connections,
  * so rules copied from Activity can select any connected source kind.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection } from '../src/api/client.js';
@@ -125,6 +125,38 @@ describe('the rule form', () => {
     await waitFor(() => expect(source).toHaveValue('generic'));
     const connected = within(source).getByRole('group', { name: 'Connected here' });
     expect(within(connected).getByRole('option', { name: 'Push API (Docs test webhooks)' }));
+  });
+
+  it('keeps the selected event on its source when the busiest connection changes', async () => {
+    let count = 1;
+    server.use(
+      http.get('/v1/connections', () =>
+        HttpResponse.json({
+          connections: [
+            conn('github', 'Issues', { identityCount: 20 }),
+            conn('slack', 'Team', { identityCount: count }),
+          ],
+        }),
+      ),
+    );
+    const { user, queryClient } = mountAt('/settings?section=routing&rule=new');
+    const source = await screen.findByLabelText('Source');
+    await pickSlackTarget(user, 'C0WINS');
+    await user.selectOptions(screen.getByLabelText('Event type'), 'issue');
+    count = 40;
+    await act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
+    await waitFor(() =>
+      expect(
+        within(source).getByRole('group', { name: 'Connected here' }).querySelector('option'),
+      ).toHaveValue('slack'),
+    );
+    expect(source).toHaveValue('github');
+    await user.click(screen.getByRole('button', { name: 'Create rule' }));
+    await waitFor(() =>
+      expect(
+        recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+      ).toMatchObject({ source: 'github', event_types: ['issue'] }),
+    );
   });
 
   it('carries the source of the activity in view into a rule copied from a tag', async () => {

@@ -1536,7 +1536,14 @@ exit 1
     await expect(
       overlayDecisions(
         target.url,
-        { path: junk, origin: junk, manifest: null, encrypted: false, cleanup: async () => {} },
+        {
+          path: junk,
+          origin: junk,
+          manifest: null,
+          encrypted: false,
+          authenticated: false,
+          cleanup: async () => {},
+        },
         null,
       ),
     ).rejects.toMatchObject({

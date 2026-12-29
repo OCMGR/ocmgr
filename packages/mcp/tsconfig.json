@@ -49,6 +49,7 @@
       "@ocmgr/chart-theme": ["../chart-theme/src/index.ts"],
       "@ocmgr/pieces-host": ["../pieces/host/src/index.ts"],
       "@ocmgr/connectors": ["../connectors/registry/src/index.ts"],
+      "@ocmgr/core/text": ["../core/src/text.ts"],
       "@ocmgr/db/system": ["../db/src/system.ts"],
       "@ocmgr/telemetry": ["../telemetry/src/index.ts"],
       "@ocmgr/fixtures": ["../../fixtures/src/index.ts"],

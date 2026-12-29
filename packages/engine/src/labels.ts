@@ -20,7 +20,12 @@
  *    name, case-insensitively, because a push and a CLI call and a CSV column
  *    all say "champion" and none of them knows a uuid.
  */
-import { type Actor, customFieldValueProblem, type LabelAssertion } from '@ocmgr/core';
+import {
+  type Actor,
+  customFieldValueProblem,
+  type LabelAssertion,
+  segmentReferencesTag,
+} from '@ocmgr/core';
 import {
   anyEstimateDisproved,
   lockSegmentRows,
@@ -636,22 +641,12 @@ async function segmentsUsingTag(
     .from(schema.segments)
     .where(isNull(schema.segments.deletedAt));
   const resolve = filterReferences(tx, 'legacy');
-  const references = (value: unknown): boolean => {
-    if (Array.isArray(value)) return value.some(references);
-    if (!value || typeof value !== 'object') return false;
-    const node = value as Record<string, unknown>;
-    if (
-      ['contact.tags', 'organisation.tags'].includes(String(node.field)) &&
-      Array.isArray(node.value) &&
-      node.value.includes(tagId)
-    )
-      return true;
-    if (Array.isArray(node.tags) && node.tags.includes(tagId)) return true;
-    return Object.values(node).some(references);
-  };
   const affected: { id: string; name: string }[] = [];
   for (const row of rows)
-    if (references(await resolve(row.definition)) || references(await resolve(row.statuses)))
+    if (
+      segmentReferencesTag(await resolve(row.definition), tagId) ||
+      segmentReferencesTag(await resolve(row.statuses), tagId)
+    )
       affected.push({ id: row.id, name: row.name });
   return affected.sort((a, b) => a.name.localeCompare(b.name));
 }

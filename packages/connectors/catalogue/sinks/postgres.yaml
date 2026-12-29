@@ -145,9 +145,8 @@ sink:
     humanSteps: []
     verify:
       description: >-
-        Run the pinned piece in isolation and check the credentials are accepted.
-        This is a sink-only connection: it has no backfill recipe and no trigger,
-        so there is nothing to read a page of.
+        Checks that PostgreSQL accepts the credentials. Verify the destination
+        afterward to check its table.
 
   key_property_hint: >-
     Set mark_merges to true to flag retired IDs and blank their profile fields. Add a nullable Boolean merged column before enabling this on an existing table.

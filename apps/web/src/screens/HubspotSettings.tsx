@@ -6,8 +6,10 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { recordConnectionSettings } from '../api/queries/connections.js';
 import { verifyConnection } from '../api/verification.js';
 import { docsUrl } from '../lib/docs.js';
+import { useFieldEdits } from '../lib/use-field-edits.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, TextInput } from '../ui/Field.js';
@@ -109,10 +111,12 @@ export function HubspotSettings({
   config: Record<string, unknown>;
 }) {
   const cache = useQueryClient();
-  const [saved, setSaved] = useState(() => savedChoices(config));
-  const [choices, setChoices] = useState(saved);
+  const saved = savedChoices(config);
+  const contact = useFieldEdits(saved.contact);
+  const company = useFieldEdits(saved.company);
+  const choices = { contact, company };
   const [stored, setStored] = useState(false);
-  const dirty = JSON.stringify(saved) !== JSON.stringify(choices);
+  const dirty = contact.dirty || company.dirty;
   const save = useMutation({
     mutationFn: async () => {
       setStored(false);
@@ -122,7 +126,7 @@ export function HubspotSettings({
           Object.fromEntries(
             Object.entries(fields).map(([key, fallback]) => [
               key,
-              choices[kind as keyof Choices][key]?.trim() || fallback,
+              choices[kind as keyof Choices].values[key]?.trim() || fallback,
             ]),
           ),
         ]),
@@ -133,22 +137,16 @@ export function HubspotSettings({
         );
       // Send concrete defaults: the stored map then says what was effective,
       // rather than depending on the defaults of the release that reads it.
-      await unwrap(
+      const updated = await unwrap(
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
           body: { config: { hubspotProperties: effective } },
         }),
       );
-      const normalized = Object.fromEntries(
-        Object.entries(choices).map(([kind, fields]) => [
-          kind,
-          Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value.trim()])),
-        ]),
-      ) as Choices;
-      setChoices(normalized);
-      setSaved(normalized);
       setStored(true);
-      void cache.invalidateQueries({ queryKey: ['connection', connectionId] });
+      recordConnectionSettings(cache, updated);
+      contact.reset();
+      company.reset();
       return verifyConnection(connectionId, 'piece:hubspot');
     },
     onSettled: () => {
@@ -182,17 +180,14 @@ export function HubspotSettings({
                     label={`${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`}
                   >
                     <TextInput
-                      value={choices[kind][key] ?? ''}
+                      value={choices[kind].values[key] ?? ''}
                       placeholder={fallback}
                       disabled={save.isPending}
                       maxLength={128}
                       onChange={(event) => {
                         // What the last save said was about the values before this edit.
                         save.reset();
-                        setChoices((previous) => ({
-                          ...previous,
-                          [kind]: { ...previous[kind], [key]: event.target.value },
-                        }));
+                        choices[kind].set(key, event.target.value);
                       }}
                     />
                   </Field>

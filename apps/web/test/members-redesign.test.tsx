@@ -11,6 +11,22 @@ beforeEach(reset);
 const tableRequests = () =>
   recorded.filter((r) => r.path === '/v1/members' && r.search.has('include'));
 const posts = (path: string) => recorded.filter((r) => r.method === 'POST' && r.path === path);
+it('uses the visible member search for export and segment preview before the debounce', async () => {
+  const { user } = mountAt('/members?source=github&q=Old');
+  const save = await screen.findByRole('button', { name: 'Save as segment' });
+  const input = screen.getByRole('searchbox', { name: 'Search members' });
+  const link = screen.getByRole('link', { name: 'Export' }) as HTMLAnchorElement;
+  fireEvent.change(input, { target: { value: '' } });
+  expect(new URL(link.href).searchParams.has('query')).toBe(false);
+  fireEvent.change(input, { target: { value: '  María  ' } });
+  expect(new URL(link.href).searchParams.get('query')).toBe('María');
+  await user.click(save);
+  await waitFor(() => expect(posts('/v1/segments/preview')).toHaveLength(1));
+  expect(bodyOf(posts('/v1/segments/preview')[0]).filter).toMatchObject({
+    all: expect.arrayContaining([{ field: 'contact.search', op: 'contains', value: 'María' }]),
+  });
+});
+
 function people(count = 2) {
   server.use(
     http.get('/v1/members', ({ request }) => {

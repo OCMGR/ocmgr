@@ -12,7 +12,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { backupAndRecord } from '../src/commands/backup.js';
-import { backupTools, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
+import { backupSigningKey, backupTools, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
 
 const tools = backupTools();
 const token = 'fixture-session-token-must-not-enter-backup-history';
@@ -83,6 +83,7 @@ describe.skipIf(databaseUrl() === null || !tools.all || !hasPostQuantumAge())(
               dir,
               // A bucket is refused without a recipient (ADR 0014).
               recipient: pqRecipient,
+              signingKey: backupSigningKey,
               s3: {
                 bucket: 'fixture',
                 prefix: '',

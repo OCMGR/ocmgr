@@ -286,7 +286,8 @@ export function SizeCheck({
   const change = d.change ?? usualChange;
   const size = sizes.find((s) => s.change === change);
   const quicker = sizes.find((s) => s.change > change && s.days !== null && s.days <= longTest);
-  const long = !size?.days || size.days > longTest;
+  const savedTarget = d.people !== size?.people ? d.people : undefined;
+  const long = size && (size.days === null || size.days > longTest);
   const rows = size && [
     [
       'People needed',
@@ -298,15 +299,19 @@ export function SizeCheck({
   return (
     <div className="flex flex-col gap-2">
       <p className="text-row font-semibold text-ink">
-        {size?.days
-          ? `You’d have an answer in about ${span(size.days)}`
-          : 'Nobody has qualified in the last 60 days'}
+        {!size
+          ? 'No estimate for this change'
+          : size.days === null
+            ? 'Nobody has qualified in the last 60 days'
+            : savedTarget
+              ? `Current estimate for ${size.people.toLocaleString()} people is about ${span(size.days)}`
+              : `You’d have an answer in about ${span(size.days)}`}
       </p>
       <p className="text-fine text-muted">
         {!!monthly &&
           `${monthly.toLocaleString()} ${monthly === 1 ? 'person' : 'people'} a month qualify. `}
         {baseline === null
-          ? 'Too few have finished to know how many succeed, so this assumes half.'
+          ? 'Too few have finished to know how many succeed, so this uses a conservative estimate.'
           : `${Math.round(baseline * 100)}% succeed today.`}
       </p>
       <div className="flex items-center justify-between gap-3 text-base text-ink">
@@ -325,6 +330,12 @@ export function SizeCheck({
           ))}
         </Select>
       </div>
+      {savedTarget && (
+        <p className="text-fine text-muted">
+          Saved target of {savedTarget.toLocaleString()} people. Changing the test will recalculate
+          it.
+        </p>
+      )}
       <dl>
         {rows?.map(([label, value]) => (
           <div key={label} className="flex min-h-8 items-center justify-between gap-3 text-base">

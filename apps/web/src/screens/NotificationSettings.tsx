@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
@@ -13,7 +13,7 @@ import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, panelStack, textLink } from '../ui/primitives.js';
+import { Control, cx, panelStack, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 
 type Settings = NonNullable<Json200<'get_attention_preferences'>['settings']>;
@@ -35,9 +35,16 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
     queryFn: async () =>
       unwrap(await api.GET('/v1/attention-notifications', { params: { query: { target } } })),
   });
+  const save = useMutation({
+    mutationFn: async (body: Settings) =>
+      unwrap(await api.PUT('/v1/attention-notifications', { body })),
+    onSuccess: (value) => {
+      client.setQueryData(queryKey, value);
+    },
+  });
   return (
     <Overlay side mobile="fullscreen" title="Needs attention notifications" onClose={close}>
-      <div className={panelStack}>
+      <fieldset className={cx(panelStack, 'min-w-0')} disabled={save.isPending}>
         {owner && (
           <Segmented
             label="Notification settings"
@@ -46,7 +53,11 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
               { value: 'workspace', label: 'Workspace alerts' },
             ]}
             value={target}
-            onChange={set}
+            onChange={(next) => {
+              set(next);
+              // Switching back opens the saved settings, so an earlier failure no longer applies.
+              save.reset();
+            }}
           />
         )}
         {owner && target === 'workspace' && (
@@ -68,28 +79,28 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
             key={target}
             target={target}
             saved={prefs.data.settings}
-            onSaved={(value) => {
-              client.setQueryData(queryKey, value);
-              close();
-            }}
+            onSave={(body) => save.mutate(body, { onSuccess: close })}
+            failed={save.isError}
           />
         ) : prefs.isError ? (
           <LoadError what="preferences" onRetry={() => void prefs.refetch()} />
         ) : (
           <p className="text-muted">Checking settings…</p>
         )}
-      </div>
+      </fieldset>
     </Overlay>
   );
 }
 function Preferences({
   target,
   saved,
-  onSaved,
+  onSave,
+  failed,
 }: {
   target: Settings['target'];
   saved: Settings | null;
-  onSaved: (value: Json200<'get_attention_preferences'>) => void;
+  onSave: (body: Settings) => void;
+  failed: boolean;
 }) {
   const personal = target === 'personal';
   const connections = useConnections();
@@ -105,33 +116,30 @@ function Preferences({
   const [first, setFirst] = useState(saved?.first_failure ?? false);
   const [daily, setDaily] = useState<NonNullable<Settings['daily']>>(saved?.daily ?? []);
   const [summary, setSummary] = useState(saved?.summary ?? false);
-  const [time, setTime] = useState(saved?.time ?? '09:00');
+  const savedTime = saved?.time ?? '09:00';
+  const [time, setTime] = useState(savedTime);
+  const validTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+  const timeError = personal && enabled && summary && !validTime;
+  const timeErrorId = useId();
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const savedZone = saved?.timezone ?? deviceZone;
   // The saved zone stays until the reader picks another: they may be travelling.
   const [chosenZone, setChosenZone] = useState<string>();
   const offerDevice = !sameZone(savedZone, deviceZone);
   const timezone = offerDevice && chosenZone === deviceZone ? deviceZone : savedZone;
-  const save = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.PUT('/v1/attention-notifications', {
-          body: {
-            target,
-            connection,
-            destination: dest,
-            enabled,
-            events,
-            daily: personal && summary ? daily : [],
-            first_failure: !personal && first,
-            summary,
-            time,
-            timezone,
-          },
-        }),
-      ),
-    onSuccess: onSaved,
-  });
+  const submit = () =>
+    onSave({
+      target,
+      connection,
+      destination: dest,
+      enabled,
+      events,
+      daily: personal && summary ? daily : [],
+      first_failure: !personal && first,
+      summary,
+      time: validTime ? time : savedTime,
+      timezone,
+    });
   return (
     <>
       <SectionHeading
@@ -261,6 +269,8 @@ function Preferences({
                 <TextInput
                   type="time"
                   aria-label="Summary time"
+                  aria-invalid={timeError}
+                  aria-describedby={timeError ? timeErrorId : undefined}
                   value={time}
                   onChange={(e) => setTime(e.target.value)}
                 />
@@ -277,18 +287,21 @@ function Preferences({
                   </Select>
                 )}
               </div>
+              <ErrorLine id={timeErrorId}>
+                {timeError && 'Choose a time for the weekday summary.'}
+              </ErrorLine>
             </>
           )}
           <div className="flex flex-col gap-1 rounded-panel bg-panel p-3">
             <span className="text-fine text-muted">Preview</span>
             <p>There is an update in Datum · View in Needs attention →</p>
           </div>
-          {save.isError && <ErrorLine>Check your account, connection and permissions.</ErrorLine>}
+          {failed && <ErrorLine>Check your account, connection and permissions.</ErrorLine>}
           <Control
             variant="solid"
             className="self-start"
-            disabled={!dest || save.isPending}
-            onClick={() => save.mutate()}
+            disabled={!dest || timeError}
+            onClick={submit}
           >
             Save preferences
           </Control>

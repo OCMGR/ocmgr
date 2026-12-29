@@ -25,6 +25,7 @@
  *   before anybody types it.
  */
 
+import { segmentReferencesTag } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useCanWrite } from '../api/permissions.js';
@@ -310,16 +311,13 @@ export function Tags() {
 /**
  * What archiving does, said before it is done:
  * the assignments go and do not come back with the name, and a segment whose
- * filter names the tag stops updating. The segments are found in their saved
- * definitions, by the tag's id or its name.
+ * filter or automatic status uses the tag stops updating.
  */
 function ArchiveConsequences({ tag }: { tag: TagRow }) {
   const segments = useSegments();
-  const needles = [tag.id.toLowerCase(), `"${tag.name.toLowerCase()}"`];
-  const using = (segments.data?.segments ?? []).filter((s) => {
-    const saved = JSON.stringify(s.definition ?? {}).toLowerCase();
-    return needles.some((n) => saved.includes(n));
-  });
+  const using = (segments.data?.segments ?? []).filter(
+    (s) => segmentReferencesTag(s.definition, tag.id) || segmentReferencesTag(s.statuses, tag.id),
+  );
   return (
     <span className="flex flex-col gap-2">
       <span>

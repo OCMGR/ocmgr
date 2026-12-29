@@ -1034,7 +1034,10 @@ also need a timestamp. Exclusion headers still prevent one export shape from
 claiming another. These scores describe header similarity, not identity evidence.
 For an activity file, a near spelling helps to choose the stream, but only the
 timestamp is proposed from one. Datum leaves other near spellings unmapped,
-because the column could hold message text.
+because the column could hold message text. If that leaves the plan with no person
+column (`api_contact_id`, `contact_token` or `primary_email`), Datum refuses it.
+Assign one before you accept the plan. For a new connection, pass the edited
+`columns` array with `path` to `ocmgr connection create`, without `mapping: auto`.
 
 Preview without keeping a connection or importing data:
 
@@ -1049,9 +1052,9 @@ rules and derived fields. A null field is unmapped. `files[].columns` reports
 the active assignments; `files[].unknown` names headers that no column claims.
 In a contacts file they remain custom values. In an activity file they can hold
 message text, so Datum does not keep them: `files[].leftOut` names them. The
-exceptions are a `title` of at most 200 characters, and `thread_ref`, `thread`,
-`channel`, `channel_id`, `repo`, `rsvpStatus`, `journeyId` and `milestoneId` when
-the value is an ID, without spaces.
+exceptions are `title`, and `thread_ref`, `thread`, `channel`, `channel_id`,
+`repo`, `rsvpStatus`, `journeyId` and `milestoneId` when the value is an ID,
+without spaces. Datum keeps none of these when the value is over 200 characters.
 
 Existing exact-alias imports continue to work; fuzzy assignments stay
 inactive until accepted. If confidence is too low or no key can be placed,
@@ -1092,10 +1095,11 @@ Use the actual scores returned by the proposal. To change a field, pass the
 complete `columns` array to `ocmgr connection update CONNECTION_ID --config
 '{"columns":[...]}' --json`. Mark an operator correction with `edited: true`;
 the original score remains the detector's evidence, not a new confidence claim.
-Set `field: null` to retain a column of a contacts file as custom data, or to
-leave out a column of an activity file. Repeated headers, duplicate
-target fields, unknown fields and a plan without a usable key are refused.
-Reordering headers is safe. Adding, deleting or renaming a header requires
+Set `field: null` to remove a column's assignment. The rules above for unmapped
+columns then apply: a contacts file keeps the column as custom data, and an
+activity file leaves it out unless it is one of the exceptions. Repeated headers,
+duplicate target fields, unknown fields and a plan without a usable key are
+refused. Reordering headers is safe. Adding, deleting or renaming a header requires
 reviewing a new plan. To explicitly re-detect an existing connection, update
 with `{"mapping":"auto","columns":null}`; this replaces the saved plans.
 A directory path reads only files directly inside it; subdirectories are not
