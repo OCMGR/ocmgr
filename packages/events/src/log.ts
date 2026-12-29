@@ -1287,7 +1287,15 @@ function attemptUpdate(automaticJobId?: string) {
     // kept until this attempt's outcome replaces it.
     lastError: sql`case when ${outboundPublications.unpublishedAt} is null then ${outboundPublications.lastError} end`,
     ...(automaticJobId === undefined
-      ? {}
+      ? {
+          // A person's try at an event automatic publishing still had to send
+          // must not take it away: spent and unowned, it would never be offered
+          // again if this call failed. The claim time keeps it claimable, as
+          // stale-owner recovery does. Stopped and replayed rows stay manual.
+          publishClaimedAt: sql`case when ${automaticClaimable}
+            then coalesce(${outboundPublications.publishClaimedAt}, now())
+            else ${outboundPublications.publishClaimedAt} end`,
+        }
       : { publishJobId: automaticJobId, publishClaimedAt: sql`now()` }),
   };
 }

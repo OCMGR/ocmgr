@@ -46,3 +46,34 @@ What the model leaves out:
 - Retries by a person.
 - A second copy of one event with a different delivery ID. This can happen when ordinary publishing and catch-up run at the same time. The two copies have the same `event_id`. The model can show it with the `NoRepeatOfOneEvent` rule, which no configuration requires.
 - A changed retry schedule in Outpost. The code assumes the default one.
+
+## Publish
+
+One recorded event on its way to Outpost. Two drain jobs, the retry job and a person who publishes by hand all compete for it. Any of them can die at any step.
+Code: `packages/events/src/log.ts`, `publish-batch.ts`, `publish.ts`, `jobs.ts` and `recovery.ts` in the same folder.
+Tests: `packages/events/test/publish-drain.test.ts` runs the faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `SomebodyLeft` | An event that is not published has an owner, can be claimed, used all its attempts, or shows a permanent refusal. |
+| `OncePerHour` | Outpost accepts one event at most once in each hour of its duplicate check. |
+| `PublishedMeansAccepted` | Datum marks an event as published only after Outpost accepted it. |
+| `AttemptLimit` | Automatic publishing does not use more than its attempt limit, whichever process dies. |
+
+The model found one faulty order:
+
+| | Order | Result before the repair |
+|---|---|---|
+| P1 | A person publishes an event by hand before automatic publishing reaches it. The call fails, or the process dies. | Automatic publishing never tried the event again. |
+
+One more configuration switches off a rule that the code already keeps, to show what the rule is for.
+`fail-attempt-after` counts an attempt after the call instead of before it.
+
+What the model leaves out:
+
+- The body of the event, and erasure while it is being sent. `publish-batch.test.ts` tests both.
+- More than one event, the order of events, and the limits on how many events are sent at the same time.
+- A paused subscription, a switched-off event service, and publishing again events that were recorded before the event service was set up.
+- Time. A retry can come at any moment, and an owner can become stale at any moment after its last claim.
+- The receipts for MCP and for Common Room, which have their own state.
+- An event that Outpost accepted, but whose answer was lost for more than one hour. A new attempt then sends it again with the same ID. Receivers must ignore an ID that they already know.
