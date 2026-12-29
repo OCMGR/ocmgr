@@ -539,7 +539,7 @@ export const SEGMENT_FIELDS: readonly SegmentFieldDescriptor[] = [
     type: 'text',
     operators: TITLE_OPERATORS,
     description:
-      'A substring of the **title** a source published for the thing — a pull request’s, an issue’s, a topic’s. Never message text: the words are not stored (ADR 0007), so there is nothing to search.',
+      'A substring of the **title** a source published for the thing — a pull request’s, an issue’s, a topic’s. Never message text: activity records do not hold it (ADR 0007), so there is nothing to search.',
     example: { field: 'activity.title', op: 'contains', value: 'flaky' },
   },
   // --------------------------------------------------------- organisation --

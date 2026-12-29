@@ -140,7 +140,7 @@ export function standardTitleProblem(config: GenericConfig, payload: unknown): s
     if (title === undefined || title === null) continue;
     const parsed = ActivityTitle.safeParse(title);
     if (parsed.success) continue;
-    return `activities[${index}].title: ${parsed.error.issues[0]?.message ?? 'invalid title'}. Send message text as "text", which Datum reads once and does not store.`;
+    return `activities[${index}].title: ${parsed.error.issues[0]?.message ?? 'invalid title'}. Send message text as "text", which is not kept on the activity.`;
   }
   return undefined;
 }

@@ -25,7 +25,7 @@
  *    so a row already in `outbound_events` cannot leak more than it was
  *    recorded with.
  * 3. **Never message text.** ADR 0007 is not a routing rule, it is the product:
- *    ocmgr does not store what people said, so no event can carry it.
+ *    activity records do not hold what people said, so no event can carry it.
  *
  * Versioning: every payload carries `specversion: 'v1'`. A breaking change is a
  * new topic suffix (`member.merged.v2`), never a redefinition of this one — a
@@ -617,7 +617,7 @@ export const CATALOGUE: TopicDefinition[] = [
     topic: 'activity.created',
     schema: ActivityCreated,
     description:
-      'Somebody did something on a connected source. Titles and locations only: Datum never stores message text.',
+      'Somebody did something on a connected source. Says who, what, where and when, not the title or message text.',
     sample: {
       ...base,
       activity_id: A1,
@@ -798,7 +798,7 @@ export const CATALOGUE: TopicDefinition[] = [
     schema: CommonRoomEnvelope,
     derived: true,
     description:
-      'Common Room’s “New activity” shape, rendered from activity.created (version 202506). `content` is always absent: Datum does not store what people said.',
+      'Common Room’s “New activity” shape, rendered from activity.created (version 202506). `content` is always absent: activity records do not hold message text.',
     sample: {
       payload: {
         type: 'activity',

@@ -815,7 +815,7 @@ export function checkSinkMapping(mapping: SinkMapping, file: string): void {
       );
     }
     if (MESSAGE_TEXT.test(field.to) || MESSAGE_TEXT.test(key)) {
-      fail(`field \`${field.to}\` is message text, which Datum does not store (ADR 0007)`);
+      fail(`field \`${field.to}\` is message text, which activity records do not hold (ADR 0007)`);
     }
     if (/verif/i.test(field.to) && key !== 'email_verified') {
       fail(
