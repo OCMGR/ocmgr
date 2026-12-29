@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -60,6 +60,42 @@ it('offers a send-only routine and sends one member, with the note, and offers t
   expect(await screen.findByText(/went to the routine/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Open run' })).toBeVisible();
   expect(bodies).toEqual([{ destination_id: 'cr_welcome', note: 'say hello' }]);
+});
+
+it('keeps an agent draft across tabs and requires a new choice if the selected routine disappears', async () => {
+  const first = routine('cr_first', 'Onboarding');
+  const second = routine('cr_second', 'Follow up');
+  let destinations = [first, second];
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/destinations', () => HttpResponse.json({ configured: false, destinations })),
+    http.post('/v1/members/:id/send-agent', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({ memberId: 'mem-1', sent: true, attemptId: 'test' });
+    }),
+  );
+  const { user, queryClient } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Send to…' }));
+  const agent = screen.getByRole('button', { name: 'Agent' });
+  await user.click(agent);
+  await user.selectOptions(
+    await screen.findByRole('combobox', { name: 'Agent' }),
+    await screen.findByRole('option', { name: 'Follow up' }),
+  );
+  await user.type(screen.getByLabelText(/What should it do/), 'Say hello');
+  await user.click(screen.getByRole('button', { name: /^Slack( or Teams)?$/ }));
+  await user.click(agent);
+  const picker = await screen.findByRole('combobox', { name: 'Agent' });
+  await waitFor(() => expect(picker).toHaveValue(second.id));
+  expect(screen.getByLabelText(/What should it do/)).toHaveValue('Say hello');
+  destinations = [first];
+  await act(() => queryClient.refetchQueries({ queryKey: ['destinations'] }));
+  const start = screen.getByRole('button', { name: 'Start the run' });
+  await waitFor(() => expect(start).toBeDisabled());
+  expect(picker).toHaveValue('');
+  await user.selectOptions(picker, first.id);
+  await user.click(start);
+  await waitFor(() => expect(writes).toEqual([{ destination_id: first.id, note: 'Say hello' }]));
 });
 
 it('points at setup when there is no routine to send to', async () => {

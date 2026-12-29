@@ -87,6 +87,7 @@ import {
   AgentPane,
   agentSendToast,
   SendTargetTabs,
+  useAgentDraft,
   useCanSendToAgent,
 } from './member/send-card.js';
 import { useSendCard } from './member/use-send-card.js';
@@ -1659,6 +1660,7 @@ function RouteActivity({
   const phone = usePhone();
   const [targetSearch, setTargetSearch] = useState('');
   const picker = useSendCard();
+  const agentDraft = useAgentDraft();
   const connections = useConnections();
   const toast = useToast();
   // Slack, or (owners only, as on the server) an agent: the member and one
@@ -1806,6 +1808,7 @@ function RouteActivity({
       )}
       {target === 'agent' ? (
         <AgentPane
+          draft={agentDraft}
           subject="activity"
           busy={sendToAgent.isPending}
           onClose={onClose}

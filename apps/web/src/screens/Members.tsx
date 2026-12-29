@@ -1,6 +1,6 @@
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useMemberExport } from '../api/queries/member-export.js';
@@ -169,10 +169,15 @@ export function Members() {
   const set = (patch: Record<string, unknown>) =>
     void navigate({ to: '/members', search: { ...search, ...patch } });
 
+  // Actions use the visible draft even while the table's URL update is pending.
+  const searchBox = useMemberSearch(search.q, (q) => set({ q: q || undefined }));
+  const actionQuery = searchBox.value.trim();
   const [building, setBuilding] = useState(false);
 
-  const narrowed =
-    search.team === 'only' || MEMBER_FILTER_KEYS.some((key) => search[key] !== undefined);
+  const hasFilters =
+    search.team === 'only' ||
+    MEMBER_FILTER_KEYS.some((key) => key !== 'q' && search[key] !== undefined);
+  const narrowed = hasFilters || search.q !== undefined;
   const people = counts[0]?.data;
   const noun = (people?.estimatedTotal ?? people?.total) === 1 ? 'person' : 'people';
   const [picker, setPicker] = useState<'Source' | 'Tag' | 'Organization' | null>(null);
@@ -185,7 +190,7 @@ export function Members() {
         : search.organisation;
     const combined = chipsToFilter(
       {
-        q: search.q,
+        q: actionQuery,
         source: search.source,
         tag: search.tag,
         organisation,
@@ -260,7 +265,7 @@ export function Members() {
               <Control onClick={() => void navigate({ to: '/import' })}>Import CSV</Control>
               {/* Keep the download address shareable; show a refusal on this page. */}
               <a
-                href={membersExportHref(filter)}
+                href={membersExportHref({ ...filter, query: actionQuery })}
                 aria-disabled={download.isPending}
                 onClick={(event) => {
                   event.preventDefault();
@@ -361,7 +366,13 @@ export function Members() {
       </div>
       <div className="daily-member-filters flex min-h-toolbar shrink-0 flex-wrap items-start justify-between gap-2 border-b border-rule px-4 py-2.5 md:px-6">
         <div className="daily-member-search flex min-w-0 flex-wrap items-center gap-2">
-          <SearchBox value={search.q} onChange={(q) => set({ q: q === '' ? undefined : q })} />
+          <SearchInput
+            label="Search members"
+            placeholder="Search members"
+            {...searchBox}
+            phone
+            className="w-full md:w-[220px]"
+          />
           <Scope value={scope} onChange={(value) => set({ team: scopeSearch(value) })} />
           <Menu
             label={
@@ -454,7 +465,7 @@ export function Members() {
            * A segment's language names source kinds, not connections, so a
            * list narrowed to one connection is not one a segment can save.
            */}
-          {narrowed && search.connection === undefined && (
+          {(hasFilters || actionQuery !== '') && search.connection === undefined && (
             <WriteAccess>
               <Tooltip
                 content="Saves everything on screen as a segment you can preview first."
@@ -645,13 +656,8 @@ export function Members() {
  * five requests about four people who do not exist. Enter commits at once.
  * When the URL changes under it — a preset, the back button — the box follows.
  */
-function SearchBox({
-  value,
-  onChange,
-}: {
-  value: string | undefined;
-  onChange: (value: string) => void;
-}) {
+function useMemberSearch(value: string | undefined, onChange: (value: string) => void) {
+  const commit = useEffectEvent(onChange);
   const [draft, setDraft] = useState(value ?? '');
   // Follow the URL only when it differs from the box: copying the trimmed
   // debounced value over the draft would remove a trailing space while typing a
@@ -662,22 +668,16 @@ function SearchBox({
   );
   useEffect(() => {
     if (draft.trim() === (value ?? '')) return;
-    const timer = setTimeout(() => onChange(draft.trim()), 350);
+    const timer = setTimeout(() => commit(draft.trim()), 350);
     return () => clearTimeout(timer);
-  }, [draft, value, onChange]);
-  return (
-    <SearchInput
-      label="Search members"
-      placeholder="Search members"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onChange(draft.trim());
-      }}
-      phone
-      className="w-full md:w-[220px]"
-    />
-  );
+  }, [draft, value]);
+  return {
+    value: draft,
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setDraft(e.target.value),
+    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter' && !e.nativeEvent.isComposing) onChange(draft.trim());
+    },
+  };
 }
 
 /**
