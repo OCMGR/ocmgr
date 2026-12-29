@@ -458,8 +458,12 @@ it('says that live Slack messages still count while channel history is off', asy
   keyboardFocus(within(status.closest('li') as HTMLElement).getByText('Activity'));
   expect(
     await screen.findByText(
-      /past messages aren't imported\. New messages in public channels are still counted if Slack sends live events/,
+      /past Slack messages aren't imported\. New messages in the selected public channels still count if Slack sends live events/,
     ),
+  ).toBeVisible();
+  keyboardFocus(screen.getByText('Contributions, 30 days'));
+  expect(
+    await screen.findByText(/live events and anything already imported still count/),
   ).toBeVisible();
 });
 

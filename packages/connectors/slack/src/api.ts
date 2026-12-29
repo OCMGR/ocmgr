@@ -322,7 +322,7 @@ export const apiSetup: ConnectorSetup = {
       kind: 'boolean',
       required: false,
       description:
-        'Off by default. On, Datum imports the metadata of past messages and the references they carry, but not the text (ADR 0007). New messages that Slack sends as live events are ingested whether this is on or off.',
+        'Off by default. On, Datum imports past messages, and scheduled polls pick up new ones when live events stop. It keeps message metadata and the references a message carries, not the text (ADR 0007). Live events from the selected public channels are ingested whether this is on or off.',
     },
     {
       name: 'channels',
