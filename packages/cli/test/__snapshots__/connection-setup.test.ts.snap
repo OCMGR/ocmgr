@@ -233,7 +233,7 @@ exports[`snapshots the hubspot human setup with values on separate lines 1`] = `
 auth:
   kind: oauth2
   authorizeUrl: https://app.hubspot.com/oauth/authorize
-  tokenUrl: https://api.hubapi.com/oauth/v1/token
+  tokenUrl: https://api.hubapi.com/oauth/2026-09/token
   scopes: crm.objects.contacts.read, crm.objects.companies.read
   pkce: none
   tokenAuth: body
