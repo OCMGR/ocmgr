@@ -31,7 +31,7 @@ export type LinkChannel = z.infer<typeof LinkChannel>;
 export const UtmPolicy = z
   .enum(['append', 'override', 'off'])
   .describe(
-    '`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.',
+    '`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.',
   );
 export type UtmPolicy = z.infer<typeof UtmPolicy>;
 

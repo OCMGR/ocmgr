@@ -321,17 +321,18 @@ async function deriveEvent(tx: TenantTx, target: string): Promise<string | null>
     ) e
     where bare = ${wanted} or bare collate "C" !~ '^https?://[a-z0-9.-]*[a-z](/[A-Za-z0-9_~/-]*)?$'
     order by starts_at desc, id`);
-  try {
-    for (;;) {
-      const { rows } = await tx.execute<{ id: string; url: string }>(
-        sql`fetch forward 256 from event_urls`,
-      );
-      for (const row of rows) if (bareUrl(row.url) === wanted) return row.id;
-      if (rows.length < 256) return null;
-    }
-  } finally {
-    await tx.execute(sql`close event_urls`);
+  // An error aborts the transaction, which closes the cursor. Closing it here
+  // too would fail and hide that error.
+  let found: string | null = null;
+  for (;;) {
+    const { rows } = await tx.execute<{ id: string; url: string }>(
+      sql`fetch forward 256 from event_urls`,
+    );
+    found = rows.find((row) => bareUrl(row.url) === wanted)?.id ?? null;
+    if (found !== null || rows.length < 256) break;
   }
+  await tx.execute(sql`close event_urls`);
+  return found;
 }
 
 async function requireEvent(tx: TenantTx, id: string): Promise<void> {

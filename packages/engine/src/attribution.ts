@@ -487,16 +487,16 @@ async function resolve(
           ? []
           : keysHeldBy(keys.tuples.get(key), c.occurredAt);
     const held = heldUtm.get(c.id);
-    // Retain only evidence that applies at the time of this conversion.
+    // Retain only evidence from an unresolved period, or from a URL sent by then.
     const retained =
       matched.length === 0 &&
       held !== undefined &&
       (keys.unknown.get(held)?.some((period) => containsInstant(period, c.occurredAt)) === true ||
         (key !== null &&
+          // As in keysHeldBy, a visitor may carry UTMs from before a later edit.
           keys.legacyTuples
             .get(key)
-            ?.some((period) => period.id === held && containsInstant(period, c.occurredAt)) ===
-            true));
+            ?.some((period) => period.id === held && period.from <= c.occurredAt) === true));
     const links = retained ? [held] : matched;
     if (key === null) settle(c, step('utm_link', 'no_key', 'The source reported no UTMs.'));
     else if (links.length === 0)
