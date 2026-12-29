@@ -454,7 +454,7 @@ function Group({
                 }
               >
                 <FieldPicker
-                  label={activity || !children.length ? '+ Add' : '+ Condition'}
+                  label={children.length ? '+ Condition' : '+ Add'}
                   ariaLabel={activity ? 'Add activity condition' : '+ Condition'}
                   fields={choices}
                   disabled={count >= 50 || !canAddCondition}
@@ -948,7 +948,7 @@ function Value({
       value={typeof value === 'string' ? value : ''}
       placeholder={exampleHint(field) ?? (field.type === 'text' ? 'value' : '')}
       onChange={(e) => onChange(e.target.value)}
-      className="min-w-[160px]"
+      className="w-full min-w-0"
     />
   );
 }
@@ -1319,7 +1319,12 @@ export function FieldPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const descriptions = useRef<HTMLDivElement>(null);
-  const position = usePopover(open, trigger, panel, () => setOpen(false));
+  const close = () => {
+    setOpen(false);
+    // A search left behind would hide most of the fields the next time.
+    setSearch('');
+  };
+  const position = usePopover(open, trigger, panel, close);
   const width = Math.min(PICKER_WIDTH, window.innerWidth - 16);
   const beside = roomBeside({ left: position.left, right: position.left + width });
 
@@ -1334,6 +1339,12 @@ export function FieldPicker({
       return `${f.label} ${f.id} ${f.description}`.toLowerCase().includes(q);
     });
   }, [fields, search]);
+  // As drawn: one group after another, so Enter takes the first row on screen.
+  const ordered = GROUP_ORDER.flatMap((group) => matches.filter((f) => f.group === group));
+  const pick = (field: SegmentFieldDescriptor) => {
+    onPick(field);
+    close();
+  };
 
   return (
     <div className="relative min-w-0">
@@ -1345,7 +1356,7 @@ export function FieldPicker({
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className={cx('max-w-full', label !== '+ Condition' && 'w-full', error && 'border-danger')}
-        onClick={() => setOpen(!open)}
+        onClick={() => (open ? close() : setOpen(true))}
       >
         {label}
       </Control>
@@ -1366,15 +1377,16 @@ export function FieldPicker({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') setOpen(false);
+                  if (e.key === 'Escape') close();
+                  if (e.key !== 'Enter') return;
+                  // The picker sits inside forms: Enter chooses, and never submits.
+                  e.preventDefault();
+                  const first = search.trim() && ordered[0];
+                  if (first) pick(first);
                 }}
                 className="grow"
               />
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="text-base text-muted hover:text-ink"
-              >
+              <button type="button" onClick={close} className="text-base text-muted hover:text-ink">
                 Cancel
               </button>
             </div>
@@ -1393,8 +1405,7 @@ export function FieldPicker({
                 return (
                   <div key={group} className="flex min-w-0 flex-col gap-1">
                     <span className="border-b border-rule pb-1 text-fine text-muted">
-                      {GROUP_LABELS[group]} ·{' '}
-                      {fields.filter((f) => f.group === group && !f.id.endsWith('.<field>')).length}
+                      {GROUP_LABELS[group]} · {rows.length}
                     </span>
                     {rows.length === 0 && (
                       <span className="py-1 text-fine text-muted">Nothing here.</span>
@@ -1409,11 +1420,7 @@ export function FieldPicker({
                         <button
                           type="button"
                           aria-label={f.label}
-                          onClick={() => {
-                            onPick(f);
-                            setOpen(false);
-                            setSearch('');
-                          }}
+                          onClick={() => pick(f)}
                           className="truncate rounded-control px-1.5 py-1 text-left text-base text-ink hover:bg-wash"
                         >
                           <span>{f.label}</span>{' '}

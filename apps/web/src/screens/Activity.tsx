@@ -248,6 +248,45 @@ function feedOnlyFilters(search: ActivitySearch): string[] {
   return named.filter(([value]) => value).map(([, name]) => name);
 }
 
+/** The feed the URL describes, and the two narrower ones its tabs count. */
+function feedFilters(search: ActivitySearch) {
+  // Threads supports Community and Team only. Keep the requested scope in
+  // the URL so returning to a feed restores Everyone.
+  const team = search.view === 'threads' && search.team === true ? undefined : search.team;
+  const initiatedByMember = search.started ?? (search.view === 'threads' ? true : undefined);
+  const base: FeedFilter = {
+    memberId: search.member,
+    organisation: search.organisation,
+    tone: search.tone ? [search.tone] : undefined,
+    segment: search.segment,
+    actorTags: search.actor_tag ? [search.actor_tag] : undefined,
+    tags: search.tag ? [search.tag] : undefined,
+    team: team === true ? undefined : team === 'only',
+    initiatedByMember,
+    isContribution: search.is_contribution,
+    source: search.source as FeedFilter['source'],
+    type: search.type,
+    title: search.title,
+    excludeActivityTags: search.exclude_activity_tag ? [search.exclude_activity_tag] : undefined,
+  };
+  const range = {
+    since: search.since ? localMidnight(search.since) : undefined,
+    until: search.until ? localMidnight(search.until, true) : undefined,
+  };
+  const replyFilter: FeedFilter = {
+    ...base,
+    ...range,
+    needsReply: true,
+    excludeActivityTags: [...new Set([...(base.excludeActivityTags ?? []), 'handled'])],
+  };
+  const firstFilter: FeedFilter = {
+    ...base,
+    ...range,
+    firstContribution: true,
+  };
+  return { team, initiatedByMember, base, range, replyFilter, firstFilter };
+}
+
 function Milestones({ search }: { search: ActivitySearch & { item?: string | undefined } }) {
   const navigate = useNavigate();
   const [phoneFilters, setPhoneFilters] = useState(false);
@@ -262,6 +301,12 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
     });
   const set = (patch: Partial<ActivitySearch>) => go({ ...patch, item: undefined });
   const ignored = feedOnlyFilters(search);
+  // The other tabs keep their counts here, for the feeds they would open.
+  const { replyFilter, firstFilter } = feedFilters(search);
+  const counts = {
+    reply: useActivityCount(replyFilter).data?.total,
+    first: useActivityCount(firstFilter).data?.total,
+  };
   const chosen = [
     search.team,
     search.member,
@@ -280,7 +325,7 @@ function Milestones({ search }: { search: ActivitySearch & { item?: string | und
       <div className="flex min-h-toolbar shrink-0 flex-wrap items-center justify-between border-b border-rule">
         <ViewTabs
           view="milestones"
-          counts={{ reply: undefined, first: undefined }}
+          counts={counts}
           onChange={(view) => set({ view, reply: undefined, first: undefined })}
         />
         <button
@@ -394,40 +439,7 @@ function ActivityList({
     return localDate(at);
   });
   const [olderThan] = useState(() => new Date(Date.now() - 48 * 3600000).toISOString());
-  // Threads supports Community and Team only. Keep the requested scope in
-  // the URL so returning to a feed restores Everyone.
-  const team = search.view === 'threads' && search.team === true ? undefined : search.team;
-  const initiatedByMember = search.started ?? (search.view === 'threads' ? true : undefined);
-  const base: FeedFilter = {
-    memberId: search.member,
-    organisation: search.organisation,
-    tone: search.tone ? [search.tone] : undefined,
-    segment: search.segment,
-    actorTags: search.actor_tag ? [search.actor_tag] : undefined,
-    tags: search.tag ? [search.tag] : undefined,
-    team: team === true ? undefined : team === 'only',
-    initiatedByMember,
-    isContribution: search.is_contribution,
-    source: search.source as FeedFilter['source'],
-    type: search.type,
-    title: search.title,
-    excludeActivityTags: search.exclude_activity_tag ? [search.exclude_activity_tag] : undefined,
-  };
-  const range = {
-    since: search.since ? localMidnight(search.since) : undefined,
-    until: search.until ? localMidnight(search.until, true) : undefined,
-  };
-  const replyFilter: FeedFilter = {
-    ...base,
-    ...range,
-    needsReply: true,
-    excludeActivityTags: [...new Set([...(base.excludeActivityTags ?? []), 'handled'])],
-  };
-  const firstFilter: FeedFilter = {
-    ...base,
-    ...range,
-    firstContribution: true,
-  };
+  const { team, initiatedByMember, base, range, replyFilter, firstFilter } = feedFilters(search);
   const reply = useActivityCount(replyFilter);
   const first = useActivityCount(firstFilter);
   const [defaultView, setDefaultView] = useState<View>();
@@ -1297,6 +1309,7 @@ function Row({
   const actorTags = event.actorTags ?? [];
   const session = useSession();
   const owner = activeWorkspace(session.data)?.role === 'owner';
+  const canWrite = useCanWrite();
   const tag = useActivityTag();
   const toast = useToast();
   const navigate = useNavigate();
@@ -1365,16 +1378,18 @@ function Row({
         is always shown, so the row leaves room for it.
       */}
       <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash max-md:[@media(hover:none)]:pl-11 md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
-        <Checkbox
-          aria-label={
-            run.length > 1
-              ? `Select ${run.length} activities starting ${event.id}`
-              : `Select activity ${event.id}`
-          }
-          checked={selected}
-          onChange={toggle}
-          className="absolute left-1 opacity-0 group-hover:opacity-100 focus:opacity-100 checked:opacity-100 [@media(hover:none)]:opacity-100 max-md:[@media(hover:none)]:left-4"
-        />
+        {canWrite && (
+          <Checkbox
+            aria-label={
+              run.length > 1
+                ? `Select ${run.length} activities starting ${event.id}`
+                : `Select activity ${event.id}`
+            }
+            checked={selected}
+            onChange={toggle}
+            className="absolute left-1 opacity-0 group-hover:opacity-100 focus:opacity-100 checked:opacity-100 [@media(hover:none)]:opacity-100 max-md:[@media(hover:none)]:left-4"
+          />
+        )}
         <div className="flex min-w-0 items-center gap-2.5">
           <Avatar name={name} size={28} className="max-md:!size-6" />
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -1818,7 +1833,8 @@ function RouteActivity({
                 className="text-accent-text"
               >
                 Connect Slack
-              </Link>{' '}
+              </Link>
+              {' · '}
               <Link
                 to="/sources/connect/$kind"
                 params={{ kind: 'teams' }}
@@ -1980,17 +1996,20 @@ function BusiestThreads({ filter }: { filter: FeedFilter }) {
       {threads.map((thread) => (
         <article
           key={`${thread.connectionId}:${thread.threadRef}`}
-          className="flex items-center justify-between border-b border-rule py-3"
+          className="flex flex-col gap-1 border-b border-rule py-3 md:flex-row md:items-center md:justify-between md:gap-6"
         >
-          <div>
-            <Title title={thread.title ?? untitledThread(thread)} url={thread.ref} />
+          <div className="min-w-0">
+            <div className="truncate">
+              <Title title={thread.title ?? untitledThread(thread)} url={thread.ref} />
+            </div>
             <p className="text-fine text-muted">
               {sourceName(thread.source)} · {ago(thread.lastActivityAt)}
               {thread.answered ? ' · answered' : ''}
             </p>
           </div>
-          <p className="text-base text-ink">
-            Tone: {thread.tone ?? 'Unjudged'} · {thread.negative} negative ·{' '}
+          <p className="shrink-0 text-base text-ink">
+            {/* Nothing to say about tone until a judgment provider has read the thread. */}
+            {thread.tone && `Tone: ${thread.tone} · ${thread.negative} negative · `}
             {counted(thread.replies, 'reply', 'replies')} ·{' '}
             {counted(thread.participants, 'participant')}
           </p>
@@ -2074,18 +2093,20 @@ function ActivityTagEditor({
   );
 }
 function ActivityTagRemove({ id, tag }: { id: string; tag: string }) {
+  const canWrite = useCanWrite();
   const mutation = useActivityTag();
   const toast = useToast();
   return (
     <span className={cx('shrink-0', mutation.isPending && 'opacity-45')}>
       <Tag
-        removeLabel={`Remove activity tag ${tag}`}
-        onRemove={() =>
-          mutation.mutate(
-            { ids: [id], tag, remove: true },
-            { onError: (e) => toast({ message: e.message, tone: 'error' }) },
-          )
-        }
+        {...(canWrite && {
+          removeLabel: `Remove activity tag ${tag}`,
+          onRemove: () =>
+            mutation.mutate(
+              { ids: [id], tag, remove: true },
+              { onError: (e) => toast({ message: e.message, tone: 'error' }) },
+            ),
+        })}
       >
         {tag}
       </Tag>

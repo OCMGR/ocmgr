@@ -155,7 +155,7 @@ export function MembersTable({
         }
       >
         <colgroup className="hidden md:table-column-group">
-          <col style={{ width: 52 }} />
+          <col style={{ width: selection ? 52 : 24 }} />
           <col />
           {visible.map((c) => (
             <col key={c.key} style={{ width: c.width }} />
@@ -167,13 +167,15 @@ export function MembersTable({
         <thead className="hidden md:table-header-group">
           <tr className="sticky top-0 z-[1] border-b border-rule bg-panel">
             <th scope="col" className="pl-6">
-              <Checkbox
-                ref={checkbox}
-                aria-label="Select everyone on this page"
-                checked={all}
-                disabled={pending || !!error}
-                onChange={(e) => selection?.setPage(ids, e.target.checked)}
-              />
+              {selection && (
+                <Checkbox
+                  ref={checkbox}
+                  aria-label="Select everyone on this page"
+                  checked={all}
+                  disabled={pending || !!error}
+                  onChange={(e) => selection.setPage(ids, e.target.checked)}
+                />
+              )}
             </th>
             {header('person', 'Person')}
             {visible.map((c) => header(c.key, c.label))}
@@ -215,9 +217,7 @@ export function MembersTable({
             !members.length &&
             skeletons.map((key) => (
               <tr key={key} className="h-row border-b border-rule" data-testid="member-skeleton">
-                <td className="pl-6">
-                  <Skeleton className="size-3.5" />
-                </td>
+                <td className="pl-6">{selection && <Skeleton className="size-3.5" />}</td>
                 <td>
                   <span className="flex items-center gap-2.5">
                     <Skeleton round className="size-8" />
@@ -263,12 +263,14 @@ export function MembersTable({
               )}
             >
               <td className="pl-6">
-                <Checkbox
-                  data-row-select
-                  aria-label={`Select ${member.name ?? member.handle ?? 'Unnamed'}`}
-                  checked={selection?.ids.has(member.memberId) ?? false}
-                  onChange={() => selection?.toggle(member.memberId)}
-                />
+                {selection && (
+                  <Checkbox
+                    data-row-select
+                    aria-label={`Select ${member.name ?? member.handle ?? 'Unnamed'}`}
+                    checked={selection.ids.has(member.memberId)}
+                    onChange={() => selection.toggle(member.memberId)}
+                  />
+                )}
               </td>
               <td className="pr-4">
                 <Link

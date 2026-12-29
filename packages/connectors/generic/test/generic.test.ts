@@ -63,6 +63,14 @@ describe('generic connector', () => {
   it('verifies configuration, lists streams and has no history to pull', async () => {
     expect((await genericConnector.verify(ctx)).ok).toBe(true);
     expect((await genericConnector.verify({ ...ctx, credentials: {} })).ok).toBe(false);
+    // Activity added by hand has no vendor to share a secret with.
+    const byHand = await genericConnector.verify({
+      ...ctx,
+      config: GenericConfig.parse({ manual: true }),
+      credentials: {},
+    });
+    expect(byHand).toMatchObject({ ok: true });
+    expect(byHand.details).not.toHaveProperty('webhookPath');
     expect(await genericConnector.discover(ctx)).toEqual({ streams: ['users', 'activities'] });
     expect(await genericConnector.backfill(ctx, null)).toMatchObject({
       nextCursor: null,

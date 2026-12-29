@@ -120,7 +120,7 @@ sink:
       - name: organisations_table
         kind: string
         required: false
-        label: Organisations table, for an organisation sink (default OCMGR_ORGANISATIONS)
+        label: Organizations table, for an organization sink (default OCMGR_ORGANISATIONS)
       - name: programmaticAccessToken
         kind: secret
         required: true

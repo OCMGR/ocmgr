@@ -248,15 +248,17 @@ function OrganisationPage() {
               options={['community', 'everyone']}
               onChange={(v) => setEveryone(v === 'everyone')}
             />
-            <a
-              href={membersExportHref({
-                organisation: o?.key ?? key,
-                team: everyone ? undefined : false,
-              })}
-              className="pressable rounded-control border border-input-rule px-2.5 py-1.5 text-base"
-            >
-              Export CSV
-            </a>
+            {canWrite && (
+              <a
+                href={membersExportHref({
+                  organisation: o?.key ?? key,
+                  team: everyone ? undefined : false,
+                })}
+                className="pressable rounded-control border border-input-rule px-2.5 py-1.5 text-base"
+              >
+                Export CSV
+              </a>
+            )}
             {owner && (
               <Tooltip
                 content="Posts this organization's card to Slack or Teams, or sends it to an agent. Your own staff are left out; no emails, no message text."
@@ -318,7 +320,7 @@ function OrganisationPage() {
                   to="/organisations/$key"
                   params={{ key }}
                   search={teamSearch}
-                  className={actionLink}
+                  className="text-muted hover:text-ink"
                 >
                   Overview
                 </Link>
@@ -1207,6 +1209,7 @@ function People({
   const firstPage = pages[0];
   const totalLabel = firstPage?.total === undefined ? undefined : memberTotalLabel(firstPage);
   const selection = useMemberSelection();
+  const canWrite = useCanWrite();
   const clearSelection = selection.clear;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new scope is a new list.
   useEffect(() => clearSelection(), [organisationKey, withTeam]);
@@ -1229,12 +1232,14 @@ function People({
           onChange={(v) => onTeamChange(v === 'everyone')}
         />
         <div className="grow" />
-        <a
-          href={membersExportHref(filter)}
-          className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
-        >
-          Export CSV
-        </a>
+        {canWrite && (
+          <a
+            href={membersExportHref(filter)}
+            className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
+          >
+            Export CSV
+          </a>
+        )}
         <Menu label="Columns">
           {() =>
             MEMBER_COLUMNS.map((c) => (
@@ -1256,7 +1261,7 @@ function People({
         pending={query.isPending}
         error={query.error}
         caption="The people in this organization."
-        selection={selection}
+        selection={canWrite ? selection : undefined}
         empty={withTeam ? 'Nobody in this organization.' : 'Nobody from the community here.'}
       />
       {query.hasNextPage && (

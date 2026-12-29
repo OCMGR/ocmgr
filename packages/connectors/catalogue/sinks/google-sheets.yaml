@@ -106,7 +106,7 @@ sink:
       - name: organisations_sheet
         kind: string
         required: false
-        label: Tab for organisations (default ocmgr_organisations)
+        label: Tab for organizations (default ocmgr_organisations)
     ownApp:
       vendor: Google
       instance:

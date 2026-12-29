@@ -185,7 +185,7 @@ export function SelectionBar({
   return (
     <section
       aria-label="Bulk actions"
-      className="surface-enter floating fixed inset-x-0 bottom-6 max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] z-30 mx-auto flex w-fit max-w-[calc(100vw-3rem)] flex-wrap items-center gap-2 rounded-panel border border-rule bg-ground px-4 py-2.5"
+      className="surface-enter floating fixed inset-x-0 bottom-[76px] max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] md:left-sidebar z-30 mx-auto flex w-fit max-w-[calc(100vw-3rem)] md:max-w-[calc(100vw-var(--spacing-sidebar)-3rem)] flex-wrap items-center gap-2 rounded-panel border border-rule bg-ground px-4 py-2.5"
     >
       {refused !== null && (
         <p role="alert" className="text-base text-ink" data-testid="select-all-refused">
@@ -286,7 +286,7 @@ export function SelectionBar({
               {!dryRun && extra}
             </>
           )}
-          {exportHref === undefined ? (
+          {!canWrite ? null : exportHref === undefined ? (
             <span
               className="text-fine text-muted"
               title={`Export takes ${EXPORT_SELECTED_LIMIT} ticked rows; select all to export by the filter.`}
@@ -349,6 +349,8 @@ function TagMenu({
             }}
           >
             <input
+              // biome-ignore lint/a11y/noAutofocus: the menu was opened to name a tag
+              autoFocus
               aria-label={remove ? 'Tag to take off' : 'New tag'}
               placeholder={remove ? 'Tag to take off, then Enter' : 'New tag, then Enter'}
               value={draft}

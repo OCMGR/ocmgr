@@ -17,11 +17,17 @@ import {
   useDiscoveredTargets,
 } from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
-import { eventVerb, SOURCE_TYPES, sourceEventTypes } from '../../lib/activity-types.js';
+import {
+  eventVerb,
+  SOURCE_TYPES,
+  sourceEventTypes,
+  typeSourceName,
+} from '../../lib/activity-types.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
 import { messagingLabel, provider, readableRuleName } from '../../lib/messaging.js';
 import { connectionHref } from '../../lib/redirect.js';
+import { OMITTED_FILTERS } from '../../lib/routing-draft.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
 import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
@@ -114,6 +120,22 @@ const PRESENT: [RegExp, string][] = [
   [/^Shared /, 'shares '],
   [/^Had /, 'has '],
   [/^Signed /, 'signs '],
+  [/^Received /, 'receives '],
+  [/^Completed /, 'completes '],
+  [/^Enrolled /, 'enrolls '],
+  [/^Checked /, 'checks '],
+  [/^Passed /, 'passes '],
+  [/^Failed /, 'fails '],
+  [/^Took /, 'takes '],
+  [/^Removed /, 'removes '],
+  [/^Upvoted /, 'upvotes '],
+  [/^Downvoted /, 'downvotes '],
+  [/^Updated /, 'updates '],
+  [/^Applied /, 'applies '],
+  [/^Redeemed /, 'redeems '],
+  [/^Deleted /, 'deletes '],
+  [/^Course enrollment ended$/, 'has a course enrollment end'],
+  [/^Certificate revoked$/, 'has a certificate revoked'],
 ];
 
 export function presentVerb(type: string): string {
@@ -1563,7 +1585,7 @@ function RuleSheet({
     if (draft.source === '')
       for (const kind of anySourceKinds)
         for (const t of sourceEventTypes(kind))
-          sourcesOf.set(t, [...(sourcesOf.get(t) ?? []), sourceName(kind)]);
+          sourcesOf.set(t, [...(sourcesOf.get(t) ?? []), typeSourceName(t, kind)]);
     const types = draft.source === '' ? [...sourcesOf.keys()] : sourceTypes;
     const held = draft.eventTypes;
     const heldValue = held.join(',');
@@ -1744,7 +1766,7 @@ function RuleSheet({
             Not carried into this rule:{' '}
             {search.uncarried
               .split(',')
-              .map((word) => (word === 'organisation' ? 'organization' : word))
+              .map((key) => OMITTED_FILTERS[key as keyof typeof OMITTED_FILTERS] ?? key)
               .join(', ')}
             . Rules cannot hold these filters.
           </p>
@@ -2010,7 +2032,8 @@ function RuleSheet({
                 className="text-accent-text hover:underline"
               >
                 Connect Slack
-              </Link>{' '}
+              </Link>
+              {' · '}
               <Link
                 to="/sources/connect/$kind"
                 params={{ kind: 'teams' }}

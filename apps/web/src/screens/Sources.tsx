@@ -13,6 +13,7 @@ import {
   COMMON_ROOM_PAUSE_NOTICE,
   COMMON_ROOM_PUSH,
   canTogglePause,
+  isManualSource,
   reconnectHref,
   sourceOptions,
 } from '../lib/source-catalogue.js';
@@ -339,7 +340,7 @@ export function Sources() {
         }
       />
       {all.some((c) => c.issues?.length) && (
-        <Link className="px-6 py-2 text-accent" to="/attention" search={{ area: 'sources' }}>
+        <Link className="px-6 py-2 text-accent-text" to="/attention" search={{ area: 'sources' }}>
           All source issues →
         </Link>
       )}
@@ -589,7 +590,7 @@ export function Sources() {
                                     </Link>
                                     {!!c.issues?.length && (
                                       <Link
-                                        className="text-accent text-fine"
+                                        className="text-accent-text text-fine"
                                         to="/attention"
                                         search={{
                                           area: 'sources',
@@ -790,23 +791,24 @@ export function Sources() {
                                             Reconnect
                                           </a>
                                         )}
-                                        {connectors.data?.connectors.some(
-                                          (x) => x.kind === k && x.webhook,
-                                        ) && (
-                                          <MenuItem
-                                            onClick={() => {
-                                              void navigate({
-                                                to: '/sources/$id',
-                                                params: { id: c.id },
-                                                search: { tab: 'settings' },
-                                                state: { confirmWebhook: c.id },
-                                              });
-                                              close();
-                                            }}
-                                          >
-                                            Webhook URL
-                                          </MenuItem>
-                                        )}
+                                        {!isManualSource(c) &&
+                                          connectors.data?.connectors.some(
+                                            (x) => x.kind === k && x.webhook,
+                                          ) && (
+                                            <MenuItem
+                                              onClick={() => {
+                                                void navigate({
+                                                  to: '/sources/$id',
+                                                  params: { id: c.id },
+                                                  search: { tab: 'settings' },
+                                                  state: { confirmWebhook: c.id },
+                                                });
+                                                close();
+                                              }}
+                                            >
+                                              Webhook URL
+                                            </MenuItem>
+                                          )}
                                         {['slack-export', 'csv'].includes(k) && (
                                           <MenuItem
                                             onClick={() => {

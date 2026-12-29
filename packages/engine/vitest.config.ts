@@ -53,6 +53,7 @@ export default defineConfig({
             'test/avatar-image.test.ts',
             'test/organisation-images.test.ts',
             'test/csv-cell.test.ts',
+            'test/time-zone-names.test.ts',
             'test/connector-config.test.ts',
             'test/backfill-path-policy.test.ts',
             'test/export-sweeper.test.ts',

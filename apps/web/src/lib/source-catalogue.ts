@@ -5,6 +5,9 @@ import type { Connector } from '../api/sources.js';
 export const kindOf = (c: Connection) => c.connector ?? c.kind;
 export const COMMON_ROOM_PUSH = 'commonroom-compat';
 export const isPushSource = (kind: string) => kind === 'generic' || kind === COMMON_ROOM_PUSH;
+/** The one Push API source that holds activity added by hand; nothing sends to it. */
+export const isManualSource = (c: Pick<Connection, 'connector' | 'kind' | 'name'>) =>
+  (c.connector ?? c.kind) === 'generic' && c.name === 'Manual';
 export const COMMON_ROOM_PAUSE_NOTICE =
   'Common Room API pushes still arrive while paused. To stop them, turn off the integration that sends them.';
 

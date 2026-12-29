@@ -379,6 +379,7 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
             }}
           >
             <TextInput
+              autoFocus
               aria-label={remove ? 'Tag to take off' : 'New tag'}
               placeholder={remove ? 'Find a tag to take off' : 'Find or create a tag'}
               value={draft}
@@ -399,7 +400,11 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
               {t.name}
             </MenuItem>
           ))}
-          {draft.trim() &&
+          {remove && draft.trim() && tags.isSuccess && options.length === 0 && (
+            <p className="px-3 py-2 text-base text-muted">No tag has that name.</p>
+          )}
+          {!remove &&
+            draft.trim() &&
             !options.some((t) => t.name.toLowerCase() === draft.trim().toLowerCase()) && (
               <MenuItem
                 onClick={() => {
@@ -407,7 +412,7 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
                   close();
                 }}
               >
-                {remove ? 'Remove tag' : 'Create tag'} “{draft.trim()}”
+                Create tag “{draft.trim()}”
               </MenuItem>
             )}
         </>

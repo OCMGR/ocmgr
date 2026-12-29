@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { forbidden, type OperationsAccess } from './operations-access.js';
 import { slackUserIdForEmail, validateRoutingTarget } from './routing/destinations.js';
+import { databaseTimeZone } from './time-zones.js';
 
 const prefs = schema.attentionPreferences;
 export const preferencesQuery = z.strictObject({ target: z.enum(['workspace', 'personal']) });
@@ -85,10 +86,11 @@ export async function savePreferences(
     return forbidden(
       'Choose one notification time per event. Daily reminders require a personal summary.',
     );
+  const timezone = databaseTimeZone(q.timezone);
   if (
     q.enabled &&
     q.summary &&
-    !(await tx.execute(sql`select 1 from pg_timezone_names where name=${q.timezone}`)).rows.length
+    !(await tx.execute(sql`select 1 from pg_timezone_names where name=${timezone}`)).rows.length
   )
     return forbidden('Choose a supported time zone for the summary.');
   if (q.enabled) {
@@ -105,7 +107,7 @@ export async function savePreferences(
         : { kind: 'user', userId: q.destination },
     );
   }
-  const settings = { ...q, events: q.enabled ? q.events : [] };
+  const settings = { ...q, timezone, events: q.enabled ? q.events : [] };
   await tx
     .insert(prefs)
     .values({ recipient: who, settings })

@@ -88,7 +88,29 @@ const EVENT_VERBS: Record<string, string> = {
   'gradual.user_signed_up': 'Signed up',
   'vanilla.member.joined': 'Joined',
   'bettermode.member.created': 'Joined',
+  'gainsight-cc.productUpdate.created': 'Published a product update',
+  'bettermode.reaction.removed': 'Removed a reaction',
+  'bettermode.space_membership.created': 'Joined a space',
+  'bettermode.space_membership.deleted': 'Left a space',
+  'gradual.forum_post_upvoted': 'Upvoted a post',
+  'gradual.forum_post_downvoted': 'Downvoted a post',
+  'gradual.forum_comment_upvoted': 'Upvoted a comment',
+  'gradual.event_unchecked_in': 'Had an event check-in undone',
+  'gradual.user_first_login': 'Signed in for the first time',
+  'gradual.user_activated': 'Was activated',
+  'gradual.user_approval_changed': 'Had their approval changed',
+  'gradual.user_profile_updated': 'Updated their profile',
+  'gradual.user_type_changed': 'Had their member type changed',
+  'gradual.waitlist_joined': 'Joined a waitlist',
+  'gradual.club_joined': 'Joined a club',
+  'gradual.club_left': 'Left a club',
+  'gradual.club_application_submitted': 'Applied to a club',
+  'gradual.space_joined': 'Joined a space',
+  'gradual.space_removed': 'Left a space',
+  'gradual.reward_redeemed': 'Redeemed a reward',
   community_joined: 'Joined',
+  community_account_deleted: 'Deleted their account',
+  chapter_team_joined: 'Joined a chapter team',
   chapter_joined: 'Joined a chapter',
   chapter_left: 'Left a chapter',
 };
@@ -231,6 +253,10 @@ export const workspaceSources = (
 ): string[] =>
   stats === undefined ? Object.keys(SOURCE_TYPES) : Object.keys(stats.identities.bySource).sort();
 
+/** Tightknit logs arrive through the Push API, beside types of the same name. */
+export const typeSourceName = (type: string, source: string): string =>
+  type.startsWith('tightknit.') ? 'Tightknit' : sourceName(source);
+
 export function typeOptions(sources: readonly string[]): { value: string; label: string }[] {
   const by = new Map<string, string[]>();
   for (const source of sources)
@@ -238,8 +264,8 @@ export function typeOptions(sources: readonly string[]): { value: string; label:
   return [...by].map(([type, from]) => ({
     value: type,
     label:
-      sources.length > 1
-        ? `${eventVerb(type)} · ${from.map(sourceName).join(', ')}`
+      sources.length > 1 || type.startsWith('tightknit.')
+        ? `${eventVerb(type)} · ${from.map((source) => typeSourceName(type, source)).join(', ')}`
         : eventVerb(type),
   }));
 }

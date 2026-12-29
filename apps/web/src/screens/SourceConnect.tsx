@@ -16,9 +16,16 @@ import { hasFileDiagnostics } from '../api/verification.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
 import { ADD_SINK_PREFIX } from '../lib/sink-mappings.js';
-import { categoryLabel, groupsFor, sourceOptions, writesOnly } from '../lib/source-catalogue.js';
+import {
+  categoryLabel,
+  groupsFor,
+  isManualSource,
+  sourceOptions,
+  writesOnly,
+} from '../lib/source-catalogue.js';
 import { isShownSource } from '../lib/source-health.js';
 import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
+import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import {
   CatalogueToolbar,
   IntegrationGrid,
@@ -138,7 +145,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
           isShownSource(c) &&
           // Records added by hand, and a source nobody finished setting up, connect nothing.
           c.source !== 'self' &&
-          !((c.connector ?? c.kind) === 'generic' && c.name === 'Manual') &&
+          !isManualSource(c) &&
           !['setup_incomplete', 'reconnect_required', 'disconnected'].includes(
             c.health?.reason ?? '',
           ),
@@ -921,7 +928,7 @@ function SetupForm({
   const renderInput = (input: ConnectorSetup['inputs'][number]) => (
     <Field
       key={input.name}
-      hint={input.description}
+      hint={input.description && <InlineMarkdown>{input.description}</InlineMarkdown>}
       label={
         <>
           {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'

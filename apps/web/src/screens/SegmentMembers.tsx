@@ -243,7 +243,7 @@ export function SegmentMembers({
         pending={query.isPending}
         error={query.error}
         caption={`The people in ${status.data?.name ?? 'this segment'}, with their status in it.`}
-        selection={selection}
+        selection={canWrite ? selection : undefined}
         extra={[
           {
             key: 'status',

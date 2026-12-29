@@ -2,6 +2,7 @@ import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api/client.js';
+import { useCanWrite } from '../api/permissions.js';
 import { useMemberExport } from '../api/queries/member-export.js';
 import { useMemberViewCounts, useStaffCount } from '../api/queries/member-views.js';
 import {
@@ -153,6 +154,8 @@ export function Members() {
    * people the screen is no longer showing.
    */
   const selection = useMemberSelection();
+  // Every bulk action and the export write or need write access.
+  const canWrite = useCanWrite();
   const filterKey = JSON.stringify(filter);
   const clearSelection = selection.clear;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the filter's JSON is the trigger.
@@ -250,22 +253,22 @@ export function Members() {
           <div className="hidden md:contents">
             <WriteAccess>
               <Control onClick={() => void navigate({ to: '/import' })}>Import CSV</Control>
+              {/* Keep the download address shareable; show a refusal on this page. */}
+              <a
+                href={membersExportHref(filter)}
+                aria-disabled={download.isPending}
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (!download.isPending)
+                    download.mutate(event.currentTarget.href, {
+                      onError: (error) => toast({ message: error.message }),
+                    });
+                }}
+                className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
+              >
+                Export
+              </a>
             </WriteAccess>
-            {/* Keep the download address shareable; show a refusal on this page. */}
-            <a
-              href={membersExportHref(filter)}
-              aria-disabled={download.isPending}
-              onClick={(event) => {
-                event.preventDefault();
-                if (!download.isPending)
-                  download.mutate(event.currentTarget.href, {
-                    onError: (error) => toast({ message: error.message }),
-                  });
-              }}
-              className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
-            >
-              Export
-            </a>
           </div>
         }
       />
@@ -534,16 +537,18 @@ export function Members() {
           >
             Filters
           </button>
-          <button
-            type="button"
-            className="ml-auto text-base text-accent-text md:hidden"
-            onClick={() => {
-              selection.clear();
-              setSelecting(!(selecting || selection.ids.size > 0));
-            }}
-          >
-            {selecting || selection.ids.size > 0 ? 'Done' : 'Select'}
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              className="ml-auto text-base text-accent-text md:hidden"
+              onClick={() => {
+                selection.clear();
+                setSelecting(!(selecting || selection.ids.size > 0));
+              }}
+            >
+              {selecting || selection.ids.size > 0 ? 'Done' : 'Select'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -581,7 +586,7 @@ export function Members() {
         caption="Members, with their organization, source accounts, tags, twelve-week activity and when they were last seen."
         sort={search.sort ?? 'most_active'}
         onSort={(sort) => set({ sort })}
-        selection={selection}
+        selection={canWrite ? selection : undefined}
         phoneSelecting={selecting || selection.ids.size > 0}
         extra={customShown.map(customFieldColumn)}
         empty={

@@ -39,12 +39,13 @@ import {
 import { verifyConnection } from '../api/verification.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
-import { sourceName as kindName } from '../lib/language.js';
+import { dayMonthYear, sourceName as kindName } from '../lib/language.js';
 import { ago, dayKey, localDayMonth, localHourMinute } from '../lib/since.js';
 import {
   COMMON_ROOM_PAUSE_NOTICE,
   COMMON_ROOM_PUSH,
   canTogglePause,
+  isManualSource,
   isPushSource,
   kindOf,
   reconnectHref,
@@ -241,7 +242,6 @@ function ConnectionScreen({
   const connector = connectors.data?.connectors.find((k) => k.kind === kind);
   const kindLabel = compat ? kindName(kind) : kind;
   const connectorName = connector?.name ?? kindLabel;
-  const webhook = connector?.webhook ?? false;
   const verify = useVerifyConnection(kind);
   const prepare = usePrepareConnectionWebhook(id);
   const lastVerify = useLatest<Verification>(VERIFY_CONNECTION, id);
@@ -344,6 +344,9 @@ function ConnectionScreen({
     queryFn: async () =>
       unwrap(await api.GET('/v1/connections/{id}', { params: { path: { id } } })),
   });
+  // A push source somebody happened to call Manual still has an address to send to.
+  const manual = !!c && isManualSource(c) && (!config.data || config.data.config.manual === true);
+  const webhook = (connector?.webhook ?? false) && !manual;
   const presenceSource = presence.data?.sources.find((source) => source.connectionId === id);
   const today = new Date().toISOString().slice(0, 10);
   const presenceToday = useQuery({
@@ -612,7 +615,7 @@ function ConnectionScreen({
         {c.issues?.map((issue) => (
           <Link
             key={issue.id}
-            className="block px-6 pt-3 text-accent"
+            className="block px-6 pt-3 text-accent-text"
             to="/attention"
             search={{ item: issue.id, connection_id: c.id, area: 'sources' }}
           >
@@ -999,7 +1002,7 @@ function ConnectionScreen({
             }
             className="mt-3 [&>summary]:mx-4 md:[&>summary]:mx-7"
           >
-            {!stopped && (
+            {!stopped && !manual && (
               <div className="px-4 md:px-6 pt-5">
                 <ConnectionReadiness
                   id={id}
@@ -1154,7 +1157,7 @@ function ConnectionScreen({
                     <div className="flex min-w-0 grow flex-col gap-0.5">
                       <span className="truncate text-row font-medium text-ink">{name}</span>
                       <span className="text-fine text-muted">
-                        Added {new Date(c.createdAt).toLocaleDateString('en-GB')}
+                        Added {dayMonthYear(c.createdAt)}
                         {compat && ' · Uses a Datum API key'}
                         {!compat &&
                           kind !== 'slack-export' &&

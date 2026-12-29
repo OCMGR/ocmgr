@@ -23,8 +23,12 @@ function labelFor(kind: string, names: readonly string[]): string {
   const base = sourceName(kind);
   const extra = [...new Set(names)].filter((n) => n.trim().toLowerCase() !== base.toLowerCase());
   if (extra.length === 0) return base;
-  const shown = extra.slice(0, 3).join(', ');
-  return `${base} (${extra.length > 3 ? `${shown} and ${extra.length - 3} more` : shown})`;
+  // A select cuts a long label off, and with it the count that says there are more.
+  let count = 1;
+  while (count < Math.min(extra.length, 3) && extra.slice(0, count + 1).join(', ').length <= 40)
+    count++;
+  const shown = extra.slice(0, count).join(', ');
+  return `${base} (${extra.length > count ? `${shown} and ${extra.length - count} more` : shown})`;
 }
 
 /**
