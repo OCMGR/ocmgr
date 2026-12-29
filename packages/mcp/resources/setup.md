@@ -405,8 +405,9 @@ encryption does not, because anybody can encrypt to a public key.
 each instance. To restore a backup from before you turned signing on, clear
 `OCMGR_BACKUP_VERIFY_KEYS` for that one command.
 
-Only a backup read from its `s3://` URL is checked. For a local file, `restore`
-says that it did not check the signature, and the JSON has `authenticated: false`.
+Only a backup read from its `s3://` URL is checked. For a local file, the JSON
+always has `authenticated: false`. When `OCMGR_BACKUP_VERIFY_KEYS` is set,
+`restore` also says that it did not check the signature.
 A signature does not show that a backup is the newest one, so also check the date
 that `restore` prints.
 
