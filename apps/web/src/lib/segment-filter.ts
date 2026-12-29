@@ -187,8 +187,17 @@ export {
 
 export type MatchKind = 'all' | 'any' | 'none';
 
+interface BuilderGroup {
+  kind: 'group';
+  id: string;
+  match: MatchKind;
+  children: BuilderNode[];
+  /** Preserve a saved not(condition) or not(not(...)) without adding an any level. */
+  directNot?: true;
+}
+
 export type BuilderNode =
-  | { kind: 'group'; id: string; match: MatchKind; children: BuilderNode[] }
+  | BuilderGroup
   | { kind: 'condition'; id: string; condition: SegmentCondition };
 
 let counter = 0;
@@ -198,7 +207,7 @@ export function nodeId(): string {
   return `n${counter}`;
 }
 
-export function emptyGroup(match: MatchKind = 'all'): BuilderNode {
+export function emptyGroup(match: MatchKind = 'all'): BuilderGroup {
   return { kind: 'group', id: nodeId(), match, children: [] };
 }
 
@@ -218,20 +227,14 @@ export function emptyGroup(match: MatchKind = 'all'): BuilderNode {
 export const FILTER_DEPTH_LIMIT = 4;
 
 /**
- * Wire levels: two for `none`, one for other groups or `none` of a single `all`.
- *
- * `none` is one position of one switch to the person using it and
- * `{not: {any: […]}}` on the wire — two nodes, because the language has no
- * "none of" and composing it out of the two it does have is what keeps the
- * compiler simple. A `none` root with a `none` group and a condition inside
- * costs five levels and must not be offered. A single `all` child needs no
- * synthetic `any`, so that `none` group costs only one level.
+ * A new "none" group uses not(any(...)). A single all-group or a
+ * direct negation read from a saved filter needs only the not level.
+ * A second child always requires the any wrapper.
  */
-export function groupCost(match: MatchKind, children: readonly BuilderNode[] = []): number {
-  // not(all(...)) needs no synthetic any wrapper around its single group.
-  const singleAll =
-    children.length === 1 && children[0]?.kind === 'group' && children[0].match === 'all';
-  return match === 'none' && !singleAll ? 2 : 1;
+export function groupCost({ match, children, directNot }: BuilderGroup): number {
+  if (match !== 'none') return 1;
+  const only = children.length === 1 ? children[0] : undefined;
+  return only && (directNot || (only.kind === 'group' && only.match === 'all')) ? 1 : 2;
 }
 
 /** The deepest path through this node once `toFilter` has written it out. */
@@ -241,7 +244,7 @@ export function wireDepth(node: BuilderNode): number {
   // An empty group is dropped on the way out, but it is about to hold a
   // condition, and offering a control that only fails once it is used is worse
   // than not offering it.
-  return groupCost(node.match, node.children) + (children.length === 0 ? 1 : Math.max(...children));
+  return groupCost(node) + (children.length === 0 ? 1 : Math.max(...children));
 }
 
 /**
@@ -356,7 +359,13 @@ export function toBuilder(filter: SegmentFilter | undefined | null): BuilderNode
     if (isAny(inner)) {
       return { kind: 'group', id: nodeId(), match: 'none', children: inner.any.map(toBuilder) };
     }
-    return { kind: 'group', id: nodeId(), match: 'none', children: [toBuilder(inner)] };
+    return {
+      kind: 'group',
+      id: nodeId(),
+      match: 'none',
+      children: [toBuilder(inner)],
+      ...(isAll(inner) ? {} : { directNot: true as const }),
+    };
   }
   if (isAll(filter)) {
     return { kind: 'group', id: nodeId(), match: 'all', children: filter.all.map(toBuilder) };
@@ -392,7 +401,8 @@ export function toFilter(node: BuilderNode): SegmentFilter | null {
   if (children.length === 0) return null;
   if (node.match === 'all') return { all: children };
   if (node.match === 'any') return { any: children };
-  if (children.length === 1 && children[0] && isAll(children[0])) return { not: children[0] };
+  if (children.length === 1 && children[0] && (node.directNot || isAll(children[0])))
+    return { not: children[0] };
   return { not: { any: children } };
 }
 

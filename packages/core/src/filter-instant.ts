@@ -30,12 +30,12 @@ const ISO_DATE_TIME =
   /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 /**
  * A zone V8's legacy date parser understands. A numeric offset is one either
- * after whitespace (`+0100`, `-07:00`) or straight after a time of day, where
+ * after whitespace (`+0100`, `-07:00`) or after a time of day (including AM/PM), where
  * the hour alone is enough (`10:00:00+01`, Postgres's own timestamptz text in
  * a session an hour east of UTC).
  */
 const NAMED_ZONE =
-  /\b(?:UTC?|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?\b|\b[ECMP][SD]T\b|\bZ\b|\s[+-]\d{2}:?\d{2}\b|(?<=\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*)[+-]\d{1,2}(?::?\d{2})?\b/i;
+  /\b(?:UTC?|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?\b|\b[ECMP][SD]T\b|\bZ\b|\s[+-]\d{2}:?\d{2}\b|(?<=\d:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?\s*)[+-]\d{1,2}(?::?\d{2})?\b/i;
 /** A time of day, and a numeric offset attached to it, which go together. */
 const TIME_OF_DAY =
   /\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?(?:\s*[+-]\d{1,2}(?::?\d{2})?\b)?/gi;
