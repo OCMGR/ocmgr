@@ -427,8 +427,8 @@ function Issue({
   const client = useQueryClient(),
     users = useWorkspaceUsers(owner);
   const workspace = useSession().data?.activeWorkspaceId;
-  const [mention, notify] = useState('');
-  const [comment, setComment] = useState('');
+  const [draft, setDraft] = useState({ comment: '', mention: '' });
+  const { comment, mention } = draft;
   const q = useQuery({
     queryKey: ['attention', workspace, 'item', id],
     queryFn: async () => unwrap(await api.GET('/v1/attention/{id}', { params: { path: { id } } })),
@@ -439,10 +439,12 @@ function Issue({
       action,
       assignee,
       occurrence,
+      note,
     }: {
       action: operations['triage_issue']['requestBody']['content']['application/json']['action'];
       assignee?: string;
       occurrence?: string;
+      note?: typeof draft;
     }) =>
       unwrap(
         await api.POST('/v1/attention/issues/{id}', {
@@ -451,22 +453,19 @@ function Issue({
             version: item?.version ?? 0,
             key: crypto.randomUUID(),
             action,
-            ...(action === 'comment' && mention ? { mention } : {}),
+            ...(action === 'comment' && note?.mention ? { mention: note.mention } : {}),
             ...(occurrence ? { occurrence } : {}),
             ...(assignee ? { assignee } : {}),
-            ...(comment.trim() && ['comment', 'review', 'resolve'].includes(action)
-              ? { comment: comment.trim() }
-              : {}),
+            ...(note?.comment.trim() ? { comment: note.comment.trim() } : {}),
           },
         }),
       ),
-    onSuccess: async (_, { action }) => {
+    onSuccess: async (_, { action, note }) => {
       // These three leave nothing on the panel that shows they worked.
       if (action === 'follow') toast({ message: 'You follow this issue.' });
       if (action === 'unfollow') toast({ message: 'You no longer follow this issue.' });
       if (action === 'mute') toast({ message: 'Muted for 24 hours.' });
-      setComment('');
-      notify('');
+      if (note) setDraft((current) => (current === note ? { comment: '', mention: '' } : current));
       await client.invalidateQueries({ queryKey: ['attention'] });
       await client.invalidateQueries({ queryKey: ['outbox'] });
       if (item?.connection_id) await client.invalidateQueries({ queryKey: ['connections'] });
@@ -492,7 +491,7 @@ function Issue({
         {o.state === 'open' && item.kind === 'issue' && (!item.connection_id || owner) && (
           <Control
             disabled={!comment.trim() || save.isPending}
-            onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
+            onClick={() => save.mutate({ action: 'review', note: draft, occurrence: o.id })}
           >
             Mark checked
           </Control>
@@ -639,7 +638,10 @@ function Issue({
                 <>
                   {owner && item.shared && (
                     <Field label="Notify with comment">
-                      <Select value={mention} onChange={(e) => notify(e.target.value)}>
+                      <Select
+                        value={mention}
+                        onChange={(e) => setDraft({ ...draft, mention: e.target.value })}
+                      >
                         <option value="">No one else</option>
                         {users.data?.users
                           .filter((u) => u.role !== 'viewer')
@@ -657,12 +659,12 @@ function Issue({
                     aria-label="Comment"
                     maxLength={1000}
                     value={comment}
-                    onChange={(e) => setComment(e.target.value)}
+                    onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
                   />
                   <div className="flex gap-2">
                     <Control
                       disabled={!comment.trim() || save.isPending}
-                      onClick={() => save.mutate({ action: 'comment' })}
+                      onClick={() => save.mutate({ action: 'comment', note: draft })}
                     >
                       Comment
                     </Control>
@@ -670,7 +672,7 @@ function Issue({
                       disabled={
                         (!!item.connection_id && !owner) || !comment.trim() || save.isPending
                       }
-                      onClick={() => save.mutate({ action: 'resolve' })}
+                      onClick={() => save.mutate({ action: 'resolve', note: draft })}
                     >
                       Resolve with note
                     </Control>

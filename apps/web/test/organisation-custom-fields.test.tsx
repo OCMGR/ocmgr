@@ -4,7 +4,14 @@ import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
 import { ORGANISATIONS, reset, server } from './server.js';
 
-beforeEach(() => reset());
+beforeEach(() => {
+  reset();
+  server.use(
+    http.get('/v1/activity/tone-summary', () =>
+      HttpResponse.json({ threads: 0, by_label: {}, unclear: 0, negative_threads: [] }),
+    ),
+  );
+});
 it('keeps edits made while a custom field save is in flight', async () => {
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -207,4 +214,47 @@ it('says so when tagging an organization is refused', async () => {
   await user.click(within(tags).getByRole('button', { name: '+ tag' }));
   await user.type(screen.getByRole('textbox', { name: 'Tag this organization' }), 'partner{Enter}');
   expect(await screen.findByText('This workspace’s plan has lapsed.')).toBeVisible();
+});
+
+it('keeps line breaks and scopes sharing to the edited field', async () => {
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/organisations/:id', () =>
+      HttpResponse.json({
+        ...ORGANISATIONS[0],
+        people: [],
+        limit: 25,
+        customFields: [{ key: 'tier', name: 'Tier', valueType: 'string', value: 'Core\nTeam' }],
+      }),
+    ),
+    http.post('/v1/organisations/:id/custom-fields', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({ organisationId: 'org-1' });
+    }),
+  );
+  const { user } = mountAt('/organisations/domain%3Alattice.dev?tab=about');
+  await user.click(await screen.findByRole('button', { name: 'More details' }));
+  const key = await screen.findByLabelText('Organization field');
+  const value = screen.getByLabelText('Organization field value');
+  const share = screen.getByLabelText('Share definition with members');
+  const save = screen.getByRole('button', { name: 'Save field' });
+  // Sharing can be ticked before the key is typed.
+  await user.click(share);
+  await user.type(key, 'region');
+  expect(share).toBeChecked();
+  await user.type(value, 'North');
+  await user.click(save);
+  await waitFor(() => expect(key).toHaveValue(''));
+  expect(share).not.toBeChecked();
+  await user.click(share);
+  await user.click(screen.getByRole('button', { name: 'Edit Tier' }));
+  expect(share).not.toBeChecked();
+  await user.type(value, ' 3');
+  await user.click(save);
+  await waitFor(() =>
+    expect(writes).toEqual([
+      { field: 'region', value: 'North', subject: 'both' },
+      { field: 'tier', value: 'Core\nTeam 3' },
+    ]),
+  );
 });
