@@ -50,7 +50,10 @@ export function detectMentions(
   // already mentioned. Keep that binding only when it is unambiguous, never
   // expand it into an address, and otherwise let it mention nobody: not a
   // teammate actually named "Team member", nor one named "Team" by prefix.
-  if (previous?.legacyPlaceholder && /(?:^|\s)@Team member(?=$|[\s.,!?:;])/.test(previous.body)) {
+  if (
+    previous?.legacyPlaceholder &&
+    mentionLabelsIn(previous.body, [LEGACY_PLACEHOLDER]).has(LEGACY_PLACEHOLDER)
+  ) {
     const named = (labels.get(LEGACY_PLACEHOLDER) ?? []).filter((c) => prior.has(c.userId));
     const unnamed = people
       .filter((p) => !p.name?.trim() && prior.has(p.userId))

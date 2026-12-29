@@ -36,7 +36,10 @@ it('shows notes as text and retries a failed save with the same request ID', asy
   await waitFor(() => expect(screen.queryByLabelText('Add a note')).toBeNull());
 });
 
-it('removes a selected name even when it is a prefix of the remaining mention', async () => {
+it.each([
+  ['Ask @Ada Lovelace, please.', ['u1']],
+  ['Use @Ada’s draft (ask @Ada Lovelace)', ['u0', 'u1']],
+])('sends only the selected teammates the note still names: %s', async (value, expected) => {
   const members = ['Ada', 'Ada Lovelace'].map((name, i) => ({
     userId: `u${i}`,
     user: { id: `u${i}`, name, email: `ada${i}@example.test` },
@@ -57,10 +60,10 @@ it('removes a selected name even when it is a prefix of the remaining mention', 
   await user.selectOptions(picker, 'u0');
   await user.selectOptions(picker, 'u1');
   fireEvent.change(screen.getByLabelText('Add a note'), {
-    target: { value: 'Ask @Ada Lovelace, please.' },
+    target: { value },
   });
   await user.click(screen.getByRole('button', { name: 'Save note' }));
-  await waitFor(() => expect(recipients).toEqual(['u1']));
+  await waitFor(() => expect(recipients).toEqual(expected));
 });
 
 it('keeps an email-only teammate mention in the text sent on edit', async () => {

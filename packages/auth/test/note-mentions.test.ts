@@ -11,6 +11,15 @@ describe('mention detection on a note edit', () => {
   it('finds names and addresses at word boundaries', () => {
     expect(detectMentions('Ping @Ada, and @bob@example.test.', people)).toEqual(['ada', 'bob']);
     expect(detectMentions('email@Ada or @Adam', people)).toEqual([]);
+    for (const body of [
+      '@Ada’s draft',
+      "@Ada's draft",
+      '(@Ada) knows',
+      'Ask “@Ada”',
+      '@Ada—thanks',
+    ])
+      expect(detectMentions(body, people)).toEqual(['ada']);
+    expect(detectMentions('@Ada+news @Ada-news @Ada@example.test2', people)).toEqual([]);
   });
 
   it('gives a position to the longest label, so a name prefix is not mentioned', () => {
@@ -83,6 +92,8 @@ describe('mention detection on a note edit', () => {
     expect(detectMentions(body, named, { ...previous, mentions: ['gone'] })).toEqual(['gone']);
     expect(detectMentions(body, named, { ...previous, mentions: ['gone', 'tm'] })).toEqual([]);
     expect(detectMentions(body, named, { ...previous, mentions: ['tm'] })).toEqual(['tm']);
+    const owned = 'Use @Team member’s draft';
+    expect(detectMentions(owned, named, { ...previous, body: owned })).toEqual([]);
     // A note with no placeholder before the edit names "Team member" by name.
     expect(
       detectMentions(body, named, { body: 'Ask', mentions: [], legacyPlaceholder: true }),
