@@ -1008,3 +1008,26 @@ it('cancels a pending title search when clearing filters', async () => {
   });
   expect(calls.some(({ url }) => url.searchParams.has('title'))).toBe(false);
 });
+
+it('does not redraw the feed while a title is being typed', async () => {
+  const { user, queryClient } = mountAt('/activity?view=all');
+  await screen.findByText('Question a');
+  await user.click(screen.getByRole('button', { name: 'Filter' }));
+  const box = screen.getByRole('searchbox', { name: 'Title contains' });
+  let reads = 0;
+  const feeds = queryClient.getQueriesData<{ pages?: { events: ActivityEvent[] }[] }>({
+    queryKey: ['activity-feed'],
+  });
+  const shown = feeds.flatMap(([, data]) => data?.pages?.flatMap((page) => page.events) ?? []);
+  expect(shown).not.toEqual([]);
+  for (const row of shown)
+    Object.defineProperty(row, 'title', {
+      get: () => {
+        reads += 1;
+        return 'Question a';
+      },
+    });
+  fireEvent.change(box, { target: { value: 'Launch' } });
+  expect(box).toHaveValue('Launch');
+  expect(reads).toBe(0);
+});
