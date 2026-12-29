@@ -14,11 +14,13 @@ import {
   applySinkFields,
   builtinSinkDir,
   fillSinkTokens,
+  isSqlWarehouse,
   loadSinkCatalogue,
   parseSinkMapping,
   redactSinkFields,
   SINK_SUBJECT_FIELDS,
   sampleProperties,
+  sinkMappingById,
   sinkWrittenProperties,
 } from '../src/sinks.js';
 
@@ -316,6 +318,26 @@ describe('the personal-data gate', () => {
 });
 
 describe('`when`', () => {
+  it('empties a warehouse column whose value has gone, and leaves a CRM property alone', () => {
+    const cleared = (id: string) => {
+      const mapping = sinkMappingById(id, catalogue);
+      return applySinkFields(
+        mapping,
+        { member_id: 'm1', name: 'Ada' },
+        { includePersonalData: false, clearEmpty: isSqlWarehouse(mapping) },
+      );
+    };
+    for (const id of ['postgres', 'snowflake', 'bigquery']) {
+      const row = cleared(id);
+      expect(row, id).toMatchObject({ name: 'Ada', title: null, company: null });
+      // Withheld by the personal-data setting, which is not the same as gone.
+      expect(row, id).not.toHaveProperty('email');
+    }
+    expect(cleared('hubspot')).not.toHaveProperty('jobtitle');
+    expect(cleared('salesforce')).not.toHaveProperty('Title');
+    expect(cleared('google-sheets')).not.toHaveProperty('title');
+  });
+
   it('`changed` omits a value the far side already has', () => {
     const mapping = withYaml('  - from: /name\n    to: ocmgr_name\n    when: changed\n');
     const subject = { member_id: 'm1', name: 'Ada' };

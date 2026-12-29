@@ -8,6 +8,7 @@ import {
   BigQueryConnectionConfig,
   dissolveSinkFields,
   invokeSinkAction,
+  isSqlWarehouse,
   type PieceConfig,
   type PieceMapping,
   type PieceRuntime,
@@ -303,6 +304,7 @@ export async function sinkProperties(
         applySinkFields(loaded.mapping, subject, {
           includePersonalData: true,
           allow: loaded.sink.fields,
+          clearEmpty: isSqlWarehouse(loaded.mapping),
           ...(options.previous !== undefined ? { previous: options.previous } : {}),
         }),
         options.version,
@@ -359,6 +361,7 @@ export async function sinkProperties(
       applySinkFields(loaded.mapping, subject, {
         includePersonalData,
         allow: loaded.sink.fields,
+        clearEmpty: isSqlWarehouse(loaded.mapping),
         ...(options.previous !== undefined ? { previous: options.previous } : {}),
       }),
       options.version,

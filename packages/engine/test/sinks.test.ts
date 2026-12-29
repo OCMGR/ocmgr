@@ -1076,6 +1076,24 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     expect((await t.db.tenant(ws, (tx) => renderSinkSubject(tx, member)))?.location).toBe('Remote');
   });
 
+  it('empties a warehouse column when the title has gone from the profile', async () => {
+    const { ws, member, sink } = await fixture();
+    const mapping = sinkMappingById('postgres');
+    const titled = (attrs: Record<string, string>) =>
+      t.db.tenant(ws, async (tx) => {
+        await tx
+          .update(schema.memberProfiles)
+          .set({ attrs })
+          .where(eq(schema.memberProfiles.memberId, member));
+        return (
+          await sinkProperties(tx, { sink: await rawSink(tx, sink.id), mapping }, member, 'upsert')
+        ).properties;
+      });
+    expect(await titled({ name: 'Ada', title: 'Engineer' })).toMatchObject({ title: 'Engineer' });
+    // An upsert that left the column out would leave the old title in the row.
+    expect(await titled({ name: 'Ada' })).toMatchObject({ name: 'Ada', title: null });
+  });
+
   it('withholds location from subjects, payloads and retained delivery fields unless opted in', async () => {
     const { ws, member, sink } = await fixture();
     await t.db.tenant(ws, (tx) =>

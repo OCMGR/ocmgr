@@ -69,6 +69,7 @@ export {
   dissolveSinkFields,
   fillSinkTokens,
   isMemberWarehouse,
+  isSqlWarehouse,
   loadSinkCatalogue,
   loadSinkMappingFile,
   ORGANISATION_PERSONAL_SINK_FIELDS,
