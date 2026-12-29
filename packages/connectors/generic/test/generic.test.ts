@@ -52,22 +52,57 @@ describe('generic connector', () => {
     ).toContain('activities[0].title');
   });
 
-  it('preserves explicit JSON content and reply keys even when they resemble missing values', () => {
+  const message = { id: 'm1', userId: 'ada', type: 'message', occurredAt: ctx.now() };
+
+  it('keeps NA as a content, reply or thread ID, and unknown as a visibility', () => {
     const context = {
       version: 1,
-      contentKey: 'None',
+      contentKey: 'NA',
       visibility: 'unknown',
-      response: { kind: 'reply', targetContentKey: 'NA', targetIdentityExternalId: 'Nil' },
+      response: { kind: 'reply', targetContentKey: 'na', targetIdentityExternalId: 'NA' },
     };
-    const reply = { id: 'reply', userId: 'ada', type: 'message', occurredAt: ctx.now(), context };
     const page = mapGenericPayload(ctx, {
       activities: [
-        reply,
-        { ...reply, id: 'second', context: { version: 1, contentKey: 'p2', visibility: 'N/A' } },
+        { ...message, threadId: 'NA', context },
+        { ...message, id: 'm2', context: { version: 1, contentKey: 'p2', visibility: 'N/A' } },
       ],
     });
-    expect(page.activities[0]?.context).toEqual(context);
+    expect(page.activities[0]).toMatchObject({ context, payload: { thread: 'NA' } });
     expect(page.activities[1]?.context).toEqual({ version: 1, contentKey: 'p2' });
+  });
+
+  it.each(['null', 'undefined', 'None', 'nil', 'N/A', '-', 'unknown'])(
+    'reads %j in an unfilled reference as no reference',
+    (word) => {
+      const response = {
+        kind: word,
+        targetContentKey: word,
+        targetIdentityExternalId: word,
+      };
+      const page = mapGenericPayload(ctx, {
+        activities: [
+          { ...message, threadId: word, context: { contentKey: word, response } },
+          { ...message, id: 'm2', threadId: word, context: { contentKey: 'p2', response } },
+        ],
+      });
+      expect(page.activities.map((a) => a.payload)).toEqual([{}, {}]);
+      expect(page.activities.map((a) => a.context)).toEqual([
+        undefined,
+        { version: 1, contentKey: 'p2' },
+      ]);
+    },
+  );
+
+  it('accepts a reply whose fields all say NA', () => {
+    const response = { kind: 'NA', targetContentKey: 'NA', targetIdentityExternalId: 'NA' };
+    const contexts = ['', 'p1'].map((contentKey) => ({ contentKey, response }));
+    const page = mapGenericPayload(ctx, {
+      activities: contexts.map((context, i) => ({ ...message, id: `m${i}`, context })),
+    });
+    expect(page.activities.map((a) => a.context)).toEqual([
+      undefined,
+      { version: 1, contentKey: 'p1' },
+    ]);
   });
 
   it('validates event metadata and joins registrations and attendance to one community event', () => {

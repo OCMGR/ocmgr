@@ -157,9 +157,9 @@ function* rawValuesFor(cell: string, column: ColumnMapping, budget: MappingBudge
   }
 }
 
-function transformed(raw: string, column: ColumnMapping, keepPlaceholders = false): string | null {
+function transformed(raw: string, column: ColumnMapping, keepPlaceholder = false): string | null {
   const trimmed = raw.trim();
-  if (trimmed.length === 0 || (!keepPlaceholders && isEmptyValue(trimmed))) return null;
+  if (trimmed.length === 0 || (!keepPlaceholder && isEmptyValue(trimmed))) return null;
   let value = column.transform === undefined ? trimmed : TRANSFORMS[column.transform](trimmed);
   if (value === null) return null;
   // A closed table: a word it does not name is dropped, never passed through.
@@ -167,6 +167,36 @@ function transformed(raw: string, column: ColumnMapping, keepPlaceholders = fals
     value = Object.hasOwn(column.map, value) ? (column.map[value] ?? null) : null;
   if (value === null) return null;
   return column.prefix === undefined ? value : `${column.prefix}${value}`;
+}
+
+/**
+ * Whether a JSON activity's cell means what it says although it looks like a
+ * placeholder: `NA` can be the ID of an event, a thread or a post, and `unknown`
+ * is one of the visibilities. The other placeholders stay empty in an ID too. A
+ * sender's template writes `null`, `None` or `undefined` for a field it does not
+ * have, and keeping that would join every such activity into one thread.
+ */
+function keepsPlaceholder(
+  mapping: Mapping,
+  stream: StreamMapping,
+  columnId: string,
+  column: ColumnMapping,
+  cell: string,
+): boolean {
+  if (mapping.format !== 'json' || stream.kind !== 'activity' || column.split !== undefined)
+    return false;
+  const value = cell.trim();
+  const context = stream.activity_context;
+  if (value === 'unknown') return columnId === context?.visibility_from;
+  if (value.toUpperCase() !== 'NA') return false;
+  return (
+    columnId === context?.content_from ||
+    columnId === context?.target_content_from ||
+    columnId === context?.target_identity_from ||
+    column.custom_key === 'event_id' ||
+    column.custom_key === 'thread_ref' ||
+    column.custom_key === 'thread'
+  );
 }
 
 /** Cell for a column id, as the file wrote it; `''` when the file has no such column. */
@@ -367,6 +397,8 @@ export function applyRecord(
   /** Every mapped value, in column order, for the row hash and the dedupe key. */
   const mappedByColumn = new Map<string, string[]>();
   const keyOverrides = new Map<string, string[]>();
+  /** Columns whose value `keepsPlaceholder` kept. */
+  const keptPlaceholders: string[] = [];
 
   const emit = (field: IdentityFragment['field'], value: string, verified: boolean): void => {
     budget.text(value, 1);
@@ -390,21 +422,10 @@ export function applyRecord(
     if (index === undefined) continue;
     const cell = row[index] ?? '';
     const values: string[] = [];
-    // JSON references are opaque IDs ("NA" can be a real target), and
-    // "unknown" is an explicit visibility. Keep CSV placeholder rules elsewhere.
-    const context = stream.activity_context;
-    const keepPlaceholders =
-      mapping.format === 'json' &&
-      stream.kind === 'activity' &&
-      (columnId === context?.content_from ||
-        columnId === context?.target_content_from ||
-        columnId === context?.target_identity_from ||
-        (columnId === context?.visibility_from && cell.trim() === 'unknown') ||
-        column.custom_key === 'event_id' ||
-        column.custom_key === 'thread_ref' ||
-        column.custom_key === 'thread');
+    const keepPlaceholder = keepsPlaceholder(mapping, stream, columnId, column, cell);
+    if (keepPlaceholder) keptPlaceholders.push(columnId);
     for (const raw of rawValuesFor(cell, column, budget)) {
-      const value = transformed(raw, column, keepPlaceholders);
+      const value = transformed(raw, column, keepPlaceholder);
       if (value === null) {
         const t = raw.trim();
         // Only a cell that held *something* is a rejection worth reporting;
@@ -481,7 +502,12 @@ export function applyRecord(
     }
   }
 
-  const keys = keyOverrides.size ? new Map([...mappedByColumn, ...keyOverrides]) : mappedByColumn;
+  const keys =
+    keyOverrides.size || keptPlaceholders.length
+      ? new Map([...mappedByColumn, ...keyOverrides])
+      : mappedByColumn;
+  // Fallback IDs were made without these values. An activity sent again must keep its ID.
+  for (const columnId of keptPlaceholders) keys.delete(columnId);
   const hashParts = [...keys.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([columnId, values]) => [columnId, ...values]);
@@ -691,8 +717,15 @@ function activityFor(
     const rule = stream.activity_context;
     const value = (id: string | undefined) => (id === undefined ? undefined : mapped.get(id)?.[0]);
     const contentKey = value(rule.content_from);
-    const targetContentKey = value(rule.target_content_from);
-    const targetIdentityExternalId = value(rule.target_identity_from);
+    const kind = rule.kind ?? value(rule.kind_from);
+    // With no content key or kind, a target of `NA` is an unfilled reply, not a broken one.
+    const target = (id: string | undefined) => {
+      const found = value(id);
+      const incomplete = contentKey === undefined || kind === undefined;
+      return found !== undefined && incomplete && isEmptyValue(found) ? undefined : found;
+    };
+    const targetContentKey = target(rule.target_content_from);
+    const targetIdentityExternalId = target(rule.target_identity_from);
     if (contentKey)
       context = ActivityContext.parse({
         version: 1,
@@ -701,7 +734,7 @@ function activityFor(
         ...(targetContentKey || targetIdentityExternalId
           ? {
               response: {
-                kind: rule.kind ?? value(rule.kind_from),
+                kind,
                 ...(targetContentKey ? { targetContentKey } : {}),
                 ...(targetIdentityExternalId ? { targetIdentityExternalId } : {}),
               },
