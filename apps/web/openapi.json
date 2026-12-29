@@ -42460,8 +42460,6 @@
                         },
                         "required": [
                           "linkId",
-                          "aLabel",
-                          "bLabel",
                           "a",
                           "b",
                           "confidence",
@@ -42474,8 +42472,7 @@
                           "gate",
                           "guards"
                         ]
-                      },
-                      "description": "Every link touching those accounts, oldest first, removed ones included — the full history of why this is one person."
+                      }
                     },
                     "openReviewItems": {
                       "type": "array",
@@ -52076,6 +52073,34 @@
                                 "memberId"
                               ]
                             }
+                          },
+                          "movedTo": {
+                            "type": "object",
+                            "properties": {
+                              "memberId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "memberRef": {
+                                "type": "string",
+                                "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])"
+                              },
+                              "memberLabel": {
+                                "type": "string"
+                              },
+                              "memberResolvable": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "memberId"
+                            ]
                           },
                           "subjects": {
                             "type": "object",

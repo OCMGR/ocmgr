@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
@@ -347,12 +348,13 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
     const ws = await seedWorkspace(t.system);
     const memberId = await t.db.tenant(ws, async (tx) => {
       const connection = await seedConnection(tx);
-      await seedIdentity(tx, connection, { activity: 1 });
+      const kept = await seedIdentity(tx, connection, { activity: 1 });
       const erased = await seedIdentity(tx, connection, { activity: 1 });
       // A source's own word is replaced on erasure; Datum's vocabulary stays.
       await tx.execute(
         sql`insert into activity_events(connection_id,external_id,identity_id,type,occurred_at)
-          values(${connection},'custom',${erased.id},'coffee with Ada',now())`,
+          values(${connection},'custom',${erased.id},'coffee with Ada',now()),
+          (${connection},'odd',${kept.id},'erased:custom',now())`,
       );
       return erased.memberId;
     });
@@ -360,9 +362,9 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
       t.db.tenant(ws, async (tx) =>
         (await listOutcomePlans(tx, true)).activities.map(({ id }) => id),
       );
-    expect(await choices()).toEqual(['coffee with Ada', 'message']);
+    expect(await choices()).toEqual(['coffee with Ada', 'erased:custom', 'message']);
     await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
-    expect(await choices()).toEqual(['message']);
+    expect(await choices()).toEqual(['erased:custom', 'message']);
   });
 
   it('estimates an outcome without erased members, as enrollment does', async () => {
@@ -387,5 +389,29 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
     expect(await estimate()).toBe(2);
     await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
     expect(await estimate()).toBe(1);
+  });
+
+  it('estimates a segment start without members who have been merged away', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const one = await seedIdentity(tx, connection);
+      const two = await seedIdentity(tx, connection);
+      const segment = randomUUID();
+      await tx.execute(sql`insert into segments(id,name) values(${segment},'Regulars')`);
+      await tx.execute(sql`insert into segment_memberships(segment_id,member_id,kind,entered_at)
+        select ${segment},id,'explicit',now()-interval '2 days' from members`);
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: segment,
+        goal: 'contribution',
+        hours: 24,
+      });
+      const estimate = async () => (await previewOutcome(tx, { definition })).candidates;
+      expect(await estimate()).toBe(2);
+      await tx.execute(sql`update members set status='tombstone',merged_into=${one.memberId}
+        where id=${two.memberId}`);
+      expect(await estimate()).toBe(1);
+    });
   });
 });

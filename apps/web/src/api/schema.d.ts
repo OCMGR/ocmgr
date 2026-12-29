@@ -20608,16 +20608,15 @@ export interface operations {
               memberLabel?: string;
               memberResolvable?: string[];
             }[];
-            /** @description Every link touching those accounts, oldest first, removed ones included — the full history of why this is one person. */
             links: {
               /** @description Member ids named by the operator when a manual link was made, in request order. */
               members?: string[];
               /** @description The link id; removing this link is how a merge is undone. */
               linkId: string;
               /** @description `source:externalId` of one end, with any email address in the id masked. */
-              aLabel: string;
+              aLabel?: string;
               /** @description `source:externalId` of the other end, masked the same way. */
-              bLabel: string;
+              bLabel?: string;
               /** @description Identity id of one end. */
               a: string;
               /** @description Identity id of the other end. */
@@ -24610,6 +24609,14 @@ export interface operations {
                 memberLabel?: string;
                 memberResolvable?: string[];
               }[];
+              movedTo?: {
+                /** Format: uuid */
+                memberId: string;
+                name?: string;
+                memberRef?: string;
+                memberLabel?: string;
+                memberResolvable?: string[];
+              };
               /** @description The ids it touched: `{linkId, survivor, loser, moved: [...]}` and so on. */
               subjects: {
                 [key: string]: unknown;

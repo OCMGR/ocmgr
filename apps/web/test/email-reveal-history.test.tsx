@@ -87,6 +87,7 @@ it('offers Undo only on a merge that still stands, and names the member a split 
           row('split', {
             action: 'identity.split',
             subjects: { from: 'mem-ada', to: 'mem-grace', identityId: 'i1' },
+            movedTo: { memberId: 'mem-grace', name: 'Grace Hopper' },
             // Somebody has since merged the account into another member.
             accounts: [account('github:grace', 'mem-joan', 'Joan Clarke')],
             members: [

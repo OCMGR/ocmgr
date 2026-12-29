@@ -51,6 +51,12 @@ export const AuditView = z.object({
     .array(z.object({ memberId: z.uuid(), name: z.string().optional() }))
     .optional()
     .describe('The current members this row is about; merged ids follow their survivor.'),
+  movedTo: z
+    .object({ memberId: z.uuid(), name: z.string().optional() })
+    .optional()
+    .describe(
+      'On `identity.split`: the member the account went to; a merged id follows its survivor.',
+    ),
   subjects: z
     .record(z.string(), z.unknown())
     .describe('The ids it touched: `{linkId, survivor, loser, moved: [...]}` and so on.'),

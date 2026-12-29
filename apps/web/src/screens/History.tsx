@@ -225,7 +225,6 @@ function Row({
     linkId?: string;
     survivor?: string;
     memberId?: string;
-    to?: unknown;
     memberIds?: string[];
     surface?: string;
     path?: string;
@@ -242,24 +241,34 @@ function Row({
    * member. A split names the member the account went to then, not the one that
    * holds it today; other rows name the member they carry.
    */
-  const people: { id: string; name?: string }[] = isMerge
-    ? (event.accounts ?? [])
-        .filter(
-          (account, index, all) => all.findIndex((a) => a.memberId === account.memberId) === index,
-        )
-        .map((account) => ({
-          id: account.memberId,
-          ...(account.name ? { name: account.name } : {}),
-        }))
-    : (isEmailReveal
-        ? (subjects.memberIds ?? [])
-        : [subjects.survivor ?? (isSplit ? subjects.to : subjects.memberId)].filter(
-            (id): id is string => typeof id === 'string',
+  const people: { id: string; name?: string }[] = isSplit
+    ? event.movedTo
+      ? [
+          {
+            id: event.movedTo.memberId,
+            ...(event.movedTo.name ? { name: event.movedTo.name } : {}),
+          },
+        ]
+      : []
+    : isMerge
+      ? (event.accounts ?? [])
+          .filter(
+            (account, index, all) =>
+              all.findIndex((a) => a.memberId === account.memberId) === index,
           )
-      ).map((id) => {
-        const name = event.members?.find((member) => member.memberId === id)?.name;
-        return { id, ...(name ? { name } : {}) };
-      });
+          .map((account) => ({
+            id: account.memberId,
+            ...(account.name ? { name: account.name } : {}),
+          }))
+      : (isEmailReveal
+          ? (subjects.memberIds ?? [])
+          : [subjects.survivor ?? subjects.memberId].filter(
+              (id): id is string => typeof id === 'string',
+            )
+        ).map((id) => {
+          const name = event.members?.find((member) => member.memberId === id)?.name;
+          return { id, ...(name ? { name } : {}) };
+        });
   // A tag's or a segment's own name says which one the row is about.
   const subject = typeof subjects.name === 'string' && subjects.name ? subjects.name : undefined;
   const actor =

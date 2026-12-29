@@ -497,9 +497,10 @@ export async function previewOutcome(
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
         where w.destination_id=${d.workflow} and ${memberNotErasedSql(workflowSubject)}`
       : d.start === 'segment'
-        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
+        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships s where segment_id=${d.startSegment}
+            and exists (select 1 from members m where m.id=s.member_id and m.merged_into is null)`
         : d.start === 'question'
-          ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
+          ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule} and ${notErasedIdentitySql(sql`i.id`)}`
           : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days'
             and ${notErasedIdentitySql(sql`i.id`)} and ${
               d.start === 'milestone'

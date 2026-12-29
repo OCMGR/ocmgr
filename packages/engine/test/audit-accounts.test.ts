@@ -3,6 +3,7 @@
  * they belong to, so "Undo this merge" says which merge it undoes.
  */
 import { link } from '@ocmgr/db';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -86,18 +87,23 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
       const conn = await seedConnection(tx, 'github');
       const one = await seedIdentity(tx, conn, { externalId: 'ada' });
       const two = await seedIdentity(tx, conn, { externalId: 'grace' });
-      const made = await link(tx, one.id, two.id, {
-        confidence: 1,
-        method: 'manual',
-        createdBy: { type: 'user' },
-      });
+      const other = await seedIdentity(tx, conn, { externalId: 'joan' });
+      const how = { confidence: 1, method: 'manual', createdBy: { type: 'user' } } as const;
+      await link(tx, one.id, two.id, how);
       await splitMemberIdentity(tx, two.id, { by: { type: 'user' } });
+      // The account moves again, and the member it went to is then merged away.
+      await link(tx, two.id, other.id, how);
     });
     const page = await t.db.tenant(ws, (tx) => listAudit(tx, { action: 'identity.split' }));
     const [row] = page.events;
-    expect(row?.members?.map((member) => member.memberId)).toEqual(
-      expect.arrayContaining([row?.subjects.from, row?.subjects.to]),
-    );
+    const survivor = await t.db.tenant(ws, async (tx) => {
+      const found = await tx.execute<{ member_id: string }>(
+        sql`select member_id from identities where external_id='grace'`,
+      );
+      return found.rows[0]?.member_id;
+    });
+    expect(row?.movedTo?.memberId).toBe(survivor);
+    expect(row?.movedTo?.memberId).not.toBe(row?.subjects.from);
   });
   it('lists workspace creation in the source, or in a terminal root itself', async () => {
     const actor = { type: 'operator' as const, id: 'test-operator' };

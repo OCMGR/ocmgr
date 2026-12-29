@@ -761,6 +761,8 @@ export interface AuditView {
    */
   accounts?: AuditAccount[];
   members?: { memberId: string; name?: string }[];
+  /** On `identity.split`: the member the account went to, or its survivor since. */
+  movedTo?: { memberId: string; name?: string };
   /** On `link.added`: this merge has since been undone, so there is nothing left to undo. */
   undone?: true;
 }
@@ -961,8 +963,14 @@ export async function listAudit(
       if (typeof profile.attrs.name === 'string')
         names.set(profile.id, maskEmailsIn(profile.attrs.name));
   }
+  const person = (memberId: string) => ({
+    memberId,
+    ...(names.has(memberId) ? { name: names.get(memberId) as string } : {}),
+  });
   return {
     events: rows.map((row, index) => {
+      const movedTo =
+        row.action === 'identity.split' ? resolved.get(String(row.subjects?.to)) : undefined;
       const named = linkSubjects(decorated[index] ?? row)
         .map((id) => accounts.get(id))
         .filter((account): account is AuditAccount => account !== undefined);
@@ -1001,10 +1009,8 @@ export async function listAudit(
             ...memberSubjects(row.subjects ?? {}).flatMap((id) => resolved.get(id) ?? []),
             ...named.map((account) => account.memberId),
           ]),
-        ].map((memberId) => ({
-          memberId,
-          ...(names.has(memberId) ? { name: names.get(memberId) as string } : {}),
-        })),
+        ].map(person),
+        ...(movedTo === undefined ? {} : { movedTo: person(movedTo) }),
       };
     }),
     total,

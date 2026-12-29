@@ -63,4 +63,5 @@ export const PEOPLE_CHANGED = [
   ['stats'],
   ['audit'],
   ['community-actions'],
+  ['community-action'],
 ] as const;
