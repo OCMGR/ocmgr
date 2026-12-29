@@ -58,7 +58,7 @@ it('updates only changed table settings and preserves credentials and SQL contex
   queryClient.setQueryDefaults(['sinks'], { gcTime: Infinity });
   queryClient.setQueryData(['sinks'], { sinks: [] });
   expect(table).toHaveValue('TEST_MEMBERS');
-  expect(screen.getByRole('textbox', { name: 'Organisations table' })).toHaveValue('TEST_ORGS');
+  expect(screen.getByRole('textbox', { name: 'Organizations table' })).toHaveValue('TEST_ORGS');
   expect(screen.getByRole('button', { name: 'Save table settings' })).toBeDisabled();
   await user.clear(table);
   await user.type(table, 'TEST_MEMBERS_REPAIRED');
@@ -77,7 +77,7 @@ it('preserves the effective organisation target when changing an implicit member
   const { user } = mountAt('/sources/c1?tab=settings');
   const table = await screen.findByRole('textbox', { name: 'Members table' });
   expect(screen.getByRole('textbox', { name: 'Schema' })).toHaveValue('PUBLIC');
-  expect(screen.getByRole('textbox', { name: 'Organisations table' })).toHaveValue(
+  expect(screen.getByRole('textbox', { name: 'Organizations table' })).toHaveValue(
     'OCMGR_ORGANISATIONS',
   );
   await user.clear(table);
@@ -96,7 +96,7 @@ it('shows a legacy organisation-only table accurately without changing it when e
   settings({ table: 'LEGACY_ORGS' });
   const { user } = mountAt('/sources/c1?tab=settings');
   const schema = await screen.findByRole('textbox', { name: 'Schema' });
-  expect(screen.getByRole('textbox', { name: 'Organisations table' })).toHaveValue('LEGACY_ORGS');
+  expect(screen.getByRole('textbox', { name: 'Organizations table' })).toHaveValue('LEGACY_ORGS');
   await user.clear(schema);
   await user.type(schema, 'NEW_SCHEMA');
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
@@ -141,7 +141,7 @@ it('keeps unsaved values after a server rejection and permits a corrected retry'
     }),
   );
   const { user } = mountAt('/sources/c1?tab=settings');
-  const table = await screen.findByRole('textbox', { name: 'Organisations table' });
+  const table = await screen.findByRole('textbox', { name: 'Organizations table' });
   await user.clear(table);
   await user.type(table, 'TEST_MEMBERS');
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));

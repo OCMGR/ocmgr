@@ -147,6 +147,12 @@ export function presentVerb(type: string): string {
   return `has ${/^[aeiou]/i.test(words) ? 'an' : 'a'} ${words} event`;
 }
 
+/** The Push API carries both a Tightknit type and a plain one with its words. */
+const ruleVerb = (type: string): string =>
+  type.startsWith('tightknit.')
+    ? `${presentVerb(type)} (${typeSourceName(type, 'generic')})`
+    : presentVerb(type);
+
 /** "opened an issue", for the card preview. */
 const pastVerb = (type: string): string => eventVerb(type).replace(/^./, (c) => c.toLowerCase());
 
@@ -181,7 +187,7 @@ function ruleSentenceParts(rule: RoutingRule): SentencePart[] {
   } else {
     add(' ');
     add(
-      rule.eventTypes.length === 0 ? 'does anything' : orList(rule.eventTypes.map(presentVerb)),
+      rule.eventTypes.length === 0 ? 'does anything' : orList(rule.eventTypes.map(ruleVerb)),
       true,
     );
     if (rule.source !== undefined) {
@@ -1599,15 +1605,12 @@ function RuleSheet({
               ? `${presentVerb(t)} (${orList(from)})`
               : from.length === 1 && sourceGroups.connected.length > 1
                 ? `${presentVerb(t)} (${from[0]})`
-                : // The Push API carries both a Tightknit type and a plain one with its words.
-                  t.startsWith('tightknit.')
-                  ? `${presentVerb(t)} (${typeSourceName(t, draft.source)})`
-                  : presentVerb(t),
+                : ruleVerb(t),
         };
       })
       .sort((a, b) => (draft.source === '' ? a.label.localeCompare(b.label) : 0));
     if (held.length > 0 && !types.includes(heldValue))
-      options.unshift({ value: heldValue, label: orList(held.map(presentVerb)) });
+      options.unshift({ value: heldValue, label: orList(held.map(ruleVerb)) });
     return options;
   })();
   // A custom event may itself be called __segment. Keep the action distinct.

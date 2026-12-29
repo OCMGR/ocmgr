@@ -40,7 +40,7 @@ import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
-import { useMemberSelection } from '../ui/MemberBulk.js';
+import { useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import { useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -144,6 +144,11 @@ export function Organisations() {
   const staffCount = useStaffCount();
   const pages = query.data?.pages ?? [];
   const organisations = pages.flatMap((p) => p.organisations);
+  useForgetDeparted(
+    selection,
+    JSON.stringify(filter),
+    query.data && !query.isFetching ? organisations.map((o) => o.key ?? o.id) : undefined,
+  );
   const total = pages[0]?.total;
   const warming = pages[0]?.warmingCount;
   const set = (patch: Record<string, unknown>) =>

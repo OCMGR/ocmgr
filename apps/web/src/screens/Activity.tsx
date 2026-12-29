@@ -21,7 +21,7 @@ import {
   type Json200,
   unwrap,
 } from '../api/client.js';
-import { useCanWrite } from '../api/permissions.js';
+import { useCanTag, useCanWrite } from '../api/permissions.js';
 import { useActivityCount, useActivityDaily } from '../api/queries/activity.js';
 import { useStaffCount } from '../api/queries/member-views.js';
 import {
@@ -2036,11 +2036,14 @@ function BusiestThreads({ filter }: { filter: FeedFilter }) {
 /** Its own component, so only an open menu asks for the tags. */
 function TagSuggestions({ id }: { id: string }) {
   const tags = useTags();
+  const canTag = useCanTag();
   return (
     <datalist id={id}>
-      {tags.data?.tags.map((tag) => (
-        <option key={tag.id} value={tag.name} />
-      ))}
+      {tags.data?.tags
+        .filter((tag) => canTag(tag.name))
+        .map((tag) => (
+          <option key={tag.id} value={tag.name} />
+        ))}
     </datalist>
   );
 }

@@ -265,12 +265,6 @@ export const genericConnector: Connector<GenericConfig, null> = {
   verifyWebhook: verifyGenericWebhook,
   configSchema: GenericConfig,
   cursorSchema: z.null(),
-  // Datum creates the source for activity added by hand. Turning a push source
-  // into it would close the push source's webhook and pass its Verify.
-  configUpdateRefusal: (before, after) =>
-    Object.keys(before).length > 0 && (before.manual === true) !== (after.manual === true)
-      ? 'manual: a source cannot be switched between Push API and activity added by hand.'
-      : undefined,
   setup: {
     auth: { kind: 'secret' },
     inputs: [

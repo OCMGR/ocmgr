@@ -19,6 +19,8 @@ export function AddTag({
 }) {
   const { tag, setTag, failure, setFailure } = useAddTag();
   const canTag = useCanTag();
+  const refused = tag.trim().toLowerCase() === 'team' && !canTag('team');
+  const ready = !busy && tag.trim() !== '' && !refused;
 
   return (
     <Overlay
@@ -32,7 +34,7 @@ export function AddTag({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy || tag.trim() === '') return;
+          if (!ready) return;
           setFailure(null);
           onAdd(tag.trim()).catch((err: unknown) =>
             setFailure(err instanceof Error ? err.message : String(err)),
@@ -55,7 +57,7 @@ export function AddTag({
         </p>
         {failure !== null && <p className="text-base text-ink">{failure}</p>}
         <div className="flex items-center gap-2">
-          <Control type="submit" variant="solid" disabled={busy || tag.trim() === ''}>
+          <Control type="submit" variant="solid" disabled={!ready}>
             {busy ? 'Writing…' : 'Add tag'}
           </Control>
           <Control variant="ghost" disabled={busy} onClick={onClose}>

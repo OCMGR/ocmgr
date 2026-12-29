@@ -1,4 +1,4 @@
-import { schema } from '@ocmgr/db';
+import { schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -10,9 +10,22 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { scheduleSummaries } from '../src/attention-job.js';
+import { classifyError } from '../src/errors.js';
 import { savePreferences } from '../src/notifications.js';
 import type { OperationsAccess } from '../src/operations-access.js';
 import { activityDaily } from '../src/query.js';
+import { databaseTimeZone } from '../src/time-zones.js';
+
+const seedOpenItem = (tx: TenantTx, assignee: string) =>
+  tx.insert(schema.attentionItems).values({
+    principal: 'workspace',
+    kind: 'failure',
+    source: 'delivery',
+    sourceKey: assignee,
+    service: 'webhook',
+    reason: 'failed',
+    assignee,
+  });
 
 /** Chrome reports these names, which Debian's Postgres image does not have. */
 describe.skipIf(databaseUrl() === null)('zone names a browser reports', () => {
@@ -80,8 +93,55 @@ describe.skipIf(databaseUrl() === null)('zone names a browser reports', () => {
       await tx.execute(
         sql`insert into attention_preferences(recipient,settings) values('user:asha','{"enabled":true,"summary":true,"time":"09:00","timezone":"Asia/Calcutta","events":[]}')`,
       );
-      await expect(scheduleSummaries(tx, new Date('2026-12-21T05:00:00Z'))).resolves.not.toThrow();
+      await seedOpenItem(tx, 'user:asha');
+      await scheduleSummaries(tx, new Date('2026-12-21T05:00:00Z'));
+      expect(await tx.select().from(schema.attentionNotifications)).toMatchObject([
+        { recipient: 'user:asha', key: 'summary:2026-12-21', kind: 'summary' },
+      ]);
     });
+  });
+
+  it('leaves out only the summaries in a zone nobody knows', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      for (const [who, zone] of [
+        ['asha', 'Asia/Kolkata'],
+        ['bo', 'Mars/Olympus_Mons'],
+      ])
+        await tx.execute(
+          sql`insert into attention_preferences(recipient,settings) values(${`user:${who}`},${JSON.stringify({ enabled: true, summary: true, time: '09:00', timezone: zone, events: [] })}::jsonb)`,
+        );
+      await seedOpenItem(tx, 'user:asha');
+      await seedOpenItem(tx, 'user:bo');
+      await scheduleSummaries(tx, new Date('2026-12-21T05:00:00Z'));
+      const scheduled = await tx.select().from(schema.attentionNotifications);
+      expect(scheduled.map((n) => n.recipient)).toEqual(['user:asha']);
+    });
+  });
+
+  it('says a zone the database does not know is not supported', async () => {
+    const refused = await t.system
+      .execute(sql`select now() at time zone ${'Mars/Olympus_Mons'}`)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(classifyError(refused)).toMatchObject({ code: 'USAGE', kind: 'invalid_input' });
+  });
+
+  it('keeps every abbreviation Postgres reads for itself', async () => {
+    const { rows } = await t.system.execute<{ abbrev: string }>(
+      sql`select abbrev from pg_timezone_abbrevs where abbrev not in ('GMT','UCT','UTC','Z','ZULU')`,
+    );
+    for (const { abbrev } of rows) {
+      let read: string;
+      try {
+        read = databaseTimeZone(abbrev);
+      } catch {
+        continue;
+      }
+      expect(read).toBe(abbrev);
+    }
   });
 
   it('reads an abbreviation as the fixed offset Postgres gives it', async () => {

@@ -344,7 +344,7 @@ export function MembersBulk({
 function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void }) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const { matching: tags, options, typed, canTag } = useTagChoices(draft);
+  const { matching: tags, options, typed, canTag, problem, submit } = useTagChoices(draft, remove);
   return (
     <Menu
       label={
@@ -371,12 +371,13 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
             className="px-2 pb-1"
             onSubmit={(event) => {
               event.preventDefault();
-              // A tag nobody has cannot come off anybody.
-              const tag = remove ? typed?.name : draft.trim();
-              if (tag) {
+              const form = event.currentTarget;
+              void submit().then((tag) => {
+                // Closed while the search was still answering: nothing was asked for.
+                if (tag === undefined || !form.isConnected) return;
                 onPick(tag, remove);
                 close();
-              }
+              });
             }}
           >
             <TextInput
@@ -401,8 +402,10 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
               {t.name}
             </MenuItem>
           ))}
-          {remove && draft.trim() && tags.isSuccess && options.length === 0 && (
-            <p className="px-3 py-2 text-base text-muted">No tag has that name.</p>
+          {problem && (
+            <p role="status" className="px-3 py-2 text-base text-muted">
+              {problem}
+            </p>
           )}
           {!remove && draft.trim() && canTag(draft) && !typed && (
             <MenuItem

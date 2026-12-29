@@ -20,7 +20,7 @@
  * somebody from a segment closes their explicit membership, and the history
  * says they were there.
  */
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCanWrite } from '../api/permissions.js';
 import {
   collectMemberIds,
@@ -57,21 +57,32 @@ export interface MemberSelection {
   clear(): void;
   /** Complete an action only if the selection it captured is still current. */
   clearIfUnchanged(): void;
+  /** Untick people the list no longer holds. Not a change of mind: an action under way still settles. */
+  forget(ids: readonly string[]): void;
 }
 
 export function useMemberSelection(): MemberSelection {
-  const [state, setState] = useState<{ ids: ReadonlySet<string>; all: boolean }>(() => ({
-    ids: new Set(),
-    all: false,
-  }));
+  // `choice` changes with every tick a person makes, and is what an action compares.
+  const [state, setState] = useState<{ ids: ReadonlySet<string>; all: boolean; choice: object }>(
+    () => ({ ids: new Set(), all: false, choice: {} }),
+  );
   return {
-    ...state,
+    ids: state.ids,
+    all: state.all,
+    forget: (gone) => {
+      setState((current) => {
+        if (current.all || !gone.some((id) => current.ids.has(id))) return current;
+        const next = new Set(current.ids);
+        for (const id of gone) next.delete(id);
+        return { ...current, ids: next };
+      });
+    },
     toggle: (id) => {
       setState((current) => {
         const next = new Set(current.ids);
         if (next.has(id)) next.delete(id);
         else next.add(id);
-        return { ids: next, all: false };
+        return { ids: next, all: false, choice: {} };
       });
     },
     setPage: (page, on) => {
@@ -81,29 +92,56 @@ export function useMemberSelection(): MemberSelection {
           if (on) next.add(id);
           else next.delete(id);
         }
-        return { ids: next, all: false };
+        return { ids: next, all: false, choice: {} };
       });
     },
     setPageIfUnchanged: (page, on) => {
       setState((current) => {
-        if (current !== state) return current;
+        if (current.choice !== state.choice) return current;
         const next = new Set(current.ids);
         for (const id of page) {
           if (on) next.add(id);
           else next.delete(id);
         }
-        return { ids: next, all: false };
+        return { ids: next, all: false, choice: {} };
       });
     },
     replace: (next, everything) => {
-      setState({ ids: new Set(next), all: everything });
+      setState({ ids: new Set(next), all: everything, choice: {} });
     },
     clear: () => {
-      setState({ ids: new Set(), all: false });
+      setState({ ids: new Set(), all: false, choice: {} });
     },
     clearIfUnchanged: () =>
-      setState((current) => (current === state ? { ids: new Set(), all: false } : current)),
+      setState((current) =>
+        current.choice === state.choice ? { ids: new Set(), all: false, choice: {} } : current,
+      ),
   };
+}
+
+/**
+ * Untick the rows a reload no longer returns, so that a bulk action never
+ * reaches somebody the screen has stopped showing. `scope` names the question
+ * the list answers: rows of another question are not rows that left this one.
+ * `rows` is undefined while the list is loading.
+ */
+export function useForgetDeparted(
+  selection: MemberSelection,
+  scope: string,
+  rows: readonly string[] | undefined,
+) {
+  const shown = useRef<{ scope: string; ids: readonly string[] }>({ scope, ids: [] });
+  const { forget } = selection;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the ids are the trigger, not the array holding them.
+  useEffect(() => {
+    if (rows === undefined) return;
+    const before = shown.current;
+    shown.current = { scope, ids: rows };
+    if (before.scope !== scope) return;
+    const now = new Set(rows);
+    const gone = before.ids.filter((id) => !now.has(id));
+    if (gone.length > 0) forget(gone);
+  }, [rows?.join(), scope]);
 }
 
 /**
@@ -323,7 +361,7 @@ function TagMenu({
 }) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const { matching, options, typed } = useTagChoices(draft);
+  const { options, problem, submit } = useTagChoices(draft, remove);
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">
@@ -342,12 +380,14 @@ function TagMenu({
             className="px-2 pb-1"
             onSubmit={(e) => {
               e.preventDefault();
-              // A tag nobody has cannot come off anybody.
-              const tag = remove ? typed?.name : draft.trim();
-              if (!tag) return;
-              onPick(tag, remove);
-              setDraft('');
-              close();
+              const form = e.currentTarget;
+              void submit().then((tag) => {
+                // Closed while the search was still answering: nothing was asked for.
+                if (tag === undefined || !form.isConnected) return;
+                onPick(tag, remove);
+                setDraft('');
+                close();
+              });
             }}
           >
             <input
@@ -360,8 +400,10 @@ function TagMenu({
               className="w-full rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink outline-none focus:border-accent"
             />
           </form>
-          {remove && draft.trim() && matching.isSuccess && options.length === 0 && (
-            <p className="px-3 py-2 text-base text-muted">No tag has that name.</p>
+          {problem && (
+            <p role="status" className="px-3 py-2 text-base text-muted">
+              {problem}
+            </p>
           )}
           {options.slice(0, 30).map((t) => (
             <MenuItem

@@ -40,7 +40,7 @@ import {
 } from '../lib/segment-filter.js';
 import { isShownSource } from '../lib/source-health.js';
 import { SearchInput, TextInput } from '../ui/Field.js';
-import { useMemberSelection } from '../ui/MemberBulk.js';
+import { useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import {
   accountsShown,
   customFieldColumn,
@@ -154,6 +154,11 @@ export function Members() {
    * people the screen is no longer showing.
    */
   const selection = useMemberSelection();
+  useForgetDeparted(
+    selection,
+    JSON.stringify([filter, include]),
+    query.data && !query.isFetching ? members.map((m) => m.memberId) : undefined,
+  );
   // Every bulk action and the export write or need write access.
   const canWrite = useCanWrite();
   const filterKey = JSON.stringify(filter);

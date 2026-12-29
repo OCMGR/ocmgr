@@ -41,7 +41,7 @@ function sourceGroups(connections: readonly Connection[]) {
   const byKind = new Map<string, { names: string[]; accounts: number; allPaused: boolean }>();
   for (const c of connections) {
     if (c.internal || c.direction === 'sink' || (c.connector ?? c.kind) === 'teams') continue;
-    const kind = connectionActivitySource(c.kind);
+    const kind = connectionActivitySource(c);
     if (!ROUTABLE_SOURCES.includes(kind)) continue;
     const entry = byKind.get(kind) ?? { names: [], accounts: 0, allPaused: true };
     entry.allPaused &&= c.status === 'paused' || c.health?.state === 'paused';

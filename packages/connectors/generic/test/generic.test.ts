@@ -60,15 +60,6 @@ describe('generic connector', () => {
     }
   });
 
-  it('keeps a push source and the source for activity added by hand apart', () => {
-    const push = GenericConfig.parse({});
-    const byHand = GenericConfig.parse({ manual: true });
-    expect(genericConnector.configUpdateRefusal?.({}, byHand)).toBeUndefined();
-    expect(genericConnector.configUpdateRefusal?.({ ...push }, push)).toBeUndefined();
-    expect(genericConnector.configUpdateRefusal?.({ ...push }, byHand)).toMatch(/^manual:/);
-    expect(genericConnector.configUpdateRefusal?.({ ...byHand }, push)).toMatch(/^manual:/);
-  });
-
   it('verifies configuration, lists streams and has no history to pull', async () => {
     expect((await genericConnector.verify(ctx)).ok).toBe(true);
     expect((await genericConnector.verify({ ...ctx, credentials: {} })).ok).toBe(false);

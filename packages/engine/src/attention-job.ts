@@ -5,7 +5,7 @@ import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { type NewIssue, openIssues, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
-import { failureIdentity } from './errors.js';
+import { failureIdentity, unknownTimeZone } from './errors.js';
 import { preferencesInput } from './notifications.js';
 import { validateRoutingTarget } from './routing/destinations.js';
 import { directMessageChannel, postPrepared } from './routing/slack.js';
@@ -177,16 +177,27 @@ const stillVisible =
  select 1 from mcp_subscriptions s where s.id=split_part(i.source_key,':',1) and s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
  and s.expires_at>now() and mcp_subscription_authorized(s.id)))))`;
 export async function scheduleSummaries(tx: TenantTx, at?: Date) {
-  // A name saved before the database stopped knowing it would fail the whole
-  // statement, and with it every other alert this workspace is owed.
   const saved = await tx.execute<{ zone: string }>(
     sql`select distinct settings->>'timezone' as zone from attention_preferences
  where recipient like 'user:%' and settings->>'summary'='true' and settings->>'enabled'='true'`,
   );
   if (!saved.rows.length) return;
-  const zones = JSON.stringify(
-    Object.fromEntries(saved.rows.map(({ zone }) => [zone, databaseTimeZone(zone)])),
-  );
+  // A zone saved before the database stopped knowing it would fail the whole
+  // statement, and with it every other alert this workspace is owed. Only the
+  // summaries in that zone are left out.
+  const known: Record<string, string> = {};
+  for (const { zone } of saved.rows) {
+    try {
+      const name = databaseTimeZone(zone);
+      await tx.transaction((savepoint) =>
+        savepoint.execute(sql`select now() at time zone ${name}`),
+      );
+      known[zone] = name;
+    } catch (error) {
+      if (!(error instanceof RangeError) && !unknownTimeZone(error)) throw error;
+    }
+  }
+  const zones = JSON.stringify(known);
   await tx.execute(sql`insert into attention_notifications(recipient,key,kind)
  select p.recipient,'summary:'||local_time::date::text,'summary' from attention_preferences p
  cross join lateral(select coalesce(${at?.toISOString() ?? null}::timestamptz,now()) at time zone (${zones}::jsonb->>(p.settings->>'timezone')) local_time) t

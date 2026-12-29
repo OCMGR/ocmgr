@@ -1,3 +1,5 @@
+import type { Connection } from '../api/client.js';
+
 /** Smallest longitude arc, so Tokyo + California fit across the Pacific. */
 export function activityBounds(points: readonly { latitude: number; longitude: number }[]) {
   if (points.length === 0) return { x: -180, y: -80, width: 360, height: 160, centre: 0 };
@@ -36,7 +38,12 @@ export function windowLabel(minutes: number): string {
 }
 
 /** Connection recipes and fixture adapters can emit a different identity source. */
-export function connectionActivitySource(kind: string): string {
+export function connectionActivitySource({
+  kind,
+  source,
+}: Pick<Connection, 'kind' | 'source'>): string {
+  // Tightknit and Slack workflows are stored as `generic` under kinds of their own.
+  if (source !== undefined) return source;
   if (kind.startsWith('piece:')) return 'generic';
   if (kind === 'slack-export') return 'slack';
   return kind.replace(/^fixture-/, '');

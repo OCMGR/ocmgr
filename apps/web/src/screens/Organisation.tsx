@@ -36,7 +36,7 @@ import { Field, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { viaLabel } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
-import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
+import { SelectionBar, useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -1204,12 +1204,18 @@ function People({
     }),
     [organisationKey, withTeam],
   );
-  const query = useMembersTable(filter, memberInclude(columns));
+  const include = memberInclude(columns);
+  const query = useMembersTable(filter, include);
   const pages = query.data?.pages ?? [];
   const members = pages.flatMap((p) => p.members);
   const firstPage = pages[0];
   const totalLabel = firstPage?.total === undefined ? undefined : memberTotalLabel(firstPage);
   const selection = useMemberSelection();
+  useForgetDeparted(
+    selection,
+    JSON.stringify([filter, include]),
+    query.data && !query.isFetching ? members.map((m) => m.memberId) : undefined,
+  );
   const canWrite = useCanWrite();
   const clearSelection = selection.clear;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new scope is a new list.

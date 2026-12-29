@@ -30,7 +30,7 @@ const RENAMED_ZONES: Readonly<Record<string, string>> = {
  * or another zone altogether (`BST` is `Asia/Dhaka`), so they stay as given.
  */
 const ABBREVIATIONS = new Set(
-  'ART AST BST CET CST EAT EET EST HST IST JST MET MST NST PST WET'.split(' '),
+  'ACT ART AST BST CET CST EAT EET EST HST IST JST MET MST NST PST WET'.split(' '),
 );
 
 /**

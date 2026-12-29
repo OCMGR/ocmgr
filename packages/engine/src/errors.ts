@@ -278,6 +278,21 @@ export function pgError(err: unknown): PgError | undefined {
   return undefined;
 }
 
+/** Whether Postgres refused a time zone's name, wherever in the cause chain it says so. */
+export function unknownTimeZone(err: unknown): boolean {
+  for (
+    let e: unknown = err, depth = 0;
+    e instanceof Error && depth < 8;
+    e = (e as { cause?: unknown }).cause, depth++
+  )
+    if (
+      (e as { code?: unknown }).code === '22023' &&
+      /^time zone ".*" not recognized$/.test(e.message)
+    )
+      return true;
+  return false;
+}
+
 export interface UniqueViolation {
   table?: string;
   constraint?: string;
@@ -1203,6 +1218,15 @@ function classify(err: unknown): ClassifiedError {
       message:
         'A value contains a character that cannot be stored or searched: NUL (U+0000) or an incomplete emoji.',
       hint: 'Remove that character and send the request again.',
+    };
+  // A zone the runtime knows and this Postgres does not: their zone data are
+  // separate copies, of different ages.
+  if (unknownTimeZone(err))
+    return {
+      kind: 'invalid_input',
+      code: 'USAGE',
+      message: 'The database does not know this time zone.',
+      hint: 'Choose another zone with the same local time, such as Europe/Paris.',
     };
   // A failover, a lost session, a full pool or an overloaded server: retrying
   // later can succeed, so the caller is told when (503 with Retry-After) rather

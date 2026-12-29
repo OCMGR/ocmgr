@@ -36,7 +36,7 @@ import { memberTotalLabel } from '../lib/member-total.js';
 import { localInstant } from '../lib/since.js';
 import { SearchInput, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
-import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
+import { SelectionBar, useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
 import { Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
 import { grouped } from '../ui/Shell.js';
@@ -152,7 +152,8 @@ export function SegmentMembers({
     [segmentList.data],
   );
   // The status column is always on here: it is what this tab has that Members does not.
-  const query = useMembersTable(filter, [...memberInclude(columns), 'status']);
+  const include = [...memberInclude(columns), 'status' as const];
+  const query = useMembersTable(filter, include);
   const selection = useMemberSelection();
   const clearSelection = selection.clear;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new scope is a new list.
@@ -163,6 +164,11 @@ export function SegmentMembers({
   const pages = query.data?.pages ?? [];
   const members = pages.flatMap((p) => p.members);
   const total = pages[0]?.total;
+  useForgetDeparted(
+    selection,
+    JSON.stringify([filter, include]),
+    query.data && !query.isFetching ? members.map((m) => m.memberId) : undefined,
+  );
 
   const all = useSegmentCount({ ...filter, segmentStatus: undefined });
   const [search, setSearch] = useState(view.query);

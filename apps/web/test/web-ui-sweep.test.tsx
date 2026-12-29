@@ -4,10 +4,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RoutingRule } from '../src/api/client.js';
 import { eventVerb, SOURCE_TYPES, typeOptions } from '../src/lib/activity-types.js';
 import { activityRoutingDraft } from '../src/lib/routing-draft.js';
 import { FieldPicker } from '../src/screens/FilterBuilder.js';
-import { presentVerb } from '../src/screens/settings/routing.js';
+import { presentVerb, ruleSentence } from '../src/screens/settings/routing.js';
 import { mountAt } from './render.js';
 import { MEMBER, recorded, reset, server, setAuth } from './server.js';
 import { SOURCE_FIXTURES } from './source-fixtures.js';
@@ -106,6 +107,84 @@ it.each(['/segments?open=seg-1', '/members'])(
   },
 );
 
+describe('taking off a tag that the first page of matches leaves out', () => {
+  const names = Array.from({ length: 200 }, (_, n) => `a${String(n).padStart(3, '0')}-vip`);
+  const openMenu = async (path: string) => {
+    const { user } = mountAt(path);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Priya Raghunathan' }));
+    await user.click(await screen.findByRole('button', { name: 'Tag' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Take the tag off instead' }));
+    return { user, name: screen.getByRole('textbox', { name: 'Tag to take off' }) };
+  };
+
+  it.each(['/segments?open=seg-1', '/members'])('sends the name as typed (%s)', async (path) => {
+    server.use(
+      http.get('/v1/tags', () =>
+        HttpResponse.json({
+          tags: names.map((name) => ({ id: name, name, entityTypes: ['contact'], memberCount: 1 })),
+          total: 201,
+          limit: 200,
+        }),
+      ),
+    );
+    const { user, name } = await openMenu(path);
+    await user.type(name, 'vip{Enter}');
+    await waitFor(() =>
+      expect(recorded.find((r) => r.path === '/v1/tags/vip/members')?.body).toMatchObject({
+        remove: true,
+      }),
+    );
+  });
+
+  it.each(['/segments?open=seg-1', '/members'])(
+    'tells a member that team is an owner’s (%s)',
+    async (path) => {
+      setAuth({ role: 'member' });
+      const { user, name } = await openMenu(path);
+      await user.type(name, 'Team{Enter}');
+      expect(
+        await screen.findByText('Only an owner can add or remove the team tag.'),
+      ).toBeVisible();
+      await user.click(screen.getByRole('checkbox', { name: 'Take the tag off instead' }));
+      await user.type(screen.getByRole('textbox', { name: 'New tag' }), '{Enter}');
+      expect(recorded.some((r) => r.path === '/v1/tags/team/members')).toBe(false);
+    },
+  );
+});
+
+it.each(['/members', '/segments?open=seg-1', '/organisations/domain:acme.io?tab=people'])(
+  'forgets a ticked person once they have left the list (%s)',
+  async (path) => {
+    const serve = (ids: string[]) =>
+      server.use(
+        http.get('/v1/members', () =>
+          HttpResponse.json({
+            members: ids.map((id) => ({
+              ...MEMBER,
+              memberId: id,
+              name: `Person ${id}`,
+              activityCount: 1,
+              customFields: undefined,
+            })),
+            total: ids.length,
+            limit: 25,
+            sort: 'last_seen',
+          }),
+        ),
+      );
+    serve(['one', 'two']);
+    const { user, queryClient } = mountAt(path);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Person one' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select Person two' }));
+    expect(screen.getByTestId('selection-count')).toHaveTextContent('2 selected');
+    serve(['one']);
+    await queryClient.invalidateQueries();
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-count')).toHaveTextContent('1 selected'),
+    );
+  },
+);
+
 it('forgets a ticked activity once it has left the list', async () => {
   serveActivity([EVENT, { ...EVENT, id: 'two', occurredAt: '2026-09-20T00:00:00Z' }]);
   const { user, queryClient } = mountAt('/activity?view=all');
@@ -123,6 +202,13 @@ it('keeps the export and row selection on Members for somebody who can write', a
   await screen.findByRole('link', { name: /Priya Raghunathan/ });
   expect(screen.getByText('Export')).toBeVisible();
   expect(screen.getByRole('checkbox', { name: 'Select everyone on this page' })).toBeVisible();
+});
+
+it('names Tightknit in a saved rule for one of its events', () => {
+  const sentence = (type: string) =>
+    ruleSentence({ filter: {}, eventTypes: [type], source: 'generic' } as unknown as RoutingRule);
+  expect(sentence('tightknit.event_registered')).toContain('(Tightknit)');
+  expect(sentence('event_registered')).not.toContain('Tightknit');
 });
 
 describe('the source that holds activity added by hand', () => {

@@ -1,6 +1,7 @@
 import { devConnector } from '@ocmgr/connector-dev';
 import { discordConnector } from '@ocmgr/connector-discord';
 import { discourseConnector } from '@ocmgr/connector-discourse';
+import { genericConnector } from '@ocmgr/connector-generic';
 import { meetupConnector } from '@ocmgr/connector-meetup';
 import { stackoverflowConnector } from '@ocmgr/connector-stackoverflow';
 import { schema } from '@ocmgr/db';
@@ -141,6 +142,34 @@ describe.skipIf(databaseUrl() === null)('strict stored connector config updates'
         });
         expect(await state()).toEqual(before);
       }
+    },
+  );
+
+  it.each([{}, { trusted: false }])(
+    'keeps a push source stored as %j and the source for activity added by hand apart',
+    async (stored) => {
+      const ws = await seedWorkspace(h.system);
+      const create = (name: string, config: Record<string, unknown>) =>
+        h.db.tenant(ws, (tx) =>
+          createConnection(tx, { kind: 'generic', name, config }, genericConnector),
+        );
+      const update = (connectionId: string, config: Record<string, unknown>) =>
+        h.db.tenant(ws, (tx) =>
+          updateConnection(tx, { connectionId, config, connectorFor: () => genericConnector }),
+        );
+      const push = await create('Push', {});
+      await h.db.tenant(ws, (tx) =>
+        tx
+          .update(schema.connections)
+          .set({ config: stored })
+          .where(eq(schema.connections.id, push.id)),
+      );
+      const byHand = await create('Manual', { manual: true });
+      await expect(update(push.id, { manual: true })).rejects.toThrow(/^manual:/);
+      await expect(update(byHand.id, { manual: false })).rejects.toThrow(/^manual:/);
+      await expect(update(push.id, { trusted: true })).resolves.toMatchObject({
+        changed: expect.arrayContaining(['trusted']),
+      });
     },
   );
 });
