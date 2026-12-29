@@ -10,13 +10,7 @@
  * They are two projections of the same materialised membership, and the chip
  * renderer should not have to know which one it was handed.
  */
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type {
   SegmentCondition,
@@ -212,7 +206,6 @@ export function useSegmentStatus(id: string | undefined, interval = 10_000) {
  */
 export function useSegmentPreview(filter: SegmentFilter | null, enabled = true, team = false) {
   return useQuery<SegmentPreview, Error>({
-    placeholderData: keepPreviousData,
     queryKey: ['segment-preview', filter === null ? null : JSON.stringify(filter), team],
     enabled: enabled && filter !== null,
     // A refused filter is an answer, not a blip: the message names the path in

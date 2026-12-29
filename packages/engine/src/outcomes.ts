@@ -31,7 +31,7 @@ import { firstContributionSql } from './query.js';
 import { FULL_READ, piecePollFailedSql } from './runs.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
-import { threadReplyContributionSql } from './thread-activity.js';
+import { conversationTypeSql, threadReplyContributionSql } from './thread-activity.js';
 import { threadScope } from './thread-scope.js';
 
 const plans = schema.outcomePlans,
@@ -707,7 +707,7 @@ async function evidenceSql(
  when 'milestone' then ${milestoneSql(sql`c.definition`, 'goal', sql`i.source_kind::text`)}
  when 'reply' then ${reply} and exists(select 1 from lateral (
  select root.type,author.member_id from activity_events root join identities author on author.id=root.identity_id
- where root.thread_ref=a.thread_ref and ${sameThread} and root.occurred_at<a.occurred_at and ${initiatedByMemberSql(sql`root.type`)}
+ where root.thread_ref=a.thread_ref and ${sameThread} and root.occurred_at<a.occurred_at and ${initiatedByMemberSql(sql`root.type`)} and ${conversationTypeSql(sql`root.type`)}
  order by root.occurred_at,root.id limit 1) q where q.member_id<>c.member_id and q.type in (${questions}))
  else ${initiatedByMemberSql()} end
  union all

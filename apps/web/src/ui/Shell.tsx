@@ -26,7 +26,7 @@ import {
 import { useReports } from '../api/reports.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
 import { usePageTitle } from '../lib/page-title.js';
-import { isCompletedCsv, isShownSource, sourceHealth } from '../lib/source-health.js';
+import { isCompletedImport, isShownSource, sourceHealth } from '../lib/source-health.js';
 import { NewWorkspace } from './NewWorkspace.js';
 import { Overlay } from './Overlay.js';
 import {
@@ -955,7 +955,7 @@ function SourcesHealth() {
   const healthy =
     connections.length > 0 &&
     connections.every(
-      (c) => isCompletedCsv(c) || ['healthy', 'ingesting'].includes(sourceHealth(c).state),
+      (c) => isCompletedImport(c) || ['healthy', 'ingesting'].includes(sourceHealth(c).state),
     );
 
   return (

@@ -435,6 +435,85 @@ it('keeps awkward segment names as written and shows times for a short window', 
   expect(row.getByText(moment('2026-12-22T10:00:00.000Z'))).toBeVisible();
   expect(row.getByText(`${moment('2026-12-22T09:35:00.000Z')} · 35 min`)).toBeVisible();
 });
+it('names saved sources even when they are no longer active choices', () => {
+  const o = named({ ...options, plans: [], sources: [{ id: 'discourse', name: 'discourse' }] });
+  const d: Definition = {
+    ...blank,
+    start: 'activity',
+    startActivity: 'post_created',
+    startSource: 'discourse',
+    source: 'github',
+    hours: 168,
+  };
+  expect(success(d, o)).toBe('Make a contribution on GitHub');
+  expect(question(d, o)).toContain('make a contribution on GitHub within 7 days');
+  const inverse = { ...d, startSource: 'github', startActivity: 'issue', source: 'discourse' };
+  expect(startText(inverse, o)).toBe('Opened an issue on GitHub');
+  expect(startPoint(inverse, o)).toContain('on GitHub');
+  expect(question({ ...d, goal: 'activity', goalActivity: 'issue' }, o)).toContain(
+    '“Opened an issue” on GitHub',
+  );
+  expect(o.sources).toEqual([{ id: 'discourse', name: 'Discourse' }]);
+});
+
+function openSavedOutcome(saved: Definition, available: Options['milestones'] = []) {
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        milestones: available,
+        plans: [{ ...options.plans[0], definition: saved }],
+        sources: [{ id: 'discourse', name: 'discourse' }],
+        activities: [{ id: 'post_created', name: 'post_created' }],
+      }),
+    ),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({ revision: 1, definition: saved, counts, entries: [], next: null }),
+    ),
+    http.post('/v1/outcomes/preview', () => HttpResponse.json({ candidates: 0, eligible: 0 })),
+  );
+  return mountAt(`/outcomes?plan=${id}`);
+}
+
+it('allows removing an unavailable saved milestone source with only one alternative', async () => {
+  const { user } = openSavedOutcome(
+    {
+      ...blank,
+      start: 'milestone',
+      startMilestone: 'award_given',
+      startSource: 'discourse',
+    },
+    [{ id: 'award_given', sources: ['tightknit'] }],
+  );
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  const picker = await screen.findByRole('combobox', { name: 'Starting source' });
+  expect(picker).toHaveValue('discourse');
+  expect(within(picker).getByRole('option', { name: 'Discourse (unavailable)' })).toBeDisabled();
+  await user.selectOptions(picker, '');
+  expect(screen.queryByLabelText('Starting source')).toBeNull();
+});
+
+it('shows the saved GitHub goal in View rules and keeps its inactive option disabled', async () => {
+  const { user } = openSavedOutcome({
+    ...blank,
+    start: 'activity',
+    startActivity: 'post_created',
+    startSource: 'discourse',
+    source: 'github',
+    hours: 168,
+  });
+  await user.click(await screen.findByRole('button', { name: 'View rules' }));
+  expect(
+    screen.getByText(
+      'Posted on the forum on Discourse → Make a contribution on GitHub within 7 days',
+    ),
+  ).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Edit tracking' }));
+  const source = await screen.findByRole('combobox', { name: 'Any source' });
+  expect(source).toHaveValue('github');
+  expect(within(source).getByRole('option', { name: 'GitHub (unavailable)' })).toBeDisabled();
+});
+
 it('words every start and goal around names it cannot predict', () => {
   const o = {
     ...options,
@@ -980,6 +1059,7 @@ it('sets up a test from the builder', async () => {
   await user.click(screen.getByRole('button', { name: /Do newcomers become regulars/ }));
   expect(await screen.findByText('40 people would have qualified')).toBeVisible();
   await user.click(screen.getByRole('radio', { name: 'Compare groups' }));
+  expect(screen.getAllByText('50%')).toHaveLength(2);
   // Nothing starts until every group has something chosen for it.
   expect(screen.getByRole('button', { name: 'Start test' })).toBeDisabled();
   await user.selectOptions(screen.getByRole('combobox', { name: 'Group B' }), 'cr_hi');
@@ -1083,6 +1163,18 @@ const journeys = [
   { id: 'one', name: 'Onboarding', steps: [{ id: 'a', name: 'Profile' }] },
   { id: 'two', name: 'Advanced', steps: [] },
 ];
+
+it('keeps the comparison question when a workflow still needs connecting', async () => {
+  const { user } = mountAt('/outcomes');
+  await user.click(await screen.findByRole('button', { name: 'Track an outcome' }));
+  await user.click(screen.getByRole('button', { name: /Do newcomers become regulars/ }));
+  await user.click(screen.getByRole('radio', { name: 'Compare groups' }));
+  expect(screen.getByText('Connect a workflow first')).toBeVisible();
+  expect(screen.getByText('Connect a workflow to preview recent matches.')).toBeVisible();
+  expect(screen.getByText(/^Which action helps members/)).toBeVisible();
+  expect(screen.queryByText(/Choose a starting event and a goal/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Start test' })).toBeDisabled();
+});
 
 it('names milestone starts and goals in the question and results', () => {
   const o = named({ ...options, plans: [], journeys, milestones });

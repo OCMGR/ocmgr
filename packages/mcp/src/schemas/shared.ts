@@ -238,7 +238,10 @@ export const ActivityView = z.object({
     .string()
     .optional()
     .describe('The conversation this belongs to, when the connector recorded one.'),
-  actorName: z.string().optional().describe('Only with include:["actor"].'),
+  actorName: z
+    .string()
+    .optional()
+    .describe('Only with include:["actor"]. The handle when no name is known.'),
   actorTitle: z.string().optional().describe('Only with include:["actor"]. Personal data.'),
   actorOrganisation: z.string().optional().describe('Only with include:["actor"].'),
   actorTags: z.array(z.string()).optional().describe('Only with include:["actor"].'),

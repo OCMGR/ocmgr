@@ -16,7 +16,12 @@ import {
   reconnectHref,
   sourceOptions,
 } from '../lib/source-catalogue.js';
-import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
+import {
+  isCompletedImport,
+  isShownSource,
+  sourceHealth,
+  sourceName,
+} from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -224,7 +229,7 @@ export function Sources() {
     '',
   );
   const syncing = all.filter(
-    (c) => !isCompletedCsv(c) && ['healthy', 'ingesting'].includes(sourceHealth(c).state),
+    (c) => !isCompletedImport(c) && ['healthy', 'ingesting'].includes(sourceHealth(c).state),
   ).length;
   const options = sourceOptions(
     connectors.data?.connectors ?? [],
@@ -257,7 +262,7 @@ export function Sources() {
         ].map(([state, name]) => ({
           name,
           rows: rows.filter(
-            (c) => (isCompletedCsv(c) ? 'imported' : sourceHealth(c).state) === state,
+            (c) => (isCompletedImport(c) ? 'imported' : sourceHealth(c).state) === state,
           ),
         }))
       : [{ name: 'All sources', rows: rows.filter((c) => sourceHealth(c).state !== 'attention') }]),
@@ -613,7 +618,7 @@ export function Sources() {
                                         {c.health?.reason
                                           ? reasons[c.health.reason]
                                           : health.sentence}
-                                        {c.lastEventAt && !isCompletedCsv(c)
+                                        {c.lastEventAt && !isCompletedImport(c)
                                           ? ` · ${shortAgo(c.lastEventAt)}`
                                           : ''}
                                       </p>

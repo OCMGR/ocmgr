@@ -9,6 +9,8 @@ import { ConnectionNotFoundError, InvalidCursorError } from './errors.js';
 import {
   IMPORT_PATH_OUTSIDE_IMPORT_DIR,
   IMPORT_PATH_OUTSIDE_STORED_PATTERN,
+  IMPORT_RESTART_REQUIRED,
+  IMPORT_RESTART_STORED_PATTERN,
   MISSING_IMPORT_FILE,
   SAFE_IMPORT_ERROR,
   SAFE_IMPORT_ERRORS,
@@ -199,6 +201,7 @@ export async function listConnectionRuns(
             case when bool_or(status = 'running') then null else max(finished_at) end finished_at,
             case when bool_or(error like '%(ENOENT)' or error like 'The server import file or folder is missing.%' or error like 'No file or folder at % on the Datum server%') then ${MISSING_IMPORT_FILE}
               when bool_or(error = ${IMPORT_PATH_OUTSIDE_IMPORT_DIR} or error like ${IMPORT_PATH_OUTSIDE_STORED_PATTERN}) then ${IMPORT_PATH_OUTSIDE_IMPORT_DIR}
+              when (array_agg(error order by r.started_at desc, r.id desc) filter (where status = 'failed'))[1] ~ ${IMPORT_RESTART_STORED_PATTERN} then ${IMPORT_RESTART_REQUIRED}
               when bool_or(error is not null) then ${SAFE_IMPORT_ERROR} end error,
             count(*) filter (where status <> 'deferred' and ${NOT_ZERO_PAGE_CLOSE})::int pages,
             jsonb_strip_nulls(jsonb_build_object(

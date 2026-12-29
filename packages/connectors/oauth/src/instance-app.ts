@@ -110,8 +110,20 @@ export function oauthInstanceApp(
   return configuredApp(kind, env, false);
 }
 
-// A separate delivery host can validate Sheets grants without the session
-// secret. Its derived key must never enable consent or another provider.
+// Only provider-specific keys may leave the session host. The original
+// instance key also signs Typeform and Calendly grants.
+const INSTANCE_DOMAIN = 'ocmgr instance app grant v1';
+const workerGrants: Partial<Record<OAuthInstanceKind, { name: string; domain: string }>> = {
+  'piece:google-sheets': {
+    name: 'OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY',
+    domain: 'ocmgr google sheets grant v1',
+  },
+  'piece:hubspot': {
+    name: 'OCMGR_HUBSPOT_APP_GRANT_KEY',
+    domain: 'ocmgr hubspot grant v1',
+  },
+};
+
 function configuredApp(
   kind: string,
   env: Readonly<Record<string, string | undefined>>,
@@ -121,15 +133,16 @@ function configuredApp(
   const values = OAUTH_INSTANCE_APP_ENV[kind].map((name) => env[name]?.trim() ?? '');
   const authSecret = env.OCMGR_AUTH_SECRET ?? '';
   if (values.some((v) => v === '')) return undefined;
-  const sheets = kind === 'piece:google-sheets';
+  const worker = workerGrants[kind];
   let grantKey: Buffer;
   if (authSecret.length >= 32) {
     grantKey = createHmac('sha256', authSecret)
-      .update(sheets ? 'ocmgr google sheets grant v1' : 'ocmgr instance app grant v1')
+      .update(worker?.domain ?? INSTANCE_DOMAIN)
       .digest();
   } else {
-    const key = env.OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY ?? '';
-    if (!refresh || !sheets || authSecret || !/^[a-f0-9]{64}$/.test(key)) return undefined;
+    if (!refresh || !worker || authSecret) return undefined;
+    const key = env[worker.name] ?? '';
+    if (!/^[a-f0-9]{64}$/.test(key)) return undefined;
     grantKey = Buffer.from(key, 'hex');
   }
   const definition = APP_DEFINITIONS[kind];
@@ -312,11 +325,23 @@ export function oauthAppCredentials(
     tenantKey === null || tenantId ? oauthInstanceGrant(app, connectionId, tenantId) : undefined;
   // Connection-bound Calendly grants allow token refresh. App-signed intake
   // requires an account-bound grant from consent.
-  if (
-    !grantMatches(credentials.instance_grant, expected) &&
-    !grantMatches(credentials.instance_grant, calendlyAccountGrant(app, connectionId, config))
-  )
-    throw new OAuthInstanceAppError(reconnect);
+  let valid = grantMatches(credentials.instance_grant, expected);
+  if (!valid && app.kind === 'piece:calendly')
+    valid = grantMatches(
+      credentials.instance_grant,
+      calendlyAccountGrant(app, connectionId, config),
+    );
+  // Keep pre-isolation HubSpot grants usable on existing installations.
+  // Never distribute the cross-provider key to a separate pieces host.
+  const secret = env.OCMGR_AUTH_SECRET ?? '';
+  if (!valid && app.kind === 'piece:hubspot' && tenantId && secret.length >= 32) {
+    const grantKey = createHmac('sha256', secret).update(INSTANCE_DOMAIN).digest();
+    valid = grantMatches(
+      credentials.instance_grant,
+      oauthInstanceGrant({ ...app, grantKey }, connectionId, tenantId),
+    );
+  }
+  if (!valid) throw new OAuthInstanceAppError(reconnect);
   return { ...credentials, clientId: app.clientId, clientSecret: app.clientSecret };
 }
 

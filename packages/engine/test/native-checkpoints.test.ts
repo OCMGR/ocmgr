@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { discourseConnector } from '@ocmgr/connector-discourse';
-import type { Connector } from '@ocmgr/core';
+import { type Connector, ConnectorCheckpointError } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   createWorker,
@@ -473,7 +473,12 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
           });
         const [held] = await ownJobs();
         if (!held) throw new Error('expected a budget hold');
-        expect(held.data).toEqual({ ...request, budgetHeldAt: 100, retryWalkId: ctx.jobId });
+        expect(held.data).toEqual({
+          ...request,
+          budgetHeldAt: 100,
+          retryWalkId: ctx.jobId,
+          deferredRunId: expect.any(String),
+        });
         expect(held.startAfter.getTime()).toBeGreaterThan(now.getTime());
         const httpId = await worker.enqueue(
           job,
@@ -1061,6 +1066,113 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     expect(JSON.stringify(recovered)).not.toContain('private provider detail');
   });
 
+  it('names the restart for a stale position, lists the failed run by itself, and recovers from the start', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connector: Connector = {
+      ...fixture(),
+      backfill: async (_ctx, cursor) => {
+        if (cursor !== null)
+          throw new ConnectorCheckpointError(
+            'Fixture source settings changed; restart with --cursor null',
+          );
+        return { fragments: [], activities: [], stats: {}, nextCursor: null };
+      },
+    };
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(tx, { kind: 'gradual', config: { enabled: true } }, connector),
+    );
+    // The walk that left the position began long before today's attempt.
+    const old = await t.db.tenant(ws, async (tx) => {
+      const [run] = await tx
+        .insert(schema.ingestRuns)
+        .values({
+          connectionId: connection.id,
+          kind: 'backfill',
+          status: 'succeeded',
+          walkId: randomUUID(),
+          startedAt: new Date('2000-10-01T00:00:00Z'),
+          finishedAt: new Date('2000-10-01T00:00:01Z'),
+          counts: { pages: 1 },
+        })
+        .returning();
+      if (!run) throw new Error('Missing run');
+      await tx
+        .update(schema.connections)
+        .set({ backfillCursor: { page: 2 }, cursorRunId: run.id })
+        .where(eq(schema.connections.id, connection.id));
+      return run;
+    });
+    const job = backfillPageJob({ connectorFor: () => connector, credentialsFor: () => ({}) });
+    const run = (payload: Record<string, unknown>) =>
+      job.run(
+        BackfillPagePayload.parse({ workspaceId: ws, connectionId: connection.id, ...payload }),
+        {
+          db: t.db,
+          now: () => new Date(),
+          jobId: randomUUID(),
+          enqueue: async () => randomUUID(),
+          log: () => {},
+        } as never,
+      );
+    const read = () =>
+      t.db.tenant(ws, async (tx) => ({
+        source: (await listConnections(tx)).find((row) => row.id === connection.id),
+        history: await listConnectionRuns(tx, { id: connection.id }),
+      }));
+
+    // Every retry would be refused too, so the job ends here.
+    await run({});
+    const failed = await read();
+    expect(failed.source?.restartRequired).toContain('Restart the import');
+    expect(failed.source?.lastRun).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('Restart the import'),
+    });
+    expect(failed.history.runs).toHaveLength(2);
+    expect(failed.history.runs[0]).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('Restart the import'),
+    });
+    expect(failed.history.runs[1]).toMatchObject({ id: old.id, status: 'succeeded', pages: 1 });
+
+    // Neither does anything that never reads the saved position: avatar hashes
+    // (`backfill`), an app trigger's poll, or a delivery that arrives in between.
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.ingestRuns).values(
+        (['backfill', 'poll', 'webhook'] as const).map((kind, i) => ({
+          connectionId: connection.id,
+          kind,
+          status: 'succeeded' as const,
+          startedAt: new Date(Date.now() + 1000 + i),
+          finishedAt: new Date(Date.now() + 1000 + i),
+          counts: { pages: 1 },
+        })),
+      ),
+    );
+    const delivered = await read();
+    expect(delivered.source?.lastRun).toMatchObject({ kind: 'webhook', status: 'succeeded' });
+    expect(delivered.source?.restartRequired).toContain('Restart the import');
+
+    // An MCP client sends the null in the hint as text.
+    await run({ cursor: 'null' });
+    const restarted = await read();
+    expect(restarted.source).not.toHaveProperty('restartRequired');
+    expect(restarted.source?.health.state).not.toBe('attention');
+
+    // A position the caller named fails its job, since that can be refused
+    // before a run is recorded. A walk's own next page leaves only its run.
+    const position = { page: 2 };
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .update(schema.connections)
+        .set({ backfillCursor: position, cursorRunId: old.id })
+        .where(eq(schema.connections.id, connection.id)),
+    );
+    await expect(run({ cursor: position })).rejects.toMatchObject({ permanent: true });
+    await run({ cursor: position, continuation: true });
+    expect((await read()).source?.restartRequired).toContain('Restart the import');
+  });
+
   describe('a deferred run whose scheduled retry finds polling off', () => {
     const setupRuntime = () =>
       ({
@@ -1149,6 +1261,30 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
         }
       },
     );
+
+    it('closes a hand-queued wait once another run has finished the import', async () => {
+      let refuse = false;
+      const f = await setup(async (_ctx, cursor) => {
+        if (refuse) throw limited();
+        return {
+          fragments: [],
+          activities: [],
+          stats: {},
+          nextCursor: cursor === null ? { page: 2 } : null,
+        };
+      });
+      const request = { workspaceId: f.ws, connectionId: f.connection.id, deferrals: 0 };
+      await f.run(request);
+      refuse = true;
+      await f.next();
+      const waiting = (await f.runs()).find((run) => run.status === 'deferred');
+      const retry = BackfillPagePayload.parse(f.queued.shift());
+      expect(retry.deferredRunId).toBe(waiting?.id);
+      refuse = false;
+      await f.run(request); // Resumes the saved position and finishes.
+      await f.run(retry);
+      expect((await f.runs()).map((run) => run.status)).not.toContain('deferred');
+    });
 
     it('closes a legacy first-page wait only when its walk identifies one attempt', async () => {
       const f = await setup(async () => {

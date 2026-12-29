@@ -1954,6 +1954,19 @@ function Status({ deliveries }: { deliveries: readonly Delivery[] }) {
   return deliveries.length > 0 ? <span className="shrink-0">· Sending…</span> : null;
 }
 
+/** A thread's reference is a key, never a name: say where it is instead. */
+function untitledThread({ source, ref }: { source: string; ref?: string | undefined }) {
+  const href = activityHref(ref ? { ref } : {});
+  if (href) {
+    const { host, pathname } = new URL(href);
+    return /@|%40/.test(pathname) ? host : host + pathname;
+  }
+  // Slack's webhooks give a bare channel ID, and a group DM's name lists its members.
+  return ref && /^#(?!mpdm-)[\p{L}\p{N}_.-]+$/iu.test(ref)
+    ? `Thread in ${ref}`
+    : `Untitled ${sourceName(source)} thread`;
+}
+
 function BusiestThreads({ filter }: { filter: FeedFilter }) {
   const query = useBusyThreads(filter);
   const threads = query.data?.pages.flatMap((page) => page.threads) ?? [];
@@ -1970,7 +1983,7 @@ function BusiestThreads({ filter }: { filter: FeedFilter }) {
           className="flex items-center justify-between border-b border-rule py-3"
         >
           <div>
-            <Title title={thread.title ?? thread.threadRef} url={thread.ref} />
+            <Title title={thread.title ?? untitledThread(thread)} url={thread.ref} />
             <p className="text-fine text-muted">
               {sourceName(thread.source)} · {ago(thread.lastActivityAt)}
               {thread.answered ? ' · answered' : ''}

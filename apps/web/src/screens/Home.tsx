@@ -116,6 +116,8 @@ export function Home() {
   const quiet = useMemberViewCount('quiet').data;
   // Absence of the sources item alone is not proof of an empty workspace.
   const empty = connections.isSuccess && !connections.data.connections.some(isShownSource);
+  const openItems = data?.needs_you?.items.filter((item) => 'error' in item || item.open) ?? [];
+  const checkCount = empty ? 1 : openItems.length + (quiet?.total ? 1 : 0);
   const pinned = reports.data?.reports.some((report) => report.pinned);
   async function copySummary() {
     setCopying(true);
@@ -213,7 +215,7 @@ export function Home() {
                 Community checks
                 {data?.needs_you && (
                   <span className="text-base font-normal text-muted md:hidden">
-                    · {data.needs_you.open} {data.needs_you.open === 1 ? 'thing' : 'things'}
+                    · {checkCount} {checkCount === 1 ? 'thing' : 'things'}
                   </span>
                 )}
               </h2>
@@ -234,20 +236,16 @@ export function Home() {
                   />
                 ) : (
                   <>
-                    {data?.needs_you?.open === 0 &&
-                      !quiet?.total &&
-                      !data.needs_you.items.some((item) => 'error' in item) && (
-                        <p className="text-base">
-                          <span className="text-healthy">✓</span> Nothing needs you{' '}
-                          {period === 'week' ? 'this week' : 'this period'}
-                        </p>
-                      )}
-                    {(!!quiet?.total ||
-                      data?.needs_you?.items.some((item) => 'error' in item || item.open)) && (
+                    {data?.needs_you && checkCount === 0 && (
+                      <p className="text-base">
+                        <span className="text-healthy">✓</span> Nothing needs you{' '}
+                        {period === 'week' ? 'this week' : 'this period'}
+                      </p>
+                    )}
+                    {checkCount > 0 && (
                       <div className="grid grid-cols-1 gap-0 md:grid-cols-2 md:gap-3 xl:grid-cols-3">
-                        {data?.needs_you?.items
-                          .filter((item) => 'error' in item || item.open)
-                          .map((item) => (
+                        {data &&
+                          openItems.map((item) => (
                             <NeedItem key={item.kind} item={item} digest={data} />
                           ))}
                         {!!quiet?.total && (
@@ -661,7 +659,7 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
   if (!admin)
     return (
       <Tooltip content="Only a workspace owner can reconnect a source.">
-        <span className="text-base text-muted">
+        <span className="home-need-guidance text-base text-muted">
           {slack ? `Ask an owner to grant ${service} permission` : 'Ask an owner to reconnect'}
         </span>
       </Tooltip>

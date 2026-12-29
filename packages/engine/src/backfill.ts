@@ -404,7 +404,17 @@ export async function runBackfill(
       : labelled;
   let walkId: string = options.queuedWalkId ?? randomUUID();
   const cursorRunId = connection.cursorRunId;
-  if (start !== null && (options.continuation || options.cursor === undefined) && cursorRunId) {
+  // A run somebody queued by hand is its own entry in the run history, even when
+  // it resumes an older walk: filed under that walk, a failure today would be
+  // listed on the day the walk began, months of syncs down the page.
+  const queuedByHand =
+    options.queuedDispatchId !== undefined && !options.scheduled && !options.continuation;
+  if (
+    start !== null &&
+    !queuedByHand &&
+    (options.continuation || options.cursor === undefined) &&
+    cursorRunId
+  ) {
     const previous = await db.tenant(workspaceId, async (tx) => {
       const [row] = await tx
         .select({

@@ -6,7 +6,11 @@ import type {
   ConnectorSetup,
   WebhookRequest,
 } from '@ocmgr/core';
-import { ConnectorRateLimitError, verificationFailure } from '@ocmgr/core';
+import {
+  ConnectorCheckpointError,
+  ConnectorRateLimitError,
+  verificationFailure,
+} from '@ocmgr/core';
 import { z } from 'zod';
 import { BevyApiError, BevyClient, type BevyClientOptions } from './client.js';
 import { BevyConfig, BevyCursor } from './config.js';
@@ -277,7 +281,7 @@ export function createBevyConnector(
       ]);
       const current = input ? BevyCursor.parse(input) : { ...cursor('users'), scope };
       if (current.scope !== scope)
-        throw new Error(
+        throw new ConnectorCheckpointError(
           'Bevy cursor scope is missing or changed; explicitly restart with a null cursor.',
         );
       const store = { ...ctx.pieceStore };

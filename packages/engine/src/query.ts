@@ -100,7 +100,11 @@ import {
   teamMemberIds,
   type WorkspaceSettingsView,
 } from './team-state.js';
-import { threadReplyContributionSql, unansweredThreadSql } from './thread-activity.js';
+import {
+  conversationTypeSql,
+  threadReplyContributionSql,
+  unansweredThreadSql,
+} from './thread-activity.js';
 import { titleWithFactSql } from './thread-facts.js';
 import { type ShownToneLabel, shownToneSql, type ToneLabel, toneSureSql } from './tone-state.js';
 
@@ -844,7 +848,7 @@ export interface ActivityView {
   url?: string;
   /** The conversation, when the connector recorded one. */
   threadRef?: string;
-  /** Only with `include: ["actor"]`. */
+  /** Only with `include: ["actor"]`. The member's name, or their handle when no name is known. */
   actorName?: string;
   actorTitle?: string;
   actorOrganisation?: string;
@@ -1428,7 +1432,7 @@ async function addActors(
         is_team: boolean;
       }>(sql`
         select m.id as member_id,
-               p.attrs->>'name' as name,
+               coalesce(nullif(btrim(p.attrs->>'name'), ''), nullif(btrim(p.attrs->>'handle'), '')) as name,
                p.attrs->>'title' as title,
                (select o.name from ${organisationRows}
                  where om.member_id = m.id and not om.erasure_pending
@@ -2061,6 +2065,8 @@ async function listBusyThreadsPage(
     [...PASSIVE_EVENT_TYPES].map((type) => sql`${type}`),
     sql`, `,
   );
+  // Signups alone make no thread; comments on an event still do.
+  const conversation = sql`a.thread_ref is not null and ${conversationTypeSql(sql`a.type`)}`;
   /*
    * Scoped to one member, `matched` holds only that person's events, so the
    * latest label and the negative count are their judged events per
@@ -2127,8 +2133,8 @@ async function listBusyThreadsPage(
              i.source_kind, i.member_id,
              ${threadReplyContributionSql(sql`i.source_kind`, sql`a.type`, sql`a.external_id`, sql`a.thread_ref`)} as reply_contribution,
              ${eventTone} as tone, ${eventNegative} as negative_tone
-      ${activityFrom(boundedRoots, options.memberId !== undefined, sql`${where} and a.thread_ref is not null and a.created_at <= ${asOf}::timestamptz`)}
-      where ${where} and a.thread_ref is not null and a.created_at <= ${asOf}::timestamptz
+      ${activityFrom(boundedRoots, options.memberId !== undefined, sql`${where} and ${conversation} and a.created_at <= ${asOf}::timestamptz`)}
+      where ${where} and ${conversation} and a.created_at <= ${asOf}::timestamptz
     ),
     roots as (
       select t.workspace_id, t.connection_id, t.thread_ref, fr.occurred_at, fr.id
@@ -2137,7 +2143,8 @@ async function listBusyThreadsPage(
         select e.occurred_at, e.id from ${activityEvents} e
         where e.thread_ref = t.thread_ref and e.connection_id = t.connection_id
           ${boundedRoots ? sql`and e.workspace_id = t.workspace_id` : sql``}
-          and e.type not in (${passive}) and e.created_at <= ${asOf}::timestamptz
+          and e.type not in (${passive}) and ${conversationTypeSql(sql`e.type`)}
+          and e.created_at <= ${asOf}::timestamptz
         order by e.occurred_at, e.id
         limit 1
       ) fr on true
@@ -2164,7 +2171,8 @@ async function listBusyThreadsPage(
     from (
     select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
-           -- The root's own title, else the thread fact's.
+           -- The root's own title, else the thread fact's, else the event's
+           -- name, which only its signups carry.
            coalesce(
              (select nullif(btrim(e.payload->>'title'), '') from roots r
                ${
@@ -2177,7 +2185,13 @@ async function listBusyThreadsPage(
 }
               where r.connection_id = ranked.connection_id and r.thread_ref = ranked.thread_ref),
              (select nullif(btrim(tf.title), '') from thread_facts tf
-              where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref)
+              where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref),
+             (select nullif(btrim(e.payload->>'title'), '') from ${activityEvents} e
+              where e.thread_ref = ranked.thread_ref and e.connection_id = ranked.connection_id
+                ${boundedRoots ? sql`and e.workspace_id = ${tx.workspaceId}::uuid` : sql``}
+                and not (${conversationTypeSql(sql`e.type`)}) and e.created_at <= ${asOf}::timestamptz
+                and nullif(btrim(e.payload->>'title'), '') is not null
+              order by e.occurred_at desc, e.id desc limit 1)
            ) as title,
            exists (select 1 from thread_facts tf
                     where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref

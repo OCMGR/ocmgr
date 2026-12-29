@@ -104,6 +104,29 @@ it('counts the same post in history, source totals, calendar and key facts', asy
   expect(await screen.findByText('Contribution 2')).toBeVisible();
 });
 
+it('sums the same calendar weeks as the members list, not the last 84 days', async () => {
+  // Thursday 1 October 2026: this week began on Monday 28 September, so the
+  // window is that Monday to Thursday plus the eleven whole weeks before it.
+  const buckets = Array<number>(365).fill(0);
+  buckets[365 - 81] = 2; // Monday 13 July, the first day inside
+  buckets[365 - 82] = 5; // Sunday 12 July, inside 84 days but not the window
+  buckets[365 - 165] = 1; // Monday 20 April, the same start twelve weeks earlier
+  buckets[365 - 166] = 9; // Sunday 19 April, before it
+  server.use(
+    http.get('/v1/activity/summary', () =>
+      HttpResponse.json({
+        until: '2026-10-01T12:00:00Z',
+        sources: [{ source: 'github', total: 7, buckets }],
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const value = (await screen.findByText('Contributions · 12 weeks')).nextElementSibling;
+  await waitFor(() => expect(value).toHaveTextContent(/^2/));
+  // The earlier window stops on the same weekday, so 9 to 12 July are in neither.
+  expect(screen.getByText('▲ 1 vs prior')).toBeVisible();
+});
+
 it('keeps a join under All without counting it as a contribution', async () => {
   setAuth({ workflows: true });
   server.use(

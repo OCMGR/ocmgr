@@ -5,6 +5,7 @@ import {
   type ActivityEvent,
   type BackfillPage,
   type Connector,
+  ConnectorCheckpointError,
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorRequestError,
@@ -584,7 +585,9 @@ export function createVanillaConnector(
               : {}),
           });
       if (cursor.scope !== scopeKey(ctx))
-        throw new Error('Vanilla cursor configuration changed; restart with a null cursor.');
+        throw new ConnectorCheckpointError(
+          'Vanilla cursor configuration changed; restart with a null cursor.',
+        );
       const page: BackfillPage<VanillaCursor> = {
         fragments: [],
         activities: [],
@@ -599,7 +602,7 @@ export function createVanillaConnector(
       let skipped = 0;
       const next = { ...cursor };
       if (cursor.reactions.length && !ctx.config.reactions)
-        throw new Error(
+        throw new ConnectorCheckpointError(
           'Vanilla checkpoint selects disabled reactions; restart with a null cursor.',
         );
       if (cursor.reactions.length) {

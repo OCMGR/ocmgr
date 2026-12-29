@@ -1,8 +1,9 @@
 import type { Connector, ConnectorContext, ConnectorSetup, IdentityFragment } from '@ocmgr/core';
-import { verificationFailure } from '@ocmgr/core';
+import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { ApiClient, type ClientOptions } from './client.js';
 import { StackoverflowConfig, StackoverflowCursor, StackoverflowPollState } from './config.js';
+import { HtmlText } from './html-text.js';
 import { activity, fragments, profileUrls } from './parse.js';
 
 export * from './client.js';
@@ -10,7 +11,7 @@ export * from './config.js';
 
 const User = z.object({
   user_id: z.int().nullish(),
-  display_name: z.string().nullish(),
+  display_name: HtmlText.nullish(),
   profile_image: z.string().nullish(),
   link: z.string().nullish(),
   website_url: z.string().nullish(),
@@ -22,7 +23,7 @@ const Question = z.object({
   body: z.string().optional(),
   question_id: id,
   answer_id: z.never().optional(),
-  title: z.string().optional(),
+  title: HtmlText.optional(),
   owner: User.nullish(),
   creation_date: timestamp,
   last_activity_date: timestamp.optional(),
@@ -156,7 +157,7 @@ export function createStackoverflowConnector(
   const selectedQuestions = async (ctx: Ctx, api: ApiClient, ids: number[]) => {
     if (!ids.length) return new Map<number, string>();
     const response = parseList(
-      listing(z.object({ question_id: id, tags: z.array(z.string()), title: z.string() })),
+      listing(z.object({ question_id: id, tags: z.array(z.string()), title: HtmlText })),
       await api.request(
         `/questions/${ids.join(';')}`,
         { ...params(ctx), pagesize: 100 },
@@ -316,8 +317,8 @@ export function createStackoverflowConnector(
       const rawState = ctx.pieceStore?.['stackoverflow:activity'];
       const saved = rawState === undefined ? undefined : StackoverflowPollState.parse(rawState);
       if (cursor?.scope !== undefined && cursor.scope !== scope)
-        throw new Error(
-          'Stack Overflow query changed during a sync; restart the backfill cursor before continuing.',
+        throw new ConnectorCheckpointError(
+          'Stack Overflow query changed during a sync; restart the backfill with --cursor null.',
         );
       // Cursors without a scope cannot establish their query. Restart these as
       // history: neither the current config nor a saved polling watermark proves
