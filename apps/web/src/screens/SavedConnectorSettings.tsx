@@ -6,6 +6,7 @@ import type { ConnectorSetup } from '../api/sources.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { optionLabel } from './SourceConnect.js';
@@ -130,7 +131,9 @@ function SettingsForm({
     <Field
       key={input.name}
       label={input.label}
-      {...(input.options && input.description ? { hint: input.description } : {})}
+      {...(input.options && input.description
+        ? { hint: <InlineMarkdown>{input.description}</InlineMarkdown> }
+        : {})}
     >
       {input.options || input.kind === 'boolean' ? (
         <Select

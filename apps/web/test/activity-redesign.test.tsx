@@ -134,6 +134,9 @@ it('narrows milestones by the filters chosen on the other tabs', async () => {
   setAuth({ workflows: true });
   const reads: URLSearchParams[] = [];
   server.use(
+    http.get('/v1/activity/tone-summary', () =>
+      HttpResponse.json({ threads: 0, by_label: {}, unclear: 0, negative_threads: [] }),
+    ),
     http.get('/v1/community-actions', ({ request }) => {
       reads.push(new URL(request.url).searchParams);
       return HttpResponse.json({ actions: [], nextCursor: null });

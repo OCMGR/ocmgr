@@ -42,6 +42,7 @@ export function BulkBar({
         <div
           role="toolbar"
           aria-label="Bulk actions"
+          data-bulk-bar=""
           aria-busy={!!busy}
           onKeyDown={(event) => {
             // Escape in an open menu closes the menu, not the selection.

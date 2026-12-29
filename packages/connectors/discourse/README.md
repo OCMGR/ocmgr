@@ -359,8 +359,9 @@ a badge back is not imported, so the milestone stays.
 
 ### Post text
 
-Never stored (ADR 0007, and ADR 0038 retired the old `storeText` opt-in: the
-setting is still accepted and changes nothing). The post travels only as a
+Not kept on the activity (ADR 0007, and ADR 0038 retired the old `storeText`
+opt-in: the setting is still accepted and changes nothing). A webhook record can
+hold the post until it expires after 14 days. The post otherwise travels only as a
 transient body beside its event, for thread tone when that is switched on. What is kept is
 the profile references the text names — as `xref_mention`, never `xref`: a link
 in a post is a claim about *whoever is being talked about*, and reading it as a
@@ -460,7 +461,7 @@ importing it would only widen the erasure surface.
 | `profiles` | `true` | `/u/{username}.json` per member. |
 | `linkedAccounts` | `true` | `/admin/users/{id}.json` per member. |
 | `maxProfileCalls` / `maxAccountCalls` | `100` | Per backfill page. |
-| `storeText` | `false` | Retired (ADR 0038): accepted, changes nothing; post text is never stored. |
+| `storeText` | `false` | Retired (ADR 0038): accepted, changes nothing; post text is not kept on the activity. |
 | `includeStaged` | `false` | Staged users are addresses from mail headers, not members. |
 | `includeSuspended` | `true` | A suspended member is still a person. |
 | `pacing` | `1` | Multiplier on the one-request-a-second interval; `0` disables it. |

@@ -98,6 +98,51 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
   const inWorkspace = async (run: (tx: TenantTx) => Promise<void>) =>
     t.db.tenant(await seedWorkspace(t.system), run);
 
+  it('counts a delayed contribution by occurrence time when a full read follows a partial poll', () =>
+    inWorkspace(async (tx) => {
+      const k = await source(tx, 'github', 'never');
+      const plan = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          name: 'Return within one hour',
+          state: 'active',
+          request_key: randomUUID(),
+          definition: { start: 'first', goal: 'contribution', hours: 1, source: 'github' },
+        }),
+      );
+      const onTime = await seedIdentity(tx, k);
+      const delayed = await seedIdentity(tx, k);
+      const late = await seedIdentity(tx, k);
+      const people = [onTime, delayed, late];
+      for (const m of people) {
+        await tx.execute(sql`insert into outcome_cases(plan_id,revision,definition,anchor_id,member_id,started_at,deadline,next_check)
+          select id,revision,definition,gen_random_uuid(),${m.memberId},now()-interval '2 hours',now()-interval '1 hour',now() from outcome_plans where id=${plan.id}`);
+      }
+      const contribute = (person: typeof onTime, minutesBeforeDeadline: number) => {
+        return tx.execute(sql`insert into activity_events(connection_id,identity_id,type,external_id,occurred_at)
+        values (${k},${person.id},'message',${randomUUID()},now()-interval '1 hour'-make_interval(mins => ${minutesBeforeDeadline}::int))`);
+      };
+      const states = async () => {
+        const { rows } = await tx.execute<{ member_id: string; state: string }>(
+          sql`select member_id,state from outcome_cases where plan_id=${plan.id}`,
+        );
+        return people.map((m) => rows.find((r) => r.member_id === m.memberId)?.state);
+      };
+      await contribute(onTime, 30);
+      await contribute(late, -1);
+      await run(tx, k, 'poll', { pages: 1, partialRead: 1 }, true);
+      expect(await evaluateOutcomes(tx)).toBe(3);
+      expect(await states()).toEqual(['met', 'incomplete', 'incomplete']);
+      await contribute(delayed, 1);
+      await run(tx, k, 'poll', { pages: 2 }, true);
+      expect(await evaluateOutcomes(tx)).toBe(0);
+      // Only accelerate cases scheduled for the one-day recheck.
+      await tx.execute(sql`update outcome_cases set next_check=now()
+        where plan_id=${plan.id} and next_check=deadline+interval '1 day'`);
+      expect(await evaluateOutcomes(tx)).toBe(2);
+      expect(await states()).toEqual(['met', 'met', 'missed']);
+    }));
+
   it('requires a completed Tightknit poll only for the relevant milestones', () =>
     inWorkspace(async (tx) => {
       const live = await source(tx, 'generic', 'after', { connector: 'generic' });

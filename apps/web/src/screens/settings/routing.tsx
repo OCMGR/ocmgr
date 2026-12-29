@@ -17,11 +17,17 @@ import {
   useDiscoveredTargets,
 } from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
-import { eventVerb, SOURCE_TYPES, sourceEventTypes } from '../../lib/activity-types.js';
+import {
+  eventVerb,
+  SOURCE_TYPES,
+  sourceEventTypes,
+  typeSourceName,
+} from '../../lib/activity-types.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
 import { messagingLabel, provider, readableRuleName } from '../../lib/messaging.js';
 import { connectionHref } from '../../lib/redirect.js';
+import { OMITTED_FILTERS } from '../../lib/routing-draft.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
 import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
@@ -114,6 +120,22 @@ const PRESENT: [RegExp, string][] = [
   [/^Shared /, 'shares '],
   [/^Had /, 'has '],
   [/^Signed /, 'signs '],
+  [/^Received /, 'receives '],
+  [/^Completed /, 'completes '],
+  [/^Enrolled /, 'enrolls '],
+  [/^Checked /, 'checks '],
+  [/^Passed /, 'passes '],
+  [/^Failed /, 'fails '],
+  [/^Took /, 'takes '],
+  [/^Removed /, 'removes '],
+  [/^Upvoted /, 'upvotes '],
+  [/^Downvoted /, 'downvotes '],
+  [/^Updated /, 'updates '],
+  [/^Applied /, 'applies '],
+  [/^Redeemed /, 'redeems '],
+  [/^Deleted /, 'deletes '],
+  [/^Course enrollment ended$/, 'has a course enrollment end'],
+  [/^Certificate revoked$/, 'has a certificate revoked'],
 ];
 
 export function presentVerb(type: string): string {
@@ -124,6 +146,12 @@ export function presentVerb(type: string): string {
   const words = type.replace(/[._]+/g, ' ').trim();
   return `has ${/^[aeiou]/i.test(words) ? 'an' : 'a'} ${words} event`;
 }
+
+/** The Push API carries both a Tightknit type and a plain one with its words. */
+const ruleVerb = (type: string): string =>
+  type.startsWith('tightknit.')
+    ? `${presentVerb(type)} (${typeSourceName(type, 'generic')})`
+    : presentVerb(type);
 
 /** "opened an issue", for the card preview. */
 const pastVerb = (type: string): string => eventVerb(type).replace(/^./, (c) => c.toLowerCase());
@@ -159,7 +187,7 @@ function ruleSentenceParts(rule: RoutingRule): SentencePart[] {
   } else {
     add(' ');
     add(
-      rule.eventTypes.length === 0 ? 'does anything' : orList(rule.eventTypes.map(presentVerb)),
+      rule.eventTypes.length === 0 ? 'does anything' : orList(rule.eventTypes.map(ruleVerb)),
       true,
     );
     if (rule.source !== undefined) {
@@ -1563,7 +1591,7 @@ function RuleSheet({
     if (draft.source === '')
       for (const kind of anySourceKinds)
         for (const t of sourceEventTypes(kind))
-          sourcesOf.set(t, [...(sourcesOf.get(t) ?? []), sourceName(kind)]);
+          sourcesOf.set(t, [...(sourcesOf.get(t) ?? []), typeSourceName(t, kind)]);
     const types = draft.source === '' ? [...sourcesOf.keys()] : sourceTypes;
     const held = draft.eventTypes;
     const heldValue = held.join(',');
@@ -1577,12 +1605,12 @@ function RuleSheet({
               ? `${presentVerb(t)} (${orList(from)})`
               : from.length === 1 && sourceGroups.connected.length > 1
                 ? `${presentVerb(t)} (${from[0]})`
-                : presentVerb(t),
+                : ruleVerb(t),
         };
       })
       .sort((a, b) => (draft.source === '' ? a.label.localeCompare(b.label) : 0));
     if (held.length > 0 && !types.includes(heldValue))
-      options.unshift({ value: heldValue, label: orList(held.map(presentVerb)) });
+      options.unshift({ value: heldValue, label: orList(held.map(ruleVerb)) });
     return options;
   })();
   // A custom event may itself be called __segment. Keep the action distinct.
@@ -1744,7 +1772,7 @@ function RuleSheet({
             Not carried into this rule:{' '}
             {search.uncarried
               .split(',')
-              .map((word) => (word === 'organisation' ? 'organization' : word))
+              .map((key) => OMITTED_FILTERS[key as keyof typeof OMITTED_FILTERS] ?? key)
               .join(', ')}
             . Rules cannot hold these filters.
           </p>
@@ -2010,7 +2038,8 @@ function RuleSheet({
                 className="text-accent-text hover:underline"
               >
                 Connect Slack
-              </Link>{' '}
+              </Link>
+              {' · '}
               <Link
                 to="/sources/connect/$kind"
                 params={{ kind: 'teams' }}

@@ -235,6 +235,25 @@ it('drops cached subscription advice when the refresh fails', async () => {
   expect(screen.getByTestId('automations-empty')).toBeVisible();
 });
 
+it('keeps a literal null workflow filtered and suggests clearing filters instead of changing reporting', async () => {
+  setAuth({ workflows: true, role: 'viewer' });
+  const filters: (string | null)[] = [];
+  server.use(
+    http.get('/v1/automations', ({ request }) => {
+      filters.push(new URL(request.url).searchParams.get('workflow'));
+      return HttpResponse.json({ runs: [], nextCursor: null });
+    }),
+  );
+  const { user } = mountAt('/automations?workflow=null');
+  expect(await screen.findByText(/No matching runs.*clearing the filters/)).toBeVisible();
+  expect(screen.queryByText(/Enable reporting/)).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'Workflow' })).toHaveValue('null');
+  expect(filters).toEqual(['null']);
+  await user.click(screen.getByRole('link', { name: 'Clear filters' }));
+  await waitFor(() => expect(filters.at(-1)).toBeNull());
+  expect(screen.getByRole('combobox', { name: 'Workflow' })).toHaveValue('');
+});
+
 it('keeps the one-line view when a filter matches no run', async () => {
   setAuth({ workflows: true });
   server.use(http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })));

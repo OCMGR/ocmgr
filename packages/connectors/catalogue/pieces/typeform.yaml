@@ -53,7 +53,7 @@ docs: https://ocmgr.com/docs/sources/pieces
 id: typeform
 title: Typeform form submissions
 description: >-
-  One form_submitted activity per response to a configured form, identified only by the hidden field or email answer the operator names; no answer text stored.
+  One form_submitted activity per response to a configured form, identified only by the hidden field or email answer the operator names. The activity holds no answer text.
 piece:
   name: '@activepieces/piece-typeform'
   version: 0.6.1

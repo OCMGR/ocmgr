@@ -1,5 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useRef, useState } from 'react';
 import { api, type TagPage, unwrap } from '../client.js';
+import { useCanTag } from '../permissions.js';
 import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
 import { invalidate } from './shared.js';
 
@@ -24,6 +26,72 @@ export function useTags(query = '', includeArchived = false) {
         }),
       ),
   });
+}
+
+/**
+ * The tags a bulk Tag menu offers this person, and what the name typed in it
+ * means for the people ticked.
+ */
+export function useTagChoices(
+  draft: string,
+  remove: boolean,
+  people: ReadonlySet<string>,
+  preview = false,
+) {
+  const all = useTags();
+  const matching = useTags(draft.trim());
+  const canTag = useCanTag();
+  const [missing, setMissing] = useState<string>();
+  const name = draft.trim().toLowerCase();
+  // What Enter asks for: this name, on or off, for these people, for real or not.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of any of them is a new question.
+  const question = useMemo(() => ({}), [name, remove, people, preview]);
+  const latest = useRef(question);
+  latest.current = question;
+  const waiting = useRef<{ question: object; form: HTMLFormElement }>(undefined);
+  const named = (page: TagPage | undefined) =>
+    page?.tags.find((t) => t.name.toLowerCase() === name)?.name;
+  const options = (matching.data?.tags ?? []).filter((t) => canTag(t.name));
+  const typed = named(all.data) ?? named(matching.data);
+  const ownersOnly = name === 'team' && !canTag(name);
+  const absent = missing === name || (matching.isSuccess && options.length === 0);
+  return {
+    matching,
+    options,
+    canTag,
+    typed,
+    problem: ownersOnly
+      ? 'Only an owner can add or remove the team tag.'
+      : remove && name !== '' && typed === undefined && absent
+        ? 'No tag has that name.'
+        : undefined,
+    /**
+     * The tag Enter means. A tag nobody has cannot come off anybody, so taking
+     * one off waits for the search to say whether it exists. Where the search
+     * cannot say (it failed, or matched more tags than one page holds), the
+     * name goes as typed: the server looks for exactly that name. An answer
+     * to a question that has changed meanwhile is dropped, and Enter again
+     * during the wait is the same question, not a second one.
+     */
+    submit: async (form: HTMLFormElement): Promise<string | undefined> => {
+      if (name === '' || ownersOnly) return undefined;
+      if (!remove) return draft.trim();
+      if (typed !== undefined) return typed;
+      // A menu closed during the wait gave its question up; opened again, it asks anew.
+      if (waiting.current?.question === question && waiting.current.form === form) return undefined;
+      const mine = { question, form };
+      waiting.current = mine;
+      const page = matching.data ?? (await matching.refetch()).data;
+      if (waiting.current === mine) waiting.current = undefined;
+      if (latest.current !== question) return undefined;
+      const found = named(page);
+      if (found === undefined && page !== undefined && page.total <= page.tags.length) {
+        setMissing(name);
+        return undefined;
+      }
+      return found ?? draft.trim();
+    },
+  };
 }
 
 /** Load matching tags as the member filter opens further pages. */

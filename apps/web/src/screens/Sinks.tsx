@@ -775,6 +775,11 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
 }
 
 const ERASURE_PAGE_SIZE = 10;
+/** A vendor's own count names, such as `persons_found`: "1 person found". */
+const vendorCount = (key: string, value: number) => {
+  const words = key.replaceAll('_', ' ');
+  return `${value} ${value === 1 ? words.replace(/^(\w+)s\b/, '$1') : words}`;
+};
 
 /** A delivered privacy request is not a completed erasure. */
 function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
@@ -808,9 +813,7 @@ function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
             {!!references?.length && <div>Vendor references {references.join(', ')}</div>}
             {counts &&
               Object.entries(counts).map(([key, value]) => (
-                <div key={key}>
-                  {value} {key.replaceAll('_', ' ')}
-                </div>
+                <div key={key}>{vendorCount(key, Number(value))}</div>
               ))}
           </li>
         ))}

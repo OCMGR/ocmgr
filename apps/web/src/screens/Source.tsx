@@ -39,12 +39,13 @@ import {
 import { verifyConnection } from '../api/verification.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
-import { sourceName as kindName } from '../lib/language.js';
+import { dayMonthYear, sourceName as kindName } from '../lib/language.js';
 import { ago, dayKey, localDayMonth, localHourMinute } from '../lib/since.js';
 import {
   COMMON_ROOM_PAUSE_NOTICE,
   COMMON_ROOM_PUSH,
   canTogglePause,
+  isManualSource,
   isPushSource,
   kindOf,
   reconnectHref,
@@ -241,7 +242,6 @@ function ConnectionScreen({
   const connector = connectors.data?.connectors.find((k) => k.kind === kind);
   const kindLabel = compat ? kindName(kind) : kind;
   const connectorName = connector?.name ?? kindLabel;
-  const webhook = connector?.webhook ?? false;
   const verify = useVerifyConnection(kind);
   const prepare = usePrepareConnectionWebhook(id);
   const lastVerify = useLatest<Verification>(VERIFY_CONNECTION, id);
@@ -344,6 +344,9 @@ function ConnectionScreen({
     queryFn: async () =>
       unwrap(await api.GET('/v1/connections/{id}', { params: { path: { id } } })),
   });
+  // A push source somebody happened to call Manual still has an address to send to.
+  const manual = !!c && isManualSource(c) && (!config.data || config.data.config.manual === true);
+  const webhook = (connector?.webhook ?? false) && !manual;
   const presenceSource = presence.data?.sources.find((source) => source.connectionId === id);
   const today = new Date().toISOString().slice(0, 10);
   const presenceToday = useQuery({
@@ -374,7 +377,12 @@ function ConnectionScreen({
       search: t === 'overview' ? {} : { tab: t },
     });
   const setupStatus = useSetupStatus(
-    !!c && !archivedJudgment && (tab === 'overview' || tab === 'settings'),
+    !!c &&
+      !archivedJudgment &&
+      (tab === 'overview' || tab === 'settings' || (tab === 'runs' && c.direction !== 'sink')),
+    // A direct visit needs the last import even after a poll restored the
+    // source to active. Avoid polling workspace-wide setup on idle run lists.
+    tab !== 'runs' || followingRun,
   );
   const readiness = setupStatus.data?.connections.find((row) => row.id === id);
   const setupNeedsAttention =
@@ -612,7 +620,7 @@ function ConnectionScreen({
         {c.issues?.map((issue) => (
           <Link
             key={issue.id}
-            className="block px-6 pt-3 text-accent"
+            className="block px-6 pt-3 text-accent-text"
             to="/attention"
             search={{ item: issue.id, connection_id: c.id, area: 'sources' }}
           >
@@ -999,7 +1007,7 @@ function ConnectionScreen({
             }
             className="mt-3 [&>summary]:mx-4 md:[&>summary]:mx-7"
           >
-            {!stopped && (
+            {!stopped && !manual && (
               <div className="px-4 md:px-6 pt-5">
                 <ConnectionReadiness
                   id={id}
@@ -1154,7 +1162,7 @@ function ConnectionScreen({
                     <div className="flex min-w-0 grow flex-col gap-0.5">
                       <span className="truncate text-row font-medium text-ink">{name}</span>
                       <span className="text-fine text-muted">
-                        Added {new Date(c.createdAt).toLocaleDateString('en-GB')}
+                        Added {dayMonthYear(c.createdAt)}
                         {compat && ' · Uses a Datum API key'}
                         {!compat &&
                           kind !== 'slack-export' &&
@@ -1390,7 +1398,12 @@ function ConnectionScreen({
         )}
         {tab === 'runs' && (
           <div className="px-4 md:px-6 py-6">
-            <Runs key={c.id} connection={c} following={followingRun} />
+            <Runs
+              key={c.id}
+              connection={c}
+              following={followingRun}
+              lastImport={setupStatus.isError ? undefined : readiness?.lastImport}
+            />
           </div>
         )}
 
@@ -2091,16 +2104,30 @@ function Runs({
   connection: c,
   recent = false,
   following = false,
+  lastImport,
 }: {
   connection: Connection;
   recent?: boolean;
   following?: boolean;
+  lastImport?: Json200<'get_setup_status'>['connections'][number]['lastImport'] | undefined;
 }) {
   const runs = useRunHistory(c.id, recent, following);
   const unsupported = runs.error instanceof ApiError && [404, 501].includes(runs.error.status);
   const rows = runs.data?.pages.flatMap((page) => page.runs) ?? [];
   const running = rows.some((run) => run.status === 'running');
   const failed = rows.filter((run) => run.status === 'failed').length;
+  // Scheduled syncs can fill several pages after a failed historical import.
+  // Surface the failure until its own row (or a newer import) is in view. A
+  // grouped import spans its pages: it can start before the failed one, and
+  // end after it when a retry recovered or closed without reading anything.
+  const olderFailure =
+    lastImport?.status === 'failed' &&
+    (lastImport.kind === 'backfill' || lastImport.kind === 'import') &&
+    !rows.some(
+      (row) =>
+        (row.kind === 'backfill' || row.kind === 'import') &&
+        (row.finishedAt == null || Date.parse(row.finishedAt) >= Date.parse(lastImport.startedAt)),
+    );
   return (
     <section aria-label={recent ? 'Recent runs' : 'Runs'} className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-3">
@@ -2120,6 +2147,12 @@ function Runs({
           running && <span className="text-fine text-muted">Refreshing while a run is going</span>
         )}
       </div>
+      {olderFailure && !runs.isPending && (
+        <p className="text-base text-ink">
+          {runKinds[lastImport.kind]} failed · <RecordedTime at={lastImport.startedAt} />.{' '}
+          {c.restartRequired ?? 'Syncs run separately from historical imports.'}
+        </p>
+      )}
       {runs.error && !unsupported ? (
         <LoadError what="runs" onRetry={() => void runs.refetch()} />
       ) : (
@@ -2147,6 +2180,8 @@ function Runs({
                 <span>
                   {failed > 0 ? (
                     <span className="font-semibold text-ink">{failed} failed</span>
+                  ) : runs.hasNextPage || olderFailure ? (
+                    'No failures in loaded runs'
                   ) : (
                     'None failed'
                   )}
@@ -2397,7 +2432,7 @@ function LatestImport({
       : undefined;
   return (
     <div className="source-history-section">
-      <SettingsSection title="Latest import">
+      <SettingsSection title={latest?.kind === 'poll' ? 'Latest sync' : 'Latest import'}>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-base">
           {latest ? (
             <>

@@ -91,7 +91,7 @@
           "available": true
         },
         "authKind": "secret",
-        "description": "Organisation members, issues, pull requests, reviews and comments.",
+        "description": "Organization members, issues, pull requests, reviews and comments.",
         "credential": "GitHub App or token",
         "scheduledWalk": "reconciliation"
       },
@@ -361,7 +361,7 @@
           "available": true
         },
         "authKind": "secret",
-        "description": "A DEV organisation: articles and their authors.",
+        "description": "A DEV organization: articles and their authors.",
         "credential": "API key",
         "scheduledWalk": "reconciliation"
       },
@@ -421,7 +421,7 @@
           "available": true
         },
         "authKind": "secret",
-        "description": "Writes members, organisations and activity tables for BI.",
+        "description": "Writes members, organizations and activity tables for BI.",
         "credential": "service account JSON",
         "scheduledWalk": null
       },
@@ -556,7 +556,7 @@
           "available": true
         },
         "authKind": "oauth2",
-        "description": "One activity per form response; no answer text is stored.",
+        "description": "One activity per form response, without the answer text.",
         "credential": "OAuth",
         "scheduledWalk": null
       },
@@ -601,7 +601,7 @@
           "available": true
         },
         "authKind": "oauth2",
-        "description": "Writes members and organisations into a spreadsheet, keyed on our id.",
+        "description": "Writes members and organizations into a spreadsheet, keyed on our id.",
         "credential": "OAuth",
         "scheduledWalk": null
       },

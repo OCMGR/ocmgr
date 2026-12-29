@@ -106,6 +106,7 @@ import {
   unansweredThreadSql,
 } from './thread-activity.js';
 import { titleWithFactSql } from './thread-facts.js';
+import { databaseTimeZone } from './time-zones.js';
 import { type ShownToneLabel, shownToneSql, type ToneLabel, toneSureSql } from './tone-state.js';
 
 const { activityEvents, identities, links, memberProfiles, members, reviewItems } = schema;
@@ -1159,7 +1160,7 @@ export async function activityDaily(
     excludeActivityTags: _excluded,
     ...base
   } = options;
-  const tz = options.tz ?? 'UTC';
+  const tz = databaseTimeZone(options.tz ?? 'UTC');
   const days = options.days ?? 30;
   const settings = await getWorkspaceSettings(tx);
   const where = await activityWhere(tx, base, settings);
@@ -2066,7 +2067,10 @@ async function listBusyThreadsPage(
     sql`, `,
   );
   // Signups alone make no thread; comments on an event still do.
-  const conversation = sql`a.thread_ref is not null and ${conversationTypeSql(sql`a.type`)}`;
+  // Including passive participants admits reactions, but the activity copies of
+  // Circle and Tightknit milestones neither participate nor name a discussion.
+  const conversation = sql`a.thread_ref is not null and a.type not in ${RECORDED_MILESTONE_SQL}
+    and ${conversationTypeSql(sql`a.type`)}`;
   /*
    * Scoped to one member, `matched` holds only that person's events, so the
    * latest label and the negative count are their judged events per

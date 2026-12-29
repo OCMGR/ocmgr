@@ -176,7 +176,8 @@ export function SendCard({
                 className="text-accent-text"
               >
                 Connect Slack
-              </Link>{' '}
+              </Link>
+              {' · '}
               <Link
                 to="/sources/connect/$kind"
                 params={{ kind: 'teams' }}

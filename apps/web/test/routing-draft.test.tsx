@@ -101,7 +101,7 @@ it('prefills the form and saves supported activity filters in the rule shape', a
   expect(screen.getByLabelText('Leave out my team')).not.toBeChecked();
   expect(screen.getByLabelText('Who')).toHaveValue('everyone');
   expect(screen.getByText(/Not carried into this rule:/)).toHaveTextContent(
-    'title, date, organization, needs-a-reply',
+    'title, dates, organization, needs a reply',
   );
   await user.type(screen.getByLabelText('Name'), 'Questions');
   await pickSlackTarget(user, 'C0WINS');

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type Connection, unwrap } from '../api/client.js';
-import { useConnections } from '../api/queries.js';
+import { useConnections, useManualSource } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useConnectors, useVerifyConnection } from '../api/sources.js';
 import { counted } from '../lib/counted.js';
@@ -48,6 +48,13 @@ const reasons = {
   gateway_rotation_overdue: 'Credential rotation overdue',
 };
 
+function attentionReason(c: Connection) {
+  const reason = c.health?.reason;
+  // An error state can require a new check even when the recorded check passed.
+  if (reason === 'verify_failed' && c.lastVerify?.ok !== false) return 'Check required';
+  return reason && reasons[reason];
+}
+
 function healthTip(c: Connection): { content: string; docsHref: string } | undefined {
   const state = sourceHealth(c).state;
   const kind = c.connector ?? c.kind;
@@ -82,6 +89,11 @@ function healthTip(c: Connection): { content: string; docsHref: string } | undef
     };
   }
   if (state !== 'attention') return;
+  if (reason === 'verify_failed' && c.lastVerify?.ok !== false)
+    return {
+      content: 'Open the source to review its latest import and check the connection again.',
+      docsHref,
+    };
   if (
     reason === 'email_scope_missing' ||
     (kind === 'slack' && c.lastVerify?.details.emailScope === false)
@@ -205,6 +217,7 @@ export function Sources() {
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const connections = useConnections();
+  const manual = useManualSource(connections.data?.connections);
   const connectors = useConnectors();
   const verify = useVerifyConnection();
   const [kind, setKind] = useState('');
@@ -339,7 +352,7 @@ export function Sources() {
         }
       />
       {all.some((c) => c.issues?.length) && (
-        <Link className="px-6 py-2 text-accent" to="/attention" search={{ area: 'sources' }}>
+        <Link className="px-6 py-2 text-accent-text" to="/attention" search={{ area: 'sources' }}>
           All source issues →
         </Link>
       )}
@@ -589,7 +602,7 @@ export function Sources() {
                                     </Link>
                                     {!!c.issues?.length && (
                                       <Link
-                                        className="text-accent text-fine"
+                                        className="text-accent-text text-fine"
                                         to="/attention"
                                         search={{
                                           area: 'sources',
@@ -615,9 +628,7 @@ export function Sources() {
                                             : 'text-muted',
                                         )}
                                       >
-                                        {c.health?.reason
-                                          ? reasons[c.health.reason]
-                                          : health.sentence}
+                                        {attentionReason(c) ?? health.sentence}
                                         {c.lastEventAt && !isCompletedImport(c)
                                           ? ` · ${shortAgo(c.lastEventAt)}`
                                           : ''}
@@ -672,9 +683,7 @@ export function Sources() {
                                 {health.state === 'attention' && (
                                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 pl-4 text-fine">
                                     <span className="text-muted">
-                                      {c.health?.reason
-                                        ? reasons[c.health.reason]
-                                        : 'Check required'}
+                                      {attentionReason(c) ?? 'Check required'}
                                     </span>
                                     {isOwner &&
                                       fix &&
@@ -790,23 +799,24 @@ export function Sources() {
                                             Reconnect
                                           </a>
                                         )}
-                                        {connectors.data?.connectors.some(
-                                          (x) => x.kind === k && x.webhook,
-                                        ) && (
-                                          <MenuItem
-                                            onClick={() => {
-                                              void navigate({
-                                                to: '/sources/$id',
-                                                params: { id: c.id },
-                                                search: { tab: 'settings' },
-                                                state: { confirmWebhook: c.id },
-                                              });
-                                              close();
-                                            }}
-                                          >
-                                            Webhook URL
-                                          </MenuItem>
-                                        )}
+                                        {!manual(c) &&
+                                          connectors.data?.connectors.some(
+                                            (x) => x.kind === k && x.webhook,
+                                          ) && (
+                                            <MenuItem
+                                              onClick={() => {
+                                                void navigate({
+                                                  to: '/sources/$id',
+                                                  params: { id: c.id },
+                                                  search: { tab: 'settings' },
+                                                  state: { confirmWebhook: c.id },
+                                                });
+                                                close();
+                                              }}
+                                            >
+                                              Webhook URL
+                                            </MenuItem>
+                                          )}
                                         {['slack-export', 'csv'].includes(k) && (
                                           <MenuItem
                                             onClick={() => {

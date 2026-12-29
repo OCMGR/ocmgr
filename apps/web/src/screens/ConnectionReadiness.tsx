@@ -4,7 +4,7 @@ import { safeVerification } from '../api/verification.js';
 import { isPushSource } from '../lib/source-catalogue.js';
 import { Control } from '../ui/primitives.js';
 
-export function useSetupStatus(enabled = true) {
+export function useSetupStatus(enabled = true, refresh = true) {
   return useQuery({
     queryKey: ['setup-status'],
     enabled,
@@ -17,7 +17,7 @@ export function useSetupStatus(enabled = true) {
       }
       return setup;
     },
-    refetchInterval: 15000,
+    refetchInterval: refresh ? 15000 : false,
   });
 }
 

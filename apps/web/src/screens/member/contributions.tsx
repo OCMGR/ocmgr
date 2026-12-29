@@ -125,7 +125,7 @@ export function Contributions({
         <div className="flex items-baseline gap-3">
           <h2 className="text-section-m font-semibold md:text-section">
             <Tooltip
-              content="Titles and places only. Message text is never stored."
+              content="Titles and places only, not message text."
               docsHref={docsUrl('activity')}
             >
               <span>{phone ? 'Recent activity' : 'History'}</span>

@@ -3,7 +3,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { decodeFilter } from '../src/lib/filter-url.js';
 import { deferredResponse, mountAt } from './render.js';
-import { recorded, reset, server } from './server.js';
+import { recorded, reset, server, setAuth } from './server.js';
 
 function keyboardFocus(node: HTMLElement) {
   const matches = node.matches.bind(node);
@@ -329,6 +329,7 @@ it('distinguishes disabled collection, an empty window, unavailable reads and lo
     http.get('/v1/presence', () =>
       HttpResponse.json({ ...page, sources: [], people: [], perDay: [] }),
     ),
+    http.get('/v1/presence/summary', () => HttpResponse.json({ ...summary, people: 0 })),
   );
   const off = mountAt('/activity?view=presence');
   expect(await screen.findByText('Presence is off.')).toBeVisible();
@@ -336,7 +337,16 @@ it('distinguishes disabled collection, an empty window, unavailable reads and lo
     'href',
     '/sources',
   );
+  expect(screen.queryByText(/0 people were here/)).toBeNull();
   off.unmount();
+  setAuth({ role: 'member' });
+  const member = mountAt('/activity?view=presence');
+  expect(
+    await screen.findByText('Presence is off. A workspace owner can turn it on in Sources.'),
+  ).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Switch on in Sources' })).toBeNull();
+  member.unmount();
+  setAuth({ role: 'owner' });
   server.use(
     http.get('/v1/presence', () => HttpResponse.json({ ...page, people: [], perDay: [] })),
   );

@@ -636,9 +636,12 @@ function WorkspacePresence({
     (source) => source.lastError || collectionStatus(source) !== 'current',
   );
   const coverage = `${sources.length ? sources.map(collectionDetail).join('. ') : 'No source has reported yet.'} Missing days aren't absences.`;
-  const header = query.isSuccess
-    ? `${count} ${summary.data?.people === 1 || (!summary.data && peopleCount === 1 && !query.hasNextPage) ? 'person was' : 'people were'} here ${'days' in range ? `in the last ${range.days} days` : `between ${shortDay(from)} and ${shortDay(to)}`}`
-    : undefined;
+  const off = query.isSuccess && first?.sources.length === 0;
+  const header = off
+    ? 'Presence is off'
+    : query.isSuccess
+      ? `${count} ${summary.data?.people === 1 || (!summary.data && peopleCount === 1 && !query.hasNextPage) ? 'person was' : 'people were'} here ${'days' in range ? `in the last ${range.days} days` : `between ${shortDay(from)} and ${shortDay(to)}`}`
+      : undefined;
   useEffect(() => {
     onSummary?.(header);
   }, [header, onSummary]);
@@ -668,7 +671,6 @@ function WorkspacePresence({
     days: 'Most days',
     contributions: 'Most contributions',
   };
-  const off = query.isSuccess && first?.sources.length === 0;
   const controls = (
     <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-end gap-2 py-1.5">
       <Scope
@@ -718,13 +720,19 @@ function WorkspacePresence({
         <div className="daily-presence flex flex-col gap-5 px-4 py-5 md:px-6">
           {off ? (
             <div className="flex flex-col items-center gap-3 py-12 text-base text-muted">
-              Presence is off.
-              <Link
-                to="/sources"
-                className="pressable rounded-control border border-input-rule px-3 py-1.5 text-ink"
-              >
-                Switch on in Sources
-              </Link>
+              {owner ? (
+                <>
+                  Presence is off.
+                  <Link
+                    to="/sources"
+                    className="pressable rounded-control border border-input-rule px-3 py-1.5 text-ink"
+                  >
+                    Switch on in Sources
+                  </Link>
+                </>
+              ) : (
+                'Presence is off. A workspace owner can turn it on in Sources.'
+              )}
             </div>
           ) : (
             <>

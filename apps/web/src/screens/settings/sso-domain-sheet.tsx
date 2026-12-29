@@ -138,7 +138,13 @@ export function SsoDomainSheet({
           </>
         )
       )}
-      <SheetFooter note="You can close this. Datum keeps checking while Security is open.">
+      <SheetFooter
+        note={
+          step === 1
+            ? 'You can close this. Datum keeps checking while Security is open.'
+            : undefined
+        }
+      >
         <Control onClick={onClose}>Done</Control>
       </SheetFooter>
     </Overlay>

@@ -872,7 +872,7 @@ describe('Destinations → Sinks', () => {
         references: [`job-${i}`],
         userIds: ['erased@example.test'],
         confirmation: { userIds: ['erased@example.test'] },
-        counts: { persons_queued_for_deletion: 2 },
+        counts: { persons_found: 1, persons_queued_for_deletion: 2 },
       },
     }));
     server.use(
@@ -929,6 +929,7 @@ describe('Destinations → Sinks', () => {
     expect(JSON.stringify(cached)).not.toMatch(
       /vendor-user-id|erased@example|confirmation|userIds/,
     );
+    expect(first.getAllByText('1 person found')).toHaveLength(10);
     expect(first.getAllByText('2 persons queued for deletion')).toHaveLength(10);
     expect(first.getAllByRole('time')[0]).toHaveAttribute('datetime', '2026-12-14T12:00:00Z');
     expect(first.getByText('member-0')).toBeVisible();

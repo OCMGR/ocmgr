@@ -197,14 +197,14 @@ export const setup: ConnectorSetup = {
       label: name,
       kind: 'secret' as const,
       required: false,
-      description: 'Stored automatically by the organisation-owned GitHub App manifest flow.',
+      description: 'Stored automatically by the organization-owned GitHub App manifest flow.',
     })),
     {
       name: 'org',
-      label: 'GitHub organisation',
+      label: 'GitHub organization',
       kind: 'string',
       required: true,
-      description: 'The organisation login, e.g. `ocmgr-dev`.',
+      description: 'The organization login, e.g. `ocmgr-dev`.',
     },
     {
       name: 'token',
@@ -213,7 +213,7 @@ export const setup: ConnectorSetup = {
       required: false,
       env: 'GITHUB_TOKEN',
       description:
-        'Classic token with read:org, read:user, user:email and public_repo (repo for private repositories), or connect the organisation-owned GitHub App.',
+        'Classic token with read:org, read:user, user:email and public_repo (repo for private repositories), or connect the organization-owned GitHub App.',
     },
   ],
   humanSteps: [
@@ -221,18 +221,18 @@ export const setup: ConnectorSetup = {
       human_url:
         'https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest',
       what_to_say:
-        'Enter your organisation in GitHub organisation and press Connect. In the GitHub window, signed in as an organisation owner, create and install the Datum app for the organisation; its credentials are stored in the vault. A classic token is an alternative (below). At a terminal: ocmgr connection connect <id>.',
+        'Enter your organization in GitHub organization and press Connect. In the GitHub window, signed in as an organization owner, create and install the Datum app for the organization; its credentials are stored in the vault. A classic token is an alternative (below). At a terminal: ocmgr connection connect <id>.',
     },
     {
       human_url:
         'https://github.com/settings/tokens/new?scopes=read:org,read:user,user:email,public_repo&description=ocmgr',
       what_to_say:
-        'Alternative to the app: create a classic personal access token with read:org, read:user, user:email and public_repo (add repo if the organisation has private repositories you want included). Enter it in Personal access token under Advanced settings. It is only used to read.',
+        'Alternative to the app: create a classic personal access token with read:org, read:user, user:email and public_repo (add repo if the organization has private repositories you want included). Enter it in Personal access token under Advanced settings. It is only used to read.',
     },
   ],
   verify: {
     description:
-      'For a GitHub App, verifies its JWT, organisation installation, required permissions and recent webhook deliveries. For a PAT, calls GET /user and GET /orgs/{org} and reports the token owner and remaining rate limit.',
+      'For a GitHub App, verifies its JWT, organization installation, required permissions and recent webhook deliveries. For a PAT, calls GET /user and GET /orgs/{org} and reports the token owner and remaining rate limit.',
   },
 };
 

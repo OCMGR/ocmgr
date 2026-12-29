@@ -44,6 +44,8 @@ export function CommunityPulse() {
   }));
   /* `since`, not `window`: a `const window` shadows the global for the whole component. */
   const since = pulse ? windowLabel(pulse.windowMinutes) : undefined;
+  /** For after "last" or "previous": "the last day", not "the last 1 day". */
+  const span = since === '1 day' ? 'day' : since;
   // The connections Sources shows: a provenance row (`manual`, `api:<client>`)
   // is not a source, and would add a line that never has an event.
   // `identities.bySource` leaves the same rows out server-side, counting them
@@ -52,7 +54,7 @@ export function CommunityPulse() {
   const sourceKinds = [
     ...new Set([
       ...Object.keys(data?.identities.bySource ?? {}),
-      ...sourceConnections.map((c) => connectionActivitySource(c.kind)),
+      ...sourceConnections.map((c) => connectionActivitySource(c)),
       ...(pulse?.sources.map((s) => s.source) ?? []),
       ...(source ? [source] : []),
     ]),
@@ -61,7 +63,7 @@ export function CommunityPulse() {
     .filter((kind) => source === undefined || source === kind)
     .map((kind) => {
       const recent = pulse?.sources.find((s) => s.source === kind);
-      const configured = sourceConnections.filter((c) => connectionActivitySource(c.kind) === kind);
+      const configured = sourceConnections.filter((c) => connectionActivitySource(c) === kind);
       const lastRun = configured
         .flatMap((c) => (c.lastSuccessAt ? [c.lastSuccessAt] : []))
         .sort()
@@ -83,7 +85,7 @@ export function CommunityPulse() {
             title="Your community, right now"
             description={
               since
-                ? `Community activity in the last ${since}`
+                ? `Community activity in the last ${span}`
                 : 'Finding your community’s activity window…'
             }
           />
@@ -147,7 +149,7 @@ export function CommunityPulse() {
               value={pulse ? grouped(pulse.events) : '—'}
               {...(change === undefined
                 ? {}
-                : { note: `${change > 0 ? '+' : ''}${change}% vs previous ${since}` })}
+                : { note: `${change > 0 ? '+' : ''}${change}% vs previous ${span}` })}
             />
             <Fact label="Countries" value={pulse ? grouped(pulse.countries) : '—'} />
           </FactStrip>
@@ -158,7 +160,7 @@ export function CommunityPulse() {
               role="img"
               aria-label={
                 pulse
-                  ? `${counted(pulse.events, 'event')} across 30 equal intervals in the last ${since}`
+                  ? `${counted(pulse.events, 'event')} across 30 equal intervals in the last ${span}`
                   : 'Loading activity histogram'
               }
             >
@@ -212,7 +214,7 @@ export function CommunityPulse() {
               {pulse && pulse.locations.length === 0 && (
                 <p className="pt-2 text-base text-muted">
                   {pulse.activeMembers === 0
-                    ? `No community activity in the last ${since}.`
+                    ? `No community activity in the last ${span}.`
                     : 'Recent members have no recognized city or country yet.'}
                 </p>
               )}

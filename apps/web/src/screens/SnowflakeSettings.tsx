@@ -10,7 +10,7 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 const fields = [
   { key: 'schema', label: 'Schema' },
   { key: 'table', label: 'Members table' },
-  { key: 'organisations_table', label: 'Organisations table' },
+  { key: 'organisations_table', label: 'Organizations table' },
 ] as const;
 type Tables = Record<(typeof fields)[number]['key'], string>;
 

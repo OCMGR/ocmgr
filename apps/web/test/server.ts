@@ -75,6 +75,7 @@ export const WORKSPACES = [
 
 export interface AuthState {
   workflows?: boolean;
+  attentionAlerts?: boolean;
   twoFactorRequired?: boolean;
   twoFactorEnabled?: boolean;
   signedIn: boolean;
@@ -1247,6 +1248,7 @@ export const handlers = [
       signedIn: true,
       methods: auth.methods,
       ...(auth.workflows ? { workflows: true } : {}),
+      ...(auth.attentionAlerts ? { attentionAlerts: true } : {}),
       user: {
         id: 'user-1',
         email: 'ada@lattice.com',

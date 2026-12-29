@@ -1,8 +1,8 @@
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Organisation } from '../api/client.js';
-import { useCanWrite } from '../api/permissions.js';
+import { useCanTag, useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
 import {
   useOrganisationExclusions,
@@ -40,7 +40,7 @@ import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
-import { useMemberSelection } from '../ui/MemberBulk.js';
+import { useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import { useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -144,6 +144,11 @@ export function Organisations() {
   const staffCount = useStaffCount();
   const pages = query.data?.pages ?? [];
   const organisations = pages.flatMap((p) => p.organisations);
+  useForgetDeparted(
+    selection,
+    JSON.stringify(filter),
+    query.data && !query.isFetching ? organisations.map((o) => o.key ?? o.id) : undefined,
+  );
   const total = pages[0]?.total;
   const warming = pages[0]?.warmingCount;
   const set = (patch: Record<string, unknown>) =>
@@ -749,7 +754,11 @@ function OrganisationSelectionBar({
   const [aliasError, setAliasError] = useState('');
   const [undoAliases, setUndoAliases] = useState<{ canonical: string; aliases: string[] }>();
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  // A confirmed send that has not said it succeeded may still have arrived.
+  // Sending the same companies to the same place again repeats its request.
+  const unsettled = useRef<{ sink: string; companies: string; requestId: string }>(undefined);
   const tagging = useTagOrganisations();
+  const canTag = useCanTag();
   const alias = useOrganisationAlias();
   const sending = useSendOrganisations();
   const tags = useTags();
@@ -801,6 +810,24 @@ function OrganisationSelectionBar({
     tagging.reset();
     setAliasError('');
   };
+  // A preview and its request belong to the companies they were made for. A
+  // send already confirmed is let finish; its answer still closes the dialog.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the ticked companies are the trigger.
+  useLayoutEffect(() => {
+    setRequestId(crypto.randomUUID());
+    if (!(sending.isPending && sending.variables.confirm)) sending.reset();
+  }, [selection.ids]);
+  // A dialog left with nobody to act on is closed, not kept for the next tick.
+  const failure = sending.error ?? tagging.error;
+  const emptied =
+    mode !== undefined && busy === undefined && ids.length < (mode === 'alias' ? 2 : 1);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the emptying closes it.
+  useLayoutEffect(() => {
+    if (!emptied) return;
+    if (failure || aliasError)
+      toast({ message: failure ? errorCopy(failure).message : aliasError, tone: 'error' });
+    reset();
+  }, [emptied]);
   const performAlias = async () => {
     if (!canonicalVisible || ids.length < 2) return;
     setAliasBusy(true);
@@ -985,9 +1012,11 @@ function OrganisationSelectionBar({
               className="w-full"
             />
             <datalist id="organisation-tags">
-              {tags.data?.tags.map((t) => (
-                <option key={t.id} value={t.name} />
-              ))}
+              {(tags.data?.tags ?? [])
+                .filter((t) => canTag(t.name))
+                .map((t) => (
+                  <option key={t.id} value={t.name} />
+                ))}
             </datalist>
             {tagging.error && <ErrorLine>{errorCopy(tagging.error).message}</ErrorLine>}
             <div className="flex justify-end gap-2">
@@ -1041,11 +1070,35 @@ function OrganisationSelectionBar({
               disabled={!sink || !!busy || sending.data?.plan?.count === 0}
               onClick={() => {
                 const confirm = !!sending.data?.plan;
+                // One order, so that the same companies make the same request.
+                const companies = [...ids].sort();
+                const same =
+                  unsettled.current?.sink === sinkId &&
+                  unsettled.current.companies === companies.join();
+                const request = same && unsettled.current ? unsettled.current.requestId : requestId;
+                if (confirm)
+                  unsettled.current = {
+                    sink: sinkId,
+                    companies: companies.join(),
+                    requestId: request,
+                  };
                 sending.mutate(
-                  { sink: sinkId, ids, confirm, requestId },
+                  { sink: sinkId, ids: companies, confirm, requestId: request },
                   {
                     onSuccess: (result) => {
                       if (!confirm) return;
+                      unsettled.current = undefined;
+                      if (result.replayed) {
+                        // The answer to the earlier send, whose own was lost. Their
+                        // data may have changed since, so a new one is theirs to make.
+                        toast({
+                          message: 'The earlier send did arrive. Nothing new was queued.',
+                          detail: 'To send these companies again, review the send again.',
+                        });
+                        sending.reset();
+                        setRequestId(crypto.randomUUID());
+                        return;
+                      }
                       toast({
                         message: `Queued ${result.queued} for ${sink?.name}`,
                         ...(result.skipped.length
