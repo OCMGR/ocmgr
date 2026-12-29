@@ -169,7 +169,7 @@ sink:
       - human_url: https://console.cloud.google.com/apis/library/sheets.googleapis.com
         what_to_say: "In a Google Cloud project, enable the Google Sheets API, configure the OAuth consent screen with only the drive.file scope (it reaches only files this app creates), and create an OAuth client of type Web application. Copy its client ID and secret into the connection. Then run `ocmgr sink verify`: it creates a spreadsheet named \"Datum community\" with the ocmgr_members and ocmgr_organisations tabs in the connecting account's Drive. Share it or move it there afterwards."
     verify:
-      description: "Run the pinned piece in isolation and check the credentials are accepted. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
+      description: Loads the connector. Verify the destination to check Google Sheets access.
 
   key_property_hint: >-
     The tab must exist and be empty, or carry exactly this mapping's header row (member_id first). On a spreadsheet ocmgr created, add an empty tab with the name the connection names (default ocmgr_members) and run `ocmgr sink verify <sink>` again; Datum writes the header. A tab with a different header is someone else's and is never written over.

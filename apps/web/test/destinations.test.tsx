@@ -194,6 +194,66 @@ it.each(['/settings?section=destinations&', '/settings/destinations?'])(
   },
 );
 
+it('keeps reporting instructions tied to the confirmed steps through edits and failed saves', async () => {
+  const routine = { ...destination, id: 'cr_digest', type: 'claude_routine' };
+  const gate = deferredResponse();
+  const reporter = '018f0000-0000-7000-8000-000000000001';
+  let fail = false;
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [routine] }),
+    ),
+    http.get('/v1/destinations/cr_digest', () => HttpResponse.json(routine)),
+    http.get('/v1/api-keys', () =>
+      HttpResponse.json({
+        keys: [{ id: reporter, name: 'Digest reports', scopes: [], revokedAt: null }],
+      }),
+    ),
+    http.put('/v1/events/subscriptions/cr_digest/reporting', async ({ request }) => {
+      const { enabled } = (await request.json()) as { enabled: boolean };
+      await gate.promise;
+      return fail
+        ? HttpResponse.json({ error: { code: 'USAGE', message: 'Try again' } }, { status: 400 })
+        : HttpResponse.json({ revision: 1, enabled });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations&destination=cr_digest');
+  await user.click(await screen.findByText('Claude workflow reporting'));
+  const connection = screen.getByRole('combobox', { name: /Reporting connection/ });
+  await screen.findByRole('option', { name: 'Digest reports' });
+  await user.selectOptions(connection, reporter);
+  const name = screen.getByLabelText('Workflow name');
+  const steps = screen.getByLabelText('Steps in order, separated by commas');
+  await user.type(name, 'Weekly digest');
+  await user.type(steps, 'Draft');
+  const save = screen.getByRole('button', { name: 'Save reporting plan' });
+  const instructions = 'Instructions for your Claude routine';
+  expect(screen.queryByLabelText(instructions)).toBeNull();
+  try {
+    await user.click(save);
+    for (const control of [connection, name, steps]) expect(control).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  const text = (await screen.findByLabelText(instructions)) as HTMLTextAreaElement;
+  expect(text.value).toContain('step_1 = Draft');
+  await user.type(steps, ', Publish');
+  expect(screen.queryByText(/Reporting paired/)).toBeNull();
+  expect(screen.getByText(/last saved plan/)).toBeVisible();
+  expect(text.value).not.toContain('Publish');
+  fail = true;
+  await user.click(save);
+  await screen.findByText(/Could not save reporting/);
+  expect(text.value).not.toContain('Publish');
+  expect(steps).toHaveValue('Draft, Publish');
+  fail = false;
+  await user.click(save);
+  await waitFor(() => expect(text.value).toContain('step_2 = Publish'));
+  await user.click(screen.getByRole('button', { name: 'Disable reporting' }));
+  await screen.findByText(/Reporting disabled/);
+  expect(screen.queryByLabelText(instructions)).toBeNull();
+});
+
 it('creates a webhook, protects the one-time secret, and keeps it out of query caches', async () => {
   let received: unknown;
   server.use(

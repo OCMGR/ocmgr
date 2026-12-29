@@ -32,7 +32,7 @@ export const amplitudeConnector: Connector<z.infer<typeof AmplitudeConnectionCon
       ok: outcome.status === 'ok',
       message:
         outcome.status === 'ok'
-          ? 'Amplitude project credentials accepted; no user created.'
+          ? 'API key and secret key accepted.'
           : analyticsVerificationFailure('amplitude', outcome),
       details: {},
     };

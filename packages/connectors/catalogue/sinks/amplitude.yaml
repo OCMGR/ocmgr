@@ -30,7 +30,7 @@ sink:
       - human_url: https://amplitude.com
         what_to_say: Copy the project API key and secret key from project settings. The secret key is used only for privacy requests. Choose the region where the project lives.
     verify:
-      description: Read privacy job status for today without creating a user or requesting deletion.
+      description: Checks both keys without creating a user.
   key_property_check:
     action: amplitude
     transport: http
