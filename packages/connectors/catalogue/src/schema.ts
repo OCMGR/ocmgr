@@ -418,7 +418,9 @@ export const StreamMapping = z.strictObject({
   /**
    * What becomes of a header no alias claims. `custom` reports it as a
    * `custom:<header>` value; `ignore` says the source is known to carry
-   * columns we have decided not to keep.
+   * columns we have decided not to keep. On an `activity` stream, `custom`
+   * keeps only a short `title` and a few IDs (`keepsUnknownColumn`), because
+   * any other column could hold message text.
    */
   unknown_columns: z.enum(['custom', 'ignore']).default('custom'),
 });

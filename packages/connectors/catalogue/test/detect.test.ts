@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectMapping, loadCatalogue, proposalFor } from '../src/index.js';
+import { detectExactMapping, detectMapping, loadCatalogue, proposalFor } from '../src/index.js';
 
 const catalogue = loadCatalogue();
 const detect = (headers: string[]) => detectMapping(catalogue.byId.values(), headers);
@@ -35,6 +35,64 @@ describe('column proposals', () => {
 });
 
 describe('a guess withheld is better than a guess that is wrong', () => {
+  it('never guesses a column of an activity file, where the cell could be message text', () => {
+    const headers = ['contact_token', 'activity_timestamp', 'activity_type', 'activity_body'];
+    const found = detect(headers);
+    expect(found?.name).toBe('activities');
+    expect(found?.columns.at(-1)).toMatchObject({ field: null, how: 'unmapped' });
+  });
+
+  it('still recognises an activity file whose timestamp header is misspelt', () => {
+    const headers =
+      'contact_token,full_name,first_activity_date,location,id,type,activity_timestmp,message_text';
+    const found = detect(headers.split(','));
+    expect(found?.name).toBe('activities');
+    expect(found?.columns.at(-2)).toMatchObject({ field: 'activity_timestamp', how: 'fuzzy' });
+    expect(found?.columns.at(-1)).toMatchObject({ field: null });
+  });
+
+  it.each([
+    'contact_token,full_name,email,emails,profiles,activity_timestmp,activity_type,message_text',
+    'contact_token,full_name,email,emails,profiles,timestamp,activity_type,service,message_text',
+    'Email,Full Name,Company,Date,Activity ID,source,message_text',
+    'contact_token,full_name,email,occurred_at,Activity URL,message_text',
+    'id,username,trust_level,Date,activity_type,message_text',
+    'contact_token,full_name,email,timestamp,id,activity_id,message_text',
+    'contact_token,full_name,email,emails,profiles,timestamp,type,activity_type,message_text',
+    'contact_token,full_name,email,emails,profiles,Date,url,activity_url,message_text',
+  ])('never reads a timestamp and an activity header as people: %s', (line) => {
+    const headers = line.split(',');
+    const mappings = [...catalogue.byId.values()];
+    expect(detectExactMapping(mappings, headers)?.stream.kind ?? 'activity').toBe('activity');
+    expect(detect(headers)?.stream.kind ?? 'activity').toBe('activity');
+  });
+
+  it('still reads a contacts file with a custom Activity Type column', () => {
+    for (const headers of [
+      ['Email', 'First Name', 'Last Name', 'Activity Type', 'Activity ID'],
+      ['contact_token', 'full_name', 'email', 'activity_type'],
+      ['Email', 'Full Name', 'Company', 'Date'],
+      ['Email', 'Full Name', 'Company', 'Activity Name', 'Activity Type'],
+      ['Email', 'Full Name', 'Company', 'Activity Tier', 'Activity Type'],
+      ['Email', 'Full Name', 'Company', 'Dates', 'Activity Type'],
+      // `Activity Date` is a column of Common Room's upload template for contacts.
+      ['Email', 'Full Name', 'Company', 'Activity Date', 'Activity Type'],
+      [
+        'contact_token',
+        'full_name',
+        'email',
+        'first_activity_date',
+        'last_activity_date',
+        'activity_count',
+        'Activity Type',
+      ],
+      ['Email', 'Full Name', 'Company', 'Last Activity Date', 'Created At', 'Activity Type'],
+    ]) {
+      expect(detectExactMapping(catalogue.byId.values(), headers)?.name).toBe('contacts');
+      expect(detect(headers)?.name).toBe('contacts');
+    }
+  });
+
   it('leaves a header that narrows an alias unmapped rather than guessing', () => {
     // `Company Size` scores 0.76 against `Company Name` — higher than the
     // misspelling `Full Nme` scores against `Full Name` — so a threshold alone

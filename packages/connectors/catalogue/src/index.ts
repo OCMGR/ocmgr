@@ -19,3 +19,4 @@ export * from './samples.js';
 export * from './schema.js';
 export * from './sinks.js';
 export * from './transforms.js';
+export { keepsUnknownColumn } from './unknown-columns.js';

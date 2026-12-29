@@ -103,10 +103,8 @@ function withoutDuplicateTargets(columns: ProposedColumn[]): ProposedColumn[] {
   );
 }
 
-export function proposeColumns(
-  stream: StreamMapping,
-  headers: readonly string[],
-): ProposedColumn[] {
+/** Every match, near spellings included: evidence of which stream a file is. */
+function matchColumns(stream: StreamMapping, headers: readonly string[]): ProposedColumn[] {
   const exact = planHeaders(headers, stream.columns);
   const proposed = headers.map((header, index): ProposedColumn => {
     const direct = exact.matches[index]?.columnId;
@@ -135,6 +133,69 @@ export function proposeColumns(
   return withoutDuplicateTargets(proposed);
 }
 
+/**
+ * The matches an operator may accept. On an activity stream a near spelling is
+ * offered for the timestamp only: `activity_body` resembles `activity_id`, and
+ * accepting that guess would store a message as the activity's ID, where text
+ * under the timestamp is no date and stores nothing.
+ */
+function offered(stream: StreamMapping, columns: ProposedColumn[]): ProposedColumn[] {
+  if (stream.kind !== 'activity') return columns;
+  return columns.map((column) =>
+    column.how === 'fuzzy' && column.field !== stream.occurred_at
+      ? { ...column, field: null, how: 'unmapped' as const, score: 0 }
+      : column,
+  );
+}
+
+export function proposeColumns(
+  stream: StreamMapping,
+  headers: readonly string[],
+): ProposedColumn[] {
+  return offered(stream, matchColumns(stream, headers));
+}
+
+/** Every activity stream a CSV file could be read with. */
+export function csvActivityStreams(mappings: Iterable<Mapping>): StreamMapping[] {
+  return [...mappings]
+    .filter((mapping) => mapping.format === 'csv')
+    .flatMap((mapping) => Object.values(mapping.streams))
+    .filter((stream) => stream.kind === 'activity');
+}
+
+/** `activity_timestmp` passes; `Activity Name` against `activity_time` does not. */
+const TIMESTAMP_SIMILARITY = 0.8;
+
+/**
+ * Whether these headers are a list of events, however many person columns stand
+ * beside them: a timestamp, misspelt or not, and a header such as
+ * `activity_type` that an activity stream names. Read as people, such a file
+ * would keep an unrecognised message column on the member. Either header alone
+ * proves nothing, because a contacts file can have a custom one. Every header
+ * is asked, not the one that won its column, because `id` beside `activity_id`
+ * would hide the evidence.
+ */
+export function describesActivities(
+  activities: readonly StreamMapping[],
+  headers: readonly string[],
+): boolean {
+  const folded = headers.map(foldHeader);
+  return activities.some((stream) => {
+    const names = (field: string | undefined): string[] =>
+      field === undefined ? [] : [field, ...(stream.columns[field]?.aliases ?? [])].map(foldHeader);
+    const times = names(stream.occurred_at);
+    const events = [stream.activity_id, stream.activity_type, stream.activity_ref]
+      .flatMap(names)
+      .filter((name) => words(name).has('activity'));
+    return (
+      folded.some((header) => events.includes(header)) &&
+      folded.some((header) =>
+        times.some((name) => name === header || similarity(name, header) >= TIMESTAMP_SIMILARITY),
+      )
+    );
+  });
+}
+
 export interface MappingDetection {
   mapping: Mapping;
   name: string;
@@ -153,11 +214,14 @@ function rankMappings(
 ): MappingDetection | null {
   const folded = new Set(headers.map(foldHeader));
   const candidates: MappingDetection[] = [];
-  for (const mapping of mappings) {
+  const all = [...mappings];
+  const events = describesActivities(csvActivityStreams(all), headers);
+  for (const mapping of all) {
     if (mapping.format !== 'csv' || mapping.source_kind !== 'csv') continue;
     for (const [name, stream] of Object.entries(mapping.streams)) {
+      if (events && stream.kind !== 'activity') continue;
       if (stream.detect.excludes.some((header) => folded.has(foldHeader(header)))) continue;
-      const columns = proposeColumns(stream, headers);
+      const columns = matchColumns(stream, headers);
       const ids = new Set(
         columns.flatMap((column) => (column.field === null ? [] : [column.field])),
       );
@@ -171,7 +235,15 @@ function rankMappings(
       if (matched < stream.detect.min_matches) continue;
       const confidence = columns.reduce((sum, c) => sum + c.score, 0) / (columns.length || 1);
       if (confidence < floor) continue;
-      candidates.push({ mapping, name, stream, anchored, matched, confidence, columns });
+      candidates.push({
+        mapping,
+        name,
+        stream,
+        anchored,
+        matched,
+        confidence,
+        columns: offered(stream, columns),
+      });
     }
   }
   return (
