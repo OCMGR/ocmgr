@@ -87,7 +87,13 @@ it('offers Undo only on a merge that still stands, and names the member a split 
           row('split', {
             action: 'identity.split',
             subjects: { from: 'mem-ada', to: 'mem-grace', identityId: 'i1' },
-            accounts: [account('github:grace', 'mem-grace', 'Grace Hopper')],
+            // Somebody has since merged the account into another member.
+            accounts: [account('github:grace', 'mem-joan', 'Joan Clarke')],
+            members: [
+              { memberId: 'mem-ada', name: 'Ada Lovelace' },
+              { memberId: 'mem-grace', name: 'Grace Hopper' },
+              { memberId: 'mem-joan', name: 'Joan Clarke' },
+            ],
           }),
           row('undone', { undone: true, accounts: pair }),
           row('standing', { accounts: pair }),
@@ -101,6 +107,9 @@ it('offers Undo only on a merge that still stands, and names the member a split 
     'href',
     '/members/mem-grace',
   );
+  expect(screen.queryByText('Joan Clarke')).toBeNull();
   expect(screen.getAllByRole('button', { name: 'Undo this merge…' })).toHaveLength(1);
   expect(screen.getAllByText('already undone')).toHaveLength(1);
+  // A phone hides that column, so its own line says so.
+  expect(screen.getByText(/· already undone/)).toBeInTheDocument();
 });

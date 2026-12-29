@@ -691,6 +691,8 @@ export const TOOL_PRIVACY = {
   },
   unmerge_link: {
     members: [''],
+    // Account labels under other names: text scrubbing leaves numeric account ids in place.
+    withhold: ['a', 'b'],
   },
   split_identity: {
     members: [

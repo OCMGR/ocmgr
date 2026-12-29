@@ -225,6 +225,7 @@ function Row({
     linkId?: string;
     survivor?: string;
     memberId?: string;
+    to?: unknown;
     memberIds?: string[];
     surface?: string;
     path?: string;
@@ -238,29 +239,27 @@ function Row({
   const isEmailReveal = event.action === 'member.emails_revealed';
   /*
    * Which member, by name. A merge row names its two accounts and their current
-   * member, and a split the account it moved; other rows name the member they
-   * carry.
+   * member. A split names the member the account went to then, not the one that
+   * holds it today; other rows name the member they carry.
    */
-  const people: { id: string; name?: string }[] =
-    isMerge || (isSplit && event.accounts?.length)
-      ? (event.accounts ?? [])
-          .filter(
-            (account, index, all) =>
-              all.findIndex((a) => a.memberId === account.memberId) === index,
+  const people: { id: string; name?: string }[] = isMerge
+    ? (event.accounts ?? [])
+        .filter(
+          (account, index, all) => all.findIndex((a) => a.memberId === account.memberId) === index,
+        )
+        .map((account) => ({
+          id: account.memberId,
+          ...(account.name ? { name: account.name } : {}),
+        }))
+    : (isEmailReveal
+        ? (subjects.memberIds ?? [])
+        : [subjects.survivor ?? (isSplit ? subjects.to : subjects.memberId)].filter(
+            (id): id is string => typeof id === 'string',
           )
-          .map((account) => ({
-            id: account.memberId,
-            ...(account.name ? { name: account.name } : {}),
-          }))
-      : (isEmailReveal
-          ? (subjects.memberIds ?? [])
-          : [subjects.survivor ?? subjects.memberId].filter(
-              (id): id is string => typeof id === 'string',
-            )
-        ).map((id) => {
-          const name = event.members?.find((member) => member.memberId === id)?.name;
-          return { id, ...(name ? { name } : {}) };
-        });
+      ).map((id) => {
+        const name = event.members?.find((member) => member.memberId === id)?.name;
+        return { id, ...(name ? { name } : {}) };
+      });
   // A tag's or a segment's own name says which one the row is about.
   const subject = typeof subjects.name === 'string' && subjects.name ? subjects.name : undefined;
   const actor =
@@ -298,6 +297,7 @@ function Row({
         <span className="text-base text-muted md:hidden">
           {isMerge && event.accounts?.length ? `${event.accounts.length} accounts · ` : ''}
           <time dateTime={event.createdAt}>{timeOfDay(new Date(event.createdAt))}</time>
+          {undone && ' · already undone'}
         </span>
         {chain && chain !== event.actor.clientName && (
           <span className="text-fine text-muted">Delegated through {chain}</span>

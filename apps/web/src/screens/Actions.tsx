@@ -55,6 +55,7 @@ function useReporter() {
   return (actor: string | undefined) => {
     if (!actor) return undefined;
     if (actor.startsWith('api:')) return `Agent ${actor.slice(4, 12)}`;
+    if (actor.startsWith('operator:')) return `${actor.slice(9)} (terminal)`;
     if (!actor.startsWith('user:')) return actor;
     if (actor === `user:${session?.user?.id}`) return 'You';
     return users?.find((user) => `user:${user.userId}` === actor)?.name || 'A teammate';

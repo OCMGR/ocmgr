@@ -52,7 +52,7 @@ function Presence({ member }: { member: Member }) {
             : visit
               ? `Seen ${source?.kind === 'slack' ? 'in' : 'on'} ${source ? sourceName(source.kind) : 'a source'} ${daysAgo === 0 ? 'today' : `${daysAgo} d ago`}`
               : presence.data.sources.length
-                ? 'Not seen in the last 30 days'
+                ? 'No visits recorded in the last 30 days'
                 : 'No visit data'}
       </a>
     </section>

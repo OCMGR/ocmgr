@@ -495,10 +495,10 @@ it('shows unavailable statistics and chart after a failed read, without empty or
   expect(screen.queryByText(/Presence is off/)).toBeNull();
 });
 
-it('tells a member not seen lately from one no source reports on', async () => {
+it('tells a member with no recent visits from one no source reports on', async () => {
   server.use(http.get('/v1/presence', () => HttpResponse.json({ ...PRESENCE, days: [] })));
   const quiet = mountAt('/members/mem-1');
-  expect(await screen.findByText('Not seen in the last 30 days')).toBeVisible();
+  expect(await screen.findByText('No visits recorded in the last 30 days')).toBeVisible();
   quiet.unmount();
   server.use(
     http.get('/v1/presence', () => HttpResponse.json({ ...PRESENCE, sources: [], days: [] })),

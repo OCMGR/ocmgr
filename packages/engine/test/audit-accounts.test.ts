@@ -13,7 +13,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { listAudit, unmergeLink } from '../src/unmerge.js';
+import { listAudit, splitMemberIdentity, unmergeLink } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
   let t: TestDatabase;
@@ -79,6 +79,25 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     const undone = new Map(page.events.map((e) => [e.subjects.linkId, e.undone]));
     expect(undone.get(added[0])).toBe(true);
     expect(undone.get(added[1])).toBeUndefined();
+  });
+  it('names the member a split went to, whoever holds the account now', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx, 'github');
+      const one = await seedIdentity(tx, conn, { externalId: 'ada' });
+      const two = await seedIdentity(tx, conn, { externalId: 'grace' });
+      const made = await link(tx, one.id, two.id, {
+        confidence: 1,
+        method: 'manual',
+        createdBy: { type: 'user' },
+      });
+      await splitMemberIdentity(tx, two.id, { by: { type: 'user' } });
+    });
+    const page = await t.db.tenant(ws, (tx) => listAudit(tx, { action: 'identity.split' }));
+    const [row] = page.events;
+    expect(row?.members?.map((member) => member.memberId)).toEqual(
+      expect.arrayContaining([row?.subjects.from, row?.subjects.to]),
+    );
   });
   it('lists workspace creation in the source, or in a terminal root itself', async () => {
     const actor = { type: 'operator' as const, id: 'test-operator' };

@@ -577,6 +577,13 @@ function isDay(value: string) {
   return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
+/** A calendar day padded to sort as text: 2026-2-01 is accepted too. */
+const sortableDay = (value: string) =>
+  value
+    .split('-')
+    .map((part) => part.padStart(2, '0'))
+    .join('-');
+
 function reportDateKeys(sql: string) {
   const tokens =
     sql
@@ -653,7 +660,7 @@ function ReportDetail({
     Boolean(report.default_key) &&
     ['1', '2'].every((key) => dateKeys.has(key)) &&
     [draft['1'], draft['2']].every((value) => typeof value === 'string' && isDay(value)) &&
-    String(draft['1']) >= String(draft['2']);
+    sortableDay(String(draft['1'])) >= sortableDay(String(draft['2']));
   const incomplete = Object.keys(unfinished).length > 0 || badDate !== undefined || reversed;
   const theme = useChartTheme();
   const colorsHint = useId();

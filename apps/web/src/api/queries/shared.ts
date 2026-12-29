@@ -62,4 +62,5 @@ export const PEOPLE_CHANGED = [
   ['segment-preview'],
   ['stats'],
   ['audit'],
+  ['community-actions'],
 ] as const;

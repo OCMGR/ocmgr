@@ -936,7 +936,7 @@ export async function listAudit(
       subjects.loser,
       subjects.from,
       ...(Array.isArray(subjects.memberIds) ? subjects.memberIds : []),
-      ...(Array.isArray(subjects.to) ? subjects.to : []),
+      ...(Array.isArray(subjects.to) ? subjects.to : [subjects.to]),
     ].filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id));
   const memberIds = [...new Set(rows.flatMap((row) => memberSubjects(row.subjects ?? {})))];
   const foundMembers = memberIds.length

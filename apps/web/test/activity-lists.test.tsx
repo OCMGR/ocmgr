@@ -407,6 +407,7 @@ it('names who recorded an action rather than showing an ID', async () => {
           { ...reported, actor: 'user:user-9' },
           { ...reported, id: 'a2', actor: 'user:someone-gone' },
           { ...reported, id: 'a3', actor: 'api:0123456789ab' },
+          { ...reported, id: 'a4', actor: 'operator:ada' },
         ],
         nextCursor: null,
       }),
@@ -416,6 +417,7 @@ it('names who recorded an action rather than showing an ID', async () => {
   expect(await screen.findByRole('row', { name: /Grace Hopper/ })).toBeInTheDocument();
   expect(screen.getByRole('row', { name: /A teammate/ })).toBeInTheDocument();
   expect(screen.getByRole('row', { name: /Agent 01234567/ })).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: /ada \(terminal\)/ })).toBeInTheDocument();
   expect(
     within(screen.getByLabelText('Reported by')).getByRole('option', { name: 'Grace Hopper' }),
   ).toBeInTheDocument();

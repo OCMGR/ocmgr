@@ -747,4 +747,17 @@ it('refuses a start date that is not before the excluded end date', async () => 
   await user.type(end, '2026-12-02');
   expect(screen.queryByText('The start date must be before the end date.')).toBeNull();
   expect(run).toBeEnabled();
+  // Unpadded days are accepted, and compared as days rather than as text.
+  for (const [from, to, refused] of [
+    ['2026-2-01', '2026-10-01', false],
+    ['2026-10-01', '2026-2-01', true],
+  ] as const) {
+    await user.clear(start);
+    await user.type(start, from);
+    await user.clear(end);
+    await user.type(end, to);
+    expect(screen.queryByText('The start date must be before the end date.') !== null).toBe(
+      refused,
+    );
+  }
 });

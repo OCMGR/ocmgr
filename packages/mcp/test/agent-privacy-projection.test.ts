@@ -138,6 +138,18 @@ describe('graph-aware projection', () => {
     },
   );
 
+  it('withholds the account labels an undone merge returns', async () => {
+    const out = await project('unmerge_link', {
+      linkId: identity,
+      removed: true,
+      memberId: id,
+      members: [id],
+      a: 'generic:9000000178',
+      b: 'github:ada-github',
+      auditIds: [],
+    });
+    expect(JSON.stringify(out)).not.toMatch(/9000000178|ada-github/);
+  });
   it('retains held candidate counts and timestamps as operational destination data', async () => {
     const held = { count: 12, oldestAt: new Date().toISOString(), keepHours: 72 };
     expect(await project('get_destination', { id: 'destination', held })).toEqual({

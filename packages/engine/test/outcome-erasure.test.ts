@@ -12,7 +12,12 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { mergeMembers } from '../src/merge-members.js';
-import { evaluateOutcomes, listOutcomePlans } from '../src/outcomes.js';
+import {
+  evaluateOutcomes,
+  listOutcomePlans,
+  outcomeDefinition,
+  previewOutcome,
+} from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
@@ -358,5 +363,29 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
     expect(await choices()).toEqual(['coffee with Ada', 'message']);
     await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
     expect(await choices()).toEqual(['message']);
+  });
+
+  it('estimates an outcome without erased members, as enrollment does', async () => {
+    const ws = await seedWorkspace(t.system);
+    const memberId = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      await seedIdentity(tx, connection, { activity: 1 });
+      const erased = await seedIdentity(tx, connection, { activity: 1 });
+      await tx.execute(sql`update activity_events set occurred_at=now()-interval '2 days'`);
+      return erased.memberId;
+    });
+    const estimate = () =>
+      t.db.tenant(ws, async (tx) => {
+        const definition = outcomeDefinition.parse({
+          start: 'activity',
+          startActivity: 'message',
+          goal: 'contribution',
+          hours: 24,
+        });
+        return (await previewOutcome(tx, { definition })).candidates;
+      });
+    expect(await estimate()).toBe(2);
+    await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
+    expect(await estimate()).toBe(1);
   });
 });

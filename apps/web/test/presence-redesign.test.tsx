@@ -329,6 +329,7 @@ it('distinguishes disabled collection, an empty window, unavailable reads and lo
     http.get('/v1/presence', () =>
       HttpResponse.json({ ...page, sources: [], people: [], perDay: [] }),
     ),
+    http.get('/v1/presence/summary', () => HttpResponse.json({ ...summary, people: 0 })),
   );
   const off = mountAt('/activity?view=presence');
   expect(await screen.findByText('Presence is off.')).toBeVisible();

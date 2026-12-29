@@ -24068,9 +24068,9 @@ export interface operations {
             /** @description The members that exist now. One id means the pair is still one person — other links were holding it together — and two means it really split. */
             members: string[];
             /** @description One side, as `source:externalId`. */
-            a: string;
+            a?: string;
             /** @description The other side. */
-            b: string;
+            b?: string;
             /** @description Set when the undo also recorded that these two are not the same person — which is the default whenever the removal actually separated them. Until it is revoked the matcher will not propose the pair again; merge_members with override_assertion is what revokes it, for a pair that is one person after all. Absent when `allow_relink` was passed, when other links still hold the pair in one member, or when something already said so. */
             negativeGroupId?: string;
             /** @description The audit rows written, which is what names this action if it is itself undone. */
