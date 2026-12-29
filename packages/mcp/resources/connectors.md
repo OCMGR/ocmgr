@@ -1034,9 +1034,10 @@ also need a timestamp. Exclusion headers still prevent one export shape from
 claiming another. These scores describe header similarity, not identity evidence.
 For an activity file, a near spelling helps to choose the stream, but only the
 timestamp is proposed from one. Datum leaves other near spellings unmapped,
-because the column could hold message text. If the person column is only a near
-spelling, the plan arrives without it and Datum refuses the plan. Assign that
-column first.
+because the column could hold message text. If that leaves the plan with no person
+column (`api_contact_id`, `contact_token` or `primary_email`), Datum refuses it.
+Assign one before you accept the plan. For a new connection, pass the edited
+`columns` array with `path` to `ocmgr connection create`, without `mapping: auto`.
 
 Preview without keeping a connection or importing data:
 
@@ -1051,9 +1052,9 @@ rules and derived fields. A null field is unmapped. `files[].columns` reports
 the active assignments; `files[].unknown` names headers that no column claims.
 In a contacts file they remain custom values. In an activity file they can hold
 message text, so Datum does not keep them: `files[].leftOut` names them. The
-exceptions are a `title` of at most 200 characters, and `thread_ref`, `thread`,
-`channel`, `channel_id`, `repo`, `rsvpStatus`, `journeyId` and `milestoneId` when
-the value is an ID, without spaces.
+exceptions are `title`, and `thread_ref`, `thread`, `channel`, `channel_id`,
+`repo`, `rsvpStatus`, `journeyId` and `milestoneId` when the value is an ID,
+without spaces. Datum keeps none of these when the value is over 200 characters.
 
 Existing exact-alias imports continue to work; fuzzy assignments stay
 inactive until accepted. If confidence is too low or no key can be placed,
