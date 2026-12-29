@@ -23,6 +23,25 @@ import { textReferences, userFragments } from '../src/parse.js';
 const AT = '2026-01-05T11:00:00.000Z';
 const CTX = { connectionId: 'conn-slack', ingestRunId: 'run-1', now: () => AT };
 
+it('uses the first nonblank Slack name and highest resolution nonblank avatar', () => {
+  const profile = {
+    real_name: ' Ada ',
+    display_name: 'Ada L',
+    image_original: '',
+    image_1024: '  ',
+    image_512: 'https://example.test/512',
+    image_72: 'https://example.test/72',
+  };
+  const user = { id: 'U1', real_name: '   ', profile };
+  expect(userFragments(CTX, user)).toMatchObject([
+    { field: 'name', value: 'Ada' },
+    { field: 'avatar_url', value: profile.image_512 },
+  ]);
+  expect(userFragments(CTX, { ...user, profile: { ...profile, real_name: '' } })[0]?.value).toBe(
+    'Ada L',
+  );
+});
+
 /** What the engine does with a page of fragments: one identity, one observation each. */
 function identityFrom(
   id: string,

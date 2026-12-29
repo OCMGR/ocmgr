@@ -247,6 +247,17 @@ function section(text: string) {
   return { type: 'section', text: { type: 'mrkdwn', verbatim: true, text: clipMrkdwn(text) } };
 }
 
+/** A percent-encoded URL can exceed the section limit. Keep the title when the link won't fit. */
+function activityLine(prefix: string, title: string | undefined, url: string | undefined): string {
+  if (!title) return prefix;
+  const start = `${prefix}: `;
+  if (url) {
+    const linked = link(url, title);
+    if (start.length + linked.length <= MAX_BLOCK_TEXT) return start + linked;
+  }
+  return start + escapeMrkdwn(title);
+}
+
 function context(parts: string[]) {
   return {
     type: 'context',
@@ -284,12 +295,11 @@ export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMess
   if (!segment) where.push(sourceLabel(event.source));
   if (event.place) where.push(escapeMrkdwn(clip(event.place, MAX_FIELD)));
   where.push(slackDate(event.occurredAt, '{date_short_pretty} at {time}', event.occurredAt));
-  const action = title ? `${verb}: ${url ? link(url, title) : escapeMrkdwn(title)}` : verb;
   const headline = subject.template?.trim()
     ? escapeMrkdwn(clip(subject.template.trim(), MAX_TITLE))
     : profile
       ? `*${name}*`
-      : `*${name}* ${action}`;
+      : activityLine(`*${name}* ${verb}`, title, url);
   const blocks: unknown[] = [];
   const reason = [
     subject.sample ? 'Sample from Datum' : '',
@@ -311,7 +321,7 @@ export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMess
     facts.push(`first seen ${slackDate(member.firstSeen, '{date_short}', member.firstSeen)}`);
   if (facts.length) blocks.push(context(facts));
   if (profile && !subject.noActivity) {
-    blocks.push(section(`*Latest activity*\n${action}`), context(where));
+    blocks.push(section(activityLine(`*Latest activity*\n${verb}`, title, url)), context(where));
   }
   if (member.identities.length && !subject.replyHours) {
     const more = member.moreIdentities ? `  ·  +${member.moreIdentities} more` : '';
@@ -421,17 +431,11 @@ export function buildOrganisationMessage(subject: OrganisationCardSubject): Rout
     const verb = escapeMrkdwn(clip(verbFor(latest.type), MAX_FIELD));
     const url = safeUrl(latest.url);
     const title = latest.title === undefined ? undefined : clip(latest.title, MAX_TITLE);
-    const titlePart =
-      title === undefined
-        ? ''
-        : url === undefined
-          ? `: ${escapeMrkdwn(title)}`
-          : `: ${link(url, title)}`;
     const trail = [sourceLabel(latest.source)];
     if (latest.place) trail.push(escapeMrkdwn(clip(latest.place, MAX_FIELD)));
     trail.push(slackDate(latest.occurredAt, '{date_short_pretty}', latest.occurredAt));
     if (!title && url) trail.push(link(url, 'View activity'));
-    blocks.push(section(`*Latest activity*\n${verb}${titlePart}`), context(trail));
+    blocks.push(section(activityLine(`*Latest activity*\n${verb}`, title, url)), context(trail));
     latestPlain = `latest: ${verb}${title === undefined ? '' : `: ${escapeMrkdwn(title)}`}`;
   }
   if (subject.footer?.trim()) blocks.push(attribution(subject.footer));

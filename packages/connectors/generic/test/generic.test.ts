@@ -19,6 +19,92 @@ const ctx = {
   now: () => '2026-09-10T00:00:00.000Z',
 };
 describe('generic connector', () => {
+  const registration = {
+    id: 'a1',
+    userId: 'ada',
+    type: 'event_registered',
+    occurredAt: ctx.now(),
+    event: { id: 'workshop', name: 'Workshop', startsAt: ctx.now(), capacity: 20 },
+  };
+
+  it.each([' workshop ', ' NA '])('joins a registration to the trimmed event ID %j', (id) => {
+    const event = { ...registration.event, id };
+    const page = mapGenericPayload(ctx, { activities: [{ ...registration, event }] });
+    const threadRef = `generic:event:${id.trim()}`;
+    expect(page.events?.[0]).toMatchObject({ externalId: id.trim(), threadRef });
+    expect(page.activities[0]?.payload).toMatchObject({
+      event_id: id.trim(),
+      thread_ref: threadRef,
+    });
+  });
+
+  it('applies the same event and title rules to a single activity as to a list', () => {
+    const single = { activities: registration };
+    expect(mapsToNothing(config, single)).toBe(false);
+    expect(mapGenericPayload(ctx, single)).toEqual(
+      mapGenericPayload(ctx, { activities: [registration] }),
+    );
+    const blank = { activities: { ...registration, event: { ...registration.event, id: '  ' } } };
+    expect(() => mapsToNothing(config, blank)).toThrow('Activity event requires');
+    expect(() => mapGenericPayload(ctx, blank)).toThrow('Activity event requires');
+    expect(
+      standardTitleProblem(config, { activities: { ...registration, title: 'x'.repeat(201) } }),
+    ).toContain('activities[0].title');
+  });
+
+  const message = { id: 'm1', userId: 'ada', type: 'message', occurredAt: ctx.now() };
+
+  it('keeps NA as a content, reply or thread ID, and unknown as a visibility', () => {
+    const context = {
+      version: 1,
+      contentKey: 'NA',
+      visibility: 'unknown',
+      response: { kind: 'reply', targetContentKey: 'na', targetIdentityExternalId: 'NA' },
+    };
+    const page = mapGenericPayload(ctx, {
+      activities: [
+        { ...message, threadId: 'NA', context },
+        { ...message, id: 'm2', context: { version: 1, contentKey: 'p2', visibility: 'N/A' } },
+      ],
+    });
+    expect(page.activities[0]).toMatchObject({ context, payload: { thread: 'NA' } });
+    expect(page.activities[1]?.context).toEqual({ version: 1, contentKey: 'p2' });
+  });
+
+  it.each(['null', 'undefined', 'None', 'nil', 'N/A', '-', 'unknown'])(
+    'reads %j in an unfilled reference as no reference',
+    (word) => {
+      const response = {
+        kind: word,
+        targetContentKey: word,
+        targetIdentityExternalId: word,
+      };
+      const page = mapGenericPayload(ctx, {
+        activities: [
+          { ...message, threadId: word, context: { contentKey: word, response } },
+          { ...message, id: 'm2', threadId: word, context: { contentKey: 'p2', response } },
+        ],
+      });
+      expect(page.activities.map((a) => a.payload)).toEqual([{}, {}]);
+      expect(page.activities.map((a) => a.context)).toEqual([
+        undefined,
+        { version: 1, contentKey: 'p2' },
+      ]);
+    },
+  );
+
+  it('accepts a reply whose fields all say NA', () => {
+    const response = { kind: 'NA', targetContentKey: 'NA', targetIdentityExternalId: 'NA' };
+    const contexts = ['', 'p1'].map((contentKey) => ({ contentKey, response }));
+    const page = mapGenericPayload(ctx, {
+      activities: contexts.map((context, i) => ({ ...message, id: `m${i}`, context })),
+    });
+    expect(page.activities.map((a) => a.context)).toEqual([
+      undefined,
+      { version: 1, contentKey: 'p1' },
+    ]);
+  });
+
   it('validates event metadata and joins registrations and attendance to one community event', () => {
     const event = {
       id: 'workshop',
