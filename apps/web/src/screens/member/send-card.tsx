@@ -131,6 +131,7 @@ export function SendCard({
     destination,
     setDestination,
     note,
+    noteProblem,
     setNote,
     failure,
     setFailure,
@@ -214,8 +215,18 @@ export function SendCard({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field label="A line of your own (optional)">
+              <Field
+                label="A line of your own (optional)"
+                hint={
+                  noteProblem && (
+                    <span role="alert" className="text-danger">
+                      {noteProblem}
+                    </span>
+                  )
+                }
+              >
                 <TextInput
+                  aria-invalid={!!noteProblem}
                   disabled={busy}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
@@ -230,7 +241,12 @@ export function SendCard({
           <div className="flex items-center gap-2">
             <Control
               variant="solid"
-              disabled={busy || chosen === undefined || !options.some((o) => o.id === destination)}
+              disabled={
+                busy ||
+                !!noteProblem ||
+                chosen === undefined ||
+                !options.some((o) => o.id === destination)
+              }
               onClick={() => {
                 setFailure(null);
                 if (chosen === undefined) return;

@@ -1911,8 +1911,18 @@ function RouteActivity({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field label="Note (optional)">
+              <Field
+                label="Note (optional)"
+                hint={
+                  picker.noteProblem && (
+                    <span role="alert" className="text-danger">
+                      {picker.noteProblem}
+                    </span>
+                  )
+                }
+              >
                 <TextInput
+                  aria-invalid={!!picker.noteProblem}
                   disabled={send.isPending}
                   value={picker.note}
                   onChange={(e) => picker.setNote(e.target.value)}
@@ -1941,7 +1951,7 @@ function RouteActivity({
             </Control>
             <Control
               className="max-md:w-full max-md:bg-accent max-md:text-on-accent"
-              disabled={send.isPending || !destination}
+              disabled={send.isPending || !!picker.noteProblem || !destination}
               onClick={() => send.mutate()}
             >
               {send.isPending
