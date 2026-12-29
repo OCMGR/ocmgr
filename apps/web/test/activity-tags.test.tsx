@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { mountAt } from './render.js';
 import { recorded, reset, server, setAuth } from './server.js';
 
-beforeEach(() => reset());
+beforeEach(() => {
+  reset();
+  server.use(
+    http.get('/v1/activity/tone-summary', () =>
+      HttpResponse.json({ threads: 0, by_label: {}, unclear: 0, negative_threads: [] }),
+    ),
+  );
+});
 
 describe('activity labels and audiences', () => {
   it('round-trips activity and actor tags independently with segment scope', async () => {
@@ -26,6 +33,26 @@ describe('activity labels and audiences', () => {
     await user.click(screen.getByRole('button', { name: 'Send these to Slack…' }));
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ rule: 'new', segment: 'seg-1' }),
+    );
+  });
+
+  it('keeps segment scope and the latest toggle when a pending title search applies', async () => {
+    const { user } = mountAt('/segments?open=seg-1&tab=activity');
+    await user.click(await screen.findByRole('button', { name: 'Filter' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Title contains' }), 'Launch');
+    await user.click(screen.getByRole('button', { name: 'Started by the member' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(
+        recorded.some(
+          ({ path, search }) =>
+            path === '/v1/activity' &&
+            search.get('include')?.includes('actor') &&
+            search.get('segment') === 'seg-1' &&
+            search.get('initiated_by_member') === 'true' &&
+            search.get('title') === 'Launch',
+        ),
+      ).toBe(true),
     );
   });
 

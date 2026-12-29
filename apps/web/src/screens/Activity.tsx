@@ -7,6 +7,7 @@ import {
   type ReactNode,
   Suspense,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -513,6 +514,7 @@ function ActivityList({
             ),
           ),
         });
+  const titleFilter = useTitleFilter(search.title, (title) => set({ title }));
   const [phoneFilters, setPhoneFilters] = useState(false);
   const [presenceSummary, setPresenceSummary] = useState<string>();
   const [presenceExport, setPresenceExport] = useState<string>();
@@ -718,7 +720,17 @@ function ActivityList({
                     value={search.tag}
                     onChange={(tag) => set({ tag })}
                   />
-                  <TitleBox value={search.title} onChange={(title) => set({ title })} />
+                  <SearchInput
+                    label="Title contains"
+                    placeholder="Search titles"
+                    title="Searches thread titles only, not message text."
+                    value={titleFilter.value}
+                    onChange={(e) => titleFilter.edit(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) titleFilter.apply();
+                    }}
+                    className="w-[220px]"
+                  />
                   <FilterToggle
                     label="Started by the member"
                     on={initiatedByMember === true}
@@ -816,7 +828,8 @@ function ActivityList({
           replyHours={hours}
           olderTotal={range.since && range.since >= olderThan ? 0 : older.data?.total}
           noSources={stats.isSuccess && Object.keys(stats.data.identities.bySource).length === 0}
-          clear={() =>
+          clear={() => {
+            titleFilter.reset();
             set({
               source: undefined,
               type: undefined,
@@ -835,8 +848,8 @@ function ActivityList({
               reply: undefined,
               team: undefined,
               ...(!scoped ? { segment: undefined } : {}),
-            })
-          }
+            });
+          }}
         />
       )}
     </>
@@ -1013,33 +1026,22 @@ function ChoiceMenu({
   );
 }
 
-function TitleBox({
-  value,
-  onChange,
-}: {
-  value: string | undefined;
-  onChange: (value: string | undefined) => void;
-}) {
-  const [draft, setDraft] = useState(value ?? '');
-  useEffect(() => setDraft(value ?? ''), [value]);
+// The menu unmounts on dismissal. Keep pending input with the feed so the
+// final keystroke still applies alongside any newly selected filters.
+function useTitleFilter(value: string | undefined, onChange: (title: string | undefined) => void) {
+  const [draft, edit] = useState(value ?? '');
+  useEffect(() => edit(value ?? ''), [value]);
+  const next = draft.trim() || undefined;
+  function apply() {
+    if (next !== value) onChange(next);
+  }
+  const afterPause = useEffectEvent(apply);
   useEffect(() => {
-    if (draft.trim() === (value ?? '')) return;
-    const timer = setTimeout(() => onChange(draft.trim() === '' ? undefined : draft.trim()), 350);
+    if (next === value) return;
+    const timer = setTimeout(() => afterPause(), 350);
     return () => clearTimeout(timer);
-  }, [draft, value, onChange]);
-  return (
-    <SearchInput
-      label="Title contains"
-      placeholder="Search titles"
-      title="Searches thread titles only, not message text."
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onChange(draft.trim() === '' ? undefined : draft.trim());
-      }}
-      className="w-[220px]"
-    />
-  );
+  }, [next, value]);
+  return { value: draft, edit, apply, reset: () => edit('') };
 }
 
 /** Only adjacent events with matching provenance and local date form a run. */

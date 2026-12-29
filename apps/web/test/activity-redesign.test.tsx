@@ -971,3 +971,40 @@ it('places since/until on the strip by date, clipping a range that starts before
     rangeLabel: `Showing up to ${fmt(day(-45))}`,
   });
 });
+
+it('applies the last title edit even if the filter menu closes before the debounce', async () => {
+  const { user, router } = mountAt('/activity?view=all&title=old');
+  const trigger = await screen.findByRole('button', { name: 'Filter · 1' });
+  await user.click(trigger);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Title contains' }), {
+    target: { value: ' New topic ' },
+  });
+  await user.click(trigger);
+  expect(screen.queryByRole('searchbox', { name: 'Title contains' })).toBeNull();
+  await waitFor(() => expect(router.state.location.search.title).toBe('New topic'));
+  await waitFor(() =>
+    expect(
+      calls.some(
+        ({ url }) =>
+          url.searchParams.get('title') === 'New topic' &&
+          url.searchParams.get('include')?.includes('actor'),
+      ),
+    ).toBe(true),
+  );
+});
+
+it('cancels a pending title search when clearing filters', async () => {
+  rows = [];
+  const { user, router } = mountAt('/activity?view=all&source=github');
+  const clear = await screen.findByRole('button', { name: 'Clear filters' });
+  await user.click(screen.getByRole('button', { name: 'Filter' }));
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Title contains' }), {
+    target: { value: 'Discarded' },
+  });
+  await user.click(clear);
+  await waitFor(() => expect(router.state.location.search).toEqual({ view: 'all' }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  });
+  expect(calls.some(({ url }) => url.searchParams.has('title'))).toBe(false);
+});
