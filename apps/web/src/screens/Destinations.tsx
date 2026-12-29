@@ -793,6 +793,7 @@ function DestinationPage({
       )}
       {editing && d && (
         <DestinationForm
+          key={`edit-${d.id}`}
           existing={d}
           onClose={() => setEditing(false)}
           onSaved={() => {

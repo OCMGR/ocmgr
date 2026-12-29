@@ -1,11 +1,12 @@
 import { counted, people } from '../lib/counted.js';
+import { compareFieldEdit } from '../lib/field-edit.js';
 import { isMessagingConnection, messagingLabel, provider } from '../lib/messaging.js';
 /**
  * Segment screens: saved audiences, movement and a live filter editor.
  * Headlines describe the community. Previews and the Members tab follow the selected audience.
  */
 
-import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
+import { hashKey, useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Fragment,
@@ -719,7 +720,13 @@ function Detail({
     (total: number) => setMovement({ total, evaluatedAt }),
     [evaluatedAt],
   );
-  const [baseline, setBaseline] = useState('');
+  const [baseline, setBaseline] = useState<{
+    name: string;
+    description: string;
+    statuses: string;
+    definition: string;
+    filter: string;
+  }>();
   const [showStatuses, setShowStatuses] = useState(false);
   const referenceLabels = { ...status.data?.referenceLabels, ...fetchedReferenceLabels };
   const fieldsQuery = useSegmentFields();
@@ -763,6 +770,8 @@ function Detail({
    * `PATCH` is in flight. Cancel clears the guard to restore the saved filter.
    */
   const [seeded, setSeeded] = useState<string | null>(null);
+  /** Set by a save, whose own navigation must not ask about unsaved changes. */
+  const leaving = useRef(false);
   useEffect(() => {
     if (seeded === id) return;
     const data = creating ? undefined : status.data;
@@ -785,15 +794,15 @@ function Detail({
     setRoot(initialRoot);
     // The editor wraps a lone condition in an all-group. Compare against
     // the same representation so that opening a link isn't itself an edit.
-    setBaseline(
-      JSON.stringify([
-        initialName,
-        initialDescription,
-        initialStatuses,
-        toFilter(initialRoot),
-        initialDefinition,
-      ]),
-    );
+    setBaseline({
+      name: initialName,
+      description: initialDescription,
+      statuses: hashKey(initialStatuses),
+      definition: hashKey([initialDefinition]),
+      filter: hashKey([toFilter(initialRoot)]),
+    });
+    // A new round of edits: warn again, even after an earlier save here.
+    leaving.current = false;
     setSeeded(id);
   }, [creating, id, seeded, status.data, seedFilter]);
 
@@ -834,9 +843,33 @@ function Detail({
     segmentMembersFilter(id, { ...view, query: '', onlyStatus: undefined }),
     !editing && scope !== 'community',
   );
-  const snapshot = JSON.stringify([name, description, statuses, filter, definition]);
-  const dirty = editing && loaded && baseline !== '' && snapshot !== baseline;
-  const leaving = useRef(false);
+  const latest = status.data;
+  const nameEdit = compareFieldEdit(baseline?.name, name.trim(), latest?.name);
+  const descriptionEdit = compareFieldEdit(
+    baseline?.description,
+    description,
+    latest?.description ?? '',
+  );
+  const statusesEdit = compareFieldEdit(
+    baseline?.statuses,
+    hashKey(statuses),
+    hashKey(latest?.statuses ?? []),
+  );
+  // Preserve a bare condition when the builder only wrapped it for display.
+  const nextDefinition = useMemo(() => {
+    if (hashKey([filter]) === baseline?.filter) return definition;
+    const next = { ...definition };
+    if (filter === null) delete next.filter;
+    else next.filter = filter;
+    return next;
+  }, [definition, filter, baseline]);
+  const definitionEdit = compareFieldEdit(
+    baseline?.definition,
+    hashKey([nextDefinition]),
+    hashKey([latest?.definition]),
+  );
+  const edits = [nameEdit, descriptionEdit, statusesEdit, definitionEdit];
+  const dirty = editing && loaded && !!baseline && edits.some((edit) => edit.changed);
   const blocker = useBlocker({
     disabled: !dirty,
     enableBeforeUnload: dirty,
@@ -882,33 +915,27 @@ function Detail({
     void navigate({ to: '/segments', search: { open: id, ...teamParam(search.team) } });
 
   const submit = () => {
-    if (!loaded) return;
-    const next: SegmentDefinition = { ...definition };
-    /*
-     * The builder's root is always a group, so a bare condition or a `not`
-     * around one comes back as `{all: [it]}`: the same people, different JSON.
-     * The engine compares JSON, so send an unedited tree exactly as loaded to
-     * avoid re-walking the community and bumping its version on a rename.
-     */
-    const loadedFilter = definition.filter;
-    if (
-      loadedFilter !== undefined &&
-      JSON.stringify(toFilter(toBuilderRoot(loadedFilter))) === JSON.stringify(filter)
-    )
-      next.filter = loadedFilter;
-    else if (filter === null) delete next.filter;
-    else next.filter = filter;
+    if (!loaded || !baseline) return;
+    if (!creating && latest && edits.some((edit) => edit.conflict)) {
+      toast({
+        message:
+          'This segment changed while you were editing. Copy your edits, then reopen it to review the latest changes.',
+      });
+      return;
+    }
     save.mutate(
-      {
-        ...(creating ? {} : { id }),
-        name: name.trim(),
-        description,
-        definition: next,
-        statuses,
-      },
+      creating
+        ? { name: name.trim(), description, definition: nextDefinition, statuses }
+        : {
+            id,
+            ...(nameEdit.changed ? { name: name.trim() } : {}),
+            ...(descriptionEdit.changed ? { description } : {}),
+            ...(definitionEdit.changed ? { definition: nextDefinition } : {}),
+            ...(statusesEdit.changed ? { statuses } : {}),
+          },
       {
         onSuccess: (segment) => {
-          setBaseline(snapshot);
+          setBaseline(undefined);
           toast({ message: creating ? 'Segment created' : 'Saved' });
           // New and edited segments return to Members, as Cancel does.
           leaving.current = true;
@@ -1917,7 +1944,7 @@ function StatusesEditor({
             maxLength={40}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 add();
               }
