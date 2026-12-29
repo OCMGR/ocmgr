@@ -335,6 +335,61 @@ it.each(['before', 'after'] as const)(
   },
 );
 
+it('repeats the request of a confirmed send that may have arrived', async () => {
+  const writes: { organisation_ids: string[]; confirm: boolean; idempotency_key: string }[] = [];
+  let lose = () => {};
+  const held = new Promise<void>((resolve) => {
+    lose = resolve;
+  });
+  server.use(
+    http.post('/v1/sinks/:id/send', async ({ request }) => {
+      const body = (await request.json()) as (typeof writes)[number];
+      writes.push(body);
+      if (!body.confirm)
+        return HttpResponse.json({
+          sink: 'sink-3',
+          queued: 0,
+          skipped: [],
+          deliveryIds: [],
+          plan: { name: 'Accounts → HubSpot', subject: 'organisation', count: 2, ids: [] },
+        });
+      if (writes.filter((w) => w.confirm).length === 1) {
+        await held;
+        return HttpResponse.error();
+      }
+      return HttpResponse.json({ sink: 'sink-3', queued: 2, skipped: [], deliveryIds: [] });
+    }),
+  );
+  const { user, queryClient } = mountAt('/organisations');
+  const serve = (organisations: typeof companies) =>
+    server.use(
+      http.get('/v1/organisations', () =>
+        HttpResponse.json({ ...list, organisations, total: organisations.length }),
+      ),
+    );
+  const send = async (names: string[]) => {
+    for (const name of names)
+      await user.click(await screen.findByRole('checkbox', { name: `Select ${name}` }));
+    await user.click(screen.getByRole('button', { name: 'Send to CRM' }));
+    await user.click(screen.getByRole('button', { name: 'Review send' }));
+    await user.click(await screen.findByRole('button', { name: 'Send 2' }));
+  };
+  await send(['Acme', 'Beta']);
+  await waitFor(() => expect(writes).toHaveLength(2));
+  serve([]);
+  await act(() => queryClient.invalidateQueries({ queryKey: ['organisations'] }));
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Select Acme' })).toBeNull());
+  lose();
+  expect(await screen.findByText(/^Couldn't reach Datum/)).toBeVisible();
+  serve(companies);
+  await act(() => queryClient.invalidateQueries({ queryKey: ['organisations'] }));
+  // Ticked the other way round, they are still the same companies.
+  await send(['Beta', 'Acme']);
+  expect(await screen.findByText('Queued 2 for Accounts → HubSpot')).toBeVisible();
+  const [first, again] = writes.filter((w) => w.confirm);
+  expect(again).toEqual(first);
+});
+
 it('starts the CRM review again when one of the previewed companies leaves', async () => {
   const { user, queryClient } = mountAt('/organisations');
   server.use(

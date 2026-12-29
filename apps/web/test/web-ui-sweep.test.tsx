@@ -216,6 +216,27 @@ describe('Enter in the Tag menu while the search still runs', () => {
     expect(sent()).toHaveLength(0);
   });
 
+  it('drops it when it becomes a preview', async () => {
+    const { answer } = await start('/segments?open=seg-1');
+    // Not a click, which would close the menu first.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Preview changes' }));
+    answer();
+    expect(await screen.findByRole('menuitem', { name: 'vip' })).toBeVisible();
+    await settle();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it.each(paths)('asks anew in a menu closed and opened again (%s)', async (path) => {
+    const { user, answer } = await start(path);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Tag' }));
+    await user.type(screen.getByRole('textbox', { name: 'Tag to take off' }), '{Enter}');
+    answer();
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await settle();
+    expect(sent()).toHaveLength(1);
+  });
+
   it.each(paths)('drops it when somebody ticked leaves the list (%s)', async (path) => {
     const { queryClient, answer } = await start(path);
     servePeople(['one']);

@@ -388,7 +388,7 @@ function TagMenu({
             onSubmit={(event) => {
               event.preventDefault();
               const form = event.currentTarget;
-              void submit().then((tag) => {
+              void submit(form).then((tag) => {
                 // Closed while the search was still answering: nothing was asked for.
                 if (tag === undefined || !form.isConnected) return;
                 onPick(tag, remove);

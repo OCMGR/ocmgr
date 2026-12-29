@@ -754,6 +754,9 @@ function OrganisationSelectionBar({
   const [aliasError, setAliasError] = useState('');
   const [undoAliases, setUndoAliases] = useState<{ canonical: string; aliases: string[] }>();
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  // A confirmed send that has not said it succeeded may still have arrived.
+  // Sending the same companies to the same place again repeats its request.
+  const unsettled = useRef<{ sink: string; companies: string; requestId: string }>(undefined);
   const tagging = useTagOrganisations();
   const canTag = useCanTag();
   const alias = useOrganisationAlias();
@@ -1067,11 +1070,24 @@ function OrganisationSelectionBar({
               disabled={!sink || !!busy || sending.data?.plan?.count === 0}
               onClick={() => {
                 const confirm = !!sending.data?.plan;
+                // One order, so that the same companies make the same request.
+                const companies = [...ids].sort();
+                const same =
+                  unsettled.current?.sink === sinkId &&
+                  unsettled.current.companies === companies.join();
+                const request = same && unsettled.current ? unsettled.current.requestId : requestId;
+                if (confirm)
+                  unsettled.current = {
+                    sink: sinkId,
+                    companies: companies.join(),
+                    requestId: request,
+                  };
                 sending.mutate(
-                  { sink: sinkId, ids, confirm, requestId },
+                  { sink: sinkId, ids: companies, confirm, requestId: request },
                   {
                     onSuccess: (result) => {
                       if (!confirm) return;
+                      unsettled.current = undefined;
                       toast({
                         message: `Queued ${result.queued} for ${sink?.name}`,
                         ...(result.skipped.length

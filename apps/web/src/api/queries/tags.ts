@@ -32,18 +32,23 @@ export function useTags(query = '', includeArchived = false) {
  * The tags a bulk Tag menu offers this person, and what the name typed in it
  * means for the people ticked.
  */
-export function useTagChoices(draft: string, remove: boolean, people: ReadonlySet<string>) {
+export function useTagChoices(
+  draft: string,
+  remove: boolean,
+  people: ReadonlySet<string>,
+  preview = false,
+) {
   const all = useTags();
   const matching = useTags(draft.trim());
   const canTag = useCanTag();
   const [missing, setMissing] = useState<string>();
   const name = draft.trim().toLowerCase();
-  // What Enter asks for: this name, on or off, for these people.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of any of the three is a new question.
-  const question = useMemo(() => ({}), [name, remove, people]);
+  // What Enter asks for: this name, on or off, for these people, for real or not.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of any of them is a new question.
+  const question = useMemo(() => ({}), [name, remove, people, preview]);
   const latest = useRef(question);
   latest.current = question;
-  const waiting = useRef<object>(undefined);
+  const waiting = useRef<{ question: object; form: HTMLFormElement }>(undefined);
   const named = (page: TagPage | undefined) =>
     page?.tags.find((t) => t.name.toLowerCase() === name)?.name;
   const options = (matching.data?.tags ?? []).filter((t) => canTag(t.name));
@@ -68,14 +73,16 @@ export function useTagChoices(draft: string, remove: boolean, people: ReadonlySe
      * to a question that has changed meanwhile is dropped, and Enter again
      * during the wait is the same question, not a second one.
      */
-    submit: async (): Promise<string | undefined> => {
+    submit: async (form: HTMLFormElement): Promise<string | undefined> => {
       if (name === '' || ownersOnly) return undefined;
       if (!remove) return draft.trim();
       if (typed !== undefined) return typed;
-      if (waiting.current === question) return undefined;
-      waiting.current = question;
+      // A menu closed during the wait gave its question up; opened again, it asks anew.
+      if (waiting.current?.question === question && waiting.current.form === form) return undefined;
+      const mine = { question, form };
+      waiting.current = mine;
       const page = matching.data ?? (await matching.refetch()).data;
-      if (waiting.current === question) waiting.current = undefined;
+      if (waiting.current === mine) waiting.current = undefined;
       if (latest.current !== question) return undefined;
       const found = named(page);
       if (found === undefined && page !== undefined && page.total <= page.tags.length) {

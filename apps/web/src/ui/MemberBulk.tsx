@@ -259,6 +259,7 @@ export function SelectionBar({
               <TagMenu
                 disabled={busy}
                 people={selection.ids}
+                preview={dryRun}
                 onPick={(tag, remove) =>
                   tagging.mutate(
                     { tag, memberIds: ids, remove, dryRun },
@@ -356,15 +357,17 @@ export function SelectionBar({
 function TagMenu({
   disabled,
   people,
+  preview,
   onPick,
 }: {
   disabled: boolean;
   people: ReadonlySet<string>;
+  preview: boolean;
   onPick: (tag: string, remove: boolean) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const { options, problem, submit } = useTagChoices(draft, remove, people);
+  const { options, problem, submit } = useTagChoices(draft, remove, people, preview);
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">
@@ -384,7 +387,7 @@ function TagMenu({
             onSubmit={(e) => {
               e.preventDefault();
               const form = e.currentTarget;
-              void submit().then((tag) => {
+              void submit(form).then((tag) => {
                 // Closed while the search was still answering: nothing was asked for.
                 if (tag === undefined || !form.isConnected) return;
                 onPick(tag, remove);
