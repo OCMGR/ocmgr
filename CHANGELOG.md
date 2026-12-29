@@ -48,6 +48,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Fix name matching, Pulse locations, imported replies and cut-off emoji in exports ([#263](https://github.com/OCMGR/ocmgr/pull/263)). After the upgrade, Datum rebuilds each workspace's matching keys once in the background, and new matches wait until that finishes. `ocmgr jobs status` shows the progress.
 - Say that live Slack messages still count when channel history is off ([#265](https://github.com/OCMGR/ocmgr/pull/265))
 - Stop Verify showing OK when PostHog, Segment or Mixpanel sends an unexpected response ([#266](https://github.com/OCMGR/ocmgr/pull/266))
+- Preserve profile links and signed CSV values, and correct source explanations, segment summaries and reactivation dates ([#270](https://github.com/OCMGR/ocmgr/pull/270)). Existing profiles pick up the link fix the next time that Datum recomputes them.
 
 ### Security
 
