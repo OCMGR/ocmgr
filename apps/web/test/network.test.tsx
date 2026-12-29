@@ -66,6 +66,39 @@ function mockPhone() {
 }
 
 describe('community network screen', () => {
+  it('keeps the source across reorder and clears it from subsequent queries when removed', async () => {
+    const east = { id: a, name: 'East', kind: 'slack' },
+      west = { id: b, name: 'West', kind: 'slack' };
+    let connections = [east, west];
+    const reads: URLSearchParams[] = [];
+    server.use(
+      http.get('/v1/connections', () => HttpResponse.json({ connections })),
+      http.get('/v1/network', ({ request }) => {
+        reads.push(new URL(request.url).searchParams);
+        return HttpResponse.json(graph);
+      }),
+    );
+    const { user, queryClient } = mountAt('/network');
+    const select = await screen.findByLabelText('Network source');
+    await screen.findByRole('option', { name: 'West' });
+    await user.selectOptions(select, b);
+    await waitFor(() => expect(reads.at(-1)?.get('connectionIds')).toBe(b));
+    const refresh = () => act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
+    connections = [west, east];
+    await refresh();
+    expect(select).toHaveValue(b);
+    connections = [east];
+    await refresh();
+    await waitFor(() => expect(select).toHaveValue(''));
+    await user.selectOptions(screen.getByLabelText('Network period'), '30');
+    await waitFor(() => {
+      const query = reads.at(-1);
+      expect(Date.parse(query?.get('until') ?? '') - Date.parse(query?.get('since') ?? '')).toBe(
+        30 * 86400000,
+      );
+      expect(query?.has('connectionIds')).toBe(false);
+    });
+  });
   it('shows accessible rankings and opens evidence from a graph node', async () => {
     let includeTeam: string | null = null;
     server.use(

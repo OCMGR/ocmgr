@@ -9,9 +9,9 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
-import { Select, TextInput } from '../../ui/Field.js';
+import { CustomFieldInput, Select, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
-import { Control, Lane } from '../../ui/primitives.js';
+import { Control, cx, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
@@ -368,9 +368,11 @@ function CustomFieldRow({
   const problem =
     draft.trim() === '' ? undefined : customFieldValueProblem(field.valueType, draft, field.name);
   const problemId = useId();
+  // Spaces typed around one line are a slip. In text with line breaks they are layout.
+  const value = field.valueType === 'string' && /[\r\n]/.test(draft) ? draft : draft.trim();
   const save = () =>
     setField.mutate(
-      { memberId, field: field.key, value: draft.trim() === '' ? null : draft.trim() },
+      { memberId, field: field.key, value: draft.trim() === '' ? null : value },
       {
         onSuccess: () => {
           setEditing(false);
@@ -380,18 +382,25 @@ function CustomFieldRow({
       },
     );
   return (
-    <div className="flex items-start gap-3 border-t border-rule py-1" data-testid="custom-field">
+    <div
+      className={cx(
+        'flex items-start gap-3 border-t border-rule py-1',
+        editing && 'flex-wrap justify-between gap-y-1.5',
+      )}
+      data-testid="custom-field"
+    >
       <Lane>{field.name}</Lane>
       {editing ? (
+        // Under the name, so a value of several lines has the card's whole width.
         <form
-          className="flex min-w-0 grow items-center gap-2"
+          className="order-last flex min-w-0 basis-full flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (problem === undefined) save();
+            if (!setField.isPending && problem === undefined) save();
           }}
         >
-          <div className="flex min-w-0 grow flex-col gap-1">
-            <TextInput
+          <div className="flex min-w-0 flex-col gap-1">
+            <CustomFieldInput
               aria-label={`Edit ${field.name}`}
               aria-invalid={problem !== undefined}
               aria-describedby={problem !== undefined ? problemId : undefined}
@@ -406,15 +415,21 @@ function CustomFieldRow({
               </ErrorLine>
             )}
           </div>
-          <Control type="submit" disabled={setField.isPending || problem !== undefined}>
-            Save
-          </Control>
-          <Control variant="ghost" disabled={setField.isPending} onClick={() => setEditing(false)}>
-            Cancel
-          </Control>
+          <div className="flex gap-2">
+            <Control type="submit" disabled={setField.isPending || problem !== undefined}>
+              Save
+            </Control>
+            <Control
+              variant="ghost"
+              disabled={setField.isPending}
+              onClick={() => setEditing(false)}
+            >
+              Cancel
+            </Control>
+          </div>
         </form>
       ) : (
-        <span className="min-w-0 grow text-fine text-ink">
+        <span className="min-w-0 grow whitespace-pre-wrap text-fine text-ink">
           {field.value ?? <span className="text-muted">—</span>}
         </span>
       )}

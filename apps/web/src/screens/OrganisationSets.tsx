@@ -26,19 +26,28 @@ const fields = ORGANISATION_FIELDS.map((field) => ({
   group: 'organisation',
 })) as readonly SegmentFieldDescriptor[];
 const initial = { field: 'organisation.members', op: 'gte' as const, value: 3 };
+type SetDraft = {
+  id?: string;
+  name: string;
+  root: BuilderNode;
+  saved?: boolean;
+};
+
+// Keep the criteria for reuse, but start a new preview when leaving an edit.
+function newSet(root: BuilderNode): SetDraft {
+  return { name: '', root: { ...root } };
+}
+
 export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: boolean }) {
   const canWrite = useCanWrite();
   const [open, setOpen] = useState(initiallyOpen);
   const [cursor, setCursor] = useState<string>();
-  const [id, setId] = useState<string>();
   const [viewId, setViewId] = useState<string>();
   const [memberCursor, setMemberCursor] = useState<string>();
-  const [name, setName] = useState('');
-  const [root, setRoot] = useState<BuilderNode>(() => toBuilderRoot(initial));
-  const [preview, setPreview] = useState<{ count: number; filter: string } | null>(null);
+  const [draft, setDraft] = useState<SetDraft>(() => ({ name: '', root: toBuilderRoot(initial) }));
+  const { id, name, root } = draft;
   const cache = useQueryClient();
   const filter = toFilter(root);
-  const encoded = JSON.stringify(filter);
   const list = useQuery({
     queryKey: ['organisation-sets', cursor],
     enabled: open,
@@ -50,13 +59,17 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
       ),
   });
   const check = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (node: BuilderNode) => {
+      const filter = toFilter(node);
       if (!filter) throw new Error('Choose an organization filter.');
-      const result = unwrap(await api.POST('/v1/organisation-sets/preview', { body: { filter } }));
-      return { ...result, filter: encoded };
+      const { count } = unwrap(
+        await api.POST('/v1/organisation-sets/preview', { body: { filter } }),
+      );
+      return { count, filter };
     },
-    onSuccess: setPreview,
   });
+  // Renaming keeps the preview. Editing the filter or opening another set replaces the root.
+  const preview = check.variables === root ? check.data : undefined;
   const detail = useQuery({
     queryKey: ['organisation-sets', 'detail', viewId, memberCursor],
     enabled: open && !!viewId,
@@ -93,31 +106,33 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
       ),
     onSuccess: async (_result, targetId) => {
       if (viewId === targetId) setViewId(undefined);
-      if (id === targetId) {
-        setId(undefined);
-        setName('');
-        setPreview(null);
-      }
+      setDraft((current) => (current.id === targetId ? newSet(current.root) : current));
       await cache.invalidateQueries({ queryKey: ['organisation-sets'] });
     },
   });
   const save = useMutation({
-    mutationFn: async () => {
-      if (!filter || preview?.filter !== encoded)
-        throw new Error('Preview this filter before saving.');
+    mutationFn: async ({
+      draft: { id, name },
+      filter,
+    }: {
+      draft: SetDraft;
+      filter: SegmentFilter;
+    }) => {
       const body = { name, filter };
       return id
         ? unwrap(await api.PATCH('/v1/organisation-sets/{id}', { params: { path: { id } }, body }))
         : unwrap(await api.POST('/v1/organisation-sets', { body }));
     },
-    onSuccess: async () => {
-      setId(undefined);
-      setName('');
-      setPreview(null);
+    onSuccess: async (_, { draft: submitted }) => {
+      setDraft((current) =>
+        current === submitted ? { ...newSet(current.root), saved: true } : current,
+      );
       await cache.invalidateQueries({ queryKey: ['organisation-sets'] });
     },
   });
-  const problem = check.error?.message ?? save.error?.message;
+  const problem =
+    (check.variables === root ? check.error?.message : undefined) ??
+    (save.variables?.draft === draft ? save.error?.message : undefined);
   return (
     <section className="border-b border-rule px-6 py-3" aria-label="Organization sets">
       <Control onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -153,10 +168,11 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
                   <>
                     <Control
                       onClick={() => {
-                        setId(set.id);
-                        setName(set.name);
-                        setRoot(toBuilderRoot(set.filter as SegmentFilter));
-                        setPreview(null);
+                        setDraft({
+                          id: set.id,
+                          name: set.name,
+                          root: toBuilderRoot(set.filter as SegmentFilter),
+                        });
                       }}
                     >
                       Edit {set.name}
@@ -220,7 +236,8 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                save.mutate();
+                if (preview && name.trim() && !save.isPending)
+                  save.mutate({ draft, filter: preview.filter });
               }}
             >
               <h3 className="font-semibold">
@@ -230,41 +247,41 @@ export function OrganisationSets({ initiallyOpen = false }: { initiallyOpen?: bo
                 <TextInput
                   value={name}
                   maxLength={200}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) =>
+                    setDraft({ ...draft, name: event.target.value, saved: false })
+                  }
                   required
                 />
               </Field>
-              <FilterBuilder root={root} fields={fields} onChange={setRoot} error={problem} />
+              <FilterBuilder
+                root={root}
+                fields={fields}
+                onChange={(root) => setDraft({ ...draft, root, saved: false })}
+                error={problem}
+              />
               <ErrorLine>{problemsOffTheRows(problem, root)}</ErrorLine>
               <div className="flex gap-2">
                 <Control
                   disabled={!filter || !filterIsReady(filter) || check.isPending}
-                  onClick={() => check.mutate()}
+                  onClick={() => check.mutate(root)}
                 >
                   Preview set
                 </Control>
-                <Control
-                  type="submit"
-                  disabled={!name.trim() || preview?.filter !== encoded || save.isPending}
-                >
+                <Control type="submit" disabled={!name.trim() || !preview || save.isPending}>
                   Save set
                 </Control>
                 {id && (
                   <Control
                     onClick={() => {
-                      setId(undefined);
-                      setName('');
-                      setPreview(null);
+                      setDraft(newSet(root));
                     }}
                   >
                     New set
                   </Control>
                 )}
               </div>
-              {preview?.filter === encoded && (
-                <p role="status">{preview.count} organizations match.</p>
-              )}
-              {save.isSuccess && <p role="status">Organization set saved.</p>}
+              {preview && <p role="status">{preview.count} organizations match.</p>}
+              {draft.saved && <p role="status">Organization set saved.</p>}
             </form>
           )}
         </div>

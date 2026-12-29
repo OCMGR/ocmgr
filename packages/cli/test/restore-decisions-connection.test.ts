@@ -28,6 +28,7 @@ it('handles an idle client error and closes the failed connection', async () => 
       path: '/unused',
       origin: '/unused',
       encrypted: false,
+      authenticated: false,
       manifest: null,
       cleanup: async () => {},
     },

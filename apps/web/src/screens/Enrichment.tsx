@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { api, unwrap, type WorkspaceSettings } from '../api/client.js';
 import { useSetWorkspaceSettings, useWorkspaceSettings } from '../api/queries.js';
 import { docsUrl } from '../lib/docs.js';
+import { useFieldEdits } from '../lib/use-field-edits.js';
 import { TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -57,12 +58,16 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
   const settings = useWorkspaceSettings(),
     save = useSetWorkspaceSettings(),
     client = useQueryClient();
-  const [draft, setDraft] = useState<{ pdl: number; apollo: number; mcp: number } | null>(null);
+  const {
+    values: caps,
+    dirty,
+    set,
+    reset,
+  } = useFieldEdits(settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 });
   const [error, setError] = useState<string | null>(null);
-  const caps = draft ?? settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 };
   return (
     <section className="flex flex-col gap-5">
-      <SettingsLeaveGuard dirty={draft !== null} pending={save.isPending} />
+      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <SettingsHeading
         title="Enrichment"
         description="Manage your providers and monthly usage limits."
@@ -125,9 +130,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
                   }
                   title={provider.hasKey ? undefined : 'Connect a key before setting a cap'}
                   value={caps[provider.provider]}
-                  onChange={(e) =>
-                    setDraft({ ...caps, [provider.provider]: Number(e.target.value) })
-                  }
+                  onChange={(e) => set(provider.provider, Number(e.target.value))}
                   className="w-24"
                 />
               </label>
@@ -149,7 +152,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
           variant="accent"
           className="self-end"
           disabled={
-            !draft ||
+            !dirty ||
             // `enrichment_caps` replaces all three, so a draft built on the
             // zeros shown before (or instead of) the stored caps would switch
             // every other provider off.
@@ -162,8 +165,12 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
             save.mutate(
               { enrichmentCaps: caps },
               {
-                onSuccess: () => {
-                  setDraft(null);
+                onSuccess: (updated) => {
+                  client.setQueryData<WorkspaceSettings>(
+                    ['workspace-settings'],
+                    (current) => current && { ...current, enrichmentCaps: updated.enrichmentCaps },
+                  );
+                  reset();
                   void client.invalidateQueries({ queryKey: ['enrichment-usage'] });
                 },
                 onError: (e) => setError(e.message),

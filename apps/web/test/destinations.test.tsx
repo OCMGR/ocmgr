@@ -194,6 +194,66 @@ it.each(['/settings?section=destinations&', '/settings/destinations?'])(
   },
 );
 
+it('keeps reporting instructions tied to the confirmed steps through edits and failed saves', async () => {
+  const routine = { ...destination, id: 'cr_digest', type: 'claude_routine' };
+  const gate = deferredResponse();
+  const reporter = '018f0000-0000-7000-8000-000000000001';
+  let fail = false;
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [routine] }),
+    ),
+    http.get('/v1/destinations/cr_digest', () => HttpResponse.json(routine)),
+    http.get('/v1/api-keys', () =>
+      HttpResponse.json({
+        keys: [{ id: reporter, name: 'Digest reports', scopes: [], revokedAt: null }],
+      }),
+    ),
+    http.put('/v1/events/subscriptions/cr_digest/reporting', async ({ request }) => {
+      const { enabled } = (await request.json()) as { enabled: boolean };
+      await gate.promise;
+      return fail
+        ? HttpResponse.json({ error: { code: 'USAGE', message: 'Try again' } }, { status: 400 })
+        : HttpResponse.json({ revision: 1, enabled });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations&destination=cr_digest');
+  await user.click(await screen.findByText('Claude workflow reporting'));
+  const connection = screen.getByRole('combobox', { name: /Reporting connection/ });
+  await screen.findByRole('option', { name: 'Digest reports' });
+  await user.selectOptions(connection, reporter);
+  const name = screen.getByLabelText('Workflow name');
+  const steps = screen.getByLabelText('Steps in order, separated by commas');
+  await user.type(name, 'Weekly digest');
+  await user.type(steps, 'Draft');
+  const save = screen.getByRole('button', { name: 'Save reporting plan' });
+  const instructions = 'Instructions for your Claude routine';
+  expect(screen.queryByLabelText(instructions)).toBeNull();
+  try {
+    await user.click(save);
+    for (const control of [connection, name, steps]) expect(control).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  const text = (await screen.findByLabelText(instructions)) as HTMLTextAreaElement;
+  expect(text.value).toContain('step_1 = Draft');
+  await user.type(steps, ', Publish');
+  expect(screen.queryByText(/Reporting paired/)).toBeNull();
+  expect(screen.getByText(/last saved plan/)).toBeVisible();
+  expect(text.value).not.toContain('Publish');
+  fail = true;
+  await user.click(save);
+  await screen.findByText(/Could not save reporting/);
+  expect(text.value).not.toContain('Publish');
+  expect(steps).toHaveValue('Draft, Publish');
+  fail = false;
+  await user.click(save);
+  await waitFor(() => expect(text.value).toContain('step_2 = Publish'));
+  await user.click(screen.getByRole('button', { name: 'Disable reporting' }));
+  await screen.findByText(/Reporting disabled/);
+  expect(screen.queryByLabelText(instructions)).toBeNull();
+});
+
 it('creates a webhook, protects the one-time secret, and keeps it out of query caches', async () => {
   let received: unknown;
   server.use(
@@ -1089,9 +1149,125 @@ it('saves an existing automation with no event triggers', async () => {
   await user.click(await screen.findByRole('button', { name: 'Edit' }));
   await user.type(await screen.findByDisplayValue('Hello'), ' again');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() =>
-    expect(received).toMatchObject({ topics: [], config: { workflow: 'Hello again' } }),
+  await waitFor(() => expect(received).toEqual({ config: { workflow: 'Hello again' } }));
+});
+
+async function editAutomation() {
+  const initial = {
+    ...destination,
+    id: 'cr_edit',
+    type: 'n8n',
+    config: { workflow: 'Welcome' },
+    filters: { 'member.created': { source: 'github' } },
+  };
+  let current = initial;
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        types: [
+          {
+            type: 'n8n',
+            label: 'n8n',
+            credentialFields: [],
+            configFields: [
+              {
+                key: 'workflow',
+                label: 'Workflow',
+                type: 'text',
+                required: true,
+                sensitive: false,
+              },
+            ],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () =>
+      HttpResponse.json({
+        events: [
+          { name: 'member.created', inputSchema: { properties: { source: { type: 'string' } } } },
+        ],
+      }),
+    ),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.post('/v1/destinations/volume', () =>
+      HttpResponse.json({ eventsLast7Days: 6, highVolume: false }),
+    ),
+    http.get('/v1/destinations/cr_edit', () => HttpResponse.json(current)),
+    http.patch('/v1/destinations/cr_edit', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json(current);
+    }),
   );
+  const { user, queryClient } = mountAt('/settings?section=destinations&destination=cr_edit');
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  const title = await screen.findByDisplayValue('Welcome');
+  const source = await screen.findByLabelText('member.created source');
+  return {
+    user,
+    title,
+    source,
+    writes,
+    save: () => user.click(screen.getByRole('button', { name: 'Save changes' })),
+    refresh: async (changes: Partial<typeof initial>) => {
+      current = { ...initial, ...changes };
+      await act(() => queryClient.refetchQueries({ queryKey: ['destination', initial.id] }));
+    },
+  };
+}
+
+it('sends only the edited workflow name when a refresh changes triggers', async () => {
+  const { title, refresh, save, writes } = await editAutomation();
+  fireEvent.change(title, { target: { value: 'Follow up' } });
+  await refresh({
+    topics: ['member.created', 'activity.created'],
+    filters: { 'member.created': { source: 'slack' } },
+  });
+  await save();
+  await waitFor(() => expect(writes).toEqual([{ config: { workflow: 'Follow up' } }]));
+});
+
+it('sends an explicit empty topic list when the last trigger is removed', async () => {
+  const { user, save, writes } = await editAutomation();
+  await user.click(screen.getByRole('checkbox', { name: /member.created/ }));
+  await save();
+  await waitFor(() => expect(writes).toEqual([{ config: {}, topics: [] }]));
+});
+
+it('keeps a refreshed workflow name when clearing a trigger filter', async () => {
+  const { source, refresh, save, writes } = await editAutomation();
+  fireEvent.change(source, { target: { value: '' } });
+  await refresh({ config: { workflow: 'Follow up' } });
+  await save();
+  await waitFor(() => expect(writes).toEqual([{ config: {}, filters: { 'member.created': {} } }]));
+});
+
+it('does not overwrite a concurrent edit to the same destination field', async () => {
+  const { title, refresh, save, writes } = await editAutomation();
+  fireEvent.change(title, { target: { value: 'Local name' } });
+  await refresh({ config: { workflow: 'Other name' } });
+  await save();
+  expect(await screen.findByText(/This destination changed/)).toBeVisible();
+  expect(title).toHaveValue('Local name');
+  expect(writes).toEqual([]);
+});
+
+it('closes without prompting after restoring the workflow, source and selected topics', async () => {
+  const { user, title, source } = await editAutomation();
+  for (const [input, original] of [
+    [title, 'Welcome'],
+    [source, 'github'],
+  ] as const) {
+    fireEvent.change(input, { target: { value: 'other' } });
+    fireEvent.change(input, { target: { value: original } });
+  }
+  const topic = screen.getByRole('checkbox', { name: /activity.created/ });
+  await user.click(topic);
+  await user.click(topic);
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByText('Discard changes?')).toBeNull();
+  expect(title).not.toBeInTheDocument();
 });
 
 it('keeps the stored token when an owner types then clears it while editing instructions', async () => {

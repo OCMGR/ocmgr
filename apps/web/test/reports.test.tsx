@@ -82,7 +82,15 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
   expect(calls.at(-1)).toMatchObject({ params: { 1: 8 } });
   await user.click(screen.getByRole('button', { name: 'Report actions' }));
   await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
+  await user.type(screen.getByLabelText('Name'), ' discarded');
+  await user.type(screen.getByLabelText('Definition'), ' discarded');
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: 'Report actions' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
   const name = screen.getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveValue('Active members');
+  expect(screen.getByLabelText('Definition')).toHaveValue('Not team · selected period');
+  expect(input).toHaveValue(8);
   await user.clear(name);
   await user.type(name, 'Returning members');
   await user.clear(screen.getByRole('textbox', { name: 'Definition' }));

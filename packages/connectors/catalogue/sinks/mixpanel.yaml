@@ -25,9 +25,9 @@ sink:
       - {name: region, label: Region, kind: string, required: false, options: [us, eu, in]}
     humanSteps:
       - human_url: https://mixpanel.com
-        what_to_say: "Choose the project region and store these keys in the vault. Read GDPR status for a nonexistent task. This checks GDPR endpoint access; it does not send an import or verify ingestion."
+        what_to_say: "Choose the project region and store these keys in the vault."
     verify:
-      description: "Read GDPR status for a nonexistent task. This checks GDPR endpoint access; it does not send an import or verify ingestion."
+      description: Checks the GDPR token. Event import is not checked.
   key_property_check:
     action: mixpanel
     transport: http

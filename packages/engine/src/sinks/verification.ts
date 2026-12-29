@@ -595,7 +595,7 @@ export async function verifySink(
     ok: true,
     message:
       (loaded.mapping.sink.piece === '@activepieces/piece-snowflake'
-        ? 'Snowflake target columns and read access verified without writing data. Run a live check against a scratch table to prove write access and NULL handling.'
+        ? 'Snowflake columns and read access verified. Send a test record to check write access.'
         : loaded.mapping.sink.piece === '@activepieces/piece-postgres'
           ? `PostgreSQL table, mapped columns and unique key on ${details.keyProperty} verified without writing data.`
           : created

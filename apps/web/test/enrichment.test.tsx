@@ -1,8 +1,8 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { MEMBER, recorded, server } from './server.js';
+import { MEMBER, recorded, SETTINGS, server } from './server.js';
 
 it('shows actual provider status and dated attribution on a member', async () => {
   server.use(
@@ -121,6 +121,46 @@ it('shows provider presence and saves explicit owner caps', async () => {
   await waitFor(() =>
     expect(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/settings')?.body).toEqual({
       enrichment_caps: { pdl: 25, apollo: 0, mcp: 0 },
+    }),
+  );
+});
+
+it('saves only intentional cap edits alongside refreshed provider limits', async () => {
+  let caps = { pdl: 20, apollo: 40, mcp: 10 };
+  server.use(
+    http.get('/v1/settings', () => HttpResponse.json({ ...SETTINGS, enrichmentCaps: caps })),
+    http.get('/v1/enrichment/usage', () =>
+      HttpResponse.json({
+        month: '2026-09',
+        providers: Object.entries(caps).map(([provider, cap]) => ({
+          provider,
+          connectionId: `enrichment-${provider}`,
+          hasKey: true,
+          calls: 0,
+          cap,
+          remaining: cap,
+        })),
+      }),
+    ),
+  );
+  const { user, queryClient } = mountAt('/settings?section=enrichment');
+  const pdl = await screen.findByLabelText('pdl monthly cap');
+  await waitFor(() => expect(pdl).toHaveValue(20));
+  const apollo = screen.getByLabelText('apollo monthly cap');
+  fireEvent.change(apollo, { target: { value: '42' } });
+  fireEvent.change(apollo, { target: { value: '40' } });
+  expect(screen.getByRole('button', { name: 'Save caps' })).toBeDisabled();
+  fireEvent.change(pdl, { target: { value: '0' } });
+  caps = { pdl: 20, apollo: 90, mcp: 15 };
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['workspace-settings'] });
+  });
+  await waitFor(() => expect(apollo).toHaveValue(90));
+  expect(pdl).toHaveValue(0);
+  await user.click(screen.getByRole('button', { name: 'Save caps' }));
+  await waitFor(() =>
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      enrichment_caps: { pdl: 0, apollo: 90, mcp: 15 },
     }),
   );
 });

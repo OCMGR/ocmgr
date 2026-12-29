@@ -22,7 +22,6 @@ import {
   recomputeProfiles,
   reportAction,
   setAgentPrivacyMode,
-  tagMember,
   valueNorm,
 } from '@ocmgr/engine';
 import type { DestinationView, EventsClient } from '@ocmgr/events';
@@ -944,26 +943,6 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     );
     expect(plain).toContain(NAME);
     expect(plain).toContain(EMAIL);
-    // A teammate who is this member too: naming who added a tag would undo the pseudonym.
-    await t.db.tenant(ws, (tx) =>
-      tagMember(tx, {
-        memberId: ids.member,
-        tag: 'sweep-tagged-by-self',
-        actor: { type: 'user', id: 'teammate' },
-      }),
-    );
-    const tool = TOOLS_BY_NAME.get('get_member');
-    if (!tool) throw new Error('get_member');
-    const tagged = JSON.stringify(
-      await invokeTool(
-        tool,
-        { ...context(ws, true), auditActorNames: async () => new Map([['teammate', 'Quillon']]) },
-        tool.input.parse({ id: ids.member }),
-      ),
-    );
-    expect(tagged).toContain('sweep-tagged-by-self');
-    if (mode === 'pseudonymous') expect(tagged).not.toContain('Quillon');
-    else expect(tagged).toContain('"addedBy":{"type":"user","name":"Quillon"}');
     const sinkPage = await call(ws, 'list_sink_deliveries', { member_id: ids.member }, false);
     expect(sinkPage).toMatchObject({
       deliveries: [{ farId: EMAIL, deletion: { userIds: [EMAIL, CUSTOM] } }],

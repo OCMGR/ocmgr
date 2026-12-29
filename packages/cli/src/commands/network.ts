@@ -33,8 +33,8 @@ export function registerNetwork(program: Command) {
   const input = (opts: Options) => ({
     since: isoDate(opts.since, '--since'),
     until: isoDate(opts.until, '--until'),
-    connectionIds: opts.connections?.split(','),
-    kinds: opts.kinds?.split(','),
+    connectionIds: opts.connections?.split(',').map((entry) => entry.trim()),
+    kinds: opts.kinds?.split(',').map((entry) => entry.trim()),
     includeTeam: opts.includeTeam === true,
     rankBy: opts.rankBy,
     limit: opts.limit === undefined ? undefined : Number(opts.limit),

@@ -143,3 +143,35 @@ it('does not leak a credential draft across source navigation', async () => {
   expect(screen.getByLabelText('OAuth client secret')).toHaveValue('');
   expect(recorded.some((r) => r.method === 'PATCH')).toBe(false);
 });
+
+it('keeps Zoom reconnect visible when the saved attendance setting reloads', async () => {
+  let attendance = 'latest';
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({
+        id: connection.id,
+        config: { product: 'webinars', webinar_attendance: attendance },
+      }),
+    ),
+    http.patch('/v1/connections/:id', async ({ request }) => {
+      const { config } = (await request.json()) as { config: { webinar_attendance: string } };
+      attendance = config.webinar_attendance;
+      return HttpResponse.json({ id: connection.id });
+    }),
+  );
+  const { user, queryClient } = mountAt('/sources/zoom-webinars?tab=settings');
+  await user.click(await screen.findByText('Webinar attendance'));
+  await user.selectOptions(screen.getByLabelText('Webinar attendance history'), 'all-occurrences');
+  await user.click(screen.getByRole('button', { name: 'Save attendance settings' }));
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['connection', connection.id])).toMatchObject({
+      config: { webinar_attendance: 'all-occurrences' },
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save attendance settings' })).toBeDisabled(),
+  );
+  expect(screen.getByText('Webinar attendance').closest('details')).toHaveAttribute('open');
+  expect(screen.getByRole('link', { name: 'Reconnect for occurrence history' })).toBeVisible();
+  expect(screen.getByText(/Attendance settings saved/)).toBeVisible();
+});

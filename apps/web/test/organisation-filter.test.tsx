@@ -47,8 +47,7 @@ it('fetches a new company list when only the filter tree changes', async () => {
   );
 });
 
-it('bulk tags once and exports precisely the selected company ids', async () => {
-  const writes: unknown[] = [];
+function twoCompanies() {
   server.use(
     http.get('/v1/organisations', () =>
       HttpResponse.json({
@@ -70,6 +69,39 @@ it('bulk tags once and exports precisely the selected company ids', async () => 
         sort: 'growth',
       }),
     ),
+  );
+}
+
+it.each(['Cancel', 'Escape'])(
+  'drops a bulk tag dismissed with %s before tagging another company',
+  async (action) => {
+    twoCompanies();
+    const { user } = mountAt('/organisations');
+    const tick = async (name: string) =>
+      user.click(await screen.findByRole('checkbox', { name: `Select ${name}` }));
+    const open = async () => {
+      await user.click(
+        within(screen.getByRole('toolbar', { name: 'Bulk actions' })).getByRole('button', {
+          name: 'Tag',
+        }),
+      );
+      return screen.getByRole('combobox', { name: 'Organization tag name' });
+    };
+    await tick('one');
+    await user.type(await open(), 'customer');
+    if (action === 'Cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    else await user.keyboard('{Escape}');
+    await tick('one');
+    await tick('two');
+    expect(await open()).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  },
+);
+
+it('bulk tags once and exports precisely the selected company ids', async () => {
+  twoCompanies();
+  const writes: unknown[] = [];
+  server.use(
     http.post('/v1/organisations/tags', async ({ request }) => {
       writes.push(await request.json());
       return HttpResponse.json({

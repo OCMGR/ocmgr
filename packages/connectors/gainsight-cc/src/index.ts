@@ -632,7 +632,7 @@ export function createGainsightCcConnector(
         return {
           ok: true,
           message:
-            'Gainsight CC User and Community APIs are reachable; customer-tenant history and private access acceptance remain required.',
+            'Gainsight CC User and Community APIs are reachable. History and private content were not checked.',
           details: {
             region: ctx.config.region,
             emailSeenOnProbe: users.length ? users.some((u) => !!u.email) : null,
