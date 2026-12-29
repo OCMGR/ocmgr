@@ -198,6 +198,11 @@ describe('the morning summary', () => {
     expect(time).toBeEnabled();
     expect(time).toHaveValue('08:15');
     expect(save).toBeEnabled();
+    // Another target's settings did not fail, and neither did the saved ones on return.
+    await user.click(screen.getByRole('button', { name: 'Workspace alerts' }));
+    await user.click(screen.getByRole('button', { name: 'My notifications' }));
+    expect(await screen.findByLabelText('Summary time')).toHaveValue('07:35');
+    expect(screen.queryByText('Check your account, connection and permissions.')).toBeNull();
   });
 
   it('requires a summary time only while reminders are on and keeps the saved time otherwise', async () => {

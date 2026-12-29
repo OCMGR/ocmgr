@@ -238,9 +238,11 @@ it('keeps line breaks and scopes sharing to the edited field', async () => {
   const value = screen.getByLabelText('Organization field value');
   const share = screen.getByLabelText('Share definition with members');
   const save = screen.getByRole('button', { name: 'Save field' });
-  await user.type(key, 'region');
-  await user.type(value, 'North');
+  // Sharing can be ticked before the key is typed.
   await user.click(share);
+  await user.type(key, 'region');
+  expect(share).toBeChecked();
+  await user.type(value, 'North');
   await user.click(save);
   await waitFor(() => expect(key).toHaveValue(''));
   expect(share).not.toBeChecked();

@@ -61,3 +61,22 @@ it('preserves a multiline member field when appending text', async () => {
     ).toMatchObject({ value: '  Dawn\nTeam 3' }),
   );
 });
+
+it('drops stray spaces around a single line', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        customFields: [{ key: 'plan', name: 'Plan', valueType: 'string', value: 'Dawn' }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit Plan' }));
+  await user.type(screen.getByLabelText('Edit Plan'), ' Pro {Enter}');
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path.endsWith('/custom-fields'))?.body,
+    ).toMatchObject({ value: 'Dawn Pro' }),
+  );
+});

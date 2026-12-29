@@ -13,7 +13,7 @@ import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, panelStack, textLink } from '../ui/primitives.js';
+import { Control, cx, panelStack, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 
 type Settings = NonNullable<Json200<'get_attention_preferences'>['settings']>;
@@ -44,7 +44,7 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
   });
   return (
     <Overlay side mobile="fullscreen" title="Needs attention notifications" onClose={close}>
-      <fieldset className={panelStack} disabled={save.isPending}>
+      <fieldset className={cx(panelStack, 'min-w-0')} disabled={save.isPending}>
         {owner && (
           <Segmented
             label="Notification settings"
@@ -53,7 +53,11 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
               { value: 'workspace', label: 'Workspace alerts' },
             ]}
             value={target}
-            onChange={set}
+            onChange={(next) => {
+              set(next);
+              // Switching back opens the saved settings, so an earlier failure no longer applies.
+              save.reset();
+            }}
           />
         )}
         {owner && target === 'workspace' && (
@@ -76,7 +80,7 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
             target={target}
             saved={prefs.data.settings}
             onSave={(body) => save.mutate(body, { onSuccess: close })}
-            failed={save.isError && save.variables.target === target}
+            failed={save.isError}
           />
         ) : prefs.isError ? (
           <LoadError what="preferences" onRetry={() => void prefs.refetch()} />

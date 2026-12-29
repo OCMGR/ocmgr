@@ -93,14 +93,12 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
             aria-label="Organization field"
             placeholder="Field key"
             value={field}
-            onChange={(e) => {
-              setField(e.target.value);
-              if (field) setBoth(false);
-            }}
+            onChange={(e) => setField(e.target.value)}
           />
           <CustomFieldInput
             aria-label="Organization field value"
             placeholder="Value"
+            className="w-56 max-w-full"
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />

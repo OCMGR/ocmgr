@@ -261,9 +261,13 @@ export function Textarea({
   );
 }
 
-/** Keep Enter to save a single line. Shift+Enter starts a multiline value. */
+/**
+ * Keep Enter to save a single line. Shift+Enter starts a multiline value. The box grows with
+ * its value, so a long line wraps in view. Without a width it is as wide as its text.
+ */
 export function CustomFieldInput({
   value,
+  className,
   ...props
 }: Omit<Parameters<typeof Textarea>[0], 'rows' | 'onKeyDown' | 'value'> & { value: string }) {
   const multiline = /[\r\n]/.test(value);
@@ -272,6 +276,7 @@ export function CustomFieldInput({
       {...props}
       value={value}
       rows={multiline ? 3 : 1}
+      className={cx('max-h-60 [field-sizing:content]', className)}
       onKeyDown={(event) => {
         if (
           event.key === 'Enter' &&
