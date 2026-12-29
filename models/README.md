@@ -46,6 +46,7 @@ What the model leaves out:
 - Retries by a person.
 - A second copy of one event with a different delivery ID. This can happen when ordinary publishing and catch-up run at the same time. The two copies have the same `event_id`. The model can show it with the `NoRepeatOfOneEvent` rule, which no configuration requires.
 - A changed retry schedule in Outpost. The code assumes the default one.
+- When the window opens back to a failed delivery (M5). The model does this in the disable step. The code does it when the catch-up job first runs, so that a disable does not wait for the delivery history.
 
 ## Publish
 

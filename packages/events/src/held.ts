@@ -146,8 +146,8 @@ async function windowFor(
   tx: TenantTx,
   d: DestinationView,
   now: Date,
-  /** Set when we made this disable: the first unrecovered failure, if any. */
-  observed?: { failedSince: Date | null },
+  /** We made this disable, just now. */
+  observed = false,
 ) {
   const existing = await findHold(tx, d);
   if (existing) return existing;
@@ -189,7 +189,6 @@ async function windowFor(
   ).rows[0]?.at;
   const owed = [
     oldest ? new Date(oldest) : null,
-    observed.failedSince,
     await unfinishedSince(tx, d.id, disabledAt),
   ].flatMap((at) => (at ? [at.getTime()] : []));
   return {
@@ -205,54 +204,71 @@ async function windowFor(
  * The first failed attempt whose event has not been delivered since, less the
  * usual lookback: its scheduled retry is dropped if it comes due while the
  * destination is off. An event with a retry to come failed its first attempt
- * within the retry schedule. History we cannot read widens the window instead.
+ * within the retry schedule.
  */
 async function failedSince(
   client: EventsClient,
   workspaceId: string,
   destinationId: string,
   disabledAt: Date,
-  now: Date,
 ): Promise<Date | null> {
   const back = (time: number) => new Date(time - OBSERVED_FLOOR_MS);
-  try {
-    const query = { destinationId, since: new Date(disabledAt.getTime() - RETRY_SPAN_MS) };
-    let cursor: string | undefined;
-    let reached = query.since.getTime();
-    for (let page = 0; page < 10; page++) {
-      const failed = await client.attempts(workspaceId, {
+  const query = { destinationId, since: new Date(disabledAt.getTime() - RETRY_SPAN_MS) };
+  let cursor: string | undefined;
+  let reached = query.since.getTime();
+  for (let page = 0; page < 10; page++) {
+    const failed = await client.attempts(workspaceId, {
+      ...query,
+      status: 'failed',
+      oldestFirst: true,
+      pageLimit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    const eventIds = [...new Set(failed.attempts.map((a) => a.eventId))];
+    if (!eventIds.length) return null;
+    const delivered = new Set<string>();
+    let next: string | undefined;
+    do {
+      const found = await client.attempts(workspaceId, {
         ...query,
-        status: 'failed',
-        oldestFirst: true,
-        pageLimit: 100,
-        ...(cursor ? { cursor } : {}),
+        status: 'success',
+        eventIds,
+        pageLimit: 1000,
+        ...(next ? { cursor: next } : {}),
       });
-      const eventIds = [...new Set(failed.attempts.map((a) => a.eventId))];
-      if (!eventIds.length) return null;
-      const delivered = new Set<string>();
-      let next: string | undefined;
-      do {
-        const found = await client.attempts(workspaceId, {
-          ...query,
-          status: 'success',
-          eventIds,
-          pageLimit: 1000,
-          ...(next ? { cursor: next } : {}),
-        });
-        for (const a of found.attempts) delivered.add(a.eventId);
-        if (found.nextCursor && found.nextCursor === next) break;
-        next = found.nextCursor;
-      } while (next);
-      const first = failed.attempts.find((a) => a.time && !delivered.has(a.eventId));
-      if (first?.time) return back(Date.parse(first.time));
-      reached = Math.max(reached, ...failed.attempts.map((a) => (a.time ? Date.parse(a.time) : 0)));
-      if (!failed.nextCursor || failed.nextCursor === cursor) return null;
-      cursor = failed.nextCursor;
-    }
-    return back(reached);
-  } catch {
-    return new Date(now.getTime() - HELD_MS);
+      for (const a of found.attempts) delivered.add(a.eventId);
+      if (found.nextCursor && found.nextCursor === next) break;
+      next = found.nextCursor;
+    } while (next);
+    const first = failed.attempts.find((a) => a.time && !delivered.has(a.eventId));
+    if (first?.time) return back(Date.parse(first.time));
+    reached = Math.max(reached, ...failed.attempts.map((a) => (a.time ? Date.parse(a.time) : 0)));
+    if (!failed.nextCursor || failed.nextCursor === cursor) return null;
+    cursor = failed.nextCursor;
   }
+  return back(reached);
+}
+/**
+ * Open a window that nothing has recorded yet back to the first failure it owes.
+ * The job does this, not the disable: switching a destination off must not wait
+ * for delivery history. A history that can't be read fails the page, which runs
+ * again; catch-up needs the same history to know what was delivered.
+ */
+async function withFailures(run: TenantRunner, client: EventsClient, hold: Hold): Promise<Hold> {
+  if (hold.choice === 'skip' || hold.recordedThroughSeq !== null || hold.recordingSeq !== null)
+    return hold;
+  const failed = await failedSince(client, hold.workspaceId, hold.destinationId, hold.disabledAt);
+  if (!failed || failed >= hold.since) return hold;
+  return run(async (tx) => {
+    const skippedAt = await lastSkip(tx, hold.destinationId);
+    const since = skippedAt && skippedAt > failed ? skippedAt : failed;
+    const [saved] = await tx
+      .update(holds)
+      .set({ since: sql`least(${holds.since}, ${since}::timestamptz)` })
+      .where(and(eq(holds.id, hold.id), isNull(holds.recordedThroughSeq)))
+      .returning({ since: holds.since });
+    return saved ? { ...hold, since: saved.since } : hold;
+  });
 }
 export async function destinationWithHeld<T extends DestinationView>(
   run: TenantRunner,
@@ -321,7 +337,7 @@ async function retainWindow(
   run: TenantRunner,
   d: DestinationView,
   now: Date,
-  observed?: { failedSince: Date | null },
+  observed = false,
 ): Promise<Hold> {
   return run(async (tx) => {
     const window = await windowFor(tx, d, now, observed);
@@ -478,22 +494,7 @@ export async function setDestinationHeld(
       const disabled = current.disabledAt
         ? current
         : await client.setDestinationEnabled(workspaceId, id, false);
-      await retainWindow(
-        run,
-        disabled,
-        now(),
-        current.disabledAt
-          ? undefined
-          : {
-              failedSince: await failedSince(
-                client,
-                workspaceId,
-                id,
-                new Date(disabled.disabledAt ?? now()),
-                now(),
-              ),
-            },
-      );
+      await retainWindow(run, disabled, now(), !current.disabledAt);
       await run((tx) => audit(tx, actor, 'destination.disabled', id));
       return destinationWithHeld(run, disabled, now());
     }
@@ -1086,6 +1087,7 @@ export async function processHeldPage(
     hold = recovered;
   }
 
+  if (!Object.keys(hold.prunedCounts).length) hold = await withFailures(run, client, hold);
   // Manual recovery may reopen a partly pruned hold. Its summary is also a
   // durable scan fence: never recreate the receipts already compacted away.
   const recorded = Object.keys(hold.prunedCounts).length ? 0 : await recordPage(run, hold, now());

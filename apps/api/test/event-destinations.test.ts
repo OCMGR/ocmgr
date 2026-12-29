@@ -633,7 +633,6 @@ describe.skipIf(databaseUrl() === null)('native destination REST', () => {
         'destination.updated',
         'destination.disabled',
         'destination.enabled',
-        'destination.held_skipped',
         'destination.secret_rotated',
         'destination.archived',
         'destination.delivery_retried',
@@ -644,11 +643,6 @@ describe.skipIf(databaseUrl() === null)('native destination REST', () => {
       expect(row.actorId).toBeTruthy();
       expect(row.before).toBeNull();
       expect(row.after).toBeNull();
-      if (row.action === 'destination.held_skipped') {
-        // Re-enabling an empty hold without a choice records the default skip.
-        expect(row.subjects).toEqual({ destinationId: id, holdId: expect.any(String), count: 0 });
-        continue;
-      }
       expect(
         Object.keys(row.subjects as object).every((key) =>
           ['destinationId', 'eventId'].includes(key),

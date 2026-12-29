@@ -303,10 +303,10 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     const before = s.remote.arrived();
     expect(before).toEqual([recovered]);
     await s.toggle(false);
+    await s.settle();
     const since = (await s.holds())[0]?.since.getTime() ?? 0;
     // Back to the first failure still owed, not to the one that recovered.
     expect(Math.abs(since - (first - 15 * MINUTE))).toBeLessThan(MINUTE);
-    await s.settle();
     expect(await s.held()).toBe(1);
     // Attempt 9 was due 64 minutes after attempt 8, so before this moment.
     await s.toggle(true, 'deliver');
