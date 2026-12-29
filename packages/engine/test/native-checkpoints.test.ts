@@ -1066,6 +1066,73 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     expect(JSON.stringify(recovered)).not.toContain('private provider detail');
   });
 
+  it('restarts a refused continuation without duplicating the first page', async () => {
+    const ws = await seedWorkspace(t.system);
+    const seen: unknown[] = [];
+    const connector: Connector = {
+      ...fixture(),
+      backfill: async (ctx, cursor) => {
+        seen.push(cursor);
+        if (cursor !== null)
+          throw new ConnectorCheckpointError(
+            'Fixture source settings changed. Restart with --cursor null',
+          );
+        const posts = seen.length === 1 ? ['a'] : ['a', 'b'];
+        return {
+          fragments: [],
+          stats: {},
+          nextCursor: seen.length === 1 ? { page: 2 } : null,
+          activities: posts.map((externalId) => ({
+            source: 'gradual' as const,
+            connectionId: ctx.connectionId,
+            externalId,
+            identityExternalId: 'author',
+            type: 'post',
+            occurredAt: '2026-01-01T00:00:00Z',
+            payload: {},
+          })),
+        };
+      },
+    };
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(tx, { kind: 'gradual', config: {} }, connector),
+    );
+    const job = backfillPageJob({ connectorFor: () => connector, credentialsFor: () => ({}) });
+    const queued: BackfillPagePayload[] = [];
+    const start = { workspaceId: ws, connectionId: connection.id, deferrals: 0 };
+    const run = (payload: BackfillPagePayload) =>
+      job.run(payload, {
+        db: t.db,
+        now: () => new Date(),
+        jobId: randomUUID(),
+        jobName: job.name,
+        enqueue: async (_job, child) => {
+          queued.push(BackfillPagePayload.parse(child));
+          return randomUUID();
+        },
+        log: () => {},
+      });
+    const read = () =>
+      t.db.tenant(ws, async (tx) => ({
+        source: (await listConnections(tx)).find((r) => r.id === connection.id),
+        posts: (await tx.select().from(schema.activityEvents)).map((r) => r.externalId).sort(),
+        identities: (await tx.select().from(schema.identities)).length,
+      }));
+    await run(start);
+    expect((await read()).posts).toEqual(['a']);
+    const next = queued.shift();
+    if (!next) throw new Error('Missing continuation');
+    await run(next);
+    expect((await read()).source?.restartRequired).toContain('Restart the import');
+    await run({ ...start, cursor: null });
+    const final = await read();
+    expect(queued).toEqual([]);
+    expect(seen).toEqual([null, { page: 2 }, null]);
+    expect(final.source).not.toHaveProperty('restartRequired');
+    expect(final.posts).toEqual(['a', 'b']);
+    expect(final.identities).toBe(1);
+  });
+
   it('names the restart for a stale position, lists the failed run by itself, and recovers from the start', async () => {
     const ws = await seedWorkspace(t.system);
     const connector: Connector = {

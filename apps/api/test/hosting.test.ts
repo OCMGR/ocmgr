@@ -332,6 +332,27 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
       await readOnly(h);
     });
 
+    it('keeps existing tags readable and refuses new ones after the subscription ends', async () => {
+      await setHosting(h.t, null);
+      const prefix = randomUUID();
+      const kept = `${prefix}-before`;
+      const refused = `${prefix}-after`;
+      const create = (name: string) =>
+        h.request('/v1/tags', { method: 'POST', body: JSON.stringify({ name }) });
+      expect((await create(kept)).ok).toBe(true);
+      await readOnly(h);
+      const reply = await create(refused);
+      expect(reply.status).toBe(402);
+      expect(await reply.json()).toMatchObject({
+        error: {
+          code: 'PAYMENT_REQUIRED',
+          message: expect.stringContaining('read, search and export'),
+        },
+      });
+      const { tags } = await h.json<{ tags: { name: string }[] }>(`/v1/tags?query=${prefix}`);
+      expect(tags.map((tag) => tag.name)).toEqual([kept]);
+    });
+
     it('lets every read through while writes are refused', async () => {
       for (const path of ['/v1/members', '/v1/stats', '/v1/tags', '/v1/export']) {
         expect((await h.request(path)).status, path).toBe(200);
