@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { verifyConnection } from '../api/verification.js';
+import { useSaveAndVerify, verifyConnection } from '../api/verification.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -124,7 +124,8 @@ function SingleFormSettings({
   );
 }
 
-type IdentityChoices = Record<string, { email_field_ref?: string; identity_field?: string }>;
+type IdentityKey = 'email_field_ref' | 'identity_field';
+type IdentityEdit = { form: string; key: IdentityKey; before: string; value: string };
 function AllFormSettings({
   connectionId,
   config,
@@ -132,52 +133,44 @@ function AllFormSettings({
   connectionId: string;
   config: Record<string, unknown>;
 }) {
-  const client = useQueryClient();
-  const [saved, setSaved] = useState(() => (config.form_overrides ?? {}) as IdentityChoices);
-  const [choices, setChoices] = useState(saved);
+  const saved = (config.form_overrides ?? {}) as Record<
+    string,
+    Partial<Record<IdentityKey, string>>
+  >;
+  const [edits, setEdits] = useState<IdentityEdit[]>([]);
   const [form, setForm] = useState('');
-  const [stored, setStored] = useState(false);
-  const dirty = JSON.stringify(saved) !== JSON.stringify(choices);
-  const update = (key: 'email_field_ref' | 'identity_field', value: string) =>
-    setChoices((previous) => ({
-      ...previous,
-      [form]: { ...previous[form], [key]: value || undefined },
-    }));
-  const save = useMutation({
-    mutationFn: async () => {
-      setStored(false);
-      const patch = Object.fromEntries(
-        Object.entries(choices).map(([id, fields]) => [
-          id,
-          {
-            ...(fields.email_field_ref
-              ? { email_field_ref: fields.email_field_ref }
-              : saved[id]?.email_field_ref
-                ? { email_field_ref: null }
-                : {}),
-            ...(fields.identity_field
-              ? { identity_field: fields.identity_field }
-              : saved[id]?.identity_field
-                ? { identity_field: null }
-                : {}),
-          },
-        ]),
-      );
-      await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: { form_overrides: patch } },
-        }),
-      );
-      setSaved(choices);
-      setStored(true);
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
-      return verifyConnection(connectionId, 'piece:typeform');
-    },
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: ['connections'] });
-    },
+  const read = (id: string, key: IdentityKey) => saved[id]?.[key] ?? '';
+  const selected = (key: IdentityKey) =>
+    edits.find((edit) => edit.form === form && edit.key === key)?.value ?? read(form, key);
+  // Keep only the properties that were edited. An empty value explicitly clears a saved field.
+  const changes = edits.filter((edit) => edit.value !== read(edit.form, edit.key));
+  const dirty = changes.length > 0;
+  const conflict = changes.some((edit) => edit.before !== read(edit.form, edit.key));
+  // Once the server catches up to an edit it must not reappear after a later refresh.
+  useEffect(() => {
+    if (changes.length !== edits.length) setEdits(changes);
+  }, [changes, edits.length]);
+  const { save, stored } = useSaveAndVerify({
+    connectionId,
+    kind: 'piece:typeform',
+    config,
+    onStored: () => setEdits([]),
   });
+  const submit = () => {
+    const patch: Record<string, Partial<Record<IdentityKey, string | null>>> = {};
+    for (const edit of changes) {
+      patch[edit.form] = { ...patch[edit.form], [edit.key]: edit.value || null };
+    }
+    save.mutate(dirty ? { form_overrides: patch } : {});
+  };
+  const update = (key: IdentityKey, value: string) => {
+    save.reset();
+    const prior = edits.find((edit) => edit.form === form && edit.key === key);
+    const next = edits.filter((edit) => edit !== prior);
+    if (value !== read(form, key))
+      next.push({ form, key, value, before: prior?.before ?? read(form, key) });
+    setEdits(next);
+  };
   return (
     <section aria-label="Typeform selection" className="flex flex-col gap-3">
       <h3 className="text-title font-semibold text-ink">All accessible forms</h3>
@@ -190,13 +183,13 @@ function AllFormSettings({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!save.isPending) save.mutate();
+          if (form && !save.isPending) submit();
         }}
       >
         <TypeformFields
           id={connectionId}
           form={form}
-          email={choices[form]?.email_field_ref ?? ''}
+          email={selected('email_field_ref')}
           disabled={save.isPending}
           onForm={setForm}
           onEmail={(email) => update('email_field_ref', email)}
@@ -204,13 +197,19 @@ function AllFormSettings({
         {form && (
           <Field label="Hidden member ID field">
             <TextInput
-              value={choices[form]?.identity_field ?? ''}
+              value={selected('identity_field')}
               pattern="[A-Za-z0-9_]{1,64}"
               maxLength={64}
               disabled={save.isPending}
               onChange={(event) => update('identity_field', event.target.value)}
             />
           </Field>
+        )}
+        {conflict && (
+          <ErrorLine>
+            A saved identity field changed while you were editing. Saving will replace the newer
+            value.
+          </ErrorLine>
         )}
         <Control type="submit" disabled={!form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
