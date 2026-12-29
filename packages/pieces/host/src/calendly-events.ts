@@ -1,9 +1,17 @@
-import type { ConnectorContext } from '@ocmgr/core';
+import { type ConnectorContext, stripTrailingCharacters } from '@ocmgr/core';
 import { z } from 'zod';
 import type { PieceMapping } from './catalogue.js';
 import { callPiece, type PieceConfig, PieceHttpError, type PieceRuntime } from './runtime.js';
 
 const eventUri = /^https:\/\/api\.calendly\.com\/scheduled_events\/([A-Za-z0-9-]{1,64})$/;
+
+/** A listing can include a trailing slash or query. Only the resource path
+ * identifies an event. The collection itself also has a last segment. */
+export function listedCalendlyEventId(uri: string): string | null {
+  const resource = stripTrailingCharacters(uri.trim().replace(/[?#].*$/s, ''), '/');
+  return eventUri.exec(resource)?.[1] ?? null;
+}
+
 const CurrentEvent = z.object({
   uri: z.string().regex(eventUri),
   name: z.string().min(1),

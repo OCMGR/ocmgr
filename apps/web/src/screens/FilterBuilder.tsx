@@ -226,10 +226,15 @@ export function withoutPath(problem: string): string {
  * path still names the right row after an unfinished group.
  */
 function wireChildPaths(node: Extract<BuilderNode, { kind: 'group' }>, path: string): string[] {
+  const emitted = node.children.filter((child) => toFilter(child) !== null);
+  const prefix = path ? `${path}.` : '';
+  if (node.match === 'none' && groupCost({ ...node, children: emitted }) === 1)
+    return node.children.map(() => `${prefix}not`);
+  const operator = node.match === 'none' ? 'not.any' : node.match;
   let wireIndex = 0;
   return node.children.map((child) => {
-    const childPath = `${path ? `${path}.` : ''}${node.match === 'none' ? 'not.any' : node.match}[${wireIndex}]`;
-    if (toFilter(child) !== null) wireIndex++;
+    const childPath = `${prefix}${operator}[${wireIndex}]`;
+    if (child === emitted[wireIndex]) wireIndex++;
     return childPath;
   });
 }
@@ -285,7 +290,7 @@ function Group({
    * Wire levels this node and everything under it may occupy.
    *
    * Used for the displayed level. Structural edits use `canChange`: changing
-   * this group's children can change an ancestor's compact not(all) cost too.
+   * this group's children can change an ancestor's direct negation cost too.
    */
   budget: number;
   /** Validate this proposed replacement in the context of the whole tree. */
@@ -300,9 +305,9 @@ function Group({
   const set = (patch: Partial<Extract<BuilderNode, { kind: 'group' }>>) =>
     onChange({ ...node, ...patch });
 
-  const childBudget = budget - groupCost(node.match, node.children);
+  const childBudget = budget - groupCost(node);
   // Empty groups reserve room for their first condition. Both additions can
-  // also expand a compact not(all) at any ancestor, so test the whole proposal.
+  // also expand a direct negation at any ancestor, so test the whole proposal.
   const canNest = canChange(appendTo(node, node.id, emptyGroup('any')));
   const firstField = fields[0];
   const canAddCondition =
@@ -531,7 +536,7 @@ function Group({
         <span className="text-fine text-muted">of these</span>
         <Tooltip
           content={
-            groupCost(node.match, node.children) === 2
+            groupCost(node) === 2
               ? 'Match none uses two levels of the four-level nesting limit.'
               : 'Up to 50 conditions, nested at most four groups deep.'
           }

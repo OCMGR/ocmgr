@@ -67,8 +67,9 @@ function platformRef(
 ): string | null {
   const v = raw.trim().replace(/^@+/, '');
   if (v.length === 0) return null;
-  if (/^https?:\/\//i.test(v) || /^[a-z0-9.-]+\.[a-z]{2,}\//i.test(v)) {
-    const ref = profileRefFromUrl(v.startsWith('http') ? v : `https://${v}`);
+  const hasScheme = /^https?:\/\//i.test(v);
+  if (hasScheme || /^[a-z0-9.-]+\.[a-z]{2,}\//i.test(v)) {
+    const ref = profileRefFromUrl(hasScheme ? v : `https://${v}`);
     if (ref === null || ref.platform !== platform) return null;
     return ref.ref;
   }
@@ -222,7 +223,12 @@ export const TRANSFORMS = {
 } as const satisfies Record<string, (raw: string) => string | null>;
 
 export function lastSegment(raw: string): string | null {
-  const v = raw.trim().replace(/[?#].*$/, '');
+  // Strip the authority before splitting so a URI without a path cannot
+  // supply a host as the ID. Keep relative paths and bare IDs unchanged.
+  const v = raw
+    .trim()
+    .replace(/[?#].*$/s, '')
+    .replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, '');
   const segment =
     v
       .split('/')

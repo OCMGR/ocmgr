@@ -24,6 +24,7 @@ import {
   defaultValueFor,
   describeDefinition,
   describeFilter,
+  emptyGroup,
   exampleHint,
   FILTER_DEPTH_LIMIT,
   groupCost,
@@ -572,9 +573,9 @@ describe('wireDepth', () => {
   });
 
   it('charges `none` two levels and everything else one', () => {
-    expect(groupCost('none')).toBe(2);
-    expect(groupCost('all')).toBe(1);
-    expect(groupCost('any')).toBe(1);
+    expect(groupCost(emptyGroup('none'))).toBe(2);
+    expect(groupCost(emptyGroup('all'))).toBe(1);
+    expect(groupCost(emptyGroup('any'))).toBe(1);
   });
 });
 

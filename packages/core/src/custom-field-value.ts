@@ -13,13 +13,13 @@
  * vendor's mistyped column is not a reason to drop a whole delivery.
  */
 import { z } from 'zod';
+import { CalendarDay } from './calendar.js';
 
 const INT = /^-?[0-9]+$/;
 const NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
 // Segment comparisons cast both integers and decimals to PostgreSQL numeric.
 const MAX_INTEGER_DIGITS = 131_072;
 const MAX_FRACTION_DIGITS = 16_383;
-const DATE_PREFIX = /^([0-9]{4})-([0-9]{2})-([0-9]{2})/;
 /** The editor, segment compiler and contact API share the same vocabulary. */
 export const CUSTOM_BOOLEAN_WORDS = ['true', 'false', 't', 'f', '1', '0', 'yes', 'no'] as const;
 
@@ -30,16 +30,7 @@ export function customBooleanValue(value: string): boolean | undefined {
 }
 
 function validDate(value: string): boolean {
-  const m = DATE_PREFIX.exec(value);
-  if (m === null) return false;
-  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const probe = new Date(Date.UTC(year, month - 1, day));
-  if (
-    probe.getUTCFullYear() !== year ||
-    probe.getUTCMonth() !== month - 1 ||
-    probe.getUTCDate() !== day
-  )
-    return false;
+  if (!CalendarDay.safeParse(value.slice(0, 10)).success) return false;
   // A bare date, or a full instant JavaScript can read too.
   return value.length === 10 || !Number.isNaN(Date.parse(value));
 }

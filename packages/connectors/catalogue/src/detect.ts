@@ -110,7 +110,13 @@ export function proposeColumns(
   const exact = planHeaders(headers, stream.columns);
   const proposed = headers.map((header, index): ProposedColumn => {
     const direct = exact.matches[index]?.columnId;
-    if (direct) return { header, field: direct, how: 'exact', score: 1 };
+    // Use the same alias preference as an exact import. A second exact
+    // alias must not compete for another field via fuzzy matching.
+    if (direct) {
+      return exact.byColumnId.get(direct) === index
+        ? { header, field: direct, how: 'exact', score: 1 }
+        : { header, field: null, how: 'unmapped', score: 0 };
+    }
     const candidates = Object.entries(stream.columns)
       .map(([field, column]) => {
         const aliases = [field, ...column.aliases];

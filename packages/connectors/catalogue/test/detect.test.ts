@@ -6,6 +6,17 @@ const detect = (headers: string[]) => detectMapping(catalogue.byId.values(), hea
 
 describe('column proposals', () => {
   it.each([
+    ['Email', 'primary_email'],
+    ['primary_email', 'Email'],
+    ['Email Address', 'primaryEmail'],
+  ])('prefers the primary email alias with %s before %s', (first, second) => {
+    const found = detect([first, second, 'full_name', 'segment_names']);
+    expect(found?.mapping.id).toBe('commonroom-export');
+    expect(found?.columns.find((c) => c.field === 'primary_email')?.header).toMatch(/^primary/);
+    expect(found?.columns.find((c) => c.header.startsWith('Email'))?.field).toBeNull();
+  });
+
+  it.each([
     ['MAIL', 'FULL-NAME', 'Employer'],
     ['Employer', 'mail', 'Full Name'],
     ['e-mail', 'Name', 'Company'],
