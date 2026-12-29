@@ -1,3 +1,5 @@
+import { textPrefix } from '@ocmgr/core/text';
+
 type Routine = { target: string | null; config?: Record<string, string> };
 
 // Match the full RoutineUrl contract. Only URL-unreserved characters enter the path.
@@ -12,7 +14,7 @@ function triggerOf({ target }: Routine) {
 export function routineLabel(routine: Routine) {
   const instructions = routine.config?.instructions?.trim().split('\n')[0] ?? '';
   if (instructions !== '')
-    return instructions.length > 60 ? `${instructions.slice(0, 59)}…` : instructions;
+    return instructions.length > 60 ? `${textPrefix(instructions, 59)}…` : instructions;
   const trigger = triggerOf(routine);
   return trigger === undefined ? 'Claude routine' : `Routine ${trigger}`;
 }

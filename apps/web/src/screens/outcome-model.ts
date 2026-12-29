@@ -133,6 +133,9 @@ export function goal(d: Definition, o: Options) {
       : d.goal === 'activity'
         ? `Record ${d.goalActivity ? `“${activityName(o, d.goalActivity)}”` : 'an activity'}`
         : goals[d.goal]) +
+    (d.source && (d.goal === 'activity' || d.goal === 'reply' || d.goal === 'contribution')
+      ? ` on ${outcomeSource(o, d.source)}`
+      : '') +
     ' within ' +
     duration(d.hours)
   );
