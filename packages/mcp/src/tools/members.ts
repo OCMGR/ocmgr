@@ -17,7 +17,7 @@ import {
   EnrichResult,
   exportActivityPages,
   exportMemberPages,
-  getMember,
+  getMemberWithTaggers,
   ListCrmAssertionsInput,
   ListCrmAssertionsOutput,
   ListNotesInput,
@@ -186,18 +186,31 @@ export const get_member = defineTool({
   write: false,
   cli: 'ocmgr members show',
   route: 'GET /v1/members/{id}',
-  handler: (ctx, input) => {
+  handler: async (ctx, input) => {
     if (input.fields?.includes('emails') && !ctx.writeEnabled)
       throw new ToolAccessError('FORBIDDEN', 'fields=emails needs the write scope');
-    return ctx.run(async (tx) => {
-      const member = await getMember(tx, input.id, {
+    const { member, taggers } = await ctx.run(async (tx) => {
+      const read = await getMemberWithTaggers(tx, input.id, {
         ...(input.fields !== undefined ? { fields: input.fields } : {}),
         links: linkSettingsOf(ctx),
       });
       if (input.fields?.includes('emails'))
-        await auditEmailReveal(tx, [member.memberId], ctx.actor, ctx.surface ?? 'mcp');
-      return member;
+        await auditEmailReveal(tx, [read.member.memberId], ctx.actor, ctx.surface ?? 'mcp');
+      return read;
     });
+    const ids = [...new Set(taggers.filter((id) => id !== null))];
+    const names = ids.length > 0 ? await ctx.auditActorNames?.(ids) : undefined;
+    if (!names?.size) return member;
+    return {
+      ...member,
+      tagAssignments: member.tagAssignments.map((assignment, index) => {
+        const name = names.get(taggers[index] ?? '')?.trim();
+        // Somebody who signed up with their address as their name stays unnamed.
+        return name && assignment.addedBy && !name.includes('@')
+          ? { ...assignment, addedBy: { ...assignment.addedBy, name } }
+          : assignment;
+      }),
+    };
   },
 });
 

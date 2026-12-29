@@ -38693,7 +38693,7 @@
                               },
                               "name": {
                                 "type": "string",
-                                "description": "Workspace user display name, never an address or member name."
+                                "description": "Display name of the workspace user who added the tag, never an address or an id. Omitted at a terminal, for somebody who has left, and for viewers unless it is their own."
                               }
                             },
                             "required": [
@@ -38706,7 +38706,7 @@
                           "addedAt"
                         ]
                       },
-                      "description": "Current tag assignments in the same order as tags, with assignment time and actor type. Actor ids and addresses are never returned as names."
+                      "description": "Current tag assignments in the same order as tags, with assignment time, actor type and, for a workspace user, their display name. Actor ids and addresses are never returned as names."
                     },
                     "segmentNames": {
                       "type": "array",

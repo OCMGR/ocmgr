@@ -555,7 +555,9 @@ export const TagAssignment = z.object({
       name: z
         .string()
         .optional()
-        .describe('Workspace user display name, never an address or member name.'),
+        .describe(
+          'Display name of the workspace user who added the tag, never an address or an id. Omitted at a terminal, for somebody who has left, and for viewers unless it is their own.',
+        ),
     })
     .optional(),
 });
@@ -572,6 +574,20 @@ export async function getMember(
   memberId: string,
   options: GetMemberOptions = {},
 ): Promise<MemberView> {
+  return (await getMemberWithTaggers(tx, memberId, options)).member;
+}
+
+/**
+ * The member, and beside it the workspace user behind each of its
+ * `tagAssignments`, in the same order. People's names live with sign-in, which
+ * no tenant transaction reads, so the caller looks them up after this one ends.
+ * The ids stay out of the member itself: one can be an address.
+ */
+export async function getMemberWithTaggers(
+  tx: TenantTx,
+  memberId: string,
+  options: GetMemberOptions = {},
+): Promise<{ member: MemberView; taggers: (string | null)[] }> {
   const resolved = await resolveMemberId(tx, memberId);
   const identityRows = await tx
     .select({
@@ -703,7 +719,7 @@ export async function getMember(
   const labels = (await memberLabels(tx, [resolved])).get(resolved) ?? NO_LABELS;
   // Reuse the protected label read: a second join can be quadratic under stale
   // tenant statistics. Both arrays share its order and snapshot. Actor ids can
-  // be addresses, so the projection reads only the actor type, never the id.
+  // be addresses, so the view carries only the actor type, never the id.
   view.tags = labels.tags.map((assignment) => assignment.name);
   view.tagAssignments = labels.tags.map((assignment) => ({
     name: assignment.name,
@@ -756,7 +772,10 @@ export async function getMember(
   }
   // Profile, provenance, custom values and URLs can also carry addresses.
   // Mask the complete projection so choosing another field group cannot bypass it.
-  return masking ? maskEmailValues(view) : view;
+  return {
+    member: masking ? maskEmailValues(view) : view,
+    taggers: labels.tags.map((assignment) => assignment.createdByUserId),
+  };
 }
 
 // ---------------------------------------------------------------------------

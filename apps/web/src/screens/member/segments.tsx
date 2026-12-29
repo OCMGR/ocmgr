@@ -9,6 +9,22 @@ import { StatusChip } from '../../ui/StatusChip.js';
 import { PanelHeader, PanelRow, panelAction, panelFooter, profileCard } from './parts.js';
 import { useMemberSegments } from './use-segments.js';
 
+/** Who put a tag on. A teammate goes unnamed to a viewer, or once they have left. */
+function addedBy(by: Member['tagAssignments'][number]['addedBy']): string {
+  switch (by?.type) {
+    case 'user':
+      return ` by ${by.name ?? 'a teammate'}`;
+    case 'api_key':
+      return ' via API';
+    case 'operator':
+      return ' from the terminal';
+    case 'system':
+      return ' automatically';
+    default:
+      return '';
+  }
+}
+
 export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag: () => void }) {
   const { memberId, tags, tagAssignments } = member;
   const canWrite = useCanWrite();
@@ -189,7 +205,7 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
                 <time className="whitespace-nowrap" dateTime={assignment.addedAt}>
                   added {dayMonthYear(assignment.addedAt)}
                 </time>
-                {assignment.addedBy?.name ? ` by ${assignment.addedBy.name}` : ''}
+                {addedBy(assignment.addedBy)}
               </>
             )}
           </PanelRow>
