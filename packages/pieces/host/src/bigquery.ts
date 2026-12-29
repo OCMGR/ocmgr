@@ -69,16 +69,20 @@ export function bigquerySchema(mapping: SinkMapping, markMerges = false): Field[
   }));
 }
 /** ARRAY<STRUCT> values never contain null. Each nullable field has a boolean
- * companion; the source projection creates a typed SQL NULL. Arrays are JSON text. */
+ * companion; the source projection creates a typed SQL NULL. Arrays are JSON text.
+ * Only the columns the rows carry are named: one that is withheld keeps what it
+ * holds, as in the other warehouses. The batcher groups rows by their columns. */
 export function bigqueryMerge(
   config: Config,
   mapping: SinkMapping,
   input: Record<string, unknown>[],
 ) {
   config = BigQueryConnectionConfig.parse(config);
-  const fields = bigquerySchema(
-    mapping,
-    input.some((row) => Object.hasOwn(row, 'merged')),
+  const sent = (row: Record<string, unknown>) => Object.keys(row).sort().join();
+  if (input.some((row) => sent(row) !== sent(input[0] ?? {})))
+    throw new Error('BigQuery batch rows must have the same columns');
+  const fields = bigquerySchema(mapping, true).filter((field) =>
+    Object.hasOwn(input[0] ?? {}, field.name),
   );
   const key = identifier.parse(mapping.sink.key_property);
   const rows = [

@@ -353,6 +353,18 @@ describe('`when`', () => {
         previous: { ocmgr_name: 'Ada L' },
       }),
     ).toEqual({ ocmgr_member_id: 'm1', ocmgr_name: 'Ada' });
+    // In a warehouse an empty value is a change too, once.
+    for (const [previous, sent] of [
+      ['Ada', { ocmgr_name: null }],
+      [null, {}],
+    ] as const)
+      expect(
+        applySinkFields(
+          mapping,
+          { member_id: 'm1' },
+          { includePersonalData: true, clearEmpty: true, previous: { ocmgr_name: previous } },
+        ),
+      ).toEqual({ ocmgr_member_id: 'm1', ...sent });
   });
 
   it('`always` clears a joined list that has gone empty', () => {

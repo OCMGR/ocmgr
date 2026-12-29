@@ -201,6 +201,8 @@ const POSTGRES_CHECK = `
     count(a.attnum) = cardinality($4::text[]) AND
       bool_and(a.attname <> 'merged' OR
         (a.atttypid = 'pg_catalog.bool'::regtype AND NOT a.attnotnull)) AS columns_ok,
+    array_to_string(array_agg(a.attname::text ORDER BY a.attname)
+      FILTER (WHERE a.attnotnull AND a.attname::text = ANY($5::text[])), ', ') AS not_null,
     pg_catalog.has_schema_privilege(n.oid, 'USAGE') AND
       bool_and(pg_catalog.has_column_privilege(t.oid, a.attnum, 'INSERT')
         AND pg_catalog.has_column_privilege(t.oid, a.attnum, 'SELECT')
@@ -247,7 +249,7 @@ export function warehouseSinkProps(
           : `INSERT INTO ${target} (${columnList}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}${!rows && key === 'member_id' ? ' RETURNING 1 AS datum_written' : ''}`,
       args:
         props.ocmgr_check === true
-          ? [schema, table, key, names]
+          ? [schema, table, key, names, props.nullable ?? []]
           : batch.flatMap((r) =>
               names.map((n) => (Array.isArray(r[n]) ? JSON.stringify(r[n]) : (r[n] ?? null))),
             ),

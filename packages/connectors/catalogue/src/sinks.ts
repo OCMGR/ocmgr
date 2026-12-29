@@ -184,10 +184,30 @@ export function supportsWarehouseMergeMarker(mapping: SinkMapping): boolean {
 }
 
 /** A table whose upsert leaves a column it is not given as it was. */
-export function isSqlWarehouse(mapping: Pick<SinkMapping, 'id' | 'sink'>): boolean {
+export function isSqlWarehouse(mapping: Pick<SinkMapping, 'sink'>): boolean {
+  const { kind, piece, adapter } = mapping.sink;
   return (
-    mapping.sink.kind === 'warehouse' && /^(bigquery|postgres|snowflake)(-|$)/.test(mapping.id)
+    kind === 'warehouse' &&
+    (adapter === 'bigquery' ||
+      piece === '@activepieces/piece-postgres' ||
+      piece === '@activepieces/piece-snowflake')
   );
+}
+
+/**
+ * The columns of a SQL warehouse that have to accept null: a field the graph
+ * has nothing for is written as null there, and an erasure blanks a person's
+ * row with it. `verify` refuses a table that would reject either.
+ */
+export function nullableSinkColumns(mapping: SinkMapping): string[] {
+  const erased = mapping.subject === 'member' ? redactSinkFields(mapping, 'key') : {};
+  return mapping.fields
+    .filter(
+      (field) =>
+        field.to !== mapping.sink.key_property &&
+        (field.when !== 'always' || erased[field.to] === null),
+    )
+    .map((field) => field.to);
 }
 
 export const WarehouseActivityConfig = z.strictObject({
@@ -1061,14 +1081,12 @@ export function applySinkFields(
     }
     let value = Array.isArray(raw) && field.join !== undefined ? raw.join(field.join) : raw;
     if (empty(value)) {
-      if (field.when !== 'always') {
-        if (options.clearEmpty === true) out[field.to] = null;
-        continue;
-      }
+      if (field.when !== 'always' && options.clearEmpty !== true) continue;
       // The one thing `always` is for: clearing a property whose value has gone
       // away. A joined list clears to an empty string rather than to `[]`,
       // because that is what the far side was sent when it had members.
-      value = Array.isArray(raw) && field.join === undefined ? [] : '';
+      if (field.when !== 'always') value = null;
+      else value = Array.isArray(raw) && field.join === undefined ? [] : '';
     }
     if (
       field.when === 'changed' &&

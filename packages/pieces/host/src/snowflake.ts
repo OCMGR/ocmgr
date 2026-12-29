@@ -42,6 +42,16 @@ const rowSchema = z.object({
   ocmgr_request_protocol: z.union([z.literal(1), z.literal(2)]).optional(),
 });
 
+/** Which columns of a checked table refuse null, as its empty result describes them. */
+function notNullColumns(result: { resultSetMetaData?: unknown }): string[] {
+  const described = z
+    .object({ rowType: z.array(z.object({ name: z.string(), nullable: z.boolean().optional() })) })
+    .safeParse(result.resultSetMetaData);
+  return described.success
+    ? described.data.rowType.filter((c) => c.nullable === false).map((c) => c.name)
+    : [];
+}
+
 /** Identifiers have already been quoted, but are validated again at the HTTP boundary. */
 export function snowflakeStatement(props: Record<string, unknown>) {
   const row = rowSchema.parse(props);
@@ -323,7 +333,7 @@ export async function invokeSnowflakeSqlApi(
                   success: true,
                   ...(oneWrite ? { singleRow: true } : {}),
                   ...(invocation.propsValue.ocmgr_check === true
-                    ? { targetColumns: 'present' }
+                    ? { targetColumns: 'present', notNull: notNullColumns(result) }
                     : {}),
                 },
               },
