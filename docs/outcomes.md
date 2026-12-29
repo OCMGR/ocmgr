@@ -141,7 +141,7 @@ Datum checks each tag and segment at the time of the starting event, including w
 
 Preview checks the last 60 days, up to 5,000 matches. It uses recorded segment membership periods and tag assignments. For older dates it can also use retained tag changes from the previous 90 days, up to 10,000 changes per workspace. When the evidence cannot settle a condition, the preview tells you how many matches it left out. A missing record before tag history began cannot prove that a member lacked a tag. For activity starts, Datum uses recorded account moves to check the profile that held the account when the activity occurred. A legacy merge without recorded account moves cannot be reconstructed this way. Current community settings and linked accounts still determine whose activities are visible.
 
-Tracking starts when you activate a plan. Previewing a definition and importing old activities do not enrol past matches. A workflow start needs a direct link to a member. Missing run reports do not imply a failure.
+Tracking starts when you activate a plan. Previewing a definition and importing old activities do not enroll past matches. A workflow start needs a direct link to a member. Missing run reports do not imply a failure.
 
 ## Keeping external member history in sync
 

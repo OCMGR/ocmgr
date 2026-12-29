@@ -3,7 +3,8 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
-import { useSession } from '../api/session.js';
+import { activeWorkspace, useSession } from '../api/session.js';
+import { useWorkspaceUsers } from '../api/two-factor.js';
 import { eventVerb } from '../lib/activity-types.js';
 import { sourceName } from '../lib/language.js';
 import { byDay, clock, localFormatter, localMidnight, zone } from '../lib/since.js';
@@ -46,6 +47,20 @@ function resultLabel(kind: string, state: string) {
   return wording(state);
 }
 const otherReporter = 'Another teammate or agent';
+/** Who told Datum: a person by name, an API key by its short ID, a source as it is. */
+function useReporter() {
+  const session = useSession().data;
+  const owner = activeWorkspace(session)?.role === 'owner';
+  const users = useWorkspaceUsers(owner && !!session?.workflows).data?.users;
+  return (actor: string | undefined) => {
+    if (!actor) return undefined;
+    if (actor.startsWith('api:')) return `Agent ${actor.slice(4, 12)}`;
+    if (actor.startsWith('operator:')) return `${actor.slice(9)} (terminal)`;
+    if (!actor.startsWith('user:')) return actor;
+    if (actor === `user:${session?.user?.id}`) return 'You';
+    return users?.find((user) => `user:${user.userId}` === actor)?.name || 'A teammate';
+  };
+}
 const tones: Record<string, DotTone> = {
   succeeded: 'healthy',
   approved: 'healthy',
@@ -93,6 +108,7 @@ export function Actions({
   const phone = usePhone();
   const [box, width] = useWidth();
   const rowLinks = useRowLinks();
+  const reporter = useReporter();
   const [selected, select] = useState('');
   const id = member ? selected : (initial ?? '');
   function setId(next: string) {
@@ -197,7 +213,7 @@ export function Actions({
               ),
             ].map((a) => (
               <option key={a} value={a}>
-                {a.startsWith('api:') ? `Agent ${a.slice(4, 12)}` : a}
+                {reporter(a)}
               </option>
             ))}
           </Select>
@@ -355,7 +371,7 @@ export function Actions({
                 const who = r.member_id
                   ? (r.member_name ?? `Member ${r.member_id.slice(0, 8)}`)
                   : undefined;
-                const by = r.limited ? otherReporter : r.provider || r.source ? r.actor : undefined;
+                const by = r.limited ? otherReporter : reporter(r.actor);
                 const evidence = r.provider === 'slack-workflows' ? undefined : wording(r.evidence);
                 const outcome = (
                   <ResultDot tone={tones[r.state] ?? 'quiet'}>
@@ -493,6 +509,7 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
     queryFn: async () =>
       unwrap(await api.GET('/v1/community-actions/{id}', { params: { path: { id } } })),
   });
+  const reporter = useReporter();
   const journey = detail.data?.journey;
   return (
     <>
@@ -526,7 +543,7 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
                   {sourceName(detail.data.source ?? '')} doesn’t say when this happened.
                 </p>
               )}
-              <p className="text-muted">Recorded by {detail.data.actor}</p>
+              <p className="text-muted">Recorded by {reporter(detail.data.actor)}</p>
               {journey ? (
                 <JourneyMilestones journey={journey} />
               ) : (
@@ -655,7 +672,11 @@ export function MemberHistory({
                       </CellAnchor>
                     ) : (
                       <CellAnchor
-                        secondary={[evidenceSource(r.source), eventVerb(r.kind), received(r, r.at)]
+                        secondary={[
+                          evidenceSource(r.source),
+                          r.title && eventVerb(r.kind),
+                          received(r, r.at),
+                        ]
                           .filter(Boolean)
                           .join(' · ')}
                       >

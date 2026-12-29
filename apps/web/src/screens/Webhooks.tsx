@@ -38,6 +38,7 @@ import { Toolbar } from '../ui/Toolbar.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { usePages, useShownPage } from '../ui/usePages.js';
 import { useWidth } from '../ui/useWidth.js';
+import { named } from './outcome-model.js';
 
 type List = Json200<'list_signal_webhooks'>;
 type Hook = List['hooks'][number];
@@ -154,6 +155,8 @@ export function Webhooks() {
       endpoint('');
       rename('');
       choose([]);
+      // A filter left behind would silently narrow the next webhook.
+      for (const clear of [scope, area, group, track, type]) clear('');
       void query.refetch();
     },
   });
@@ -347,7 +350,13 @@ export function Webhooks() {
                     track,
                     filters?.workflows,
                   )}
-                  {pick('Activity events', 'All activities', activity, type, filters?.activities)}
+                  {pick(
+                    'Activity events',
+                    'All activities',
+                    activity,
+                    type,
+                    filters && named(filters).activities,
+                  )}
                   <ErrorLine onRetry={() => void options.refetch()}>
                     {options.isError && `Couldn’t load the choices. ${options.error.message}`}
                   </ErrorLine>

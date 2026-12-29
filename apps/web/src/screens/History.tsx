@@ -7,8 +7,9 @@
  * this graph", which does not care who did it.
  *
  * Only `link.added` rows carry an Undo, because a link is the only thing with a
- * removal route. Rows for a rejection or a split say what would reverse them
- * rather than offering a button that would fail.
+ * removal route, and only while the link still stands. Rows for a rejection or a
+ * split say what would reverse them rather than offering a button that would
+ * fail.
  */
 import { Fragment, useState } from 'react';
 import type { AuditRow } from '../api/client.js';
@@ -230,31 +231,44 @@ function Row({
     erased_at?: string;
     name?: unknown;
   };
-  const linkId = event.action === 'link.added' ? subjects.linkId : undefined;
+  const undone = event.action === 'link.added' && event.undone === true;
+  const linkId = event.action === 'link.added' && !undone ? subjects.linkId : undefined;
   const isMerge = event.action === 'link.added' || event.action === 'link.removed';
+  const isSplit = event.action === 'identity.split';
   const isEmailReveal = event.action === 'member.emails_revealed';
   /*
    * Which member, by name. A merge row names its two accounts and their current
-   * member; other rows name the member they carry.
+   * member. A split names the member the account went to then, not the one that
+   * holds it today; other rows name the member they carry.
    */
-  const people: { id: string; name?: string }[] = isMerge
-    ? (event.accounts ?? [])
-        .filter(
-          (account, index, all) => all.findIndex((a) => a.memberId === account.memberId) === index,
-        )
-        .map((account) => ({
-          id: account.memberId,
-          ...(account.name ? { name: account.name } : {}),
-        }))
-    : (isEmailReveal
-        ? (subjects.memberIds ?? [])
-        : [subjects.survivor ?? subjects.memberId].filter(
-            (id): id is string => typeof id === 'string',
+  const people: { id: string; name?: string }[] = isSplit
+    ? event.movedTo
+      ? [
+          {
+            id: event.movedTo.memberId,
+            ...(event.movedTo.name ? { name: event.movedTo.name } : {}),
+          },
+        ]
+      : []
+    : isMerge
+      ? (event.accounts ?? [])
+          .filter(
+            (account, index, all) =>
+              all.findIndex((a) => a.memberId === account.memberId) === index,
           )
-      ).map((id) => {
-        const name = event.members?.find((member) => member.memberId === id)?.name;
-        return { id, ...(name ? { name } : {}) };
-      });
+          .map((account) => ({
+            id: account.memberId,
+            ...(account.name ? { name: account.name } : {}),
+          }))
+      : (isEmailReveal
+          ? (subjects.memberIds ?? [])
+          : [subjects.survivor ?? subjects.memberId].filter(
+              (id): id is string => typeof id === 'string',
+            )
+        ).map((id) => {
+          const name = event.members?.find((member) => member.memberId === id)?.name;
+          return { id, ...(name ? { name } : {}) };
+        });
   // A tag's or a segment's own name says which one the row is about.
   const subject = typeof subjects.name === 'string' && subjects.name ? subjects.name : undefined;
   const actor =
@@ -280,6 +294,7 @@ function Row({
         >
           {actor} {actionWords(event.action)}
           {isMerge ? ` ${mergeLabel(event)}` : ''}
+          {isSplit && event.accounts?.[0] ? `: ${event.accounts[0].label}` : ''}
           {subject !== undefined && ` “${subject}”`}
           {people.map((person) => (
             <Fragment key={person.id}>
@@ -291,6 +306,7 @@ function Row({
         <span className="text-base text-muted md:hidden">
           {isMerge && event.accounts?.length ? `${event.accounts.length} accounts · ` : ''}
           <time dateTime={event.createdAt}>{timeOfDay(new Date(event.createdAt))}</time>
+          {undone && ' · already undone'}
         </span>
         {chain && chain !== event.actor.clientName && (
           <span className="text-fine text-muted">Delegated through {chain}</span>
@@ -328,7 +344,7 @@ function Row({
         // it is an invisible one. `faint` is for rules and dead bars; text meant
         // to be read gets `muted` (5.3:1) at the least.
         <span className="hidden w-[132px] shrink-0 text-right text-fine text-muted md:inline">
-          {event.action === 'link.removed' ? 'already undone' : ''}
+          {undone ? 'already undone' : ''}
         </span>
       )}
     </div>

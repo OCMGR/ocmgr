@@ -226,7 +226,7 @@ async function open(page: Page, path: string, empty = false) {
     '/v1/outcomes/preview': {
       candidates: 224,
       eligible: 186,
-      note: 'Estimate using the last 60 days. Saving does not send messages or enrol past matches.',
+      note: 'Estimate using the last 60 days. Saving does not send messages or enroll past matches.',
       breakdown: [
         { reason: 'condition:0', count: 26 },
         { reason: 'condition:1', count: 8 },

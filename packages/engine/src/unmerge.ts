@@ -761,6 +761,10 @@ export interface AuditView {
    */
   accounts?: AuditAccount[];
   members?: { memberId: string; name?: string }[];
+  /** On `identity.split`: the member the account went to, or its survivor since. */
+  movedTo?: { memberId: string; name?: string };
+  /** On `link.added`: this merge has since been undone, so there is nothing left to undo. */
+  undone?: true;
 }
 
 export interface AuditAccount {
@@ -906,12 +910,21 @@ export async function listAudit(
     ),
   ];
   const endpoints = new Map<string, { a: string; b: string }>();
+  const removedLinks = new Set<string>();
   for (const slice of chunk(relatedLinks)) {
     const found = await tx
-      .select({ id: links.id, a: links.aIdentityId, b: links.bIdentityId })
+      .select({
+        id: links.id,
+        a: links.aIdentityId,
+        b: links.bIdentityId,
+        removed: sql<boolean>`${links.removedAt} is not null`,
+      })
       .from(links)
       .where(inArray(links.id, slice));
-    for (const link of found) endpoints.set(link.id, link);
+    for (const { id, a, b, removed } of found) {
+      endpoints.set(id, { a, b });
+      if (removed) removedLinks.add(id);
+    }
   }
   const decorated = rows.map((row) => ({
     ...row,
@@ -925,7 +938,7 @@ export async function listAudit(
       subjects.loser,
       subjects.from,
       ...(Array.isArray(subjects.memberIds) ? subjects.memberIds : []),
-      ...(Array.isArray(subjects.to) ? subjects.to : []),
+      ...(Array.isArray(subjects.to) ? subjects.to : [subjects.to]),
     ].filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id));
   const memberIds = [...new Set(rows.flatMap((row) => memberSubjects(row.subjects ?? {})))];
   const foundMembers = memberIds.length
@@ -950,8 +963,14 @@ export async function listAudit(
       if (typeof profile.attrs.name === 'string')
         names.set(profile.id, maskEmailsIn(profile.attrs.name));
   }
+  const person = (memberId: string) => ({
+    memberId,
+    ...(names.has(memberId) ? { name: names.get(memberId) as string } : {}),
+  });
   return {
     events: rows.map((row, index) => {
+      const movedTo =
+        row.action === 'identity.split' ? resolved.get(String(row.subjects?.to)) : undefined;
       const named = linkSubjects(decorated[index] ?? row)
         .map((id) => accounts.get(id))
         .filter((account): account is AuditAccount => account !== undefined);
@@ -981,16 +1000,17 @@ export async function listAudit(
         ...(row.undoOf === null ? {} : { undoOf: row.undoOf }),
         createdAt: preciseIsoTimestamp(row.createdAt),
         ...(surface?.success ? { surface: surface.data } : {}),
+        ...(row.action === 'link.added' && removedLinks.has(String(row.subjects?.linkId))
+          ? { undone: true as const }
+          : {}),
         ...(named.length > 0 ? { accounts: named } : {}),
         members: [
           ...new Set([
             ...memberSubjects(row.subjects ?? {}).flatMap((id) => resolved.get(id) ?? []),
             ...named.map((account) => account.memberId),
           ]),
-        ].map((memberId) => ({
-          memberId,
-          ...(names.has(memberId) ? { name: names.get(memberId) as string } : {}),
-        })),
+        ].map(person),
+        ...(movedTo === undefined ? {} : { movedTo: person(movedTo) }),
       };
     }),
     total,

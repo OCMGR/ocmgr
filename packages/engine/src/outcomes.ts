@@ -294,7 +294,7 @@ export async function listOutcomePlans(
     milestones: await milestoneOptions(tx),
     journeys: admin || demo ? await journeyOptions(tx) : [],
     activities: await options(
-      sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} order by occurred_at desc limit 5000) a order by name`,
+      sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} and type !~ '^erased:[0-9a-f]{64}$' order by occurred_at desc limit 5000) a order by name`,
     ),
     sources: await options(
       sql`select distinct kind::text id,kind::text as name from connections where status='active' order by name`,
@@ -497,11 +497,12 @@ export async function previewOutcome(
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
         where w.destination_id=${d.workflow} and ${memberNotErasedSql(workflowSubject)}`
       : d.start === 'segment'
-        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships where segment_id=${d.startSegment}`
+        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships s where segment_id=${d.startSegment}
+            and exists (select 1 from members m where m.id=s.member_id and m.merged_into is null)`
         : d.start === 'question'
-          ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
+          ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule} and ${notErasedIdentitySql(sql`i.id`)}`
           : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days'
-            and ${
+            and ${notErasedIdentitySql(sql`i.id`)} and ${
               d.start === 'milestone'
                 ? milestoneSql(
                     sql`${JSON.stringify(d)}::jsonb`,
@@ -541,7 +542,7 @@ export async function previewOutcome(
       uncertain: number;
       breakdown: { reason: string; count: number }[];
       examples: { reason: string; name: string }[];
-    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first', 'milestone'].includes(d.start))},
+    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and ${memberNotErasedSql(sql`q.member_id`)} and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first', 'milestone'].includes(d.start))},
     -- Bound the fallback for installations with pre-journal tag changes.
     -- A truncated set cannot prove the latest transition, so ignore it all.
     prior as materialized (
@@ -624,7 +625,7 @@ export async function previewOutcome(
       (result.uncertain
         ? `Audience history was unavailable for ${result.uncertain} of ${result.candidates} matches. These are left out. `
         : '') +
-      'Estimate using the last 60 days. Saving does not send messages or enrol past matches.',
+      'Estimate using the last 60 days. Saving does not send messages or enroll past matches.',
     ...(test && d.groups
       ? {
           forecast: {

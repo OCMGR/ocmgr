@@ -51,6 +51,12 @@ export const AuditView = z.object({
     .array(z.object({ memberId: z.uuid(), name: z.string().optional() }))
     .optional()
     .describe('The current members this row is about; merged ids follow their survivor.'),
+  movedTo: z
+    .object({ memberId: z.uuid(), name: z.string().optional() })
+    .optional()
+    .describe(
+      'On `identity.split`: the member the account went to; a merged id follows its survivor.',
+    ),
   subjects: z
     .record(z.string(), z.unknown())
     .describe('The ids it touched: `{linkId, survivor, loser, moved: [...]}` and so on.'),
@@ -59,6 +65,10 @@ export const AuditView = z.object({
     .string()
     .optional()
     .describe('Set when this event reversed another one; that one’s id.'),
+  undone: z
+    .literal(true)
+    .optional()
+    .describe('On `link.added`: this merge has since been undone or split.'),
   createdAt: z.iso.datetime().describe('When (ISO 8601).'),
   surface: RevealSurface.optional().describe('The calling surface for an email reveal.'),
   accounts: z

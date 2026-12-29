@@ -20608,16 +20608,15 @@ export interface operations {
               memberLabel?: string;
               memberResolvable?: string[];
             }[];
-            /** @description Every link touching those accounts, oldest first, removed ones included — the full history of why this is one person. */
             links: {
               /** @description Member ids named by the operator when a manual link was made, in request order. */
               members?: string[];
               /** @description The link id; removing this link is how a merge is undone. */
               linkId: string;
               /** @description `source:externalId` of one end, with any email address in the id masked. */
-              aLabel: string;
+              aLabel?: string;
               /** @description `source:externalId` of the other end, masked the same way. */
-              bLabel: string;
+              bLabel?: string;
               /** @description Identity id of one end. */
               a: string;
               /** @description Identity id of the other end. */
@@ -24068,9 +24067,9 @@ export interface operations {
             /** @description The members that exist now. One id means the pair is still one person — other links were holding it together — and two means it really split. */
             members: string[];
             /** @description One side, as `source:externalId`. */
-            a: string;
+            a?: string;
             /** @description The other side. */
-            b: string;
+            b?: string;
             /** @description Set when the undo also recorded that these two are not the same person — which is the default whenever the removal actually separated them. Until it is revoked the matcher will not propose the pair again; merge_members with override_assertion is what revokes it, for a pair that is one person after all. Absent when `allow_relink` was passed, when other links still hold the pair in one member, or when something already said so. */
             negativeGroupId?: string;
             /** @description The audit rows written, which is what names this action if it is itself undone. */
@@ -24610,6 +24609,14 @@ export interface operations {
                 memberLabel?: string;
                 memberResolvable?: string[];
               }[];
+              movedTo?: {
+                /** Format: uuid */
+                memberId: string;
+                name?: string;
+                memberRef?: string;
+                memberLabel?: string;
+                memberResolvable?: string[];
+              };
               /** @description The ids it touched: `{linkId, survivor, loser, moved: [...]}` and so on. */
               subjects: {
                 [key: string]: unknown;
@@ -24618,6 +24625,11 @@ export interface operations {
               reason?: string;
               /** @description Set when this event reversed another one; that one’s id. */
               undoOf?: string;
+              /**
+               * @description On `link.added`: this merge has since been undone or split.
+               * @enum {boolean}
+               */
+              undone?: true;
               /**
                * Format: date-time
                * @description When (ISO 8601).
