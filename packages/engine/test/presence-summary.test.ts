@@ -112,7 +112,9 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
         includeTeam: true,
       });
       expect(everyone).toMatchObject({ people: 3, teamExcluded: 0 });
-      expect(everyone.stickiness).toBeCloseTo(1 / 3);
+      // Daily counts are 1, 2 and 1 for three distinct visitors.
+      expect(everyone.averageDay).toBe(1);
+      expect(everyone.stickiness).toBeCloseTo(4 / 9);
       const sparse = await getPresenceSummary(tx, { from: ago(6), to: ago(3), connectionId: a });
       expect(sparse).toMatchObject({ people: 1, averageDay: 1, stickiness: 1 });
       const empty = await getPresenceSummary(tx, { from: '2000-01-01', to: '2000-01-02' });
@@ -128,6 +130,28 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
     expect(
       await t.db.tenant(other, (tx) => getPresenceSummary(tx, { connectionId: a })),
     ).toMatchObject({ people: 0, sources: [] });
+  });
+  it('rounds only the displayed average and uses each window’s exact mean for stickiness', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      await configurePresence(tx, { connectionId, enabled: true });
+      const visitors = ['alice', 'bob', 'carol', 'dan'];
+      for (const externalId of visitors) await seedIdentity(tx, connectionId, { externalId });
+      await pushPresence(tx, {
+        connectionId,
+        records: [3, 2, 4, 3].flatMap((count, index) =>
+          visitors.slice(0, count).map((externalId) => ({
+            externalId,
+            day: `2026-08-0${index + 1}`,
+            basis: 'daily_active' as const,
+          })),
+        ),
+      });
+      const summary = await getPresenceSummary(tx, { from: '2026-08-03', to: '2026-08-04' });
+      expect(summary).toMatchObject({ people: 4, averageDay: 4, stickiness: 0.875 });
+      expect(summary.stickinessPrevious).toBeCloseTo(2.5 / 3);
+    });
   });
   it('uses identical fixed cohort filters for summaries and saved segment previews', async () => {
     const { ws, a, b, alice } = await setup();

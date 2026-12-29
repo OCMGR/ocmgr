@@ -766,7 +766,7 @@ function WorkspacePresence({
                         ? '—'
                         : `${Math.round(stickiness * 100)}%`
                   }
-                  help={`Average day ÷ people present in ${'days' in range ? `${range.days} days` : 'this range'}. Higher means visits are becoming a habit.`}
+                  help={`We divide the unrounded average daily visitor count by the number of distinct visitors in ${'days' in range ? `${range.days} days` : 'this range'}. Only days with observed visits count.`}
                   extra={
                     trend !== null && trend !== 0 ? (
                       <span
