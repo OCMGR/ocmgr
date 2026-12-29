@@ -45,6 +45,9 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Preserve routing rule filters and member profile corrections across edits and refreshes ([#259](https://github.com/OCMGR/ocmgr/pull/259))
 - Keep alias undo, CRM sends and member cards tied to the choices you reviewed ([#260](https://github.com/OCMGR/ocmgr/pull/260))
 - Show who added a tag and where somebody is on phones, and fix the Members count wording ([#262](https://github.com/OCMGR/ocmgr/pull/262)). `get_member` (`GET /v1/members/{id}`) now gives the name of the teammate who added a tag.
+- Fix name matching, Pulse locations, imported replies and cut-off emoji in exports ([#263](https://github.com/OCMGR/ocmgr/pull/263)). After the upgrade, Datum rebuilds each workspace's matching keys once in the background, and new matches wait until that finishes. `ocmgr jobs status` shows the progress.
+- Say that live Slack messages still count when channel history is off ([#265](https://github.com/OCMGR/ocmgr/pull/265))
+- Stop Verify showing OK when PostHog, Segment or Mixpanel sends an unexpected response ([#266](https://github.com/OCMGR/ocmgr/pull/266))
 
 ### Security
 
