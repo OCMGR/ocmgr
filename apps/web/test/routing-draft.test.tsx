@@ -128,7 +128,9 @@ it('prefills the form and saves supported activity filters in the rule shape', a
 it('shows a handed-over source the fixed list does not name', async () => {
   const { user } = mountAt('/settings?section=routing&rule=new&source=discord');
   expect(await screen.findByLabelText('Source')).toHaveValue('discord');
-  expect(screen.queryByText(/needs a member or a segment/)).toBeNull();
+  expect(
+    screen.queryByText(/Choose a source, a member, a segment or an organization tag/),
+  ).toBeNull();
   await user.type(screen.getByLabelText('Name'), 'Discord');
   await pickSlackTarget(user, 'C0WINS');
   await user.click(screen.getByRole('button', { name: 'Create rule' }));
@@ -184,11 +186,15 @@ it('does not offer Create for an all-sources rule with neither a member nor a se
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Everything');
   await pickSlackTarget(user, 'C0WINS');
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeEnabled();
-  // "All sources" is a member or segment rule; alone, the server would refuse it.
+  // A delay narrows the rule but cannot supply a trigger on its own.
+  await user.type(screen.getByLabelText('No reply after hours'), '24');
   await user.selectOptions(screen.getByLabelText('Source'), '');
   const create = screen.getByRole('button', { name: 'Create rule' });
   expect(create).toBeDisabled();
-  expect(create).toHaveAccessibleDescription(/needs a member or a segment/);
+  expect(screen.getByRole('button', { name: 'Send a test' })).toBeDisabled();
+  expect(create).toHaveAccessibleDescription(
+    /Choose a source, a member, a segment or an organization tag/,
+  );
   await user.click(screen.getByRole('button', { name: '+ Add condition' }));
   await user.click(screen.getByRole('menuitem', { name: 'Member' }));
   // A search box, not a list of every member: nothing is offered until a name is typed.
@@ -197,7 +203,9 @@ it('does not offer Create for an all-sources rule with neither a member nor a se
   await user.click(await screen.findByRole('option', { name: /Priya/ }));
   expect(screen.getByRole('combobox', { name: 'Member' })).toHaveDisplayValue(/Priya/);
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeEnabled();
-  expect(screen.queryByText(/needs a member or a segment/)).toBeNull();
+  expect(
+    screen.queryByText(/Choose a source, a member, a segment or an organization tag/),
+  ).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Remove condition: Member' }));
   await user.selectOptions(screen.getByLabelText('Event type'), 'joins or leaves a segment');
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeDisabled();

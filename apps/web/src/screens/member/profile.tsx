@@ -9,7 +9,7 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
-import { CustomFieldInput, Select, TextInput } from '../../ui/Field.js';
+import { CustomFieldInput, Select, Textarea, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, cx, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
@@ -143,9 +143,18 @@ export function Profile({
       sentence: undefined,
       derived: undefined,
     });
-  const [corrections, setCorrections] = useState<
-    Record<string, { value: string; previous: string[] }>
-  >({});
+  const [saved, setCorrections] = useState<Record<string, Correction>>({});
+  // Bridge the gap between a successful write and the next profile read.
+  // Keep the receipt only while the refreshed row agrees with the correction.
+  const corrections = Object.fromEntries(
+    Object.entries(saved).filter(
+      ([field, entry]) =>
+        entry.revision === revision ||
+        rows.some((row) => row.field === field && row.value.join(', ') === entry.value),
+    ),
+  );
+  // Once superseded, a receipt must not reappear if an old value comes back.
+  if (Object.keys(corrections).length !== Object.keys(saved).length) setCorrections(corrections);
   const revealControl =
     canWrite && member && hasAddresses ? (
       <Tooltip
@@ -227,21 +236,36 @@ export function Profile({
             member &&
             canCorrect(row) && (
               <WriteAccess>
-                {/* Reset sensitive drafts on Hide without replacing the focused reveal button. */}
+                {/* Reset sensitive drafts on Hide without replacing the focused reveal button. A
+                    refresh while addresses are shown reads them again and must keep the draft. */}
                 <CorrectValue
-                  key={String(addressesVisible)}
+                  key={String(revealed)}
                   memberId={member.memberId}
                   field={row.field}
                   value={row.value}
                   profile={member.profile ?? {}}
-                  onSaved={(value) => {
+                  pendingEdits={
+                    corrections[row.field]?.revision === revision
+                      ? corrections[row.field]?.edits
+                      : undefined
+                  }
+                  onSaved={(value, target, draft) => {
                     // Address-bearing edits must come from the refreshed server
                     // projection. A pending save can finish after Hide/unmount.
                     if (value.includes('@') || row.value.some((previous) => previous.includes('@')))
                       return;
+                    const prior = corrections[row.field];
                     setCorrections((old) => ({
                       ...old,
-                      [row.field]: { value, previous: old[row.field]?.previous ?? row.value },
+                      [row.field]: {
+                        revision,
+                        value,
+                        previous: prior?.previous ?? row.value,
+                        edits: {
+                          ...(prior?.revision === revision ? prior.edits : {}),
+                          [target]: draft,
+                        },
+                      },
                     }));
                   }}
                 />
@@ -249,7 +273,7 @@ export function Profile({
             )
           }
         >
-          <span>
+          <span className={row.field === 'bio' ? 'whitespace-pre-line' : undefined}>
             {row.value.length === 0 && !corrections[row.field] ? (
               <span className="text-muted">Cleared at source</span>
             ) : row.field === 'links' ? (
@@ -479,25 +503,36 @@ function editableFields(field: string): FragmentField[] {
     ? [field as FragmentField]
     : [];
 }
+interface Correction {
+  revision: number;
+  previous: string[];
+  value: string;
+  edits: Partial<Record<FragmentField, string>>;
+}
+
 function CorrectValue({
   memberId,
   field,
   value,
   profile,
+  pendingEdits,
   onSaved,
 }: {
   memberId: string;
   field: string;
   value: string[];
   profile: Record<string, string | string[]>;
-  onSaved: (value: string) => void;
+  pendingEdits: Correction['edits'] | undefined;
+  onSaved: (value: string, target: FragmentField, draft: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const fields = editableFields(field);
   const fieldValue = (target: FragmentField) =>
-    profileText(profile[target] ?? (fields.length === 1 ? value : ''));
-  const [draft, setDraft] = useState(() => fieldValue(fields[0] as FragmentField));
+    pendingEdits?.[target] ?? profileText(profile[target] ?? (fields.length === 1 ? value : ''));
   const [target, setTarget] = useState(fields[0] as FragmentField);
+  const [drafts, setDrafts] = useState<Partial<Record<FragmentField, string>>>({});
+  const draft = drafts[target] ?? fieldValue(target);
+  const Input = target === 'bio' ? Textarea : TextInput;
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: async ({ target, draft }: { target: FragmentField; draft: string }) =>
@@ -515,8 +550,17 @@ function CorrectValue({
               .map((f) => (f === target ? draft : fieldValue(f)))
               .filter(Boolean)
               .join(', '),
+        target,
+        draft,
       );
-      setOpen(false);
+      // Save one observation at a time. Leave another edited component open.
+      const other = fields.find(
+        (f) => f !== target && drafts[f] !== undefined && drafts[f] !== fieldValue(f),
+      );
+      if (other) {
+        setTarget(other);
+        setDrafts({ [other]: drafts[other] });
+      } else setOpen(false);
       // A first manual fragment can attach a new identity; every correction
       // rebuilds the profile and its derived memberships and displayed names.
       invalidate(client, [...PEOPLE_CHANGED, ['connections']]);
@@ -529,7 +573,8 @@ function CorrectValue({
         className="shrink-0 px-1! py-1!"
         aria-label={`Correct ${field}`}
         onClick={() => {
-          setDraft(fieldValue(target));
+          mutation.reset();
+          setDrafts({});
           setOpen(true);
         }}
       >
@@ -541,7 +586,7 @@ function CorrectValue({
       className="flex basis-full flex-wrap items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        mutation.mutate({ target, draft });
+        if (!mutation.isPending && draft.trim()) mutation.mutate({ target, draft });
       }}
     >
       {fields.length > 1 && (
@@ -552,7 +597,7 @@ function CorrectValue({
           onChange={(e) => {
             const next = e.target.value as FragmentField;
             setTarget(next);
-            setDraft(fieldValue(next));
+            mutation.reset();
           }}
         >
           {fields.map((f) => (
@@ -562,12 +607,20 @@ function CorrectValue({
           ))}
         </Select>
       )}
-      <TextInput
+      <Input
         autoFocus
         aria-label={`New ${field}`}
         disabled={mutation.isPending}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          // Textarea normalizes CRLF to LF. Keep the original line endings on edit.
+          const text = e.target.value;
+          const next =
+            target === 'bio' && fieldValue(target).includes('\r\n')
+              ? text.replaceAll('\n', '\r\n')
+              : text;
+          setDrafts({ ...drafts, [target]: next });
+        }}
         className="grow"
       />
       <Control type="submit" disabled={!draft.trim() || mutation.isPending}>
