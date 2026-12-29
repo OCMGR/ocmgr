@@ -723,6 +723,11 @@ function applyRows(
       bump('droppedRows');
       continue;
     }
+    // No readable timestamp, so there is no event to store.
+    if (stream.kind === 'activity' && record.activities.length === 0) {
+      bump('droppedRows');
+      continue;
+    }
     if (record.fragments.length > 0) bump('identities');
     // Where a person's rows disagree on a field that holds one value, the first
     // row counts. Two values would each look new to every later import.

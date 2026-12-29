@@ -407,6 +407,30 @@ describe('the activities stream', () => {
     }
   });
 
+  it('stores nothing from an activity file whose timestamp header it cannot read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-typo-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const cells = 'ct_1,Ada,ada@example.test,a@example.test,https://github.com/ada';
+      for (const mapping of ['commonroom-export', undefined]) {
+        await writeFile(
+          path,
+          'contact_token,full_name,email,emails,profiles,activity_timestmp,activity_type,service_name,message_text\n' +
+            `${cells},2026-08-01T10:04:00.000Z,post,slack,said in confidence`,
+        );
+        const { fragments, activities, labels, stats } = await page(path, { mapping });
+        expect({ fragments, activities, labels }).toEqual({
+          fragments: [],
+          activities: [],
+          labels: [],
+        });
+        expect(stats?.droppedRows).toBe(1);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the metadata the product reads, and nothing that reads like a sentence', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-keys-'));
     try {

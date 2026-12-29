@@ -19,6 +19,7 @@ import {
   preciseIsoTimestamp,
 } from '@ocmgr/core';
 import { MappingBudget } from './budget.js';
+import { csvActivityStreams, describesActivities } from './detect.js';
 import { foldHeader, type HeaderPlan, planHeaders } from './headers.js';
 import type { ColumnMapping, Mapping, StreamMapping } from './schema.js';
 import { isEmptyValue, TRANSFORMS } from './transforms.js';
@@ -285,10 +286,15 @@ function better(a: StreamDetection, b: StreamDetection | null): boolean {
  * them — a wrong `--mapping`, or a file from the same export that this mapping
  * does not cover (organizations, say).
  */
-export function detectStream(mapping: Mapping, headers: readonly string[]): StreamDetection | null {
+export function detectStream(
+  mapping: Mapping,
+  headers: readonly string[],
+  events = describesActivities(csvActivityStreams([mapping]), headers),
+): StreamDetection | null {
   const folded = new Set(headers.map(foldHeader));
   let best: StreamDetection | null = null;
   for (const [name, stream] of Object.entries(mapping.streams)) {
+    if (events && stream.kind !== 'activity') continue;
     // A header this shape of file cannot have settles the question before any
     // score is counted, and before an anchor can overrule one.
     if (stream.detect.excludes.some((h) => folded.has(foldHeader(h)))) continue;
@@ -329,9 +335,11 @@ export function detectExactMapping(
   headers: readonly string[],
 ): ExactMappingDetection | null {
   let best: ExactMappingDetection | null = null;
-  for (const mapping of [...mappings].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+  const all = [...mappings];
+  const events = describesActivities(csvActivityStreams(all), headers);
+  for (const mapping of all.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     if (mapping.format !== 'csv') continue;
-    const found = detectStream(mapping, headers);
+    const found = detectStream(mapping, headers, events);
     if (found === null) continue;
     if (better(found, best)) best = { ...found, mapping };
   }

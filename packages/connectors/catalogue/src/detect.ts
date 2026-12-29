@@ -155,6 +155,40 @@ export function proposeColumns(
   return offered(stream, matchColumns(stream, headers));
 }
 
+/** Every activity stream a CSV file could be read with. */
+export function csvActivityStreams(mappings: Iterable<Mapping>): StreamMapping[] {
+  return [...mappings]
+    .filter((mapping) => mapping.format === 'csv')
+    .flatMap((mapping) => Object.values(mapping.streams))
+    .filter((stream) => stream.kind === 'activity');
+}
+
+/**
+ * Whether these headers are a list of events, however many person columns stand
+ * beside them: a timestamp, near spellings included, and a header such as
+ * `activity_type` that an activity stream names. Read as people, such a file
+ * would keep an unrecognised message column on the member. Either header alone
+ * proves nothing, because a contacts file can have a custom one.
+ */
+export function describesActivities(
+  activities: readonly StreamMapping[],
+  headers: readonly string[],
+): boolean {
+  return activities.some((stream) => {
+    const columns = matchColumns(stream, headers);
+    const event = [stream.activity_id, stream.activity_type, stream.activity_ref];
+    return (
+      columns.some((column) => column.field !== null && column.field === stream.occurred_at) &&
+      columns.some(
+        (column) =>
+          column.how === 'exact' &&
+          event.includes(column.field ?? undefined) &&
+          words(column.header).has('activity'),
+      )
+    );
+  });
+}
+
 export interface MappingDetection {
   mapping: Mapping;
   name: string;
@@ -173,9 +207,12 @@ function rankMappings(
 ): MappingDetection | null {
   const folded = new Set(headers.map(foldHeader));
   const candidates: MappingDetection[] = [];
-  for (const mapping of mappings) {
+  const all = [...mappings];
+  const events = describesActivities(csvActivityStreams(all), headers);
+  for (const mapping of all) {
     if (mapping.format !== 'csv' || mapping.source_kind !== 'csv') continue;
     for (const [name, stream] of Object.entries(mapping.streams)) {
+      if (events && stream.kind !== 'activity') continue;
       if (stream.detect.excludes.some((header) => folded.has(foldHeader(header)))) continue;
       const columns = matchColumns(stream, headers);
       const ids = new Set(
