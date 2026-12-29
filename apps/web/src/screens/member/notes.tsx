@@ -4,7 +4,7 @@ import { api, unwrap } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
-import { mentionLabel } from '../../lib/mention-label.js';
+import { mentionLabel, selectedMentionIds } from '../../lib/mention-label.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, Select, Textarea } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
@@ -101,7 +101,7 @@ export function MemberNotes({
             targetId,
             body,
             requestId,
-            mentions: mentions.filter((m) => body.includes(`@${m.label}`)).map((m) => m.id),
+            mentions: selectedMentionIds(body, mentions, people.data),
           },
         }),
       ),
