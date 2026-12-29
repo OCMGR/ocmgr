@@ -18,7 +18,15 @@ function isBooleanFact(key: string): key is keyof typeof BOOLEAN_FACTS {
   return Object.hasOwn(BOOLEAN_FACTS, key);
 }
 
+function verificationEntry([key, value]: [string, unknown]): [string, unknown] {
+  const check = CHECKS[key];
+  if (key === 'timestampsNeedOffset' && check?.invert && typeof value === 'boolean')
+    return [check.label, !value];
+  return [key, value];
+}
+
 export function VerifyFacts({ result }: { result: Verification }) {
+  const entries = Object.entries(result.details).map(verificationEntry);
   return (
     <div
       className="flex flex-col gap-3 rounded-panel border border-rule bg-panel p-3"
@@ -35,7 +43,7 @@ export function VerifyFacts({ result }: { result: Verification }) {
         <span className="text-muted">{result.message}</span>
       </p>
       <dl className="flex flex-col gap-2">
-        {Object.entries(result.details).map(([key, value]) => (
+        {entries.map(([key, value]) => (
           <div key={key} className="flex min-w-0 items-start gap-2 text-fine">
             <span
               className={cx(
@@ -129,6 +137,7 @@ const CHECKS: Record<string, { label: string; code?: string; invert?: boolean }>
   teamIdMatches: { label: 'Pinned to the workspace its token belongs to' },
   manifestStale: { label: 'App manifest is up to date', invert: true },
   webhookConfigured: { label: 'Receive signed webhooks' },
+  timestampsNeedOffset: { label: 'Read the dates on threads and replies', invert: true },
   coverageVerified: { label: 'Coverage verified' },
 };
 

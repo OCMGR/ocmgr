@@ -52,8 +52,6 @@ const HISTORY_VERBS: Record<string, string> = {
 /** A source names its own types, so one can also be a name every object inherits. */
 export const historyVerb = (type: string): string =>
   Object.hasOwn(HISTORY_VERBS, type) ? (HISTORY_VERBS[type] as string) : eventVerb(type);
-const utcDay = localFormatter('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-export const shortDate = (value: string) => utcDay(new Date(value));
 const localMonth = localFormatter('en-GB', { month: 'long', year: 'numeric' });
 /**
  * Rows per page of history. Twenty-five fills the column beside the context
@@ -303,7 +301,7 @@ export function Contributions({
                               className="rounded-chip bg-wash px-1.5 py-0.5 text-fine"
                             >
                               Routed → {deliveryLabel(d)}
-                              {d.postedAt ? ` · ${shortDate(d.postedAt)}` : ''}
+                              {d.postedAt ? ` · ${localDayMonth(new Date(d.postedAt))}` : ''}
                             </a>
                           </Tooltip>
                         </div>

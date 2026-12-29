@@ -96,7 +96,7 @@ describe('on a hosted instance', () => {
     setHosting({
       status: 'past_due',
       state: 'grace',
-      readOnlyAt: '2026-08-15T00:00:00.000Z',
+      readOnlyAt: new Date(2026, 7, 15).toISOString(),
       message: 'The last payment failed. Update the payment method to keep using Datum.',
     });
     mountAt('/');

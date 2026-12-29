@@ -684,7 +684,7 @@ describe('capped member view totals', () => {
           total: 10000,
           totalCapped: true,
           estimatedTotal: 553214,
-          estimatedAt: '2026-12-11T20:00:00.000Z',
+          estimatedAt: new Date(2026, 11, 11, 20).toISOString(),
           limit: 25,
           sort: 'last_seen',
         }),

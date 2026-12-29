@@ -93,6 +93,23 @@ it('presents configuration choices consistently without suppressing required acc
   ]);
 });
 
+it.each([true, false])(
+  'shows Verint dates consistently when an offset is needed=%s',
+  (timestampsNeedOffset) => {
+    const details = { timestampsNeedOffset };
+    const label = 'Read the dates on threads and replies';
+    expect
+      .soft(checkRows(details, { kind: 'verint', paired: false }))
+      .toEqual([{ key: 'timestampsNeedOffset', label, ok: !timestampsNeedOffset }]);
+    render(<VerifyFacts result={{ ok: true, message: 'Checked', details }} />);
+    const row = screen.getByText(label).parentElement;
+    expect(row).toHaveTextContent(timestampsNeedOffset ? 'no' : 'yes');
+    expect(row?.querySelector('span')).toHaveClass(
+      timestampsNeedOffset ? 'bg-danger' : 'bg-healthy',
+    );
+  },
+);
+
 it('shows none for an empty permission list', () => {
   render(
     <VerifyFacts result={{ ok: true, message: 'Checked', details: { missingPermissions: [] } }} />,

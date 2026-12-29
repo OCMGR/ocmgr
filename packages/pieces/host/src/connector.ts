@@ -19,6 +19,7 @@ import {
   CRM_CLEAR_MODE_KEY,
   CrmClearMode,
   DATABASE_REFUSED_MESSAGE,
+  filterInstant,
   IngestValidationError,
   PIECE_GATEWAY_SECRET_MIN_LENGTH,
   PieceCredentialError,
@@ -29,7 +30,7 @@ import {
   verificationGuidance,
 } from '@ocmgr/core';
 import { z } from 'zod';
-import { currentCalendlyEvent } from './calendly-events.js';
+import { currentCalendlyEvent, listedCalendlyEventId } from './calendly-events.js';
 import { requireCalendlyAccount, resolveCalendlySetup } from './calendly-setup.js';
 import { PIECE_READ_DEADLINE_MS, PIECE_WEBHOOK_ADMISSION_MS } from './capacity.js';
 import type { PieceMapping } from './catalogue.js';
@@ -282,6 +283,11 @@ const eventValue = (
   return spec.default ?? null;
 };
 
+// Recording the event and walking its invitees must agree on the parent ID.
+function parentResourceId(mapping: PieceMapping, uri: string): string | null {
+  return mapping.id === 'calendly' ? listedCalendlyEventId(uri) : lastSegment(uri);
+}
+
 /**
  * The community events a page of a mapped event stream describes, written
  * by a piece mapping instead of a native connector.
@@ -297,14 +303,15 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
   for (const record of Array.isArray(records) ? records : [records]) {
     const rawId = jsonPointer(record, spec.id);
     let id = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId) : null;
-    if (id !== null && spec.id_transform === 'last_segment') id = lastSegment(id);
+    if (id !== null && spec.id_transform === 'last_segment') id = parentResourceId(m, id);
     const title = jsonPointer(record, spec.title);
     const start = jsonPointer(record, spec.starts_at);
     if (id === null || !/^[A-Za-z0-9._~-]{1,128}$/.test(id) || typeof title !== 'string') continue;
-    const startsAt = typeof start === 'string' ? new Date(start) : null;
-    if (startsAt === null || !Number.isFinite(startsAt.getTime())) continue;
+    // A time with no zone is UTC, whatever zone this process runs in.
+    const startsAt = filterInstant(start)?.at;
+    if (startsAt === undefined) continue;
     const end = spec.ends_at === undefined ? undefined : jsonPointer(record, spec.ends_at);
-    const endsAt = typeof end === 'string' ? new Date(end) : null;
+    const endsAt = filterInstant(end)?.at;
     const zone = spec.timezone === undefined ? undefined : jsonPointer(record, spec.timezone);
     const venue = eventValue(spec.venue, record);
     const status = spec.status === undefined ? 'scheduled' : eventValue(spec.status, record);
@@ -313,7 +320,7 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
       threadRef: `${spec.thread_prefix}${id}`,
       title: title.slice(0, 512),
       startsAt: startsAt.toISOString(),
-      endsAt: endsAt !== null && Number.isFinite(endsAt.getTime()) ? endsAt.toISOString() : null,
+      endsAt: endsAt?.toISOString() ?? null,
       timezone: typeof zone === 'string' && zone.length <= 64 ? zone : null,
       venue: venue === 'in_person' || venue === 'online' ? venue : 'unknown',
       platform:
@@ -374,11 +381,11 @@ export function mapPieceResult(
       ) {
         try {
           const url = new URL(String(props.$current_url)),
-            at = new Date(event.timestamp);
+            at = filterInstant(event.timestamp)?.at;
           if (
             ['http:', 'https:'].includes(url.protocol) &&
             url.hostname === ctx.config.presenceHost &&
-            Number.isFinite(+at) &&
+            at !== undefined &&
             +at <= Date.parse(ctx.now())
           )
             presence.push({
@@ -563,6 +570,7 @@ type FanOutState = z.infer<typeof FanOutState>;
 
 /** What a parent record is allowed to hand its children, and whether it may be walked. */
 function carried(
+  mapping: PieceMapping,
   each: Pick<NonNullable<Recipe['each']>, 'carry' | 'id_pattern' | 'id_transform'>,
   parent: unknown,
 ): Record<string, string> | null {
@@ -575,7 +583,7 @@ function carried(
     }
   }
   let id = out.id ?? null;
-  if (id !== null && each.id_transform === 'last_segment') id = lastSegment(id);
+  if (id !== null && each.id_transform === 'last_segment') id = parentResourceId(mapping, id);
   // The id goes into a URL path. A vendor's value that is not the reviewed shape
   // is not walked at all, rather than encoded into something that still routes.
   if (id === null || !reviewedPattern(each.id_pattern).test(id)) return null;
@@ -657,7 +665,7 @@ async function runFanOut(
       ? mapPieceResult(m, each.recipe.stream, fetched.records, ctx)
       : EMPTY_PAGE();
     const queue = fetched.records
-      .map((parent) => carried(each, parent))
+      .map((parent) => carried(m, each, parent))
       .filter((p): p is Record<string, string> => p !== null);
     // A vendor that ignored the page size would otherwise leave a cursor the
     // schema above refuses on every later tick: a walk stuck behind a generic
@@ -720,7 +728,7 @@ async function runFanOut(
       if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
         throw new Error('Invalid reply count in follow recipe');
       if (count === 0) return [];
-      const carry = carried(follow, { ...record(item), ocmgr_parent: head });
+      const carry = carried(m, follow, { ...record(item), ocmgr_parent: head });
       if (!carry) throw new Error('Invalid reply parent in follow recipe');
       return [carry];
     });

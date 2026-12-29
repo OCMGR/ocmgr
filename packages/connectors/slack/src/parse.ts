@@ -315,6 +315,10 @@ export interface UserFragmentOptions {
   fields?: Record<string, SlackProfileField> | null;
 }
 
+function nonblank(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 /**
  * Fragments for one user, from an export row or a Web API member object — the
  * two shapes agree on everything read here.
@@ -333,12 +337,15 @@ export function userFragments(
 ): IdentityFragment[] {
   const id = user.id;
   const p = user.profile ?? {};
-  const avatar = p.image_original ?? p.image_1024 ?? p.image_512 ?? p.image_192 ?? p.image_72;
+  const name = [user.real_name, p.real_name, p.display_name].find(nonblank);
+  const avatar = [p.image_original, p.image_1024, p.image_512, p.image_192, p.image_72].find(
+    nonblank,
+  );
   const at = profileObservedAt(user);
   const when = at !== undefined ? { observedAt: at } : {};
   const out = present([
     fragment(ctx, id, 'handle', user.name, when),
-    fragment(ctx, id, 'name', user.real_name ?? p.real_name ?? p.display_name, when),
+    fragment(ctx, id, 'name', name, when),
     fragment(ctx, id, 'email', p.email, { ...when, verified: options.emailVerified ?? true }),
     fragment(ctx, id, 'title', p.title, when),
     fragment(ctx, id, 'avatar_url', avatar, when),

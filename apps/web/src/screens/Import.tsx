@@ -2,6 +2,7 @@
 
 import {
   type ColumnProposal,
+  keepsUnknownColumn,
   proposalFor,
   proposeColumns,
 } from '@ocmgr/connector-catalogue/browser';
@@ -206,7 +207,15 @@ function ImportForm() {
                         setAccepted(false);
                       }}
                     >
-                      <option value="">Unmapped (custom value)</option>
+                      <option value="">
+                        {stream?.kind !== 'activity'
+                          ? 'Unmapped (custom value)'
+                          : keepsUnknownColumn(stream, column.header)
+                            ? column.header.trim() === 'title'
+                              ? 'Unmapped (kept if short)'
+                              : 'Unmapped (kept if it is an ID)'
+                            : 'Unmapped (left out)'}
+                      </option>
                       {proposal.fields.map((field) => (
                         <option key={field} value={field}>
                           {field}
@@ -248,7 +257,10 @@ function ImportForm() {
                   : 'Use suggested mapping'}
               </Control>
               <p className="text-fine text-muted">
-                You can edit any suggestion before accepting. Unmapped columns remain custom values.
+                You can edit any suggestion before accepting.{' '}
+                {stream?.kind === 'activity'
+                  ? 'Unmapped columns are left out because they could hold message text, except a short title and a few IDs.'
+                  : 'Unmapped columns remain custom values.'}{' '}
                 Accepting does not import rows yet.
               </p>
             </section>

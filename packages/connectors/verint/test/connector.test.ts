@@ -335,6 +335,34 @@ describe('Verint Community13 REST', () => {
     const result = await connector.verify(ctx);
     expect(result.ok).toBe(true);
     expect(JSON.stringify(result.details)).toContain('operator-declared');
+    expect(result.details).toMatchObject({ timestampsNeedOffset: false });
+  });
+  it.each([{ users: [] }, { users: [{ Id: 1 }] }])(
+    'leaves the offset check out without a sampled join date ($users)',
+    async ({ users }) => {
+      const { connector } = mock(doc('Users', users), doc('Forums', []));
+      const result = await connector.verify(ctx);
+      expect(result.ok).toBe(true);
+      expect(result.details).not.toHaveProperty('timestampsNeedOffset');
+    },
+  );
+  it('says during verification that timestamps with no zone need an offset', async () => {
+    const pages = () => [
+      doc('Users', [{ ...user(1), JoinDate: '2020-01-01T00:00:00' }]),
+      doc('Forums', [{ Id: 10, Name: 'Forum' }]),
+    ];
+    const unset = await mock(...pages()).connector.verify(ctx);
+    expect(unset).toMatchObject({ ok: true, details: { timestampsNeedOffset: true } });
+    expect(unset.message).toMatch(/sampled member join dates/i);
+    expect(unset.message).toContain(
+      'skips threads, replies and joins without a time zone until unqualifiedDateOffset is set',
+    );
+    const set = await mock(...pages()).connector.verify({
+      ...ctx,
+      config: { ...config, unqualifiedDateOffset: '+02:00' },
+    });
+    expect(set).toMatchObject({ ok: true, details: { timestampsNeedOffset: false } });
+    expect(set.message).not.toContain('unqualifiedDateOffset');
   });
 });
 

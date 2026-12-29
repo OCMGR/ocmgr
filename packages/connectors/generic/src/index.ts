@@ -118,6 +118,14 @@ export function genericDeliveryId(
 /** The mapping a generic source uses when it names none: the standard JSON format. */
 export const STANDARD_MAPPING_ID = 'generic-users-activities';
 
+/** Match applyJson's handling of a records pointer selecting one object or a list. */
+function standardActivities(config: GenericConfig, payload: unknown): readonly unknown[] {
+  if (config.manual || config.mapping !== STANDARD_MAPPING_ID) return [];
+  const selected = jsonPointer(payload, '/activities');
+  if (selected === undefined || selected === null) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
 /**
  * Why a standard-format payload's activity titles cannot be stored, or
  * `undefined` when they can (ADR 0037's amendment).
@@ -130,11 +138,7 @@ export const STANDARD_MAPPING_ID = 'generic-users-activities';
  * intake log shows. A custom mapping is the operator's own and is not checked.
  */
 export function standardTitleProblem(config: GenericConfig, payload: unknown): string | undefined {
-  if (config.manual || config.mapping !== STANDARD_MAPPING_ID) return undefined;
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const activities = (payload as { activities?: unknown }).activities;
-  if (!Array.isArray(activities)) return undefined;
-  for (const [index, activity] of activities.entries()) {
+  for (const [index, activity] of standardActivities(config, payload).entries()) {
     if (typeof activity !== 'object' || activity === null) continue;
     const title = (activity as { title?: unknown }).title;
     if (title === undefined || title === null) continue;
@@ -156,16 +160,14 @@ export function parseGenericPayload(raw: string): unknown {
 
 /** Standard push event metadata; attendance itself remains timestamped activity. */
 export const GenericCommunityEvent = CommunityEvent.pick({ startsAt: true }).extend({
-  id: z.string().min(1).max(512),
+  // The catalogue trims the registration's event_id and thread_ref too.
+  id: z.string().trim().min(1).max(512),
   name: ActivityTitle,
   capacity: z.int().positive(),
 });
 function standardEvents(config: GenericConfig, payload: unknown): CommunityEvent[] {
-  if (config.manual || config.mapping !== STANDARD_MAPPING_ID) return [];
-  const activities = jsonPointer(payload, '/activities');
-  if (!Array.isArray(activities)) return [];
   const events = new Map<string, CommunityEvent>();
-  for (const activity of activities) {
+  for (const activity of standardActivities(config, payload)) {
     const raw = jsonPointer(activity, '/event');
     if (raw === undefined) continue;
     const parsed = GenericCommunityEvent.safeParse(raw);

@@ -229,7 +229,7 @@ it('shows posted dates in the expanded delivery log', async () => {
           ruleName: 'Wins',
           destinationName: '#wins',
           status: 'sent',
-          postedAt: `2026-10-0${day}T12:30:00Z`,
+          postedAt: new Date(2026, 9, day, 12, 30).toISOString(),
         })),
         total: 2,
       }),
@@ -242,7 +242,7 @@ it('shows posted dates in the expanded delivery log', async () => {
   await waitFor(() => expect(log.querySelectorAll('time')).toHaveLength(2));
   expect(within(log).getByText('1 Oct 2026, 12:30')).toHaveAttribute(
     'datetime',
-    '2026-10-01T12:30:00Z',
+    new Date(2026, 9, 1, 12, 30).toISOString(),
   );
   expect(within(log).getByText('2 Oct 2026, 12:30')).toBeVisible();
 });

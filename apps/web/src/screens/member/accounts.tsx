@@ -3,14 +3,8 @@ import type { LinkExplanation, MemberReviewItem, Member as MemberView } from '..
 import { useCanWrite } from '../../api/permissions.js';
 import { useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
-import {
-  accountSource,
-  dayMonthYear,
-  externalIdFromLabel,
-  percent,
-  sourceName,
-} from '../../lib/language.js';
-import { ago } from '../../lib/since.js';
+import { accountSource, externalIdFromLabel, percent, sourceName } from '../../lib/language.js';
+import { ago, joinedDay } from '../../lib/since.js';
 import { Disclosure } from '../../ui/Disclosure.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Avatar, Control, Panel, Pill } from '../../ui/primitives.js';
@@ -87,7 +81,7 @@ export function LinkedAccounts({
                   accountSource(identity),
                   identity.firstSeen === undefined
                     ? undefined
-                    : `joined ${dayMonthYear(identity.firstSeen)}`,
+                    : `joined ${joinedDay(identity.firstSeen)}`,
                   identity.lastSeen === undefined
                     ? undefined
                     : `last seen ${ago(identity.lastSeen)}`,

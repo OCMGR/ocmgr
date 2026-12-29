@@ -12,12 +12,35 @@ it('maps a digit-only GitHub login to the same ref as its profile URL', () => {
   expect(TRANSFORMS.github_ref('https://github.com/12345')).toBe('github-login:12345');
 });
 
+it.each([
+  ['github_ref', 'HTTPS://github.com/person9', 'github:person9'],
+  ['twitter_ref', 'hTtP://x.com/person9', 'twitter:person9'],
+  ['linkedin_ref', 'Https://www.linkedin.com/in/person9', 'linkedin:person9'],
+  ['github_ref', 'HTTPS://x.com/person9', null],
+  ['github_ref', 'github.com/person9', 'github:person9'],
+] as const)('reads %s from %s', (transform, url, expected) => {
+  expect(TRANSFORMS[transform](url)).toBe(expected);
+});
+
+it.each([
+  ['https://api.calendly.com', null],
+  ['https://api.calendly.com/?page=1', null],
+  ['//api.calendly.com/#details', null],
+  ['https://api.calendly.com/scheduled_events/EV-1/?page=1', 'EV-1'],
+  ['scheduled_events/EV-1', 'EV-1'],
+  ['EV-1', 'EV-1'],
+  ['https://api.calendly.com/EV-1/..', null],
+])('extracts an ID only from a path in %s', (uri, expected) => {
+  expect(TRANSFORMS.last_segment(uri)).toBe(expected);
+});
+
 describe('datetime', () => {
   it.each(['UTC', 'America/New_York'])('keeps one-digit offsets under TZ=%s', (tz) => {
     process.env.TZ = tz;
     expect(TRANSFORMS.datetime('2026-03-03 11:23 +1:00')).toBe('2026-03-03T10:23:00.000Z');
     expect(TRANSFORMS.datetime('2026-03-03 11:23:00 +5:30')).toBe('2026-03-03T05:53:00.000Z');
     expect(TRANSFORMS.datetime('2026-03-03 11:23 -7')).toBe('2026-03-03T18:23:00.000Z');
+    expect(TRANSFORMS.datetime('6/1/2026 10:00 PM -7')).toBe('2026-06-02T05:00:00.000Z');
     expect(TRANSFORMS.datetime('2026-02-30 11:23 +1:00')).toBeNull();
     expect(TRANSFORMS.datetime('3-7-2026')).toBe('2026-03-07T00:00:00.000Z');
     expect(TRANSFORMS.datetime('Mar 3 2026')).toBe('2026-03-03T00:00:00.000Z');

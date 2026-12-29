@@ -26,6 +26,7 @@ import {
   detectExactMapping,
   detectStream,
   type HeaderPlan,
+  keepsUnknownColumn,
   loadCatalogue,
   type Mapping,
   MappingBudget,
@@ -55,7 +56,7 @@ import {
 } from './columns.js';
 import { CsvConfig, CsvCursor, serverPath } from './config.js';
 import { inputBinding } from './cursor.js';
-import { boundedHeaders, filesUnder, readHeader, readRows } from './read.js';
+import { boundedHeaders, filesUnder, MAX_REPORTED_HEADERS, readHeader, readRows } from './read.js';
 import { type CsvQuality, inspectRows, qualityHints } from './report.js';
 
 const EMPTY_QUALITY: CsvQuality = {
@@ -94,8 +95,10 @@ export interface CsvFileReport {
   stream: string | null;
   /** Mapping columns this file carries. */
   matched: string[];
-  /** Headers no alias claimed; their values become custom values. */
+  /** Headers no alias claimed; their values become custom values unless `leftOut` names them. */
   unknown: string[];
+  /** Unclaimed headers of an activity file, whose values are not stored. */
+  leftOut: string[];
   /** One column claimed by two headers — ambiguous, and reported rather than guessed. */
   ambiguous: Array<{ columnId: string; headers: string[] }>;
 }
@@ -311,6 +314,7 @@ export function createCsvConnector(
           file,
           ...nothing,
           unknown: [],
+          leftOut: [],
           proposal: proposalFor(catalogue.byId.values(), []),
           quality: rows ? EMPTY_QUALITY : null,
         });
@@ -322,6 +326,7 @@ export function createCsvConnector(
           file,
           ...nothing,
           unknown: [...headers],
+          leftOut: [],
           proposal: proposalFor(catalogue.byId.values(), headers),
           quality: rows ? await inspectRows(file, ctx.config, null) : null,
         });
@@ -340,6 +345,7 @@ export function createCsvConnector(
         stream: resolved.streamName,
         matched: [...resolved.plan.byColumnId.keys()].sort(),
         unknown: resolved.plan.unknown,
+        leftOut: leftOutHeaders(resolved),
         ambiguous: resolved.plan.duplicates,
       });
     }
@@ -360,6 +366,7 @@ export function createCsvConnector(
         return {
           ...report,
           unknown: boundedHeaders(report.unknown),
+          leftOut: boundedHeaders(report.leftOut),
           columns: columns(report.columns),
           proposal: { ...report.proposal, columns: columns(report.proposal.columns) },
         };
@@ -428,7 +435,20 @@ export function createCsvConnector(
         );
         const unmatched = d.files.filter((f) => f.stream === null);
         const matched = d.files.filter((f) => f.stream !== null);
-        const unknown = boundedHeaders([...new Set(matched.flatMap((f) => f.unknown))]);
+        const leftOut = boundedHeaders([...new Set(matched.flatMap((f) => f.leftOut))]);
+        const { byId } = catalogueFor(ctx.config, options);
+        const isActivity = (f: CsvFileReport): boolean =>
+          byId.get(f.mapping ?? '')?.streams[f.stream ?? '']?.kind === 'activity';
+        const unknown = boundedHeaders([
+          ...new Set(matched.filter((f) => !isActivity(f)).flatMap((f) => f.unknown)),
+        ]);
+        const kept = boundedHeaders([
+          ...new Set(
+            matched
+              .filter(isActivity)
+              .flatMap((f) => f.unknown.filter((h) => !f.leftOut.includes(h))),
+          ),
+        ]);
         const ambiguous = matched.flatMap((f) =>
           f.ambiguous.map(
             (a) => `${basename(f.file)}: ${a.headers.join(' and ')} both mean ${a.columnId}`,
@@ -461,6 +481,10 @@ export function createCsvConnector(
             (unknown.length > 0
               ? `; ${unknown.length} unrecognised column${unknown.length === 1 ? '' : 's'} kept as custom values: ${unknown.join(', ')}`
               : '') +
+            (kept.length > 0
+              ? `; unrecognised activity columns kept only where the value is a short title or an ID: ${kept.join(', ')}`
+              : '') +
+            (leftOut.length > 0 ? `; ${leftOutMessage(leftOut)}` : '') +
             (ambiguous.length > 0 ? `; AMBIGUOUS — ${ambiguous.join('; ')}` : ''),
           details: {
             ...quality,
@@ -479,7 +503,7 @@ export function createCsvConnector(
             ].sort(),
             matchedFiles: matched.length,
             skippedFiles: unmatched.map((f) => f.file),
-            unknownColumns: unknown,
+            unknownColumns: boundedHeaders([...new Set(matched.flatMap((f) => f.unknown))]),
             ambiguousColumns: ambiguous,
             files: d.files,
           },
@@ -589,6 +613,10 @@ export function createCsvConnector(
             })}.`,
           );
         }
+        if (row === 0) {
+          const leftOut = boundedHeaders(leftOutHeaders(resolved));
+          if (leftOut.length > 0) warnings.push(`${basename(file)}: ${leftOutMessage(leftOut)}.`);
+        }
         if (plan.duplicates.length > 0) {
           for (const d of plan.duplicates) {
             warnings.push(
@@ -695,6 +723,12 @@ function applyRows(
       bump('droppedRows');
       continue;
     }
+    bump('rejectedValues', record.rejected.length);
+    // No readable timestamp, so there is no event to store.
+    if (stream.kind === 'activity' && record.activities.length === 0) {
+      bump('droppedRows');
+      continue;
+    }
     if (record.fragments.length > 0) bump('identities');
     // Where a person's rows disagree on a field that holds one value, the first
     // row counts. Two values would each look new to every later import.
@@ -717,9 +751,19 @@ function applyRows(
       mappingBudget.charge(Buffer.byteLength(record.externalId) * custom.length, custom.length);
       out.labels.push(...labelsFor(record.externalId, custom, bump));
     }
-    bump('rejectedValues', record.rejected.length);
   }
 }
+
+/** Headers of an activity file that no column claims and whose values are not stored. */
+function leftOutHeaders({ stream, plan }: Pick<ResolvedFile, 'stream' | 'plan'>): string[] {
+  if (stream.kind !== 'activity') return [];
+  return plan.unknown.filter((header) => !keepsUnknownColumn(stream, header));
+}
+
+/** `headers` come from `boundedHeaders`, so a full list may not be the whole of it. */
+const leftOutMessage = (headers: readonly string[]): string =>
+  `${headers.length}${headers.length === MAX_REPORTED_HEADERS ? ' or more' : ''} unrecognised activity column${headers.length === 1 ? '' : 's'} not kept, ` +
+  `because ${headers.length === 1 ? 'it' : 'they'} could hold message text: ${headers.join(', ')}`;
 
 /** What `mapCsvRows` made of one browser batch. */
 export interface MappedCsvRows {

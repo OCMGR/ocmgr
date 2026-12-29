@@ -1,5 +1,5 @@
-import { useSearch } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
 import type { Connection, RoutingRule } from '../../api/client.js';
 import {
   useCreateRoutingRule,
@@ -140,6 +140,7 @@ export function useRoutingSettings({
   connections: Connection[];
 }) {
   const search = useSettingsSearch();
+  const navigate = useNavigate();
   const session = useSession();
   const rules = useRoutingRules(isOwner);
   const create = useCreateRoutingRule();
@@ -154,6 +155,11 @@ export function useRoutingSettings({
   const [added, setAdded] = useState<ConditionKey[]>(() => conditionsIn(fromSearch(search)));
   // Only the first sheet carries the hand-off; a later "New rule" starts blank.
   const [handedOff, setHandedOff] = useState(search.rule === 'new');
+  // The hand-off's form was closed or saved, so its address can go.
+  const [spent, setSpent] = useState(false);
+  // A blocked Back has already moved the browser to the page before this one. It
+  // returns a moment later, so replacing the entry then would replace that page's.
+  const leaveBlocked = useRef(false);
   /*
    * Whether the draft's source is the form's placeholder rather than a choice
    * somebody (or a hand-off) made. Until the connections load it is GitHub;
@@ -209,7 +215,36 @@ export function useRoutingSettings({
     setHandedOff(false);
     setDraft(blank());
     setAdded([]);
+    if (isOwner && handedOff && search.rule === 'new') setSpent(true);
   };
+
+  // The address still names the hand-off, so a reload would open its form again.
+  // Clear it once a save settles, because the leave guard blocks navigation until then.
+  useEffect(() => {
+    if (!spent) return;
+    if (search.rule !== 'new' || leaveBlocked.current) setSpent(false);
+    else if (sheet === null && !create.isPending && !update.isPending) {
+      setSpent(false);
+      void navigate({
+        to: '/settings',
+        search: ({
+          rule,
+          source,
+          type,
+          tone,
+          tag,
+          actor_tag,
+          segment,
+          member,
+          team,
+          uncarried,
+          ...rest
+        }) => ({ ...rest, section: 'routing' }),
+        hash: true,
+        replace: true,
+      });
+    }
+  }, [spent, search.rule, sheet, create.isPending, update.isPending, navigate]);
 
   const shownConditions = (['activityTag', 'actorTag', 'member', 'tone'] as const).filter(
     (k) => draft[k].length > 0 || added.includes(k),
@@ -309,6 +344,9 @@ export function useRoutingSettings({
     defaultSource,
     sheet,
     handedOff,
+    onLeaveBlocked: () => {
+      leaveBlocked.current = true;
+    },
     openCreate,
     openEdit,
     close,

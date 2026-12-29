@@ -449,16 +449,22 @@ export function createVerintConnector(
         const users = collection(ctx, await request(ctx, 'users', 0, userQuery(ctx)), 'Users', 0);
         const forums = collection(ctx, await request(ctx, 'forums', 0, forumQuery), 'Forums', 0);
         // Inspect representative dates without importing records or silently guessing timezone.
-        for (const row of users.rows) date(ctx, row.JoinDate);
+        let unzoned: boolean | undefined;
+        for (const row of users.rows) {
+          const joined = date(ctx, row.JoinDate, () => {
+            unzoned = true;
+          });
+          if (joined) unzoned ??= false;
+        }
         return {
           ok: true,
-          message:
-            'Verint user and forum lists are accessible; tenant version and full history coverage still require operator validation',
+          message: `Verint user and forum lists are accessible; tenant version and full history coverage still require operator validation${unzoned ? '. Some sampled member join dates have no time zone. An import skips threads, replies and joins without a time zone until unqualifiedDateOffset is set' : ''}`,
           details: {
             coverage,
             userCount: users.total,
             forumCount: forums.total,
             hiddenAccountsIncluded: ctx.config.includeHidden,
+            ...(unzoned !== undefined ? { timestampsNeedOffset: unzoned } : {}),
             emailVisible: users.rows.some((row) => Boolean(row.PrivateEmail || row.PublicEmail)),
           },
         };

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { currentCalendlyEvent } from '../src/calendly-events.js';
 import { pieceMapping } from '../src/catalogue.js';
-import { createPieceConnector } from '../src/connector.js';
+import { createPieceConnector, pieceEvents } from '../src/connector.js';
 import { context, fakeRuntime, stored } from './breadth-fakes.js';
 
 const EVENT = {
@@ -80,6 +80,17 @@ async function deliver(body: unknown, runtime = webhookRuntime()) {
 }
 
 describe('piece:calendly', () => {
+  it('skips hostname and collection URIs without an event ID', () => {
+    const events = pieceEvents(pieceMapping('calendly'), 'scheduled_events', [
+      { ...EVENT, uri: 'https://api.calendly.com' },
+      { ...EVENT, uri: 'https://api.calendly.com/' },
+      { ...EVENT, uri: 'https://api.calendly.com/scheduled_events/?page=1' },
+      { ...EVENT, uri: 'https://api.calendly.com/scheduled_events/EV-2/?page=1' },
+      EVENT,
+    ]);
+    expect(events.map((event) => event.externalId)).toEqual(['EV-2', 'EV-1']);
+  });
+
   it('records a booking and a cancellation on the invitee, never on an address', async () => {
     const booked = await deliver(delivery('invitee.created'));
     const cancelled = await deliver(delivery('invitee.canceled'));
@@ -274,6 +285,8 @@ describe('piece:calendly', () => {
           body: {
             collection: [
               EVENT,
+              { ...EVENT, uri: 'https://api.calendly.com/scheduled_events/' },
+              { ...EVENT, uri: 'https://api.calendly.com/scheduled_events/EV-1/invitees' },
               {
                 ...EVENT,
                 uri: 'https://api.calendly.com/scheduled_events/%2e%2e%2fusers',

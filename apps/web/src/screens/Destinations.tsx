@@ -40,7 +40,7 @@ import {
 import { useScreenScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
-import { ago } from '../lib/since.js';
+import { ago, localDate } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
@@ -1014,7 +1014,7 @@ function DeliveryStatus({
           </Control>
         </div>
       )}
-      {isOwner && !loading && (
+      {isOwner && !loading && ((waiting ?? 0) > 0 || state === 'Off') && (
         <div className="flex items-center justify-end gap-5 border-t border-rule px-4 py-2.5">
           {waiting !== undefined && waiting > 0 && (
             <Tooltip
@@ -1218,7 +1218,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           <p>
             {total
               ? `${counted(total, 'event')} will be sent to ${counted(destinations, 'destination')}.`
-              : `Nothing waiting since ${preset === 'custom' ? custom : since?.slice(0, 10)}.`}
+              : `Nothing waiting since ${since ? localDate(new Date(since)) : custom}.`}
           </p>
         )
       )}

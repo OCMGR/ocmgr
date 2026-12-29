@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConnectorContext, WebhookRequest } from '@ocmgr/core';
 import { BackfillPage, ConnectorRateLimitError } from '@ocmgr/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import {
   createVanillaConnector,
@@ -356,6 +356,39 @@ describe('Vanilla', () => {
     expect(await verified(context())).toBe(false);
     expect(await verified(context({ trustEmailConfirmed: true }))).toBe(true);
   });
+  it.each(['backfill', 'webhook'])('reads zoneless user dates as UTC on %s', async (path) => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      const user = {
+        userID: 7,
+        dateInserted: '2024-01-01 09:30:00',
+        dateUpdated: '2024-02-01T10:00:00',
+      };
+      const connector = createVanillaConnector({
+        fetch: mock((url) => (url.pathname.endsWith('/users') ? [user] : user)),
+      });
+      const page =
+        path === 'backfill'
+          ? await connector.backfill(context(), null)
+          : await handle(connector, context(), delivery('user_update', { userID: 7 }));
+      expect(page.fragments.find((f) => f.field === 'joined_at')).toMatchObject({
+        value: '2024-01-01T09:30:00.000Z',
+        observedAt: '2024-02-01T10:00:00.000Z',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it.each(['2024-01-01T00:00:00+00:00', '2024-01-01 00:00:00-08'])(
+    'keeps the exact join date %s used to deduplicate observations',
+    async (dateInserted) => {
+      const connector = createVanillaConnector({
+        fetch: mock(() => [{ userID: 7, dateInserted }]),
+      });
+      const page = await connector.backfill(context(), null);
+      expect(page.fragments.find((f) => f.field === 'joined_at')?.value).toBe(dateInserted);
+    },
+  );
   it('hydrates updated users and uses canonical email confirmation', async () => {
     const connector = createVanillaConnector({
       fetch: mock((url) => {
@@ -874,13 +907,26 @@ describe('Vanilla', () => {
       assertTransientPrivacy(first);
       const second = await connector.backfill(ctx, first.nextCursor);
       assertTransientPrivacy(second);
-      return second.activities[0]?.externalId;
+      return second.activities[0];
     };
-    const iso = await run('2024-01-01T09:30:00.000Z');
+    const iso = (await run('2024-01-01T09:30:00.000Z'))?.externalId;
     expect(iso).toBe('reaction:discussion:4:7:2:2024-01-01T09:30:00.000Z');
     // The same instant, three spellings a provider might switch between.
-    expect(await run('2024-01-01T09:30:00Z')).toBe(iso);
-    expect(await run('2024-01-01T09:30:00+00:00')).toBe(iso);
+    expect((await run('2024-01-01T09:30:00Z'))?.externalId).toBe(iso);
+    expect((await run('2024-01-01T09:30:00+00:00'))?.externalId).toBe(iso);
+    // With no zone it is UTC, wherever the process runs.
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      expect(await run('2024-01-01T09:30:00+00:00')).not.toHaveProperty('previousExternalIds');
+      expect(await run('2024-01-01 09:30:00')).toMatchObject({
+        externalId: iso,
+        previousExternalIds: ['reaction:discussion:4:7:2:2024-01-01T17:30:00.000Z'],
+      });
+      vi.stubEnv('TZ', 'UTC');
+      expect(await run('2024-01-01 09:30:00')).not.toHaveProperty('previousExternalIds');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it('defers rate limits without consuming a cursor or leaking provider responses', async () => {
     const connector = createVanillaConnector({

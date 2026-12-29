@@ -52,6 +52,22 @@ describe('JSON catalogue selectors', () => {
     for (let i = 0; i <= words.length - 12; i++)
       expect(persisted.includes(words.slice(i, i + 12))).toBe(false);
   });
+  it('keeps the fallback ID of an activity whose kept value looks like a placeholder', () => {
+    const value = mappingById('generic-users-activities');
+    const { activity_id: _, ...activities } = value.streams.activities ?? {};
+    const streams = { ...value.streams, activities };
+    // The samples expect the declared IDs that this mapping no longer reads.
+    const samples = value.samples.filter((sample) => sample.stream === 'users');
+    const mapping = parseMapping(JSON.stringify({ ...value, streams, samples }), 'inline.json');
+    const activity = { id: 'a1', userId: 'ada', type: 'message', occurredAt: ctx.observedAt };
+    const read = (extra: object) =>
+      applyJson(mapping, { activities: [{ ...activity, ...extra }] }, ctx).activities[0];
+    const context = { contentKey: 'p1' };
+    const kept = read({ threadId: 'NA', context: { ...context, visibility: 'unknown' } });
+    expect(kept).toMatchObject({ payload: { thread: 'NA' }, context: { visibility: 'unknown' } });
+    expect(kept?.externalId).toBe(read({ context })?.externalId);
+    expect(read({ threadId: 'NB', context })?.externalId).not.toBe(kept?.externalId);
+  });
   it('names a tag or a segment by its value, as the CSV importer does', () => {
     const value = mappingById('generic-users-activities');
     const streams = structuredClone(value.streams);

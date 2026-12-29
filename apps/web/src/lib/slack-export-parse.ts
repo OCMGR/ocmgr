@@ -122,10 +122,19 @@ async function inflate(file: File) {
 }
 
 /** The entry is gone before its JSON is parsed: the text and its rows are never both held. */
-function takeRows(entries: Map<string, Uint8Array>, path: string): Row[] {
+function takeRows(
+  entries: Map<string, Uint8Array>,
+  path: string,
+  kind: 'manifest' | 'messages' = 'manifest',
+): Row[] {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(entries.get(path));
   entries.delete(path);
-  const value: unknown = JSON.parse(text);
+  let value: unknown = JSON.parse(text);
+  // parseMessages treats an empty wrapper as malformed. A flat empty array is valid.
+  if (kind === 'messages' && value !== null && typeof value === 'object' && 'messages' in value) {
+    const { messages } = value;
+    if (Array.isArray(messages) && messages.length > 0) value = messages;
+  }
   if (
     !Array.isArray(value) ||
     value.some((row) => !row || typeof row !== 'object' || Array.isArray(row))
@@ -263,7 +272,7 @@ async function* archiveBatches(
       continue;
     }
     const channel = { id: found.id as string, name: found.name as string };
-    const rows = withoutBots(takeRows(entries, path), bots);
+    const rows = withoutBots(takeRows(entries, path, 'messages'), bots);
     for (const [position, row] of rows.entries()) {
       const length = encode(row).length;
       if (length > 700 * 1024)

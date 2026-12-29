@@ -1320,7 +1320,7 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       )}
       {sink.archivedAt && (
         <p className="text-fine text-muted">
-          Archived on {sink.archivedAt.slice(0, 10)}. Delivery history is retained and erasures are
+          Archived on {dayMonthYear(sink.archivedAt)}. Delivery history is retained and erasures are
           still owed.
         </p>
       )}

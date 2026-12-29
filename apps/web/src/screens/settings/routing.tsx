@@ -843,6 +843,7 @@ export function Routing({
       <SettingsLeaveGuard
         dirty={sheet !== null && (draft.name !== '' || draft.channel !== '')}
         pending={create.isPending || update.isPending}
+        onBlocked={state.onLeaveBlocked}
       />
 
       {archiving !== null && (

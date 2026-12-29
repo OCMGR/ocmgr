@@ -164,14 +164,36 @@ export const zone = () =>
 /** The same zone by name, for a log's footer: "Europe/London". */
 export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');
 
-const utcMonthYear = new Intl.DateTimeFormat('en-GB', {
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
+// Imports store a day without a time at UTC midnight. Other first sightings
+// belong on the same local calendar as the activity that recorded them.
+function joinDate(options: Intl.DateTimeFormatOptions) {
+  const local = localFormatter('en-GB', options);
+  const utc = localFormatter('en-GB', { ...options, timeZone: 'UTC' });
+  return (value?: string) => {
+    if (!value) return '—';
+    const date = new Date(value);
+    return date.getTime() % DAY_MS === 0 ? utc(date) : local(date);
+  };
+}
 
-export function monthYear(value?: string) {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Invalid Date' : utcMonthYear.format(date);
+export const monthYear = joinDate({ month: 'short', year: 'numeric' });
+export const joinedDay = joinDate({ day: 'numeric', month: 'short', year: 'numeric' });
+
+// Keep in sync with engine/time-zones.ts. Postgres reads these as fixed offsets.
+const ABBREVIATIONS = new Set(
+  'ACT ART AST BST CET CST EAT EET EST HST IST JST MET MST NST PST WET'.split(' '),
+);
+
+const canonicalZone = (zone: string) => {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    return zone;
+  }
+};
+/** Whether two names mean one zone: Asia/Kolkata and Asia/Calcutta do. */
+export function sameZone(a: string, b: string) {
+  if (a === b) return true;
+  if (ABBREVIATIONS.has(a.toUpperCase()) || ABBREVIATIONS.has(b.toUpperCase())) return false;
+  return canonicalZone(a) === canonicalZone(b);
 }

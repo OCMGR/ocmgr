@@ -19,9 +19,11 @@ import {
   preciseIsoTimestamp,
 } from '@ocmgr/core';
 import { MappingBudget } from './budget.js';
+import { csvActivityStreams, describesActivities } from './detect.js';
 import { foldHeader, type HeaderPlan, planHeaders } from './headers.js';
 import type { ColumnMapping, Mapping, StreamMapping } from './schema.js';
 import { isEmptyValue, TRANSFORMS } from './transforms.js';
+import { isShortMetadata, keepsUnknownColumn } from './unknown-columns.js';
 
 export interface ApplyContext {
   connectionId: string;
@@ -157,9 +159,9 @@ function* rawValuesFor(cell: string, column: ColumnMapping, budget: MappingBudge
   }
 }
 
-function transformed(raw: string, column: ColumnMapping): string | null {
+function transformed(raw: string, column: ColumnMapping, keepPlaceholder = false): string | null {
   const trimmed = raw.trim();
-  if (trimmed.length === 0 || isEmptyValue(trimmed)) return null;
+  if (trimmed.length === 0 || (!keepPlaceholder && isEmptyValue(trimmed))) return null;
   let value = column.transform === undefined ? trimmed : TRANSFORMS[column.transform](trimmed);
   if (value === null) return null;
   // A closed table: a word it does not name is dropped, never passed through.
@@ -167,6 +169,36 @@ function transformed(raw: string, column: ColumnMapping): string | null {
     value = Object.hasOwn(column.map, value) ? (column.map[value] ?? null) : null;
   if (value === null) return null;
   return column.prefix === undefined ? value : `${column.prefix}${value}`;
+}
+
+/**
+ * Whether a JSON activity's cell means what it says although it looks like a
+ * placeholder: `NA` can be the ID of an event, a thread or a post, and `unknown`
+ * is one of the visibilities. The other placeholders stay empty in an ID too. A
+ * sender's template writes `null`, `None` or `undefined` for a field it does not
+ * have, and keeping that would join every such activity into one thread.
+ */
+function keepsPlaceholder(
+  mapping: Mapping,
+  stream: StreamMapping,
+  columnId: string,
+  column: ColumnMapping,
+  cell: string,
+): boolean {
+  if (mapping.format !== 'json' || stream.kind !== 'activity' || column.split !== undefined)
+    return false;
+  const value = cell.trim();
+  const context = stream.activity_context;
+  if (value === 'unknown') return columnId === context?.visibility_from;
+  if (value.toUpperCase() !== 'NA') return false;
+  return (
+    columnId === context?.content_from ||
+    columnId === context?.target_content_from ||
+    columnId === context?.target_identity_from ||
+    column.custom_key === 'event_id' ||
+    column.custom_key === 'thread_ref' ||
+    column.custom_key === 'thread'
+  );
 }
 
 /** Cell for a column id, as the file wrote it; `''` when the file has no such column. */
@@ -284,10 +316,15 @@ function better(a: StreamDetection, b: StreamDetection | null): boolean {
  * them — a wrong `--mapping`, or a file from the same export that this mapping
  * does not cover (organizations, say).
  */
-export function detectStream(mapping: Mapping, headers: readonly string[]): StreamDetection | null {
+export function detectStream(
+  mapping: Mapping,
+  headers: readonly string[],
+  events = describesActivities(csvActivityStreams([mapping]), headers),
+): StreamDetection | null {
   const folded = new Set(headers.map(foldHeader));
   let best: StreamDetection | null = null;
   for (const [name, stream] of Object.entries(mapping.streams)) {
+    if (events && stream.kind !== 'activity') continue;
     // A header this shape of file cannot have settles the question before any
     // score is counted, and before an anchor can overrule one.
     if (stream.detect.excludes.some((h) => folded.has(foldHeader(h)))) continue;
@@ -328,9 +365,11 @@ export function detectExactMapping(
   headers: readonly string[],
 ): ExactMappingDetection | null {
   let best: ExactMappingDetection | null = null;
-  for (const mapping of [...mappings].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+  const all = [...mappings];
+  const events = describesActivities(csvActivityStreams(all), headers);
+  for (const mapping of all.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     if (mapping.format !== 'csv') continue;
-    const found = detectStream(mapping, headers);
+    const found = detectStream(mapping, headers, events);
     if (found === null) continue;
     if (better(found, best)) best = { ...found, mapping };
   }
@@ -367,6 +406,8 @@ export function applyRecord(
   /** Every mapped value, in column order, for the row hash and the dedupe key. */
   const mappedByColumn = new Map<string, string[]>();
   const keyOverrides = new Map<string, string[]>();
+  /** Columns whose value `keepsPlaceholder` kept. */
+  const keptPlaceholders: string[] = [];
 
   const emit = (field: IdentityFragment['field'], value: string, verified: boolean): void => {
     budget.text(value, 1);
@@ -390,8 +431,10 @@ export function applyRecord(
     if (index === undefined) continue;
     const cell = row[index] ?? '';
     const values: string[] = [];
+    const keepPlaceholder = keepsPlaceholder(mapping, stream, columnId, column, cell);
+    if (keepPlaceholder) keptPlaceholders.push(columnId);
     for (const raw of rawValuesFor(cell, column, budget)) {
-      const value = transformed(raw, column);
+      const value = transformed(raw, column, keepPlaceholder);
       if (value === null) {
         const t = raw.trim();
         // Only a cell that held *something* is a rejection worth reporting;
@@ -459,16 +502,26 @@ export function applyRecord(
     for (const match of plan.matches) {
       if (match.columnId !== null) continue;
       const header = match.header.trim();
-      if (header.length === 0) continue;
+      if (header.length === 0 || !keepsUnknownColumn(stream, header)) continue;
       const value = (row[match.index] ?? '').trim();
       if (value.length === 0 || isEmptyValue(value)) continue;
+      if (stream.kind === 'activity' && !isShortMetadata(header, value)) {
+        // Counted, without carrying what the cell said.
+        rejected.push({ columnId: header, value: '', index: match.index });
+        continue;
+      }
       budget.text(header);
       budget.text(value, 1);
       custom.push({ kind: 'custom', key: header, value, header: match.header });
     }
   }
 
-  const keys = keyOverrides.size ? new Map([...mappedByColumn, ...keyOverrides]) : mappedByColumn;
+  const keys =
+    keyOverrides.size || keptPlaceholders.length
+      ? new Map([...mappedByColumn, ...keyOverrides])
+      : mappedByColumn;
+  // Fallback IDs were made without these values. An activity sent again must keep its ID.
+  for (const columnId of keptPlaceholders) keys.delete(columnId);
   const hashParts = [...keys.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([columnId, values]) => [columnId, ...values]);
@@ -678,8 +731,15 @@ function activityFor(
     const rule = stream.activity_context;
     const value = (id: string | undefined) => (id === undefined ? undefined : mapped.get(id)?.[0]);
     const contentKey = value(rule.content_from);
-    const targetContentKey = value(rule.target_content_from);
-    const targetIdentityExternalId = value(rule.target_identity_from);
+    const kind = rule.kind ?? value(rule.kind_from);
+    // With no content key or kind, a target of `NA` is an unfilled reply, not a broken one.
+    const target = (id: string | undefined) => {
+      const found = value(id);
+      const incomplete = contentKey === undefined || kind === undefined;
+      return found !== undefined && incomplete && isEmptyValue(found) ? undefined : found;
+    };
+    const targetContentKey = target(rule.target_content_from);
+    const targetIdentityExternalId = target(rule.target_identity_from);
     if (contentKey)
       context = ActivityContext.parse({
         version: 1,
@@ -688,7 +748,7 @@ function activityFor(
         ...(targetContentKey || targetIdentityExternalId
           ? {
               response: {
-                kind: rule.kind ?? value(rule.kind_from),
+                kind,
                 ...(targetContentKey ? { targetContentKey } : {}),
                 ...(targetIdentityExternalId ? { targetIdentityExternalId } : {}),
               },
@@ -710,10 +770,11 @@ function activityFor(
     // Keep milliseconds in the fallback ID hash above so re-imports retain their IDs.
     occurredAt: preciseIsoTimestamp(occurredCell, occurredAt),
     ...(ref.length > 0 ? { ref } : {}),
-    // The row's unstorable columns become the activity's payload rather than
-    // being reported and dropped: on an activity they are not member
-    // attributes waiting for a field, they are what the activity *was* — the
-    // service it happened on, the segment it was tagged with.
+    // The columns the mapping names under a `custom_key` become the activity's
+    // payload rather than being reported and dropped: on an activity they are
+    // not member attributes waiting for a field, they are what the activity
+    // *was*, such as the service it happened on. A header the mapping does not
+    // name is left out (`keepsUnknownColumn`).
     //
     // On an identity row they are the opposite — a segment, a renewal quarter,
     // a phone number — and are reported as having nowhere to be stored. Hiding

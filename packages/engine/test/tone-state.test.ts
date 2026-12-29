@@ -223,6 +223,19 @@ describe('tone evaluation refusals are classified, not INTERNAL', () => {
     });
     expect(classified.message).not.toContain('private words');
   });
+  it('refuses conflicting duplicate CSV headings and accepts either column order', () => {
+    const id = '12345678-1234-4567-8123-123456789012';
+    const other = '12345678-1234-4567-8123-123456789013';
+    expect(() => parseToneLabels(`event_id,label,label\n${id},negative,positive`)).toThrow(
+      'Invalid tone labels',
+    );
+    expect(() => parseToneLabels(`event_id,label,event_id\n${id},neutral,${other}`)).toThrow(
+      'Invalid tone labels',
+    );
+    expect(parseToneLabels(`label,event_id\nneutral,${id}`)).toEqual([
+      { event_id: id, label: 'neutral' },
+    ]);
+  });
   it('an unreadable labels file is USAGE', () => {
     let error: unknown;
     try {

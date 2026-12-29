@@ -3,6 +3,7 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   connectorRetryAfterMs,
+  filterInstant,
   type IdentityFragment,
   JourneyDefinition,
   JourneyProgress,
@@ -368,8 +369,8 @@ async function tightPage(ctx: ConnectorContext<TK>, c: TKCursor | null, probe = 
       at: log.occurred_at,
     });
     if (!parsed.success) throw bad();
-    const created = Date.parse(String(log.created_at));
-    if (!Number.isFinite(created)) throw bad();
+    const created = filterInstant(log.created_at)?.at.getTime();
+    if (created === undefined) throw bad();
     if (created < w.from || created > w.until) continue;
     const fields = profileFragments(ctx, member.data, id);
     if (fields.length) profiles.set(id, fields);
