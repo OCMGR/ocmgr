@@ -203,6 +203,9 @@ describe('targeted selection (scripts/ci-changed.mjs)', () => {
     expect(here(['test/ci-gates.test.ts']).projects).toEqual(
       expect.arrayContaining(['@ocmgr/repo (integration)', '@ocmgr/repo (unit)']),
     );
+    expect(here(['apps/web/src/lib/filter-url.ts']).projects).toContain(
+      '@ocmgr/repo (integration)',
+    );
     // The matcher's core runs nearly everything, because nearly everything uses it.
     expect(here(['packages/core/src/index.ts']).projects.length).toBeGreaterThan(
       projects.length / 2,

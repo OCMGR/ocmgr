@@ -524,6 +524,7 @@ export const SendSinkTestInput = z
     member_id: z
       .string()
       .min(1)
+      .refine((id) => id.trim() !== '', 'Provide a member ID.')
       .optional()
       .describe(
         'The member to upsert, on a sink whose subject is `member`. This writes a real record into a real CRM — one person, now — which is why the tool is admin and why there is a cooldown of a minute between tests.',

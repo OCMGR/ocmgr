@@ -683,6 +683,7 @@ export const BulkUnmergeFilter = z
       ),
     method: z
       .string()
+      .refine((method) => method.trim() !== '', 'Provide a merge method or omit it.')
       .optional()
       .describe('Only merges decided this way: `deterministic`, `probabilistic`, `manual`.'),
     since: z.iso
