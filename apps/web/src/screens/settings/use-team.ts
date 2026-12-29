@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSetWorkspaceSettings, useWorkspaceSettings } from '../../api/queries.js';
+import { useDraftField } from '../../lib/use-draft-field.js';
 import { useToast } from '../../ui/Toast.js';
 
 /**
@@ -13,28 +14,27 @@ export function useTeamSettings() {
   const settings = useWorkspaceSettings();
   const save = useSetWorkspaceSettings();
   const toast = useToast();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [hours, setHours] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
   const current = settings.data;
   const domains = current?.teamDomains ?? [];
-  const text = draft ?? domains.join('\n');
-  const slaText = hours ?? String(current?.replySlaHours ?? 4);
-  const dirty = text !== domains.join('\n') || slaText !== String(current?.replySlaHours ?? 4);
+  const domainField = useDraftField(domains.join('\n'));
+  const hoursField = useDraftField(String(current?.replySlaHours ?? 4));
   return {
     settings,
     save,
     toast,
-    draft,
-    setDraft,
-    setHours,
     failure,
     setFailure,
     current,
     domains,
-    text,
-    slaText,
-    dirty,
+    domainField,
+    hoursField,
+    dirty: domainField.dirty || hoursField.dirty,
+    reset: () => {
+      domainField.reset();
+      hoursField.reset();
+      setFailure(null);
+    },
   };
 }

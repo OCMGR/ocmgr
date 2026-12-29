@@ -163,3 +163,22 @@ it('does not expose scope settings to non-owners', async () => {
   expect(screen.queryByLabelText('Space IDs')).toBeNull();
   expect(recorded.some((r) => r.path === '/v1/connections/c1' || r.method === 'PATCH')).toBe(false);
 });
+
+it('keeps equivalent space lists clean and restart available', async () => {
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({
+        id: 'c1',
+        config: { networkId: 'test', spaceIds: ['space-a', 'space-b'] },
+      }),
+    ),
+  );
+  const { user } = mountAt('/sources/c1?tab=settings');
+  const input = await screen.findByLabelText('Space IDs');
+  await user.clear(input);
+  await user.paste(' space-b\nspace-a\nspace-b\n');
+  expect(screen.getByRole('button', { name: 'Save scope' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Restart import' })).toBeEnabled();
+  await user.click(screen.getByRole('link', { name: 'Overview' }));
+  await waitFor(() => expect(screen.queryByLabelText('Space IDs')).toBeNull());
+});

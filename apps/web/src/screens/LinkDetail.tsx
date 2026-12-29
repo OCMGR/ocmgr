@@ -5,7 +5,7 @@
  */
 
 import { useNavigate, useParams } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   bare,
   type TrackedLink,
@@ -17,6 +17,7 @@ import {
 import { useCanWrite } from '../api/permissions.js';
 import { useSegments } from '../api/segments.js';
 import { webHref } from '../lib/href.js';
+import { useDraftField } from '../lib/use-draft-field.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
 import { useCopy, useShareLink } from '../ui/Copy.js';
 import { Select, Textarea } from '../ui/Field.js';
@@ -231,9 +232,7 @@ function Body({ link }: { link: TrackedLink }) {
 function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
   const update = useUpdateTrackedLink();
   const toast = useToast();
-  const [text, setText] = useState(link.note ?? '');
-  useEffect(() => setText(link.note ?? ''), [link.note]);
-  const dirty = text.trim() !== (link.note ?? '');
+  const { value: text, setValue: setText, dirty, conflict, reset } = useDraftField(link.note ?? '');
   return (
     <section className="flex flex-col gap-2">
       <label htmlFor="link-note" className="text-title font-semibold text-ink">
@@ -248,6 +247,12 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
         maxLength={2000}
         className="w-full"
       />
+      {!disabled && conflict && (
+        <p role="alert">
+          The note changed while you were editing. Save to replace it or cancel to see the latest
+          note.
+        </p>
+      )}
       {!disabled && dirty && (
         <div className="flex gap-2">
           <Control
@@ -255,9 +260,12 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
             disabled={update.isPending}
             onClick={() =>
               update.mutate(
-                { id: link.id, body: { note: text.trim() === '' ? null : text.trim() } },
+                { id: link.id, body: { note: text.trim() === '' ? null : text } },
                 {
-                  onSuccess: () => toast({ message: 'Note saved' }),
+                  onSuccess: () => {
+                    reset();
+                    toast({ message: 'Note saved' });
+                  },
                   onError: (error) => toast({ message: error.message, tone: 'error' }),
                 },
               )
@@ -265,7 +273,7 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
           >
             {update.isPending ? 'Saving…' : 'Save note'}
           </Control>
-          <Control variant="ghost" onClick={() => setText(link.note ?? '')}>
+          <Control variant="ghost" disabled={update.isPending} onClick={reset}>
             Cancel
           </Control>
         </div>

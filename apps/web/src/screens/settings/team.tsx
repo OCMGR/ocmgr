@@ -29,15 +29,13 @@ export function Team({ isOwner }: { isOwner: boolean }) {
     settings,
     save,
     toast,
-    draft,
-    setDraft,
-    setHours,
+    domainField,
+    hoursField,
+    reset,
     failure,
     setFailure,
     current,
     domains,
-    text,
-    slaText,
     dirty,
   } = useTeamSettings();
 
@@ -66,13 +64,13 @@ export function Team({ isOwner }: { isOwner: boolean }) {
         >
           <Textarea
             mono
-            value={text}
-            onChange={(e) => setDraft(e.target.value)}
+            value={domainField.value}
+            onChange={(e) => domainField.setValue(e.target.value)}
             spellCheck={false}
             disabled={!isOwner || settings.data === undefined || save.isPending}
           />
         </Field>
-        {!settings.isPending && !settings.isError && domains.length === 0 && draft === null && (
+        {!settings.isPending && !settings.isError && domains.length === 0 && !domainField.dirty && (
           <p className="text-base text-ink">
             No team domains set. Members with the team tag still count as staff.
           </p>
@@ -92,8 +90,8 @@ export function Team({ isOwner }: { isOwner: boolean }) {
               aria-label="Flag unanswered questions after"
               aria-describedby={failure === HOURS_ERROR ? 'team-error' : undefined}
               aria-invalid={failure === HOURS_ERROR || undefined}
-              value={slaText}
-              onChange={(e) => setHours(e.target.value)}
+              value={hoursField.value}
+              onChange={(e) => hoursField.setValue(e.target.value)}
               inputMode="numeric"
               disabled={!isOwner || settings.data === undefined || save.isPending}
               className="w-[88px]"
@@ -115,18 +113,17 @@ export function Team({ isOwner }: { isOwner: boolean }) {
       {!isOwner && (
         <p className="text-base text-muted">Only a workspace owner can change these settings.</p>
       )}
+      {(domainField.conflict || hoursField.conflict) && (
+        <p role="alert">
+          Workspace settings changed while you were editing. Save to replace the fields you edited
+          or cancel to see the latest values.
+        </p>
+      )}
       <ErrorLine id="team-error">{failure}</ErrorLine>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-fine text-muted">Changes apply to everyone in this workspace.</p>
         <div className="flex items-center gap-2">
-          <Control
-            disabled={!dirty || save.isPending}
-            onClick={() => {
-              setDraft(null);
-              setHours(null);
-              setFailure(null);
-            }}
-          >
+          <Control disabled={!dirty || save.isPending} onClick={reset}>
             Cancel
           </Control>
           <Control
@@ -134,7 +131,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
             disabled={!isOwner || !dirty || save.isPending || settings.data === undefined}
             onClick={() => {
               setFailure(null);
-              const parsed = Number(slaText);
+              const parsed = Number(hoursField.value);
               const hoursChanged = parsed !== current?.replySlaHours;
               if (
                 hoursChanged &&
@@ -143,7 +140,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
                 setFailure(HOURS_ERROR);
                 return;
               }
-              const teamDomains = text
+              const teamDomains = domainField.value
                 .split(/[\n,\s]+/)
                 .map((d) => d.trim())
                 .filter((d) => d !== '');
@@ -155,8 +152,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
                   ...(hoursChanged ? { replySlaHours: parsed } : {}),
                 })
                 .then(() => {
-                  setDraft(null);
-                  setHours(null);
+                  reset();
                   toast({
                     message: 'Saved.',
                     detail: 'Every count on every screen has been recalculated.',
