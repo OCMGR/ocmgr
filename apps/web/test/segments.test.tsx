@@ -994,6 +994,24 @@ describe('the filter builder', () => {
     expect(requestsTo('/v1/segments/seg-1').some((r) => r.method === 'PATCH')).toBe(false);
   });
 
+  it('asks before discarding a second edit made after a save', async () => {
+    server.use(http.patch('/v1/segments/seg-1', () => HttpResponse.json(SEGMENTS[0])));
+    const { user, router } = mountAt('/segments?open=seg-1&tab=filter');
+    const rename = async (value: string) => {
+      const name = await screen.findByLabelText('Name');
+      await waitFor(() => expect(name).toHaveValue(SEGMENTS[0]?.name));
+      fireEvent.change(name, { target: { value } });
+    };
+    await rename('First');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(router.state.location.search).toHaveProperty('tab', 'members'));
+    await act(() => router.navigate({ to: '/segments', search: { open: 'seg-1', tab: 'filter' } }));
+    await rename('Second');
+    act(() => void router.navigate({ to: '/members' }));
+    expect(await screen.findByText('Discard changes?')).toBeVisible();
+    expect(router.state.location.pathname).toBe('/segments');
+  });
+
   it('clears a description somebody emptied, rather than keeping the old one', async () => {
     const { user } = mountAt('/segments?open=seg-1&tab=filter');
     const box = await screen.findByPlaceholderText('People we would ask to speak at the meetup');

@@ -770,6 +770,8 @@ function Detail({
    * `PATCH` is in flight. Cancel clears the guard to restore the saved filter.
    */
   const [seeded, setSeeded] = useState<string | null>(null);
+  /** Set by a save, whose own navigation must not ask about unsaved changes. */
+  const leaving = useRef(false);
   useEffect(() => {
     if (seeded === id) return;
     const data = creating ? undefined : status.data;
@@ -799,6 +801,8 @@ function Detail({
       definition: hashKey([initialDefinition]),
       filter: hashKey([toFilter(initialRoot)]),
     });
+    // A new round of edits: warn again, even after an earlier save here.
+    leaving.current = false;
     setSeeded(id);
   }, [creating, id, seeded, status.data, seedFilter]);
 
@@ -866,7 +870,6 @@ function Detail({
   );
   const edits = [nameEdit, descriptionEdit, statusesEdit, definitionEdit];
   const dirty = editing && loaded && !!baseline && edits.some((edit) => edit.changed);
-  const leaving = useRef(false);
   const blocker = useBlocker({
     disabled: !dirty,
     enableBeforeUnload: dirty,
