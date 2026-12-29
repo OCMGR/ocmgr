@@ -407,6 +407,20 @@ it('retains the parent from nesting or another copy of the same reply in either 
   expect(sparse).not.toHaveProperty('parent_comment_id');
 });
 
+it('keeps the parent a reply names when it is listed under an earlier comment', () => {
+  const h = harness();
+  const first = { ...comment, id: 11, parent_comment_id: comment.id };
+  const second = { ...comment, id: 12, parent_comment_id: 11 };
+  const thread = { ...comment, replies: [first, second] };
+  for (const rows of [[thread], [second, thread], [thread, second]]) {
+    const parents = comments(h.ctx, rows).activities.map((a) => [
+      a.externalId.split(':').pop(),
+      a.payload.parentCommentId,
+    ]);
+    expect(Object.fromEntries(parents)).toEqual({ 7: undefined, 11: '7', 12: '11' });
+  }
+});
+
 it('keeps conflicting parent links for moderation without guessing a recipient', () => {
   const h = harness();
   const a = { ...comment, id: 11, parent_comment_id: 7 };

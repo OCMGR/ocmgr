@@ -38,6 +38,8 @@ for (const [alias, code] of Object.entries({
   'u k': 'GB',
   'south korea': 'KR',
   russia: 'RU',
+  // Russia's aliases carry this code too, which would leave it unresolved.
+  nga: 'NG',
 })) {
   const row = countries.get(normalise(code));
   if (row) countries.set(alias, row);

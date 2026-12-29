@@ -73,6 +73,7 @@ describe('adaptive activity windows and approximate places', () => {
       expect(approximatePlace(null, code.toLowerCase())?.country, code).toBe(code);
     }
     expect(approximatePlace('Madrid', 'ES')).toEqual(approximatePlace('Madrid', 'Spain'));
+    expect(approximatePlace(null, 'NGA')?.country).toBe('NG');
     // Both Saint Martin and Sint Maarten list this translated alias.
     expect(approximatePlace(null, 'San Martín')).toBeUndefined();
   });

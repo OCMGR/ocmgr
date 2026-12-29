@@ -28,11 +28,16 @@ describe('nameTokens / normaliseName', () => {
       'Ada Lovelace, C.P.A.',
       'Ada Lovelace, Ph.D.',
       'Ada Lovelace, M.D.',
+      'Ada Lovelace, M.D. Jr.',
     ]) {
       expect(nameKey(name), name).toBe('ada lovelace');
       expect(namePhoneticKey(name), name).toBe(namePhoneticKey('Ada Lovelace'));
     }
     expect(nameTokens('M.D. Lovelace')).toEqual(['m', 'd', 'lovelace']);
+    expect(nameTokens('Petrov I.V.')).toEqual(['petrov', 'i', 'v']);
+    expect(nameTokens('Smith, J.R.')).toEqual(['smith', 'j', 'r']);
+    expect(nameTokens('Petrov M.D.')).toEqual(['petrov', 'm', 'd']);
+    expect(compareNames('Petrov I.I.', 'Petrov I.V.').match).toBe('different');
     expect(nameTokens('Ada M D')).toEqual(['ada', 'm', 'd']);
     expect(nameTokens('Prof. Dr. Li')).toEqual(['li']);
     expect(nameTokens('Ada Lord King')).toEqual(['ada', 'lord', 'king']);

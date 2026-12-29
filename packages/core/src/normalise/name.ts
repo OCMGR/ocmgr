@@ -47,6 +47,13 @@ export const NAME_SUFFIXES: ReadonlySet<string> = new Set([
   'cpa',
 ]);
 
+/**
+ * The suffixes also read with periods inside. Not the generational ones: people
+ * write "Petrov I.V." and "Smith, J.R." for a surname and initials, and reading
+ * those as IV and Jr would leave two different people with the same one word.
+ */
+const DOTTED_CREDENTIALS: ReadonlySet<string> = new Set(['phd', 'md', 'mba', 'cpa']);
+
 /** Common English nickname → canonical given name. Symmetric lookups go via `sameGivenName`. */
 export const NICKNAMES: Readonly<Record<string, string>> = {
   bob: 'robert',
@@ -302,7 +309,8 @@ export function nameTokens(raw: string): string[] {
     .toLowerCase()
     // Join apostrophes so O'Brien → obrien, D'Angelo → dangelo.
     .replace(/['`]/g, '');
-  const tokens = wordsWithSuffixes(s, NAME_SUFFIXES);
+  // "Petrov M.D." can be initials too, so a dotted credential needs two words before it.
+  const tokens = wordsWithSuffixes(s, NAME_SUFFIXES, DOTTED_CREDENTIALS, 2);
   let start = 0;
   let end = tokens.length;
   while (start + 1 < end && HONORIFICS.has(tokens[start] as string)) start++;
