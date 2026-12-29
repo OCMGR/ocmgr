@@ -19,9 +19,11 @@ import {
   preciseIsoTimestamp,
 } from '@ocmgr/core';
 import { MappingBudget } from './budget.js';
+import { csvActivityStreams, describesActivities } from './detect.js';
 import { foldHeader, type HeaderPlan, planHeaders } from './headers.js';
 import type { ColumnMapping, Mapping, StreamMapping } from './schema.js';
 import { isEmptyValue, TRANSFORMS } from './transforms.js';
+import { isShortMetadata, keepsUnknownColumn } from './unknown-columns.js';
 
 export interface ApplyContext {
   connectionId: string;
@@ -284,10 +286,15 @@ function better(a: StreamDetection, b: StreamDetection | null): boolean {
  * them — a wrong `--mapping`, or a file from the same export that this mapping
  * does not cover (organizations, say).
  */
-export function detectStream(mapping: Mapping, headers: readonly string[]): StreamDetection | null {
+export function detectStream(
+  mapping: Mapping,
+  headers: readonly string[],
+  events = describesActivities(csvActivityStreams([mapping]), headers),
+): StreamDetection | null {
   const folded = new Set(headers.map(foldHeader));
   let best: StreamDetection | null = null;
   for (const [name, stream] of Object.entries(mapping.streams)) {
+    if (events && stream.kind !== 'activity') continue;
     // A header this shape of file cannot have settles the question before any
     // score is counted, and before an anchor can overrule one.
     if (stream.detect.excludes.some((h) => folded.has(foldHeader(h)))) continue;
@@ -328,9 +335,11 @@ export function detectExactMapping(
   headers: readonly string[],
 ): ExactMappingDetection | null {
   let best: ExactMappingDetection | null = null;
-  for (const mapping of [...mappings].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+  const all = [...mappings];
+  const events = describesActivities(csvActivityStreams(all), headers);
+  for (const mapping of all.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     if (mapping.format !== 'csv') continue;
-    const found = detectStream(mapping, headers);
+    const found = detectStream(mapping, headers, events);
     if (found === null) continue;
     if (better(found, best)) best = { ...found, mapping };
   }
@@ -459,9 +468,14 @@ export function applyRecord(
     for (const match of plan.matches) {
       if (match.columnId !== null) continue;
       const header = match.header.trim();
-      if (header.length === 0) continue;
+      if (header.length === 0 || !keepsUnknownColumn(stream, header)) continue;
       const value = (row[match.index] ?? '').trim();
       if (value.length === 0 || isEmptyValue(value)) continue;
+      if (stream.kind === 'activity' && !isShortMetadata(header, value)) {
+        // Counted, without carrying what the cell said.
+        rejected.push({ columnId: header, value: '', index: match.index });
+        continue;
+      }
       budget.text(header);
       budget.text(value, 1);
       custom.push({ kind: 'custom', key: header, value, header: match.header });
@@ -710,10 +724,11 @@ function activityFor(
     // Keep milliseconds in the fallback ID hash above so re-imports retain their IDs.
     occurredAt: preciseIsoTimestamp(occurredCell, occurredAt),
     ...(ref.length > 0 ? { ref } : {}),
-    // The row's unstorable columns become the activity's payload rather than
-    // being reported and dropped: on an activity they are not member
-    // attributes waiting for a field, they are what the activity *was* — the
-    // service it happened on, the segment it was tagged with.
+    // The columns the mapping names under a `custom_key` become the activity's
+    // payload rather than being reported and dropped: on an activity they are
+    // not member attributes waiting for a field, they are what the activity
+    // *was*, such as the service it happened on. A header the mapping does not
+    // name is left out (`keepsUnknownColumn`).
     //
     // On an identity row they are the opposite — a segment, a renewal quarter,
     // a phone number — and are reported as having nowhere to be stored. Hiding

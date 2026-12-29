@@ -343,6 +343,142 @@ describe('the activities stream', () => {
     const { activities } = await page(fixture('commonroom-export/activities.csv'));
     expect(activities[0]?.payload.service).toBe('github');
   });
+
+  it('leaves out columns that could hold message text, and says which', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const header =
+        'contact_token,activity_timestamp,activity_type,service_name,url,title,message_text,Message Body';
+      const row = (at: string, title: string) =>
+        `ct_1,${at},slack_message,slack,https://example.test/1,${title},said in confidence,also said`;
+      await writeFile(
+        path,
+        [
+          header,
+          row('2026-08-01T10:04:00.000Z', 'Flaky builds'),
+          row('2026-08-02T10:04:00.000Z', 'x'.repeat(201)),
+        ].join('\n'),
+      );
+      const { activities, labels, warnings } = await page(path);
+      expect(activities.map((a) => a.payload)).toEqual([
+        { service: 'slack', title: 'Flaky builds' },
+        { service: 'slack' },
+      ]);
+      expect(labels ?? []).toEqual([]);
+      expect(JSON.stringify(activities)).not.toContain('said');
+      expect(warnings?.join('\n')).toContain(
+        '2 unrecognised activity columns not kept, because they could hold message text: message_text, Message Body',
+      );
+
+      const verified = await connector.verify(context({ path }));
+      expect(verified.message).toContain('not kept');
+      expect(verified.message).toContain(
+        'kept only where the value is a short title or an ID: title',
+      );
+      expect(verified.message).not.toContain('kept as custom values');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a file with activity headers as activities, however many person columns it has', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-wide-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      for (const mapping of ['commonroom-export', undefined]) {
+        for (const [key, time] of [
+          ['contact_token', 'activity_timestamp'],
+          ['Company', 'activity_timestamp'],
+          ['contact_token', 'occurred_at'],
+        ]) {
+          await writeFile(
+            path,
+            `${key},full_name,email,emails,profiles,${time},activity_type,message_text\n` +
+              'ct_1,Ada,ada@example.test,a@example.test,https://github.com/ada,2026-08-01T10:04:00.000Z,post,said in confidence',
+          );
+          const { activities, labels } = await page(path, { mapping });
+          expect(activities.map((a) => a.type)).toEqual(['post']);
+          expect(JSON.stringify([activities, labels])).not.toContain('said');
+        }
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stores nothing from an activity file whose timestamp header it cannot read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-typo-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const cells = 'ct_1,Ada,ada@example.test,a@example.test,https://github.com/ada';
+      for (const mapping of ['commonroom-export', undefined]) {
+        await writeFile(
+          path,
+          'contact_token,full_name,email,emails,profiles,activity_timestmp,activity_type,service_name,message_text\n' +
+            `${cells},2026-08-01T10:04:00.000Z,post,slack,said in confidence`,
+        );
+        const { fragments, activities, labels, stats } = await page(path, { mapping });
+        expect({ fragments, activities, labels }).toEqual({
+          fragments: [],
+          activities: [],
+          labels: [],
+        });
+        expect(stats?.droppedRows).toBe(1);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the metadata the product reads, and nothing that reads like a sentence', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-keys-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const header =
+        'contact_token,activity_timestamp,activity_type,thread_ref,rsvpStatus,channel,thread';
+      await writeFile(
+        path,
+        `${header}\nct_1,2026-08-01T10:04:00.000Z,event_rsvp,topic:7,yes,said in confidence,内緒の話です`,
+      );
+      const { activities, stats } = await page(path);
+      expect(activities[0]?.payload).toEqual({ thread_ref: 'topic:7', rsvpStatus: 'yes' });
+      expect(stats?.rejectedValues).toBe(2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not claim an exact count of left-out columns past the reporting limit', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-many-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const extra = Array.from({ length: 70 }, (_, i) => `extra_${i}`);
+      await writeFile(
+        path,
+        `contact_token,activity_timestamp,activity_type,${extra.join(',')}\n` +
+          `ct_1,2026-08-01T10:04:00.000Z,post,${extra.join(',')}`,
+      );
+      const { warnings } = await page(path);
+      expect(warnings?.join('\n')).toContain('64 or more unrecognised activity columns not kept');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the same activity id whether or not a message column is present', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-id-'));
+    try {
+      const cells = 'ct_1,2026-08-01T10:04:00.000Z,slack_message,slack,https://example.test/1';
+      const header = 'contact_token,activity_timestamp,activity_type,service_name,url';
+      await writeFile(join(dir, 'a.csv'), `${header}\n${cells}`);
+      await writeFile(join(dir, 'b.csv'), `${header},message_text\n${cells},hello`);
+      const [a, b] = [await page(join(dir, 'a.csv')), await page(join(dir, 'b.csv'))];
+      expect(b.activities[0]?.externalId).toBe(a.activities[0]?.externalId);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 /**
