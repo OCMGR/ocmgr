@@ -2,8 +2,8 @@
  * Orderings the formal model `models/Sink.tla` found (K1 to K3 there), run
  * against the real sweep, claim and settle.
  */
-import { randomBytes } from 'node:crypto';
-import type { Connector } from '@ocmgr/core';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { type Connector, HELD_ERASURE_PREFIXES } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
 import { eq, sql } from 'drizzle-orm';
@@ -15,12 +15,15 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
+import { deliveryStats } from '../src/delivery-stats.js';
+import { deferSinkDelivery } from '../src/sinks/delivery.js';
 import {
   closeHeldSinkErasure,
   createSink,
   deleteSink,
   deliverSink,
   recoverSinkDeliveries,
+  retrySinkDelivery,
   type SinkRuntime,
   sweepSinkEvents,
   updateSink,
@@ -265,5 +268,200 @@ describe.skipIf(databaseUrl() === null)('sink orderings', () => {
       ['upsert', 'sent'],
     ]);
     expect(s.far.members).toBe(14);
+  });
+
+  it('K3: a cleanup that failed on an older version does not clear a company that came back', async () => {
+    const s = await setup();
+    await s.record('organisation.created');
+    await s.settle();
+    await s.record('organisation.dissolved');
+    const [cleanup] = await s.sweep();
+    if (!cleanup) throw new Error('missing cleanup');
+    await s.run((tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ status: 'failed', attempts: 6, lastError: 'http 503' })
+        .where(eq(schema.sinkDeliveries.id, cleanup.deliveryId)),
+    );
+    await s.record('organisation.updated');
+    await s.settle();
+    expect(s.far.members).toBe(14);
+    await s.run((tx) =>
+      retrySinkDelivery(tx, cleanup.deliveryId, { actor: { type: 'user', id: 'admin' } }),
+    );
+    await s.settle();
+    expect(s.far.members).toBe(14);
+    expect((await s.rows())[1]).toMatchObject({
+      action: 'dissolve',
+      status: 'skipped',
+      lastError: expect.stringContaining('the company came back'),
+    });
+  });
+
+  /** The first sink is archived with its cleanup still owed; another replaces it. */
+  async function replaced() {
+    const s = await outage();
+    await s.run((tx) => deleteSink(tx, s.sink.id));
+    const next = await s.run(async (tx) => {
+      const [old] = await tx.select().from(schema.sinks).where(eq(schema.sinks.id, s.sink.id));
+      if (!old) throw new Error('missing sink');
+      const { id } = await createSink(tx, {
+        name: 'Companies',
+        mapping: 'hubspot-companies',
+        connectionId: old.connectionId,
+      });
+      await tx.update(schema.sinks).set({ verifiedAt: new Date() }).where(eq(schema.sinks.id, id));
+      return updateSink(tx, id, { enabled: true });
+    });
+    s.vendor.up = true;
+    const all = () =>
+      s.run(async (tx) =>
+        (await tx.select().from(schema.sinkDeliveries).orderBy(schema.sinkDeliveries.sequence)).map(
+          (r) => [r.sinkId === next.id ? 'new' : 'old', r.action, r.status],
+        ),
+      );
+    return { ...s, all };
+  }
+
+  it.each(['before', 'after'])(
+    'K3: an archived sink’s cleanup, queued %s it, does not clear what its replacement sent',
+    async (queued) => {
+      const s = await replaced();
+      await s.record('organisation.updated');
+      const writes = await s.sweep();
+      // Each sink reads events at its own speed, so either row can come first.
+      if (queued === 'after')
+        await s.run((tx) =>
+          tx
+            .update(schema.sinkDeliveries)
+            .set({ sequence: 1_000_000 })
+            .where(eq(schema.sinkDeliveries.action, 'dissolve')),
+        );
+      for (const row of writes) await s.deliver(row.deliveryId);
+      expect(s.far.members).toBe(14);
+      s.pass(HOUR);
+      await s.settle();
+      expect(s.far.members).toBe(14);
+      expect((await s.all()).sort()).toEqual([
+        ['new', 'upsert', 'sent'],
+        ['old', 'dissolve', 'skipped'],
+        ['old', 'upsert', 'sent'],
+      ]);
+    },
+  );
+
+  it('K3: a replacement sink waits while the archived one is sending its cleanup', async () => {
+    const s = await replaced();
+    const cleanup = (await s.rows()).at(-1);
+    if (!cleanup) throw new Error('missing cleanup');
+    const lease = (until: Date | null) =>
+      s.run((tx) =>
+        tx
+          .update(schema.sinkDeliveries)
+          .set({ leasedUntil: until })
+          .where(eq(schema.sinkDeliveries.id, cleanup.id)),
+      );
+    await lease(new Date(s.now().getTime() + 60_000));
+    await s.record('organisation.updated');
+    const [write] = await s.sweep();
+    if (!write) throw new Error('missing write');
+    expect((await s.deliver(write.deliveryId)).status).toBe('retry_after');
+    expect(s.far.members).toBe(14); // Not written again yet.
+    expect(s.far.writes).toBe(1);
+    await lease(null);
+    expect((await s.deliver(write.deliveryId)).status).toBe('sent');
+  });
+
+  it('K1: does not send a change again that a later write already carried', async () => {
+    const s = await setup();
+    await s.record('organisation.created');
+    const [first] = await s.sweep();
+    if (!first) throw new Error('missing write');
+    await s.run((tx) => updateSink(tx, s.sink.id, { enabled: false }));
+    await s.deliver(first.deliveryId);
+    // A write that went out while the sink was off, as a test send does.
+    await s.run(async (tx) => {
+      const [row] = await tx.select().from(schema.sinkDeliveries);
+      if (!row) throw new Error('missing row');
+      const { id: _id, sequence: _sequence, eventId: _eventId, ...rest } = row;
+      await tx.insert(schema.sinkDeliveries).values({
+        ...rest,
+        eventId: randomUUID(),
+        status: 'sent',
+        lastError: null,
+        sentAt: new Date(),
+      });
+    });
+    await s.run((tx) => updateSink(tx, s.sink.id, { enabled: true }));
+    expect((await s.rows()).map((r) => r.status)).toEqual(['skipped', 'sent']);
+  });
+
+  it('K2: holds a cleanup whose call may still run, and keeps its lease', async () => {
+    const s = await setup();
+    await s.record('organisation.created');
+    await s.settle();
+    await s.record('organisation.dissolved');
+    const [cleanup] = await s.sweep();
+    if (!cleanup) throw new Error('missing cleanup');
+    const leasedUntil = new Date(s.now().getTime() + 120_000);
+    const [row] = await s.run((tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ attempts: 6, leasedUntil })
+        .where(eq(schema.sinkDeliveries.id, cleanup.deliveryId))
+        .returning(),
+    );
+    if (!row) throw new Error('missing row');
+    await deferSinkDelivery(
+      t.db,
+      s.ws,
+      { ...row, attempts: 5 },
+      'http 503',
+      s.now(),
+      0,
+      false,
+      true,
+    );
+    expect((await s.rows()).at(-1)).toMatchObject({
+      status: 'pending',
+      leasedUntil,
+      lastError: expect.stringContaining(HELD_ERASURE_PREFIXES.unanswered),
+    });
+  });
+
+  it('K2: a cleanup that the vendor does not complete asks for attention until it does', async () => {
+    const s = await setup();
+    const signals = () =>
+      s.run(async (tx) =>
+        (
+          await tx.execute<{ reason: string; state: string }>(
+            sql`select reason, state from attention_signals where source = 'sink'`,
+          )
+        ).rows.map((r) => [r.reason, r.state]),
+      );
+    await s.record('organisation.created');
+    await s.settle();
+    await s.record('organisation.dissolved');
+    const [cleanup] = await s.sweep();
+    if (!cleanup) throw new Error('missing cleanup');
+    const set = (values: Partial<typeof schema.sinkDeliveries.$inferInsert>) =>
+      s.run(async (tx) => {
+        await tx.execute(sql`select set_config('app.workflows', 'on', true)`);
+        await tx
+          .update(schema.sinkDeliveries)
+          .set(values)
+          .where(eq(schema.sinkDeliveries.id, cleanup.deliveryId));
+      });
+    await set({ lastError: 'http 503' });
+    expect(await signals()).toEqual([]);
+    for (const prefix of Object.values(HELD_ERASURE_PREFIXES)) {
+      await set({ lastError: `${prefix}; retried hourly. http 503` });
+      expect(await signals()).toEqual([['failed', 'open']]);
+      const stats = await s.run((tx) => deliveryStats(tx, 'sink', [s.sink.id]));
+      expect(stats.get(s.sink.id)?.counts.held).toBe(1);
+      await set({ status: 'sent', lastError: null });
+      expect(await signals()).toEqual([['failed', 'recovered']]);
+      await set({ status: 'pending' });
+    }
   });
 });

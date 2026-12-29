@@ -28,7 +28,7 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
-import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
 import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
 import { erasedGuard } from '../erasedGuard.js';
@@ -88,6 +88,7 @@ import {
   members,
   organisations,
   SINK_APP_CREDENTIALS_ERROR,
+  SINK_COMPANY_RETURNED,
   SINK_DELIVERY_LOCK_CLASS,
   SINK_ERASURE_AWAITING_ADMIN,
   SINK_LEASE_SECONDS,
@@ -509,6 +510,69 @@ export async function deliverSink(
         .where(and(eq(sinkDeliveries.id, row.id), eq(sinkDeliveries.status, 'pending')));
       return { wait: hold.seconds, sweepWakes: true as const };
     };
+    if (subject.kind === 'organisation' && subject.id) {
+      // Sinks with one connection and one mapping write the same record, and an
+      // archived one still owes the cleanup of what it sent. A dissolve claims
+      // under the exclusive fence, so nobody else can claim, and the company
+      // cannot come back, between these checks and its lease.
+      const siblings = await tx
+        .select({ id: sinks.id, filter: sinks.filter, deletedAt: sinks.deletedAt })
+        .from(sinks)
+        .where(
+          sql`(${sinks.connectionId}, ${sinks.mapping}) = (select s.connection_id, s.mapping from sinks s where s.id = ${row.sinkId})`,
+        );
+      const others = siblings.filter((sink) => sink.id !== row.sinkId).map((sink) => sink.id);
+      if (row.action === 'dissolve') {
+        // Another sink reads events at its own speed, so the order of its rows
+        // says nothing about this one: any write it sent may be the newer one.
+        const [written] = await tx
+          .select({ id: sinkDeliveries.id })
+          .from(sinkDeliveries)
+          .where(
+            and(
+              eq(sinkDeliveries.organisationId, subject.id),
+              eq(sinkDeliveries.action, 'upsert'),
+              eq(sinkDeliveries.status, 'sent'),
+              or(
+                and(
+                  eq(sinkDeliveries.sinkId, row.sinkId),
+                  gt(sinkDeliveries.sequence, row.sequence),
+                ),
+                others.length ? inArray(sinkDeliveries.sinkId, others) : undefined,
+              ),
+            ),
+          )
+          .limit(1);
+        // The company came back and was written again. Clearing the record now
+        // would undo that write, and nothing would send it again. A company
+        // that is still gone is cleared, whatever was written before.
+        if (written)
+          for (const sink of siblings)
+            if (
+              sink.deletedAt === null &&
+              (await organisationSinkSelects(tx, SinkFilter.parse(sink.filter), subject.id))
+            ) {
+              await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED, now());
+              return { skipped: SINK_COMPANY_RETURNED };
+            }
+      }
+      if (others.length) {
+        const [busy] = await tx
+          .select({ id: sinkDeliveries.id })
+          .from(sinkDeliveries)
+          .where(
+            and(
+              eq(sinkDeliveries.organisationId, subject.id),
+              inArray(sinkDeliveries.sinkId, others),
+              eq(sinkDeliveries.status, 'pending'),
+              row.action === 'dissolve' ? undefined : eq(sinkDeliveries.action, 'dissolve'),
+              gt(sinkDeliveries.leasedUntil, now()),
+            ),
+          )
+          .limit(1);
+        if (busy) return { wait: 30 };
+      }
+    }
     if (cleanup && !subject.id)
       return holdLocal('No subject key is available. Review the destination manually.');
     let loaded: Awaited<ReturnType<typeof loadSink>>;
@@ -2054,11 +2118,11 @@ export async function deferSinkDelivery(
   retainLease = false,
 ): Promise<SinkDeliveryOutcome> {
   const attempts = row.attempts + 1;
-  const final = attempts >= MAX_SINK_ATTEMPTS && !retainLease;
+  const spent = attempts >= MAX_SINK_ATTEMPTS;
   // An outage longer than the attempts would leave the record in the vendor for
   // good, and a person retrying it later would clear a company that came back.
   // Held instead, it also keeps later writes for its subject behind it.
-  if (final && isCleanupAction(row.action))
+  if (spent && isCleanupAction(row.action))
     return releasePacedSinkDelivery(
       db,
       workspaceId,
@@ -2070,7 +2134,10 @@ export async function deferSinkDelivery(
         mayHaveWritten: true,
       },
       now,
+      false,
+      retainLease,
     );
+  const final = spent && !retainLease;
   // Cap our exponential backoff, not the vendor's requested delay. Daily quota
   // limits can ask for hours; retrying hourly would exhaust the attempt budget
   // before the source is willing to accept a write again.

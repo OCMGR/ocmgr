@@ -360,7 +360,7 @@ async function saveWindow(disabled: DestinationView, backlogAt: Date | null, ini
 
 describe('held destination delivery', () => {
   it('includes the pre-disable queue and backlog, bounds retention and creation time', () => {
-    expect(heldSince(now, null, now)).toEqual(at(-900_000));
+    expect(heldSince(now, null, now)).toEqual(at(-1_800_000));
     expect(heldSince(now, at(-3_600_000), now)).toEqual(at(-3_600_000));
     expect(heldSince(now, at(-4 * HELD_MS), now)).toEqual(at(-HELD_MS));
     expect(heldSince(now, null, now, at(-60_000).toISOString())).toEqual(at(-60_000));
@@ -395,7 +395,7 @@ describe('held destination delivery', () => {
     expect(explicit.since).toEqual(at(-6 * 3_600_000));
     expect(discovered.since).toEqual(at(-HELD_MS));
     expect(discovered.since.getTime()).toBeLessThanOrEqual(explicit.since.getTime());
-    expect((await saveWindow(d, null, true)).since).toEqual(at(-15 * 60_000));
+    expect((await saveWindow(d, null, true)).since).toEqual(at(-30 * 60_000));
   });
   it('bounds discovery by destination creation and reuses the persisted window', async () => {
     const d = { ...destination(), createdAt: at(-30 * 60_000).toISOString() };

@@ -2,6 +2,7 @@ import {
   type DeliveryStats,
   DeliveryWindowDays,
   emptyDeliveryStats,
+  HELD_ERASURE_PREFIXES,
   sortDeliveryReasons,
 } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
@@ -29,7 +30,13 @@ export async function deliveryStats(
   const held =
     kind === 'rule'
       ? sql`error = ${ROUTING_RECONNECT_ERROR}`
-      : sql`next_attempt_at >= ${HELD_UNTIL_ACTIVE.toISOString()}::timestamptz`;
+      : sql`(coalesce(next_attempt_at >= ${HELD_UNTIL_ACTIVE.toISOString()}::timestamptz, false)
+          or (action in ('redact', 'dissolve') and coalesce(${sql.join(
+            Object.values(HELD_ERASURE_PREFIXES).map(
+              (prefix) => sql`starts_with(last_error, ${prefix})`,
+            ),
+            sql` or `,
+          )}, false)))`;
   const selected = sql.join(
     ids.map((id) => sql`${id}::uuid`),
     sql`, `,

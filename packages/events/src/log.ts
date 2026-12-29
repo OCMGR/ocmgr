@@ -1263,7 +1263,7 @@ export async function markAttempted(
   const [row] = await tx
     .with(locked)
     .update(outboundPublications)
-    .set(attemptUpdate(automaticJobId))
+    .set(attemptUpdate(tx, automaticJobId))
     .where(
       attemptPredicate(
         tx,
@@ -1277,7 +1277,7 @@ export async function markAttempted(
   return row?.attempts ?? 0;
 }
 
-function attemptUpdate(automaticJobId?: string) {
+function attemptUpdate(tx: TenantTx, automaticJobId?: string) {
   return {
     attempts: sql`${outboundPublications.attempts} + 1`,
     unpublishedAt: null,
@@ -1291,8 +1291,9 @@ function attemptUpdate(automaticJobId?: string) {
           // A person's try at an event automatic publishing still had to send
           // must not take it away: spent and unowned, it would never be offered
           // again if this call failed. The claim time keeps it claimable, as
-          // stale-owner recovery does. Stopped and replayed rows stay manual.
-          publishClaimedAt: sql`case when ${automaticClaimable}
+          // stale-owner recovery does. Stopped and replayed rows stay manual,
+          // and so do events from before delivery was set up.
+          publishClaimedAt: sql`case when ${automaticClaimable} and ${automaticDeliveryEligible(tx)}
             then coalesce(${outboundPublications.publishClaimedAt}, now())
             else ${outboundPublications.publishClaimedAt} end`,
         }
@@ -1385,7 +1386,7 @@ export async function attemptPublishChunk(tx: TenantTx, ids: string[], owner: st
   const rows = await tx
     .with(locked)
     .update(outboundPublications)
-    .set(attemptUpdate(owner))
+    .set(attemptUpdate(tx, owner))
     .from(locked)
     .where(
       and(

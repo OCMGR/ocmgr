@@ -612,7 +612,8 @@ export async function sinkCounts(tx: TenantTx): Promise<{
  * A write fails after six attempts, and nothing re-queues a failed row:
  * `sync.retry` takes pending rows only. An erasure does not fail this way: it
  * waits and is tried again hourly. One that failed before that was so is still
- * owed downstream, and a person must put it back.
+ * owed downstream, and a person must put it back. The claim then skips a
+ * dissolve whose company has come back.
  * The next sweep (within a minute, on a pieces worker) delivers it, through
  * every check a fresh delivery passes: a sink switched off still skips an
  * upsert, an erasure still goes. Audited, because it writes to somebody

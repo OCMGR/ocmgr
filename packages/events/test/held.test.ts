@@ -375,7 +375,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
       () => now,
     );
     const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
-    expect(hold?.since).toEqual(new Date(now.getTime() - 15 * 60_000));
+    expect(hold?.since).toEqual(new Date(now.getTime() - 30 * 60_000));
   });
   it('includes accepted events for promptly or belatedly discovered disables despite clock skew', async () => {
     const ws = await seedWorkspace(t.system);
@@ -440,6 +440,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     const mutations: string[] = [];
     const client = {
       destination: async () => d,
+      attempts: async () => ({ attempts: [] }),
       setDestinationFence: async () => {
         mutations.push('filter');
         entered();
@@ -562,6 +563,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         d = { ...d, disabledAt: null };
         return d;
       },
+      attempts: async () => ({ attempts: [] }),
     } as unknown as EventsClient;
     let release!: () => void;
     let inserted!: (id: string) => void;

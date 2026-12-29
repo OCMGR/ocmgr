@@ -46,7 +46,10 @@ What the model leaves out:
 - Retries by a person.
 - A second copy of one event with a different delivery ID. This can happen when ordinary publishing and catch-up run at the same time. The two copies have the same `event_id`. The model can show it with the `NoRepeatOfOneEvent` rule, which no configuration requires.
 - A changed retry schedule in Outpost. The code assumes the default one.
-- When the window opens back to a failed delivery (M5). The model does this in the disable step. The code does it when the catch-up job first runs, so that a disable does not wait for the delivery history.
+- When the window opens back to a failed delivery (M5). The model does this in the disable step. The code does it when the catch-up job first runs, or when a person switches the destination on, so that a disable does not wait for the delivery history.
+- Two clocks. The code compares retry times from Outpost with its own time for the enable. When they are less than two minutes apart, it waits for the delivery history to show if the retry ran.
+- An event whose transaction stays open for more than 15 minutes (`TimePasses`).
+- Rows from an older release: a window that was opened, and receipts that were recorded, before the repairs.
 
 ## Publish
 
@@ -81,7 +84,7 @@ What the model leaves out:
 
 ## Sink
 
-One person or company, and its one record in a CRM or warehouse. The sweep reads events, two workers send, the destination fails or answers too late, a person switches the sink off and on or retries a failed delivery, and the person is erased or the company goes away and comes back.
+One person or company, and its one record in a CRM or warehouse. The sweep reads events, two workers send, the destination fails or answers too late, a person switches the sink off and on, retries a failed delivery or replaces the sink with a new one for the same record, and the person is erased or the company goes away and comes back.
 Code: `packages/engine/src/sinks/selection.ts`, `delivery.ts`, `queries.ts` and `configuration.ts` in the same folder.
 Tests: `packages/engine/test/sinks-orderings.test.ts` runs each faulty order against the real code and a real database.
 
@@ -97,14 +100,17 @@ The model found three faulty orders:
 |---|---|---|
 | K1 | A change is waiting to be sent. The sink is switched off and later on again. | That change was never sent. Changes recorded while the sink was off were sent. |
 | K2 | A person is erased, or a company is dissolved, while the destination is down for more than about half an hour. | The erasure stopped after six attempts. The record stayed until somebody retried it. |
-| K3 | After K2 the company comes back and its new record is sent. Then somebody retries the old, failed cleanup. | The live record was cleared. |
+| K3 | After K2 the company comes back and its new record is sent, by the same sink or by one that replaced it. Then the old cleanup is sent: somebody retries it, or the archived sink still owes it. | The live record was cleared. |
 
+`pass-old-version` lets a cleanup fail as an older release did, and `pass-replaced` has two sinks for one record.
 Two more configurations switch off a rule that the code already keeps, to show what the rule is for.
 `fail-lease` lets a call last longer than its lease, and `fail-order` sends a delivery before an earlier one for the same subject.
 
 What the model leaves out:
 
 - A destination that carries out a request after our call to it has ended. A late write can then replace a newer one.
+- A sink that is replaced while a call of the old one is still running, and two live sinks that write the same record at the same time.
+- Other rows of the same person. For a warehouse of activities, each activity is a record of its own, and the rules compare rows of one activity.
 - Merges. A merge that fails six times stays failed until a person retries it.
 - Filters, backfills, batches of rows in one statement, and analytics destinations, which receive events and not one record.
 - Holds for a missing credential, a sink that is not verified, and an administrator's confirmation.

@@ -49,12 +49,13 @@ VARIABLES
   enabled, fence,
   holds,       \* hold -> record; disabledAt = None means unused
   receipt,     \* hold -> event -> state
+  sentAt,      \* hold -> event -> tick of the try that Outpost answered
   released,    \* <<e, h>> whose payload read committed, not yet at Outpost
   skipBroken   \* an event skipped for good was delivered afterwards
 
 vars == <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
           queue, retry, attemptLag, log, arrived, enabled, fence, holds,
-          receipt, released, skipBroken>>
+          receipt, sentAt, released, skipBroken>>
 
 NoHold == [disabledAt |-> None, since |-> None, choice |-> "none",
            asked |-> FALSE, counted |-> FALSE, decidedAt |-> None, step |-> "none", enabledAt |-> None]
@@ -73,6 +74,7 @@ Init ==
   /\ enabled = TRUE /\ fence = None
   /\ holds = [h \in HoldIds |-> NoHold]
   /\ receipt = [h \in HoldIds |-> [e \in Events |-> "none"]]
+  /\ sentAt = [h \in HoldIds |-> [e \in Events |-> None]]
   /\ released = {} /\ skipBroken = FALSE
 
 (* recordEvent, log.ts:125. created_at is stamped at the insert; nobody    *)
@@ -81,13 +83,13 @@ Create(e) ==
   /\ created[e] = None
   /\ clock' = clock + 1
   /\ created' = [created EXCEPT ![e] = clock + 1]
-  /\ UNCHANGED <<recent, passes, fails, crashes, published, publishedAt, accepted, queue, retry,
+  /\ UNCHANGED <<sentAt, recent, passes, fails, crashes, published, publishedAt, accepted, queue, retry,
                  attemptLag, log, arrived, enabled, fence, holds, receipt,
                  released, skipBroken, visible>>
 Commit(e) ==
   /\ created[e] # None /\ e \notin visible
   /\ visible' = visible \cup {e}
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, published, publishedAt,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, published, publishedAt,
                  accepted, queue, retry, attemptLag, log, arrived, enabled,
                  fence, holds, receipt, released, skipBroken>>
 
@@ -96,7 +98,7 @@ TimePasses ==
   /\ QuietPass => queue = {} /\ attemptLag = {}
   /\ \A e \in Events : created[e] # None => e \in visible  \* no 15-minute transactions
   /\ clock' = clock + 1 /\ recent' = clock + 1 /\ passes' = passes + 1
-  /\ UNCHANGED <<fails, crashes, created, visible, published, publishedAt, accepted, queue, retry, attemptLag,
+  /\ UNCHANGED <<sentAt, fails, crashes, created, visible, published, publishedAt, accepted, queue, retry, attemptLag,
                  log, arrived, enabled, fence, holds, receipt, released,
                  skipBroken>>
 
@@ -118,7 +120,7 @@ Publish(e) ==
         /\ UNCHANGED crashes
      \/ /\ crashes < MaxCrashes /\ crashes' = crashes + 1
         /\ UNCHANGED <<published, publishedAt, clock>>
-  /\ UNCHANGED << recent, passes, fails, created, visible, retry, attemptLag,
+  /\ UNCHANGED << sentAt, recent, passes, fails, created, visible, retry, attemptLag,
                  log, arrived, enabled, fence, holds, receipt, released,
                  skipBroken>>
 
@@ -145,13 +147,13 @@ Deliver(id) ==
                /\ attemptLag' = attemptLag \cup {<<id, FALSE>>}
                /\ retry' = retry \cup {id}
                /\ UNCHANGED <<arrived, skipBroken>>
-  /\ UNCHANGED <<clock, recent, passes, crashes, created, visible, published, publishedAt, accepted, log,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, crashes, created, visible, published, publishedAt, accepted, log,
                  enabled, fence, holds, receipt, released>>
 
 FlushLog ==
   /\ attemptLag # {}
   /\ log' = log \cup attemptLag /\ attemptLag' = {}
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
                  queue, retry, arrived, enabled, fence, holds, receipt,
                  released, skipBroken>>
 
@@ -159,7 +161,7 @@ FlushLog ==
 RetryDue(id) ==
   /\ id \in retry /\ <<id, FALSE>> \in log
   /\ retry' = retry \ {id} /\ queue' = queue \cup {id}
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
                  attemptLag, log, arrived, enabled, fence, holds, receipt,
                  released, skipBroken>>
 
@@ -169,6 +171,14 @@ Logged(e, ok) == \E a \in log : a[1][1] = e /\ a[2] = ok
 (* `observed` = FALSE is discoverDestinationHolds: the full 72 hours.      *)
 LastSkip == LET S == {holds[h].decidedAt : h \in {k \in Used : holds[k].choice = "skip"}}
             IN IF S = {} THEN None ELSE CHOOSE x \in S : \A y \in S : y <= x
+(* unfinishedSince: what an earlier catch-up has not recorded, has not     *)
+(* sent, or gave to Outpost too recently to know that it was delivered.    *)
+(* The code keeps the time of the first try and adds the time for which    *)
+(* one ID is tried again. That is never later than the time used here.     *)
+Owed(h, e) ==
+  /\ created[e] >= holds[h].since
+  /\ \/ receipt[h][e] \in {"none", "held", "cancelled", "sending"}
+     \/ receipt[h][e] \in {"published", "skipped"} /\ sentAt[h][e] >= recent
 Disable(observed) ==
   /\ enabled /\ Latest < MaxHolds
   /\ LET h == Latest + 1
@@ -177,16 +187,17 @@ Disable(observed) ==
                        /\ x \in visible
                        /\ \/ x \notin published
                           \/ WindowByPublish /\ publishedAt[x] >= recent
-                          \/ ResendFailed /\ Logged(x, FALSE)}}
+                          \/ ResendFailed /\ Logged(x, FALSE) /\ ~Logged(x, TRUE)}}
          floor == MinOf({recent, now} \cup pending)
          carried == IF CarryUnfinished /\ Latest # 0 /\ holds[Latest].choice = "deliver"
-                      THEN Min(floor, holds[Latest].since) ELSE floor
+                      THEN MinOf({floor} \cup {created[e] : e \in {x \in visible : Owed(Latest, x)}})
+                      ELSE floor
      IN /\ holds' = [holds EXCEPT ![h] =
                        [NoHold EXCEPT !.disabledAt = now,
                                       !.since = IF observed THEN carried ELSE 1]]
         /\ clock' = now
   /\ enabled' = FALSE
-  /\ UNCHANGED <<recent, passes, fails, crashes, created, visible, published, publishedAt, accepted, queue,
+  /\ UNCHANGED <<sentAt, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted, queue,
                  retry, attemptLag, log, arrived, fence, receipt, released,
                  skipBroken>>
 
@@ -197,7 +208,7 @@ Decided(h, c, asked) ==
   /\ clock' = clock + 1
   /\ holds' = [holds EXCEPT ![h].choice = c, ![h].decidedAt = clock + 1,
                             ![h].asked = asked, ![h].step = "decided"]
-  /\ UNCHANGED <<recent, passes, fails, crashes, created, visible, published, publishedAt,
+  /\ UNCHANGED <<sentAt, recent, passes, fails, crashes, created, visible, published, publishedAt,
                  accepted, queue, retry, attemptLag, log, arrived, enabled,
                  fence, receipt, released, skipBroken>>
 Decide(c) ==
@@ -212,7 +223,7 @@ CountNone ==
   /\ h # 0 /\ ~enabled /\ holds[h].choice = "none" /\ ~holds[h].counted
   /\ \A e \in visible : created[e] >= holds[h].since => receipt[h][e] = "attempted"
   /\ holds' = [holds EXCEPT ![h].counted = TRUE]
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published,
                  publishedAt, accepted, queue, retry, attemptLag, log, arrived,
                  enabled, fence, receipt, released, skipBroken>>
 DecideUnasked ==
@@ -225,7 +236,7 @@ SetFence ==
   /\ fence' = IF holds[h].choice = "skip" THEN holds[h].decidedAt
               ELSE IF KeepSkipFence THEN LastSkip ELSE None
   /\ holds' = [holds EXCEPT ![h].step = "fenced"]
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
                  queue, retry, attemptLag, log, arrived, enabled, receipt,
                  released, skipBroken>>
 RemoteEnable ==
@@ -233,7 +244,7 @@ RemoteEnable ==
   /\ h # 0 /\ holds[h].step = "fenced"
   /\ enabled' = TRUE
   /\ holds' = [holds EXCEPT ![h].step = "remote"]
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
                  queue, retry, attemptLag, log, arrived, fence, receipt,
                  released, skipBroken>>
 RecordEnabled ==
@@ -241,7 +252,7 @@ RecordEnabled ==
   /\ h # 0 /\ holds[h].step = "remote"
   /\ clock' = clock + 1
   /\ holds' = [holds EXCEPT ![h].step = "done", ![h].enabledAt = clock + 1]
-  /\ UNCHANGED <<recent, passes, fails, crashes, created, visible, published, publishedAt, accepted, queue,
+  /\ UNCHANGED <<sentAt, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted, queue,
                  retry, attemptLag, log, arrived, enabled, fence, receipt,
                  released, skipBroken>>
 
@@ -257,7 +268,7 @@ InWindow(h, e) == e \in visible /\ created[e] >= holds[h].since
 RecordReceipt(h, e) ==
   /\ h \in Used /\ receipt[h][e] = "none" /\ InWindow(h, e)
   /\ receipt' = [receipt EXCEPT ![h][e] = "held"]
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
                  queue, retry, attemptLag, log, arrived, enabled, fence, holds,
                  released, skipBroken>>
 
@@ -286,7 +297,7 @@ Check(h, e) ==
         /\ released' = IF next = "sending" /\ enabled
                          THEN released \cup {<<e, h>>} ELSE released
         /\ receipt' # receipt \/ released' # released
-  /\ UNCHANGED <<clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
+  /\ UNCHANGED <<sentAt, clock, recent, passes, fails, crashes, created, visible, published, publishedAt, accepted,
                  queue, retry, attemptLag, log, arrived, enabled, fence, holds,
                  skipBroken>>
 
@@ -299,9 +310,12 @@ SendHeld(e, h) ==
   /\ Accept(e, h)
   /\ \/ /\ receipt' = [receipt EXCEPT ![h][e] =
                          IF Match(e) THEN "published" ELSE "skipped"]
+        /\ clock' = clock + 1
+        /\ sentAt' = [sentAt EXCEPT ![h][e] = clock + 1]
         /\ UNCHANGED crashes
-     \/ crashes < MaxCrashes /\ crashes' = crashes + 1 /\ UNCHANGED receipt
-  /\ UNCHANGED <<clock, recent, passes, fails, created, visible, published, publishedAt,
+     \/ /\ crashes < MaxCrashes /\ crashes' = crashes + 1
+        /\ UNCHANGED <<receipt, clock, sentAt>>
+  /\ UNCHANGED <<recent, passes, fails, created, visible, published, publishedAt,
                  retry, attemptLag, log, arrived, enabled, fence, holds, skipBroken>>
 
 Automatic ==

@@ -489,11 +489,16 @@ export async function updateSink(
   if (updated === undefined) throw new SinkNotFoundError(sink);
   // Being off delays a write; it does not lose one. The sweep delivers what was
   // recorded while the sink was off, so what a worker had already queued goes
-  // back too. A row behind a later erasure of its subject stays skipped, and the
-  // claim rechecks the filter and the subject. The sink row lock taken above
-  // makes a claim that is skipping a row now commit first.
+  // back too. A row stays skipped behind a later erasure of the same record, or
+  // behind a later write of it that was sent: that write carried this change.
+  // The claim rechecks the filter and the subject. The sink row lock taken
+  // above makes a claim that is skipping a row now commit first.
   if (!row.enabled && updated.enabled) {
     const later = alias(sinkDeliveries, 'later');
+    // Each activity is a warehouse row of its own; its member only holds it.
+    const separateRows = subject === 'activity';
+    const recordKey = (row: typeof sinkDeliveries | typeof later) =>
+      sql`coalesce(${row.activityId}::text, ${row.farId})`;
     await tx
       .update(sinkDeliveries)
       .set({
@@ -516,7 +521,15 @@ export async function updateSink(
                 and(
                   eq(later.sinkId, sinkDeliveries.sinkId),
                   gt(later.sequence, sinkDeliveries.sequence),
-                  inArray(later.action, ['redact', 'dissolve']),
+                  separateRows
+                    ? inArray(later.action, ['redact', 'dissolve'])
+                    : or(
+                        inArray(later.action, ['redact', 'dissolve']),
+                        and(eq(later.action, 'upsert'), eq(later.status, 'sent')),
+                      ),
+                  separateRows && mapping.sink.kind === 'warehouse'
+                    ? sql`${recordKey(later)} = ${recordKey(sinkDeliveries)}`
+                    : undefined,
                   or(
                     eq(later.memberId, sinkDeliveries.memberId),
                     eq(later.organisationId, sinkDeliveries.organisationId),

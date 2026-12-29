@@ -4,6 +4,18 @@ import { compareStrings } from './compare.js';
 /** A pending delivery at this deadline needs intervention, not a scheduled retry. */
 export const HELD_UNTIL_ACTIVE_ISO = '9999-12-31T00:00:00.000Z';
 
+/**
+ * How the error of an erasure that waits for somebody else begins. Such an
+ * erasure stays pending and is tried again on a clock, but a person should look
+ * at it, as at a failed delivery. The `capture_attention_signal` trigger names
+ * the same texts.
+ */
+export const HELD_ERASURE_PREFIXES = {
+  refused: 'The vendor refused this erasure',
+  unanswered: 'The vendor has not completed this erasure',
+  local: 'Erasure needs local repair',
+} as const;
+
 export const DeliveryWindowDays = z
   .int()
   .min(1)

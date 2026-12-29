@@ -28,13 +28,13 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const actor = { type: 'system' as const };
 
-function outpost(id = 'one') {
+function outpost(createdAgo = 30 * 24 * HOUR, id = 'one') {
   let d: DestinationView = {
     id,
     type: 'webhook',
     topics: ['member.created'],
     disabledAt: null,
-    createdAt: new Date(Date.now() - 30 * 24 * HOUR).toISOString(),
+    createdAt: new Date(Date.now() - createdAgo).toISOString(),
     target: 'https://example.test',
     config: {},
     recentFailures: 0,
@@ -91,6 +91,14 @@ function outpost(id = 'one') {
     client,
     attempt,
     view: () => d,
+    /** Pretend that the destination went off at this time. */
+    offSince: (at: Date) => {
+      d = { ...d, disabledAt: at.toISOString() };
+    },
+    /** Forget the waiting delivery tasks: the test says how each one ended. */
+    clear: () => {
+      queue.splice(0);
+    },
     /** Run every waiting delivery task: delivered when on, dropped when off. */
     drain() {
       for (const eventId of queue.splice(0))
@@ -113,10 +121,25 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     await t?.close();
   });
 
-  async function setup() {
+  async function setup(destinationAge?: number) {
     const ws = await seedWorkspace(t.system);
     const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
-    const remote = outpost();
+    const remote = outpost(destinationAge);
+    const backdate = async (id: string, age: number) => {
+      const at = new Date(Date.now() - age);
+      for (const table of ['outbound_events', 'outbound_publications'])
+        await t.superuser.query(`update ${table} set created_at = $1 where id = $2`, [at, id]);
+      await t.superuser.query(
+        `update event_commits set created_at = $1
+         where id = (select commit_id from outbound_events where id = $2)`,
+        [at, id],
+      );
+      await t.superuser.query(
+        `update outbound_publications set published_at = $1
+         where id = $2 and published_at is not null`,
+        [at, id],
+      );
+    };
     const record = async (age = 0) => {
       const { id } = await run((tx) =>
         recordEvent(tx, {
@@ -124,17 +147,27 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
           data: { member_id: randomUUID(), sources: ['github'], profile: {} },
         }),
       );
-      if (age) {
-        const at = new Date(Date.now() - age);
-        for (const table of ['outbound_events', 'outbound_publications'])
-          await t.superuser.query(`update ${table} set created_at = $1 where id = $2`, [at, id]);
-        await t.superuser.query(
-          `update event_commits set created_at = $1
-           where id = (select commit_id from outbound_events where id = $2)`,
-          [at, id],
-        );
-      }
+      if (age) await backdate(id, age);
       return id;
+    };
+    /** The destination and its only hold went off this long ago. */
+    const offFor = async (age: number) => {
+      const at = new Date(Date.now() - age);
+      remote.offSince(at);
+      await t.superuser.query(
+        'update destination_holds set disabled_at = $2, since = $3 where workspace_id = $1',
+        [ws, at, new Date(at.getTime() - 15 * MINUTE)],
+      );
+    };
+    const receipts = () =>
+      run((tx) => tx.select().from(schema.destinationHeldDeliveries)).then((rows) =>
+        rows.map((r) => [r.eventId, r.state]),
+      );
+    /** Failed attempts on the default schedule, the first one this long ago. */
+    const fail = (id: string, count: number, age: number) => {
+      const first = Date.now() - age;
+      for (let n = 1; n <= count; n++)
+        remote.attempt(id, 'failed', n, new Date(first + 30_000 * (2 ** (n - 1) - 1)));
     };
     /** Ordinary publishing, as the drain does it. */
     const publish = async (id: string, age = 0) => {
@@ -168,7 +201,21 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
       remote.drain();
     };
     const held = async () => (await destinationWithHeld(run, remote.view())).held?.count;
-    return { ws, run, remote, record, publish, toggle, holds, settle, held };
+    return {
+      ws,
+      run,
+      remote,
+      record,
+      backdate,
+      publish,
+      toggle,
+      offFor,
+      holds,
+      receipts,
+      fail,
+      settle,
+      held,
+    };
   }
 
   it('M1: holds an old event that was published just before the disable', async () => {
@@ -193,21 +240,10 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     await s.publish(id);
     if (recorded) await s.settle();
     // Two hours pass with the destination off.
-    await t.superuser.query(
-      `update outbound_events set created_at = now() - interval '2 hours' where id = $1`,
-      [id],
-    );
-    await t.superuser.query(
-      `update outbound_publications set created_at = now() - interval '2 hours',
-         published_at = now() - interval '2 hours' where id = $1`,
-      [id],
-    );
-    await t.superuser.query(
-      `update destination_holds set disabled_at = now() - interval '121 minutes',
-         since = now() - interval '136 minutes' where workspace_id = $1`,
-      [s.ws],
-    );
+    await s.backdate(id, 2 * HOUR);
+    await s.offFor(121 * MINUTE);
     await s.toggle(true, 'deliver');
+    expect(await s.holds()).toHaveLength(1);
     await s.toggle(false);
     expect(await s.held()).toBe(1);
     await s.settle();
@@ -226,7 +262,7 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     await s.settle();
     expect(s.remote.arrived()).toEqual([id]);
     await t.superuser.query(
-      `update destination_held_deliveries set first_sent_at = now() - interval '20 minutes'
+      `update destination_held_deliveries set first_sent_at = now() - interval '75 minutes'
        where workspace_id = $1`,
       [s.ws],
     );
@@ -236,7 +272,7 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     );
     await s.toggle(false);
     const next = (await s.holds()).at(-1);
-    expect(next?.since.getTime()).toBeGreaterThan(Date.now() - 16 * MINUTE);
+    expect(next?.since.getTime()).toBeGreaterThan(Date.now() - 31 * MINUTE);
   });
 
   it('M3: a later deliver never sends what an earlier skip gave up', async () => {
@@ -305,14 +341,175 @@ describe.skipIf(databaseUrl() === null)('held replay orderings found by the mode
     await s.toggle(false);
     await s.settle();
     const since = (await s.holds())[0]?.since.getTime() ?? 0;
-    // Back to the first failure still owed, not to the one that recovered.
-    expect(Math.abs(since - (first - 15 * MINUTE))).toBeLessThan(MINUTE);
+    // Back to the event still owed, not to the one that recovered.
+    expect(Math.abs(since - first)).toBeLessThan(MINUTE);
     expect(await s.held()).toBe(1);
     // Attempt 9 was due 64 minutes after attempt 8, so before this moment.
     await s.toggle(true, 'deliver');
     await s.settle();
-    const receipts = await s.run((tx) => tx.select().from(schema.destinationHeldDeliveries));
-    expect(receipts.map((r) => [r.eventId, r.state])).toEqual([[failed, 'published']]);
+    expect(await s.receipts()).toEqual([[failed, 'published']]);
+  });
+
+  it('M5: sends an event that was published an hour late and then failed', async () => {
+    const s = await setup();
+    const id = await s.record(3 * HOUR);
+    await s.publish(id, 2 * HOUR);
+    s.remote.clear();
+    s.fail(id, 7, 2 * HOUR);
+    await s.toggle(false);
+    await s.settle();
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect(s.remote.arrived()).toEqual([id]);
+  });
+
+  it('M5: sends an event whose catch-up failed before a second disable', async () => {
+    const s = await setup();
+    await s.toggle(false);
+    const id = await s.record();
+    await s.publish(id);
+    await s.backdate(id, 5 * HOUR);
+    await s.offFor(301 * MINUTE);
+    await s.toggle(true, 'deliver');
+    // The endpoint is still broken: the catch-up is accepted, its attempts fail.
+    const { drain } = s.remote;
+    s.remote.drain = () => undefined;
+    await s.settle();
+    s.remote.clear();
+    const [receipt] = await s.run((tx) => tx.select().from(schema.destinationHeldDeliveries));
+    if (!receipt) throw new Error('Missing receipt');
+    await t.superuser.query(
+      `update destination_held_deliveries set first_sent_at = now() - interval '2 hours'
+       where workspace_id = $1`,
+      [s.ws],
+    );
+    await t.superuser.query(
+      `update destination_holds set enabled_at = now() - interval '121 minutes'
+       where workspace_id = $1`,
+      [s.ws],
+    );
+    s.fail(receipt.id, 7, 2 * HOUR);
+    await s.toggle(false);
+    s.remote.drain = drain;
+    await s.settle();
+    // Attempt 8 was due 63.5 minutes after the first, so before now: dropped.
+    expect(await s.held()).toBe(1);
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect(s.remote.arrived()).toEqual([id]);
+  });
+
+  it('M5: opens the window to neither before the destination existed nor before a skip', async () => {
+    const s = await setup(HOUR);
+    const before = await s.record(70 * MINUTE);
+    const failed = await s.record(59 * MINUTE);
+    await s.publish(failed, 59 * MINUTE);
+    s.remote.clear();
+    // One failure points at an event from before the destination existed.
+    s.fail(before, 6, 58 * MINUTE);
+    s.fail(failed, 6, 58 * MINUTE);
+    await s.toggle(false);
+    await s.settle();
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect(await s.receipts()).toEqual([[failed, 'published']]);
+
+    const skipped = await setup();
+    const id = await skipped.record(59 * MINUTE);
+    await skipped.publish(id, 59 * MINUTE);
+    skipped.remote.clear();
+    skipped.fail(id, 6, 58 * MINUTE);
+    await skipped.toggle(false);
+    await skipped.toggle(true, 'skip');
+    await skipped.toggle(false);
+    await skipped.settle();
+    await skipped.toggle(true, 'deliver');
+    await skipped.settle();
+    expect(skipped.remote.arrived()).toEqual([]);
+  });
+
+  it('M5: asks before it sends an old failure, also when the job has not run yet', async () => {
+    const s = await setup();
+    const id = await s.record(HOUR);
+    await s.publish(id, HOUR);
+    s.remote.clear();
+    s.fail(id, 6, HOUR);
+    await s.toggle(false);
+    await expect(s.toggle(true)).rejects.toThrow('Up to 1 events were held');
+    expect(s.remote.view().disabledAt).not.toBeNull();
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect(s.remote.arrived()).toEqual([id]);
+  });
+
+  it('M5: waits for the delivery history when a retry was due as the destination came on', async () => {
+    const s = await setup();
+    const kept = await s.record(20 * MINUTE);
+    const dropped = await s.record(20 * MINUTE);
+    for (const id of [kept, dropped]) {
+      await s.publish(id, 20 * MINUTE);
+      // Attempt 5 is due 7.5 minutes after the first one, so just about now.
+      s.fail(id, 4, 7.5 * MINUTE);
+    }
+    s.remote.clear();
+    await s.toggle(false);
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect((await s.receipts()).map(([, state]) => state)).toEqual(['held', 'held']);
+    // One retry ran after all; the other one never shows.
+    s.remote.attempt(kept, 'success', 5, new Date());
+    const [hold] = await s.holds();
+    const later = new Date(Date.now() + 5 * MINUTE);
+    while (await processHeldPage(s.run, s.remote.client, s.ws, hold?.id as string, () => later));
+    expect(Object.fromEntries(await s.receipts())).toEqual({
+      [kept]: 'attempted',
+      [dropped]: 'published',
+    });
+  });
+
+  it('M1: holds an event published 10 minutes late, 6 minutes before the disable', async () => {
+    const s = await setup();
+    const id = await s.record(16 * MINUTE);
+    await s.publish(id, 6 * MINUTE);
+    await s.toggle(false);
+    s.remote.drain(); // Outpost drops the task: the destination is off.
+    expect(await s.held()).toBe(1);
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect(s.remote.arrived()).toEqual([id]);
+  });
+
+  it('M2: a catch-up accepted on a later try, just before the second disable', async () => {
+    const s = await setup();
+    await s.toggle(false);
+    const id = await s.record();
+    await s.publish(id);
+    await s.backdate(id, 2 * HOUR);
+    await s.offFor(121 * MINUTE);
+    await s.toggle(true, 'deliver');
+    // The first try reads the event, and then its call fails.
+    const { publish } = s.remote.client;
+    s.remote.client.publish = async () => {
+      throw new Error('503');
+    };
+    await expect(s.settle()).rejects.toThrow('503');
+    s.remote.client.publish = publish;
+    await t.superuser.query(
+      `update destination_held_deliveries set first_sent_at = now() - interval '54 minutes'
+       where workspace_id = $1`,
+      [s.ws],
+    );
+    // The second try is accepted, and Outpost has not delivered it yet.
+    const { drain } = s.remote;
+    s.remote.drain = () => undefined;
+    await s.settle();
+    expect(await s.receipts()).toEqual([[id, 'published']]);
+    s.remote.drain = drain;
+    await s.toggle(false);
+    s.remote.drain(); // Outpost drops the task: the destination is off.
+    await s.toggle(true, 'deliver');
+    await s.settle();
+    expect(s.remote.arrived()).toEqual([id]);
   });
 });
 
@@ -327,17 +524,22 @@ describe('settledIds', () => {
         attempt('success', 1, '2026-12-29T09:00:00.000Z'),
         attempt('failed', 2, '2026-12-29T09:01:00.000Z'),
       ],
-      true,
+      'settled',
     ],
     [
       'a failure whose retry came due while off',
-      [attempt('failed', 1, '2026-12-29T11:59:29.000Z')],
-      false,
+      [attempt('failed', 1, '2026-12-29T11:57:29.000Z')],
+      'dropped',
     ],
     [
       'a failure whose retry is still to come',
-      [attempt('failed', 1, '2026-12-29T11:59:31.000Z')],
-      true,
+      [attempt('failed', 1, '2026-12-29T12:01:31.000Z')],
+      'settled',
+    ],
+    [
+      'a retry due when the destination came on',
+      [attempt('failed', 1, '2026-12-29T11:59:29.000Z')],
+      'waiting',
     ],
     [
       'only the last failure counts',
@@ -345,19 +547,32 @@ describe('settledIds', () => {
         attempt('failed', 1, '2026-12-29T09:00:00.000Z'),
         attempt('failed', 9, '2026-12-29T11:00:00.000Z'),
       ],
-      true,
+      'settled',
     ],
     [
       'a late attempt number uses its longer delay',
       [attempt('failed', 8, '2026-12-29T10:00:00.000Z')],
-      false,
+      'dropped',
     ],
-    ['out of retries', [attempt('failed', 11, '2026-12-29T01:00:00.000Z')], true],
-    ['no schedule to work out', [attempt('failed', null, '2026-12-29T01:00:00.000Z')], true],
-  ])('%s', (_label, attempts, settled) => {
-    expect(settledIds(attempts, enabledAt).has('e')).toBe(settled);
+    ['out of retries', [attempt('failed', 11, '2026-12-29T01:00:00.000Z')], 'settled'],
+    ['no schedule to work out', [attempt('failed', null, '2026-12-29T01:00:00.000Z')], 'settled'],
+  ])('%s', (_label, attempts, expected) => {
+    const outcome = (now: Date) => {
+      const { settled, waiting } = settledIds(attempts, enabledAt, now);
+      return settled.has('e') ? 'settled' : waiting.has('e') ? 'waiting' : 'dropped';
+    };
+    expect(outcome(enabledAt)).toBe(expected);
+    // No new attempt a few minutes later: the retry was dropped.
+    expect(outcome(new Date('2026-12-29T12:05:00.000Z'))).toBe(
+      expected === 'waiting' ? 'dropped' : expected,
+    );
   });
   it('settles no failure while the destination is off', () => {
-    expect(settledIds([attempt('failed', 9, '2026-12-29T11:59:59.000Z')], null).size).toBe(0);
+    const { settled, waiting } = settledIds(
+      [attempt('failed', 9, '2026-12-29T11:59:59.000Z')],
+      null,
+      enabledAt,
+    );
+    expect([settled.size, waiting.size]).toEqual([0, 0]);
   });
 });

@@ -338,7 +338,8 @@ $CF sink retry <deliveryId> --json
 **Check**: it comes back `pending` with `attempts: 0`, and `sent` after the
 next sweep (a minute, on a pieces worker). A `redact` or `dissolve` that failed
 on an older version is still owed to the people in somebody else's CRM: retry
-those first.
+those first. A `dissolve` ends as `skipped` if the company came back in the
+meantime: its record is live again, and there is nothing to clear.
 
 **A held erasure** may await admin confirmation for analytics email/custom-field
 keys, a reconnect, a missing Segment Public API token, local repair or a vendor
