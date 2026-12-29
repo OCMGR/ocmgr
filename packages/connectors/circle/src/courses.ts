@@ -1,4 +1,9 @@
-import type { ConnectorContext, QuizResultSnapshot } from '@ocmgr/core';
+import {
+  type ConnectorContext,
+  compareInstants,
+  preciseIsoTimestamp,
+  type QuizResultSnapshot,
+} from '@ocmgr/core';
 import { CircleScopeRefusal, Page } from './client.js';
 import type { CircleConfig } from './config.js';
 import { CircleHeadless } from './headless.js';
@@ -69,9 +74,11 @@ export function quizResult(
   const attemptId = optionalId(record.id);
   const quizId = optionalId(record.quiz_id);
   const memberId = optionalId(optionalRow(record.community_member)?.id);
-  const created = optionalTimestamp(record.created_at);
-  if (!attemptId || !quizId || !memberId || !created || Date.parse(created) > Date.parse(ctx.now()))
-    return null;
+  const parsed = optionalTimestamp(record.created_at);
+  if (!attemptId || !quizId || !memberId || !parsed) return null;
+  const created = preciseIsoTimestamp(String(record.created_at), parsed);
+  const observedAt = ctx.now();
+  if (compareInstants(created, observedAt) > 0) return null;
   if (account.memberId !== memberId)
     throw new Error('Circle quiz result belongs to another member.');
   return {
@@ -81,6 +88,6 @@ export function quizResult(
     attemptId,
     attemptCreatedAt: created,
     result: record.result === 'passed' || record.result === 'failed' ? record.result : null,
-    observedAt: ctx.now(),
+    observedAt,
   };
 }

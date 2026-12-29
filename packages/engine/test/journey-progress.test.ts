@@ -147,6 +147,19 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     expect(await c.runs({ state: 'stalled' })).toEqual([]);
   });
 
+  it('finds a journey by its displayed name and keeps the first milestone instant in the detail', async () => {
+    const c = await community();
+    const name = 'a'.repeat(127);
+    const at = '2026-09-15T11:52:34.959396Z';
+    await c.write([done(ada, 1, at)], [definition(`${name}\u00a0welcome`, 2)]);
+    const [run] = await c.runs();
+    expect(run).toMatchObject({ name, at });
+    expect(await c.runs({ workflow: name })).toEqual([run]);
+    const detail = await t.db.tenant(c.ws, (tx) => getAction(tx, teammate, run?.id ?? ''));
+    expect(detail.occurred_at).toBe(at);
+    expect(detail.journey?.milestones[0]?.completed_at).toBe(at);
+  });
+
   it('lists every milestone in the detail, and follows an edited journey', async () => {
     const c = await community();
     await c.write([done(ada, 2, day(1))]);

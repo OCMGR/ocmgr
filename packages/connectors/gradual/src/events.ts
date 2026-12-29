@@ -1,6 +1,14 @@
 import type { ConnectorContext } from '@ocmgr/core';
 import type { GradualConfig } from './config.js';
-import { accountId, activity, profile, type Row, string, time } from './parse.js';
+import {
+  accountId,
+  activity,
+  profile,
+  type Row,
+  resourceDisplayName,
+  string,
+  time,
+} from './parse.js';
 
 /** Wire names and timestamps transcribed from the vendor's Outbound Webhook reference. */
 export const GRADUAL_EVENTS = {
@@ -78,6 +86,7 @@ export function parseGradualEvent(ctx: ConnectorContext<GradualConfig>, row: Row
     ...row,
     updatedAt: occurredAt,
     userEmail: row.userEmail ?? row.attendeeEmail ?? row.enrolleeEmail ?? row.recipientEmail,
+    displayName: resourceDisplayName(row),
   });
   // `profile()` returns nothing when the payload carries none of its keys, and
   // a valid signed delivery that names only an actor id is ordinary — a

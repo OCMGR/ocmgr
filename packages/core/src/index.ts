@@ -48,6 +48,7 @@ export * from './filter-instant.js';
 export * from './flarum-setup.js';
 export * from './gainsight-webhook.js';
 export * from './gamification.js';
+export * from './gradual-event.js';
 export { IMPACT_SOURCE_WEIGHTS, IMPACT_WEIGHTS, impactWeightOf } from './impact.js';
 export * from './link-user-agents.js';
 export * from './links.js';

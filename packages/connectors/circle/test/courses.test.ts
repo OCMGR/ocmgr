@@ -154,6 +154,13 @@ it('retains latest outcomes as snapshots without grades, answers, text or inferr
     observedAt: at,
     result: 'passed',
   });
+  expect(
+    quizResult(f.ctx, { ...input, created_at: '2026-10-31T12:59:59.999876+01:00' }, '10', identity)
+      ?.attemptCreatedAt,
+  ).toBe('2026-10-31T11:59:59.999876Z');
+  expect(
+    quizResult(f.ctx, { ...input, created_at: '2026-10-31T12:00:00.000001Z' }, '10', identity),
+  ).toBeNull();
   expect(quizResult(f.ctx, { ...input, result: 'pending' }, '10', identity)?.result).toBeNull();
   expect(quizResult(f.ctx, { ...input, created_at: 'bad' }, '10', identity)).toBeNull();
   expect(() => quizResult(f.ctx, input, '10', { memberId: '2', userId: '30' })).toThrow(

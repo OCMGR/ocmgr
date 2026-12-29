@@ -14,14 +14,13 @@ import {
   swappedSubjects,
 } from './community-action-holders.js';
 import { erasedGuard } from './erasedGuard.js';
-import { parseInstantBound } from './instant.js';
+import { displayInstant, instantKey, parseInstantBound } from './instant.js';
 import { JOURNEY_KIND, readJourney } from './journey-progress.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   attendanceSql,
   type ImportedMilestone,
   importedMilestones,
-  instantKey,
   milestoneActivitySql,
   milestoneTitleSql,
   newestFirst,
@@ -198,6 +197,7 @@ const hiddenReporter = {
   run_id: null,
 } as const;
 function project(row: {
+  at: string;
   limited: boolean;
   liveRun: string | null;
   action: typeof actions.$inferSelect;
@@ -231,7 +231,7 @@ function project(row: {
     kind: r.kind,
     state: r.state,
     evidence: r.evidence,
-    occurred_at: r.occurredAt.toISOString(),
+    occurred_at: row.at.replace(/000Z$/, 'Z'),
   });
 }
 function projectImported(a: OperationsAccess, row: ImportedMilestone) {
@@ -243,7 +243,7 @@ function projectImported(a: OperationsAccess, row: ImportedMilestone) {
     kind: row.kind,
     state: row.state,
     evidence: row.evidence,
-    occurred_at: new Date(row.at).toISOString(),
+    occurred_at: row.at.replace(/000Z$/, 'Z'),
     parent_id: null,
     run_id: null,
     source: row.source,
@@ -554,7 +554,12 @@ async function readAction(tx: TenantTx, a: OperationsAccess, id: string) {
   const [row] = await select(tx).where(and(eq(actions.id, id), visible(a)));
   if (!row) return unavailable();
   const facts = await tx
-    .select()
+    .select({
+      source: evidence.source,
+      evidenceKey: evidence.evidenceKey,
+      state: evidence.state,
+      at: displayInstant(sql`${evidence.createdAt}`),
+    })
     .from(evidence)
     .where(eq(evidence.actionId, id))
     .orderBy(desc(evidence.createdAt))
@@ -576,7 +581,7 @@ async function readAction(tx: TenantTx, a: OperationsAccess, id: string) {
           ? `workflow_step_result_${numbers.get(f.evidenceKey.split(':')[1])}`
           : f.source,
       state: f.state,
-      at: f.createdAt.toISOString(),
+      at: f.at,
     })),
   });
 }
