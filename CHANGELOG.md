@@ -20,6 +20,37 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.8.0] - 2026-12-29
+
+### Breaking changes
+
+- **Require HTTPS webhooks, pin Postgres targets and omit member names from automatic prompts** ([#236](https://github.com/OCMGR/ocmgr/pull/236))
+
+  - Move each webhook destination that uses `http://` to an `https://` URL before you upgrade. Datum turns off the ones that are left and keeps their history. This also covers private addresses with `OCMGR_EGRESS_PRIVATE=allow`. After the upgrade, `ocmgr doctor` lists any HTTP destination that is still on. If a webhook sent a credential over HTTP, replace the credential too.
+  - If you run the bundled Outpost, rebuild its image when you upgrade the application and workers. `deploy/droplet/install.sh` doesn't rebuild it, and the old image can still send queued deliveries over HTTP. Run `docker compose -f deploy/docker-compose.yml --profile events build outpost-migrate`, then `docker compose -f deploy/docker-compose.yml --profile events up -d`.
+  - To change the host, port or database of a Postgres connection, create and verify a new connection. Add a new sink through it, turn the old sink off and backfill the new one. Keep the old connection, so that Datum can still erase members from the old database. You can still change a connection's password and tables.
+  - To change the host of a PostHog analytics connection, send `projectApiKey` and `personalApiKey` in the same update. A change of region keeps the stored keys.
+  - Automatic Claude and ChatGPT prompts no longer include member names. If a workflow needs a name, have it look the member up by the ID in the prompt.
+
+### Added
+
+- Show agents when a member was already contacted, whoever contacted them ([#227](https://github.com/OCMGR/ocmgr/pull/227)). Everyone in the workspace can now see that a contact happened, including contacts reported before this version. Who reported it, and its details, stay with the people who could see them before.
+- Show where signups came from, starting with Luma UTMs and ad networks ([#230](https://github.com/OCMGR/ocmgr/pull/230)). Links has a new tab for it, and member pages and Activity show the source too. It needs `OCMGR_LINKS=on`. Datum then reads each Luma guest list once more to fill in earlier registrations. It keeps the name of the ad network and never the click ID.
+
+### Fixed
+
+- Keep the MCP event list small enough for ChatGPT ([#228](https://github.com/OCMGR/ocmgr/pull/228))
+- Update the Discourse setup steps for current Discourse ([#229](https://github.com/OCMGR/ocmgr/pull/229)). If you created an API key with the newest Discourse form, check its expiry date: the form starts at six months, and the source stops when the key expires.
+- Clear unprocessed webhook messages when you erase a member ([#231](https://github.com/OCMGR/ocmgr/pull/231)). Before, they kept their content until they expired, up to 14 days later.
+- Let people restart a stuck import, keep signups out of threads, and fix five display bugs ([#232](https://github.com/OCMGR/ocmgr/pull/232)). Registrations, attendance and form responses no longer count as replies, so Busiest threads and "Needs a reply" can show fewer threads.
+- Clear stale segment previews and clarify outcome, delivery and source status ([#233](https://github.com/OCMGR/ocmgr/pull/233))
+- Stop paused sources from raising the inbound backlog warning ([#234](https://github.com/OCMGR/ocmgr/pull/234))
+- Refresh shared HubSpot connections on isolated pieces workers ([#235](https://github.com/OCMGR/ocmgr/pull/235)). This applies only if your pieces worker runs on its own host with a shared HubSpot app. `deploy/.env.example` has the settings, including the new optional `OCMGR_HUBSPOT_APP_GRANT_KEY`.
+
+### Security
+
+- **Breaking:** Require HTTPS webhooks, pin Postgres targets and omit member names from automatic prompts ([#236](https://github.com/OCMGR/ocmgr/pull/236))
+
 ## [0.7.0] - 2026-12-27
 
 ### Breaking changes
@@ -465,6 +496,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.8.0]: https://github.com/OCMGR/ocmgr/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/OCMGR/ocmgr/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/OCMGR/ocmgr/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/OCMGR/ocmgr/compare/v0.5.0...v0.6.0
