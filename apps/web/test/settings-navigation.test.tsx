@@ -97,6 +97,15 @@ describe('Settings sections', () => {
     expect(await screen.findByRole('heading', { name: 'Workspace', level: 2 })).toBeVisible();
   });
 
+  it('takes the handed-off rule out of the address when its form closes', async () => {
+    const { user, router } = mountAt('/settings?section=routing&rule=new&source=github');
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Stars');
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: 'routing' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'New rule' })).toBeVisible();
+  });
+
   it.each(['section=billing', 'billing=done', 'billing=cancel'])(
     'opens Usage for the old billing link ?%s',
     async (search) => {

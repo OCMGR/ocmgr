@@ -487,6 +487,16 @@ describe('Settings → Routing', () => {
     expect(body.enabled).toBe(false);
   });
 
+  it('takes the hand-off out of the address once the rule is saved', async () => {
+    const { user, router } = mountAt('/settings?section=routing&rule=new&source=github');
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Stars → #wins');
+    await pickSlackTarget(user, 'C0WINS');
+    await user.click(screen.getByRole('button', { name: 'Create rule' }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: 'routing' }));
+    expect(requestsTo('/v1/routing-rules').filter((r) => r.method === 'POST')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('puts the skip explanation in the shared tooltip with all-time fallback counts', async () => {
     const { user } = mountAt('/settings?section=routing');
     const reason = await screen.findByText('skipped: missing_scope (4)');

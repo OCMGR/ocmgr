@@ -1,4 +1,4 @@
-import { useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import type { Connection, RoutingRule } from '../../api/client.js';
 import {
@@ -140,6 +140,7 @@ export function useRoutingSettings({
   connections: Connection[];
 }) {
   const search = useSettingsSearch();
+  const navigate = useNavigate();
   const session = useSession();
   const rules = useRoutingRules(isOwner);
   const create = useCreateRoutingRule();
@@ -210,6 +211,13 @@ export function useRoutingSettings({
     setDraft(blank());
     setAdded([]);
   };
+
+  // A closed form's hand-off is spent: a reload must not open it again. This waits
+  // for the save to settle, because the leave guard blocks navigation until then.
+  const spent = search.rule === 'new' && sheet === null && !create.isPending && !update.isPending;
+  useEffect(() => {
+    if (spent) void navigate({ to: '/settings', search: { section: 'routing' }, replace: true });
+  }, [spent, navigate]);
 
   const shownConditions = (['activityTag', 'actorTag', 'member', 'tone'] as const).filter(
     (k) => draft[k].length > 0 || added.includes(k),
