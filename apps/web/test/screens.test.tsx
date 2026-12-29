@@ -17,12 +17,13 @@
  * URL (so a filtered list is a link), and the columns picker has to survive a
  * remount (so it is a preference rather than a decoration).
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { createBrowserHistory } from '@tanstack/react-router';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { decodeFilter } from '../src/lib/filter-url.js';
 import { accountsShown } from '../src/screens/Members.js';
-import { mountAt, pickSlackTarget } from './render.js';
+import { deferredResponse, mountAt, pickSlackTarget } from './render.js';
 import { MEMBER, MEMBER_REVIEW, ROUTING_RULES, recorded, reset, server } from './server.js';
 
 const requestsTo = (path: string) => recorded.filter((r) => r.path === path);
@@ -495,6 +496,36 @@ describe('Settings → Routing', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({ section: 'routing' }));
     expect(requestsTo('/v1/routing-rules').filter((r) => r.method === 'POST')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('returns to the page before when Back was pressed during the save', async () => {
+    window.history.replaceState(null, '', '/activity');
+    const history = createBrowserHistory();
+    onTestFinished(() => {
+      history.destroy();
+      window.history.replaceState(null, '', '/');
+    });
+    const { user, router } = mountAt('/activity', history);
+    await act(() =>
+      router.navigate({ to: '/settings', search: { section: 'routing', rule: 'new' } }),
+    );
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Stars → #wins');
+    await pickSlackTarget(user, 'C0WINS');
+    const save = deferredResponse();
+    server.use(
+      http.post('/v1/routing-rules', async () => {
+        await save.promise;
+        return HttpResponse.json({ rule: ROUTING_RULES[0] });
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Create rule' }));
+    act(() => history.back());
+    expect(await screen.findByText(/Your request is still running/)).toBeVisible();
+    save.resolve();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+    act(() => history.back());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/activity'));
   });
 
   it('puts the skip explanation in the shared tooltip with all-time fallback counts', async () => {

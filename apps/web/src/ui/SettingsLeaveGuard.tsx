@@ -27,6 +27,7 @@ export function SettingsLeaveGuard({
   secret = false,
   revealed = false,
   onLeave,
+  onBlocked,
 }: {
   dirty: boolean;
   pending?: boolean;
@@ -40,6 +41,8 @@ export function SettingsLeaveGuard({
   revealed?: boolean;
   /** Leaving is confirmed: drop what the parent still holds, such as a secret. */
   onLeave?: () => void;
+  /** A navigation was held for an answer. */
+  onBlocked?: () => void;
 }) {
   const guarded = dirty || pending || secret || revealed;
   const blocker = useBlocker({
@@ -50,6 +53,11 @@ export function SettingsLeaveGuard({
       JSON.stringify(current.search) !== JSON.stringify(next.search),
     withResolver: true,
   });
+
+  const blocked = blocker.status === 'blocked';
+  useEffect(() => {
+    if (blocked) onBlocked?.();
+  }, [blocked, onBlocked]);
 
   // Saving can finish while the dialog is open. Stay on the result so it can
   // be read; a key response must never be lost to a queued navigation.
