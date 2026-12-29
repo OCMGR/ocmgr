@@ -50,6 +50,13 @@ import { Tooltip } from '../ui/Tooltip.js';
 import { useWidth } from '../ui/useWidth.js';
 
 const DAY_MS = 86_400_000;
+
+// Ratios and their differences are in [-1, 1]. Allow for floating-point noise
+// at half points (0.575 * 100 is just below 57.5) and round both signs alike.
+function wholePercent(ratio: number) {
+  return Math.sign(ratio) * Math.round((Math.abs(ratio) + Number.EPSILON) * 100);
+}
+
 /** Circle collects during a daily walk, so a healthy source is often just over a day old. */
 const isStale = (source: { mode: string; lastSuccessAt: string | null }) =>
   source.lastSuccessAt !== null &&
@@ -657,7 +664,7 @@ function WorkspacePresence({
   const stickiness = summary.data?.stickiness;
   const trend =
     stickiness != null && summary.data?.stickinessPrevious != null
-      ? Math.round((stickiness - summary.data.stickinessPrevious) * 100)
+      ? wholePercent(stickiness - summary.data.stickinessPrevious)
       : null;
   const unavailable = query.isError ? 'Unavailable' : undefined;
   const stripDays = windowDays(from, to).slice(-30);
@@ -764,9 +771,9 @@ function WorkspacePresence({
                       ? undefined
                       : stickiness == null
                         ? '—'
-                        : `${Math.round(stickiness * 100)}%`
+                        : `${wholePercent(stickiness)}%`
                   }
-                  help={`We divide the unrounded average daily visitor count by the number of distinct visitors in ${'days' in range ? `${range.days} days` : 'this range'}. Only days with observed visits count.`}
+                  help="We divide the unrounded average daily visitor count by the number of distinct visitors in the selected period. Only days with observed visits count."
                   extra={
                     trend !== null && trend !== 0 ? (
                       <span

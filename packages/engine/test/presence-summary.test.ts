@@ -114,7 +114,7 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
       expect(everyone).toMatchObject({ people: 3, teamExcluded: 0 });
       // Daily counts are 1, 2 and 1 for three distinct visitors.
       expect(everyone.averageDay).toBe(1);
-      expect(everyone.stickiness).toBeCloseTo(4 / 9);
+      expect(everyone.stickiness).toBeCloseTo(4 / 9, 12);
       const sparse = await getPresenceSummary(tx, { from: ago(6), to: ago(3), connectionId: a });
       expect(sparse).toMatchObject({ people: 1, averageDay: 1, stickiness: 1 });
       const empty = await getPresenceSummary(tx, { from: '2000-01-01', to: '2000-01-02' });
@@ -150,7 +150,7 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
       });
       const summary = await getPresenceSummary(tx, { from: '2026-08-03', to: '2026-08-04' });
       expect(summary).toMatchObject({ people: 4, averageDay: 4, stickiness: 0.875 });
-      expect(summary.stickinessPrevious).toBeCloseTo(2.5 / 3);
+      expect(summary.stickinessPrevious).toBeCloseTo(2.5 / 3, 12);
     });
   });
   it('uses identical fixed cohort filters for summaries and saved segment previews', async () => {

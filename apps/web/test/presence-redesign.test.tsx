@@ -112,22 +112,24 @@ it('reads exact B16 counts, stickiness and trend, and complete person strips', a
   expect(screen.queryByText('Daily history')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Visited without contributing' })).toBeNull();
 });
-it('rounds the stickiness percentage and trend after computing the change', async () => {
-  server.use(
-    http.get('/v1/presence/summary', () =>
-      HttpResponse.json({
-        ...summary,
-        people: 4,
-        averageDay: 4,
-        stickiness: 0.875,
-        stickinessPrevious: 2.5 / 3,
-      }),
-    ),
-  );
-  mountAt('/activity?view=presence');
-  expect(await screen.findByText('88%')).toBeVisible();
-  expect(screen.getByText('▲ 4 pts')).toBeVisible();
-});
+it.each([
+  [0.875, 2.5 / 3, '88%', '▲ 4 pts'],
+  [0.875, 1, '88%', '▼ 13 pts'],
+  [1, 0.875, '100%', '▲ 13 pts'],
+  [0.575, 0.45, '58%', '▲ 13 pts'],
+] as const)(
+  'rounds stickiness %s and the change from %s only for display',
+  async (stickiness, stickinessPrevious, value, trend) => {
+    server.use(
+      http.get('/v1/presence/summary', () =>
+        HttpResponse.json({ ...summary, stickiness, stickinessPrevious }),
+      ),
+    );
+    mountAt('/activity?view=presence');
+    expect(await screen.findByText(value)).toBeVisible();
+    expect(screen.getByText(trend)).toBeVisible();
+  },
+);
 it('does not save or link to the previous cohort while new filters load', async () => {
   const everyone = deferredResponse();
   server.use(
