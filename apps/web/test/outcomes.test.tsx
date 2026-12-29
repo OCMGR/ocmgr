@@ -1271,3 +1271,29 @@ it('chooses milestones on a phone and clears dependent choices before saving', a
   expect(saved).not.toHaveProperty('definition.startJourney');
   expect(saved).not.toHaveProperty('definition.startStep');
 });
+
+it('names activity types and clears the filters once a webhook is created', async () => {
+  const bodies: { filters?: unknown }[] = [];
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        activities: [{ id: 'event_registered', name: 'event_registered' }],
+      }),
+    ),
+    http.post('/v1/signal-webhooks', async ({ request }) => {
+      bodies.push((await request.json()) as { filters?: unknown });
+      return HttpResponse.json({ signingSecret: 'sample-secret' });
+    }),
+  );
+  const { user } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Signups');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/');
+  await user.click(await screen.findByRole('checkbox', { name: 'Activity recorded' }));
+  const filter = screen.getByLabelText('Activity events');
+  await user.selectOptions(filter, 'Registered for an event');
+  await user.click(screen.getByRole('button', { name: 'Create webhook' }));
+  await screen.findByText('sample-secret');
+  expect(bodies[0]?.filters).toEqual({ activity: 'event_registered' });
+  expect(screen.getByLabelText('Activity events')).toHaveValue('');
+});

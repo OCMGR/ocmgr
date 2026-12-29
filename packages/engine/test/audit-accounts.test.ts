@@ -3,6 +3,7 @@
  * they belong to, so "Undo this merge" says which merge it undoes.
  */
 import { link } from '@ocmgr/db';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -13,7 +14,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { listAudit } from '../src/unmerge.js';
+import { listAudit, splitMemberIdentity, unmergeLink } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
   let t: TestDatabase;
@@ -53,6 +54,58 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     const members = new Set((row?.accounts ?? []).map((account) => account.memberId));
     expect(members.size).toBe(1);
     expect([a.memberId, b.memberId]).toContain([...members][0]);
+  });
+  it('says when a merge has since been undone, and only then', async () => {
+    const ws = await seedWorkspace(t.system);
+    const added = await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx, 'github');
+      const ids: string[] = [];
+      for (const [a, b] of [
+        ['ada', 'ada-work'],
+        ['grace', 'grace-work'],
+      ] as const) {
+        const one = await seedIdentity(tx, conn, { externalId: a });
+        const two = await seedIdentity(tx, conn, { externalId: b });
+        const made = await link(tx, one.id, two.id, {
+          confidence: 1,
+          method: 'manual',
+          createdBy: { type: 'user' },
+        });
+        ids.push(made.linkId);
+      }
+      return ids;
+    });
+    await t.db.tenant(ws, (tx) => unmergeLink(tx, added[0] as string, { by: { type: 'user' } }));
+    const page = await t.db.tenant(ws, (tx) => listAudit(tx, { action: 'link.added' }));
+    const undone = new Map(page.events.map((e) => [e.subjects.linkId, e.undone]));
+    expect(undone.get(added[0])).toBe(true);
+    expect(undone.get(added[1])).toBeUndefined();
+  });
+  it('names the member a split went to, whoever holds the account now', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx, 'github');
+      // Survivorship goes to the busier member, so the order of random ids cannot matter.
+      const one = await seedIdentity(tx, conn, { externalId: 'ada', activity: 1 });
+      const two = await seedIdentity(tx, conn, { externalId: 'grace' });
+      const other = await seedIdentity(tx, conn, { externalId: 'joan', activity: 2 });
+      const how = { confidence: 1, method: 'manual', createdBy: { type: 'user' } } as const;
+      await link(tx, one.id, two.id, how);
+      await splitMemberIdentity(tx, two.id, { by: { type: 'user' } });
+      // The account moves again, and the member it went to is then merged away.
+      await link(tx, two.id, other.id, how);
+    });
+    const page = await t.db.tenant(ws, (tx) => listAudit(tx, { action: 'identity.split' }));
+    const [row] = page.events;
+    const survivor = await t.db.tenant(ws, async (tx) => {
+      const found = await tx.execute<{ member_id: string }>(
+        sql`select member_id from identities where external_id='grace'`,
+      );
+      return found.rows[0]?.member_id;
+    });
+    expect(row?.movedTo?.memberId).toBe(survivor);
+    expect(row?.movedTo?.memberId).not.toBe(row?.subjects.from);
+    expect(row?.movedTo?.memberId).not.toBe(row?.subjects.to);
   });
   it('lists workspace creation in the source, or in a terminal root itself', async () => {
     const actor = { type: 'operator' as const, id: 'test-operator' };

@@ -116,6 +116,21 @@ describe('Reports community pulse', () => {
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     expect(router.state.location.search).toMatchObject({ source: 'github', view: 'all' });
   });
+  it('says "the last day" for a one-day window', async () => {
+    server.use(
+      http.get('/v1/stats', () =>
+        HttpResponse.json({
+          ...STATS,
+          pulse: { ...sample(), windowMinutes: 1440, previousEvents: 2 },
+        }),
+      ),
+    );
+    mountAt('/reports');
+    expect(await screen.findByText('Community activity in the last day')).toBeVisible();
+    expect(screen.getByText('+50% vs previous day')).toBeVisible();
+    expect(screen.getByText('1 day ago')).toBeVisible();
+  });
+
   it('uses the emitted source for recipe filters and sync times', async () => {
     const syncedAt = new Date().toISOString();
     const requests: (string | null)[] = [];

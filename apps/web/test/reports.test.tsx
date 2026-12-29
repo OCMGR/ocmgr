@@ -711,3 +711,53 @@ it.each([
     expect(calls.at(-1)).toMatchObject({ params: { 1: null, 2: '' } });
   },
 );
+
+it('refuses a start date that is not before the excluded end date', async () => {
+  const report = pinnedReport({
+    id: 'a1000000-0000-4000-8000-000000000012',
+    chart: null,
+    default_key: 'active_members_weekly',
+    sql: 'select $1::date, $2::date',
+    params: { 1: null, 2: null },
+  });
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({
+        report,
+        format: 'json',
+        rows: [{ n: 1 }],
+        columns: [{ name: 'n', type: 'integer' }],
+        truncated: false,
+        duration_ms: 4,
+      }),
+    ),
+  );
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  await screen.findByText('ran in 4 ms · 1 row');
+  const start = screen.getByRole('textbox', { name: 'Start date' });
+  const end = screen.getByRole('textbox', { name: 'End date (exclusive)' });
+  const run = screen.getByRole('button', { name: 'Run report' });
+  await user.type(start, '2026-12-01');
+  expect(run).toBeEnabled();
+  await user.type(end, '2026-12-01');
+  expect(screen.getByText('The start date must be before the end date.')).toBeVisible();
+  expect(run).toBeDisabled();
+  await user.clear(end);
+  await user.type(end, '2026-12-02');
+  expect(screen.queryByText('The start date must be before the end date.')).toBeNull();
+  expect(run).toBeEnabled();
+  // Unpadded days are accepted, and compared as days rather than as text.
+  for (const [from, to, refused] of [
+    ['2026-2-01', '2026-10-01', false],
+    ['2026-10-01', '2026-2-01', true],
+  ] as const) {
+    await user.clear(start);
+    await user.type(start, from);
+    await user.clear(end);
+    await user.type(end, to);
+    expect(screen.queryByText('The start date must be before the end date.') !== null).toBe(
+      refused,
+    );
+  }
+});

@@ -558,13 +558,9 @@ export const TOOL_PRIVACY = {
   explain_link: {
     members: [''],
     identities: ['identities[]'],
-    freeText: [
-      'links[].evidence',
-      'links[].reason',
-      'links[].aLabel',
-      'links[].bLabel',
-      'links[].judgment.question',
-    ],
+    freeText: ['links[].evidence', 'links[].reason', 'links[].judgment.question'],
+    // As in unmerge_link: scrubbing the text would leave a numeric account id.
+    withhold: ['links[].aLabel', 'links[].bLabel'],
   },
   resolve_review_item: {
     members: ['', 'a', 'b', 'preview.member'],
@@ -691,6 +687,8 @@ export const TOOL_PRIVACY = {
   },
   unmerge_link: {
     members: [''],
+    // Account labels under other names: text scrubbing leaves numeric account ids in place.
+    withhold: ['a', 'b'],
   },
   split_identity: {
     members: [
@@ -703,7 +701,7 @@ export const TOOL_PRIVACY = {
   },
   list_audit: {
     freeText: ['events[].reason'],
-    members: ['events[].members[]', 'events[].accounts[]'],
+    members: ['events[].members[]', 'events[].accounts[]', 'events[].movedTo'],
     identities: ['events[].accounts[]'],
     opaque: ['events[].subjects'],
     withhold: ['events[].before', 'events[].after'],

@@ -138,6 +138,33 @@ describe('graph-aware projection', () => {
     },
   );
 
+  it('withholds the account labels an undone merge returns', async () => {
+    const out = await project('unmerge_link', {
+      linkId: identity,
+      removed: true,
+      memberId: id,
+      members: [id],
+      a: 'generic:9000000178',
+      b: 'generic:9000000179',
+      auditIds: [],
+    });
+    expect(JSON.stringify(out)).not.toMatch(/900000017/);
+    const explained = await project('explain_link', {
+      memberId: id,
+      identities: [],
+      links: [
+        {
+          linkId: identity,
+          a: identity,
+          b: identity,
+          aLabel: 'generic:9000000178',
+          bLabel: 'generic:9000000179',
+          evidence: [],
+        },
+      ],
+    });
+    expect(JSON.stringify(explained)).not.toMatch(/900000017/);
+  });
   it('retains held candidate counts and timestamps as operational destination data', async () => {
     const held = { count: 12, oldestAt: new Date().toISOString(), keepHours: 72 };
     expect(await project('get_destination', { id: 'destination', held })).toEqual({
