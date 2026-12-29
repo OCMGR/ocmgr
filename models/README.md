@@ -78,3 +78,35 @@ What the model leaves out:
 - Time. A retry can come at any moment, and an owner can become stale at any moment after its last claim.
 - The receipts for MCP and for Common Room, which have their own state.
 - An event that Outpost accepted, but whose answer was lost for more than one hour. A new attempt then sends it again with the same ID. Receivers must ignore an ID that they already know.
+
+## Sink
+
+One person or company, and its one record in a CRM or warehouse. The sweep reads events, two workers send, the destination fails or answers too late, a person switches the sink off and on or retries a failed delivery, and the person is erased or the company goes away and comes back.
+Code: `packages/engine/src/sinks/selection.ts`, `delivery.ts`, `queries.ts` and `configuration.ts` in the same folder.
+Tests: `packages/engine/test/sinks-orderings.test.ts` runs each faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `EndsCurrent` | When all work has finished and the sink is on, the destination has the latest state, unless the last write shows as failed. |
+| `EndsClean` | When all work has finished, an erased person or a dissolved company has no live record left, and nobody had to press anything. |
+| `NeverBack` | An older state never replaces a newer one. |
+
+The model found three faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| K1 | A change is waiting to be sent. The sink is switched off and later on again. | That change was never sent. Changes recorded while the sink was off were sent. |
+| K2 | A person is erased, or a company is dissolved, while the destination is down for more than about half an hour. | The erasure stopped after six attempts. The record stayed until somebody retried it. |
+| K3 | After K2 the company comes back and its new record is sent. Then somebody retries the old, failed cleanup. | The live record was cleared. |
+
+Two more configurations switch off a rule that the code already keeps, to show what the rule is for.
+`fail-lease` lets a call last longer than its lease, and `fail-order` sends a delivery before an earlier one for the same subject.
+
+What the model leaves out:
+
+- A destination that carries out a request after our call to it has ended. A late write can then replace a newer one.
+- Merges. A merge that fails six times stays failed until a person retries it.
+- Filters, backfills, batches of rows in one statement, and analytics destinations, which receive events and not one record.
+- Holds for a missing credential, a sink that is not verified, and an administrator's confirmation.
+- The rule that skips a write whose fields did not change since the last one that was sent.
+- Time. A retry can come at any moment.

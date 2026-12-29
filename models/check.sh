@@ -20,9 +20,10 @@ for cfg in configs/"${1:-}"*.cfg; do
   code=0
   (cd "$scratch/$name" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "${WORKERS:-auto}" \
     -deadlock -config "$name.cfg" "$module.tla") >"$scratch/$name.log" 2>&1 || code=$?
-  # 0 is a complete search with nothing found; 12 is a broken invariant.
-  case "$name" in *.fail-*) want=12 ;; *) want=0 ;; esac
-  if [ "$code" = "$want" ]; then
+  # 0 is a complete search with nothing found; 12 is a broken invariant and 13
+  # a broken rule about one step.
+  case "$name" in *.fail-*) want='12 or 13' ;; *) want=0 ;; esac
+  if [[ " $want " == *" $code "* ]]; then
     echo "ok   $name ($((SECONDS - start)) s, $(grep -oE '[0-9]+ distinct states found' "$scratch/$name.log" | tail -1))"
   else
     echo "FAIL $name: TLC exit $code, expected $want"

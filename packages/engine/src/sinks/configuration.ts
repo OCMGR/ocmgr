@@ -17,7 +17,8 @@ import {
   WarehouseMemberConfig,
 } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, desc, eq, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, notExists, or, type SQL, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { auditDecision } from '../decision-audit.js';
 import { deliveryStats } from '../delivery-stats.js';
 import {
@@ -46,10 +47,12 @@ import {
   DEFAULT_SINK_TOPICS,
   members,
   organisations,
+  SINK_SWITCHED_OFF_ERROR,
   SinkFilter,
   type SinkRow,
   type SinkView,
   segments,
+  sinkDeliveries,
   sinkReadColumns,
   sinks,
   sinkTopicsFor,
@@ -484,6 +487,46 @@ export async function updateSink(
     .where(eq(sinks.id, row.id))
     .returning(sinkReadColumns);
   if (updated === undefined) throw new SinkNotFoundError(sink);
+  // Being off delays a write; it does not lose one. The sweep delivers what was
+  // recorded while the sink was off, so what a worker had already queued goes
+  // back too. A row behind a later erasure of its subject stays skipped, and the
+  // claim rechecks the filter and the subject. The sink row lock taken above
+  // makes a claim that is skipping a row now commit first.
+  if (!row.enabled && updated.enabled) {
+    const later = alias(sinkDeliveries, 'later');
+    await tx
+      .update(sinkDeliveries)
+      .set({
+        status: 'pending',
+        lastError: null,
+        leasedUntil: null,
+        nextAttemptAt: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sinkDeliveries.sinkId, row.id),
+          eq(sinkDeliveries.status, 'skipped'),
+          eq(sinkDeliveries.lastError, SINK_SWITCHED_OFF_ERROR),
+          notExists(
+            tx
+              .select({ one: sql`1` })
+              .from(later)
+              .where(
+                and(
+                  eq(later.sinkId, sinkDeliveries.sinkId),
+                  gt(later.sequence, sinkDeliveries.sequence),
+                  inArray(later.action, ['redact', 'dissolve']),
+                  or(
+                    eq(later.memberId, sinkDeliveries.memberId),
+                    eq(later.organisationId, sinkDeliveries.organisationId),
+                  ),
+                ),
+              ),
+          ),
+        ),
+      );
+  }
   await auditDecision(
     tx,
     'sink.updated',

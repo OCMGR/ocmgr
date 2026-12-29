@@ -399,7 +399,8 @@ export async function incompleteSinkBackfills(tx: TenantTx): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
-/** Deliveries a retry sweep should pick up: pending, unleased, not out of tries. */
+/** Deliveries a retry sweep should pick up: pending, unleased, not out of tries.
+ * An erasure never runs out of them. */
 export async function recoverSinkDeliveries(
   tx: TenantTx,
   limit = 200,
@@ -470,8 +471,8 @@ export async function recoverSinkDeliveries(
       and(
         eq(sinkDeliveries.status, 'pending'),
         sql`${sinkDeliveries.attempts} >= ${MAX_SINK_ATTEMPTS}`,
-        // Approval holds never expire, including a crashed legacy final attempt.
-        sql`${sinkDeliveries.lastError} is distinct from ${SINK_ERASURE_AWAITING_ADMIN}`,
+        // An erasure is owed until it succeeds or a person closes it.
+        sql`${sinkDeliveries.action} not in ('redact', 'dissolve')`,
         sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${now.toISOString()}::timestamptz)`,
       ),
     );
@@ -512,7 +513,8 @@ export async function recoverSinkDeliveries(
                 and ${sinks.deletedAt} is null and ${sinks.verifiedAt} is not null
                 and ${sinks.backfillStartedAt} is not null and ${sinks.backfillCompletedAt} is null))`,
           sql`(${sinkDeliveries.nextAttemptAt} is null or ${sinkDeliveries.nextAttemptAt} <= ${at})`,
-          sql`${sinkDeliveries.attempts} < ${MAX_SINK_ATTEMPTS}`,
+          sql`(${sinkDeliveries.attempts} < ${MAX_SINK_ATTEMPTS}
+            or ${sinkDeliveries.action} in ('redact', 'dissolve'))`,
           sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${at})`,
           sql`${sinkDeliveries.createdAt} <= ${new Date(now.getTime() - 30_000).toISOString()}::timestamptz`,
           // Recover heads only. Due followers used to fill the 200-row page,
@@ -607,10 +609,10 @@ export async function sinkCounts(tx: TenantTx): Promise<{
 /**
  * Put a `failed` delivery back in the queue, its attempts reset.
  *
- * A delivery fails after six attempts, and nothing re-queues a failed row:
- * `sync.retry` takes pending rows only, and a backfill skips erased members.
- * An erasure that exhausts its attempts remains owed downstream. A person
- * must put it back once the cause is fixed.
+ * A write fails after six attempts, and nothing re-queues a failed row:
+ * `sync.retry` takes pending rows only. An erasure does not fail this way: it
+ * waits and is tried again hourly. One that failed before that was so is still
+ * owed downstream, and a person must put it back.
  * The next sweep (within a minute, on a pieces worker) delivers it, through
  * every check a fresh delivery passes: a sink switched off still skips an
  * upsert, an erasure still goes. Audited, because it writes to somebody

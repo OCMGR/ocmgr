@@ -326,7 +326,9 @@ the returned count, increase `--offset` by that count with the same filters.
 These pages are a live view, ordered by newest update then id; concurrent retries can move rows.
 
 **A `failed` delivery** has spent its six attempts and nothing re-queues it.
-Once its cause is fixed, put it back:
+A `redact` or `dissolve` never fails this way: after the sixth attempt it stays
+pending and is tried again every hour. Once the cause is fixed, put a failed
+delivery back:
 
 ```sh
 $CF sink deliveries --sink <sinkId> --status failed --json
@@ -334,8 +336,9 @@ $CF sink retry <deliveryId> --json
 ```
 
 **Check**: it comes back `pending` with `attempts: 0`, and `sent` after the
-next sweep (a minute, on a pieces worker). Do this first for any `redact` or
-`dissolve`: those are erasures owed to the people in somebody else's CRM.
+next sweep (a minute, on a pieces worker). A `redact` or `dissolve` that failed
+on an older version is still owed to the people in somebody else's CRM: retry
+those first.
 
 **A held erasure** may await admin confirmation for analytics email/custom-field
 keys, a reconnect, a missing Segment Public API token, local repair or a vendor

@@ -147,6 +147,17 @@ export const SINK_TEST_COOLDOWN_SECONDS = 60;
 /** Attempts before a delivery is given up on, matching routing's. */
 export const MAX_SINK_ATTEMPTS = 6;
 
+/** Actions owed downstream until they succeed or a person closes them. They
+ * outlive an outage of any length, so running out of attempts never ends one. */
+export function isCleanupAction(action: string): boolean {
+  return action === 'redact' || action === 'dissolve';
+}
+
+/** Why a write was skipped while its sink was off. Switching the sink on again
+ * puts exactly these rows back, so the reason is also what finds them. */
+export const SINK_SWITCHED_OFF_ERROR =
+  'the sink was switched off or archived before this could be delivered';
+
 /** How long a worker's hold on a delivery lasts while it calls the piece. */
 export const SINK_LEASE_SECONDS = 120;
 
@@ -215,6 +226,10 @@ export const SINK_REFUSED_ERASURE_WAIT_SECONDS = 3600;
  */
 export const SINK_REFUSED_ERASURE_PREFIX = 'The vendor refused this erasure';
 
+/** The same hold for a vendor that never answered: an outage uses up a write's
+ * attempts, never an erasure's. What was written stays with them until it goes. */
+export const SINK_UNANSWERED_ERASURE_PREFIX = 'The vendor has not completed this erasure';
+
 // Same paced hold, distinct wording when no vendor request was possible.
 export const SINK_LOCAL_ERASURE_PREFIX = 'Erasure needs local repair';
 export const SINK_REJECTED_ERASURE_WAIT_SECONDS = 86400;
@@ -222,12 +237,14 @@ export const SINK_REJECTED_ERASURE_WAIT_SECONDS = 86400;
 // Verification can wake both kinds of repair. Segment's missing token
 // requires a separate check that verification actually used one.
 export const erasureRepairHoldSql = sql`(starts_with(${sinkDeliveries.lastError}, ${SINK_LOCAL_ERASURE_PREFIX})
-  or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX}))`;
+  or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX})
+  or starts_with(${sinkDeliveries.lastError}, ${SINK_UNANSWERED_ERASURE_PREFIX}))`;
 
 export function isTimedErasureHold(error: string | null): boolean {
   return (
     error === SEGMENT_NO_DELETION_TOKEN ||
     !!error?.startsWith(SINK_REFUSED_ERASURE_PREFIX) ||
+    !!error?.startsWith(SINK_UNANSWERED_ERASURE_PREFIX) ||
     !!error?.startsWith(SINK_LOCAL_ERASURE_PREFIX)
   );
 }

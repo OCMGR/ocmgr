@@ -79,6 +79,7 @@ import {
   type DeliveryRow,
   erasureRefusal,
   heldDeliverySql,
+  isCleanupAction,
   iso,
   isTimedErasureHold,
   localErasureHold,
@@ -93,6 +94,8 @@ import {
   SINK_RECONNECT_ERROR,
   SINK_REFUSED_ERASURE_WAIT_SECONDS,
   SINK_SHARED_TABLE_ERROR,
+  SINK_SWITCHED_OFF_ERROR,
+  SINK_UNANSWERED_ERASURE_PREFIX,
   SINK_UNVERIFIED_ERROR,
   SINK_UNVERIFIED_FIRST_WAIT_SECONDS,
   type SinkActionName,
@@ -812,12 +815,17 @@ export async function deliverSink(
       row.action !== 'redact' &&
       row.action !== 'dissolve'
     ) {
-      await skipSinkDelivery(
-        tx,
-        deliveryId,
-        'the sink was switched off or archived before this could be delivered',
-        now(),
-      );
+      // Re-read under a share lock. Switching the sink on puts back the rows
+      // skipped here, so one that committed after the load would miss this row,
+      // and one still running waits for this transaction and finds it.
+      const [fresh] = await tx
+        .select({ enabled: sinks.enabled, deletedAt: sinks.deletedAt })
+        .from(sinks)
+        .where(eq(sinks.id, row.sinkId))
+        .for('share');
+      if (fresh?.enabled && fresh.deletedAt === null)
+        return { done: 'switched on since; delivered next sweep' as const };
+      await skipSinkDelivery(tx, deliveryId, SINK_SWITCHED_OFF_ERROR, now());
       return { done: 'the sink is no longer live' as const };
     }
     // Render erasure before any credential check or privacy-budget reservation.
@@ -937,7 +945,7 @@ export async function deliverSink(
       );
       return { done: 'the mapping has no such action' as const };
     }
-    if (row.attempts + 1 > MAX_SINK_ATTEMPTS) {
+    if (row.attempts + 1 > MAX_SINK_ATTEMPTS && !isCleanupAction(row.action)) {
       await tx
         .update(sinkDeliveries)
         .set({
@@ -2047,6 +2055,22 @@ export async function deferSinkDelivery(
 ): Promise<SinkDeliveryOutcome> {
   const attempts = row.attempts + 1;
   const final = attempts >= MAX_SINK_ATTEMPTS && !retainLease;
+  // An outage longer than the attempts would leave the record in the vendor for
+  // good, and a person retrying it later would clear a company that came back.
+  // Held instead, it also keeps later writes for its subject behind it.
+  if (final && isCleanupAction(row.action))
+    return releasePacedSinkDelivery(
+      db,
+      workspaceId,
+      row,
+      {
+        reason: `${SINK_UNANSWERED_ERASURE_PREFIX}; retried hourly. ${reason}`.slice(0, 500),
+        seconds: Math.max(SINK_REFUSED_ERASURE_WAIT_SECONDS, minimum),
+        sweepWakes: true,
+        mayHaveWritten: true,
+      },
+      now,
+    );
   // Cap our exponential backoff, not the vendor's requested delay. Daily quota
   // limits can ask for hours; retrying hourly would exhaust the attempt budget
   // before the source is willing to accept a write again.
