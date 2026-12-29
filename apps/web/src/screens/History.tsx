@@ -231,7 +231,7 @@ function Row({
     erased_at?: string;
     name?: unknown;
   };
-  const undone = event.action === 'link.removed' || event.undone === true;
+  const undone = event.action === 'link.added' && event.undone === true;
   const linkId = event.action === 'link.added' && !undone ? subjects.linkId : undefined;
   const isMerge = event.action === 'link.added' || event.action === 'link.removed';
   const isSplit = event.action === 'identity.split';
