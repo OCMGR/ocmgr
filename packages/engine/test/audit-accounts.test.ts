@@ -85,9 +85,10 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const conn = await seedConnection(tx, 'github');
-      const one = await seedIdentity(tx, conn, { externalId: 'ada' });
+      // Survivorship goes to the busier member, so the order of random ids cannot matter.
+      const one = await seedIdentity(tx, conn, { externalId: 'ada', activity: 1 });
       const two = await seedIdentity(tx, conn, { externalId: 'grace' });
-      const other = await seedIdentity(tx, conn, { externalId: 'joan' });
+      const other = await seedIdentity(tx, conn, { externalId: 'joan', activity: 2 });
       const how = { confidence: 1, method: 'manual', createdBy: { type: 'user' } } as const;
       await link(tx, one.id, two.id, how);
       await splitMemberIdentity(tx, two.id, { by: { type: 'user' } });
@@ -104,6 +105,7 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     });
     expect(row?.movedTo?.memberId).toBe(survivor);
     expect(row?.movedTo?.memberId).not.toBe(row?.subjects.from);
+    expect(row?.movedTo?.memberId).not.toBe(row?.subjects.to);
   });
   it('lists workspace creation in the source, or in a terminal root itself', async () => {
     const actor = { type: 'operator' as const, id: 'test-operator' };
