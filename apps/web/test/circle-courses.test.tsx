@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { expect, it, vi } from 'vitest';
+import { CircleAttendance } from '../src/screens/CircleAttendance.js';
 import { CircleCourses } from '../src/screens/CircleCourses.js';
 import { mountAt } from './render.js';
 import { recorded, server } from './server.js';
@@ -217,13 +218,17 @@ it('asks for a restart when the selection changes, not when only the token does'
     <QueryClientProvider client={client}>
       <CircleCourses
         connectionId="circle-test"
-        config={{ headlessMemberId: '2', courseIds: ['10'] }}
+        config={{ headlessMemberId: '2', courseIds: ['10', '12'] }}
         onScopeChange={onScopeChange}
       />
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
   await user.click(screen.getByText('Course quiz results'));
+  const ids = screen.getByLabelText('Course IDs');
+  await user.clear(ids);
+  await user.type(ids, '10  12,');
+  expect(screen.getByRole('button', { name: 'Save course settings' })).toBeDisabled();
   await user.type(screen.getByLabelText('Headless Auth token'), 'synthetic-secret');
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await screen.findByRole('status');
@@ -232,3 +237,40 @@ it('asks for a restart when the selection changes, not when only the token does'
   await user.click(screen.getByRole('button', { name: 'Save course settings' }));
   await waitFor(() => expect(onScopeChange).toHaveBeenCalledOnce());
 });
+
+it.each([
+  {
+    form: 'courses',
+    Form: CircleCourses,
+    title: 'Course quiz results',
+    config: { courseIds: ['10'] },
+  },
+  {
+    form: 'attendance',
+    Form: CircleAttendance,
+    title: 'Live-event attendance',
+    config: { attendanceEvents: [{ eventId: '30', spaceId: '20' }] },
+  },
+])(
+  'follows a later admin change once the $form form has saved its own',
+  async ({ Form, title, config }) => {
+    const client = new QueryClient();
+    const form = (headlessMemberId: string) => (
+      <QueryClientProvider client={client}>
+        <Form connectionId="c1" config={{ ...config, headlessMemberId }} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(form('2'));
+    const user = userEvent.setup();
+    await user.click(screen.getByText(title));
+    const admin = screen.getByLabelText(/Admin community member ID/);
+    await user.clear(admin);
+    await user.type(admin, '5');
+    // An unsaved ID survives a refresh that brings somebody else's.
+    rerender(form('3'));
+    expect(admin).toHaveValue('5');
+    rerender(form('5'));
+    rerender(form('7'));
+    expect(admin).toHaveValue('7');
+  },
+);
