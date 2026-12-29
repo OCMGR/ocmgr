@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import {
   checkProvider,
   createRoutine,
@@ -301,6 +303,67 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
   const ok = async () => Response.json({ accepted: true });
   const refused = async () => new Response(null, { status: 401 });
   const claim = { action: 'claim', workflow_id: '71', execution_id: '501' };
+
+  it('retries a lost response at the edited endpoint with a single claimable delivery', async () => {
+    const { run, id, subscription, call } = await setup('n8n');
+    const receipt = () => run((tx) => routineAttempt(tx, id));
+    const { eventId } = await receipt();
+    const endpoint = 'https://flows.example.org/webhook/edited';
+    await run((tx) => updateRoutine(tx, subscription, { credentials: { endpoint, token } }, actor));
+    const targets: string[] = [];
+    const attempts: string[] = [];
+    const server = createServer((req, res) => {
+      let input = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => {
+        input += chunk;
+      });
+      req.on('end', () => {
+        attempts.push(input);
+        // The receiver has the complete request, but the sender gets no acknowledgement.
+        if (attempts.length === 1) req.socket.destroy();
+        else res.end(JSON.stringify({ accepted: true }));
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw Error('no listener');
+      const send: typeof fetch = async (url, init) => {
+        targets.push(String(url));
+        return fetch(`http://127.0.0.1:${addr.port}`, {
+          ...init,
+          headers: { 'Content-Type': 'application/json' },
+          redirect: 'error',
+        });
+      };
+      await deliverRoutine(run, id, { fetch: send });
+      const pending = await receipt();
+      expect(pending).toMatchObject({ deliveryStatus: 'pending', attemptNumber: 1, eventId });
+      if (!pending.nextAttemptAt) throw Error('No retry scheduled');
+      const now = new Date(pending.nextAttemptAt);
+      await deliverRoutine(run, id, { fetch: send, now: new Date(+now - 1) });
+      expect(attempts).toHaveLength(1);
+      await deliverRoutine(run, id, { fetch: send, now });
+      await deliverRoutine(run, id, { fetch: send, now });
+      expect(await receipt()).toMatchObject({
+        deliveryStatus: 'success',
+        attemptNumber: 2,
+        eventId,
+      });
+      expect(targets).toEqual([endpoint, endpoint]);
+      const expected = { id, event_id: eventId, subscription };
+      expect(attempts.map((body) => JSON.parse(body))).toMatchObject([expected, expected]);
+      expect(await call({ ...claim, delivery: id })).toMatchObject({ proceed: true });
+      expect(await call({ ...claim, delivery: id, execution_id: '502' })).toMatchObject({
+        proceed: false,
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 
   it('uses the new endpoint and steps on the first send and keeps a consumed delivery on its revision', async () => {
     const { run, id, subscription, call } = await setup('n8n');
