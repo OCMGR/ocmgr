@@ -304,7 +304,9 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     const beforeVerify = await f.read();
     expect(await verifySink(t.db, f.ws, f.sink.id, f.runtime)).toMatchObject({
       ok: true,
-      message: expect.stringContaining('Without a Public API token'),
+      message: expect.stringContaining(
+        'cannot delete a person from Segment until you add a Public API token',
+      ),
     });
     expect(await f.read()).toEqual(beforeVerify);
     expect(await f.deliver()).toEqual({ ...tokenHold, reason: 'not_due' });

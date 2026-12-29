@@ -1791,7 +1791,10 @@ export function SinkForm({
           {mapping === 'posthog' && (
             <>
               {(region ?? connectionRegion) === 'custom' && (
-                <Field label="Custom HTTPS origin">
+                <Field
+                  label="Custom HTTPS origin"
+                  hint="Use an HTTPS origin. Private addresses are blocked by default."
+                >
                   <TextInput
                     aria-label="PostHog host"
                     value={host ?? String(analyticsConnection.data?.config.host ?? '')}
@@ -1886,11 +1889,11 @@ export function SinkForm({
           <p className="text-muted">Member ID erasures run automatically.</p>
           <p className="text-muted">
             {mapping === 'segment'
-              ? 'Erasures wait until the connection has a Public API token. A receipt means Segment accepted the request, not that it ingested each event.'
+              ? 'Verify does not check the write key. Erasures wait until the connection has a Public API token. A receipt means Segment accepted the request, not that it ingested each event.'
               : mapping === 'mixpanel'
-                ? 'Groups require the paid Group Analytics add-on. Register the group key in project settings first.'
+                ? 'Verify does not test event import. Groups require the paid Group Analytics add-on. Register the group key in project settings first.'
                 : mapping === 'posthog'
-                  ? 'Groups require the paid Group Analytics add-on.'
+                  ? 'Verify does not check the project API key. Groups require the paid Group Analytics add-on.'
                   : 'Groups require the paid Accounts add-on.'}
           </p>
           <Field label="Event format">

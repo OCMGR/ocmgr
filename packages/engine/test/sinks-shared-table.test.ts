@@ -174,7 +174,8 @@ describe.skipIf(databaseUrl() === null)(
       // And it verifies and test-sends: nothing about it is wrong.
       expect(await verifySink(t.db, ws, people.id, runtime)).toMatchObject({
         ok: true,
-        message: expect.stringContaining('read access verified without writing data'),
+        message:
+          'Snowflake columns and read access verified. Send a test record to check write access.',
       });
       expect(invoke).toHaveBeenCalledWith(
         expect.anything(),

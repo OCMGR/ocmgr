@@ -1192,14 +1192,16 @@ export function createPieceConnector(
           ok: true,
           message:
             (salesforceLimitsForbidden
-              ? 'Salesforce accepted the credentials. The limits check needs View Setup and Configuration, which is optional. To check object access, run sink verify. '
+              ? 'Salesforce accepted the credentials but refused the limits check. It needs the optional View Setup and Configuration permission. Run sink verify to check object access. '
               : mapping.piece.name === '@activepieces/piece-salesforce'
                 ? 'Salesforce API access verified. '
                 : mapping.id === 'snowflake'
                   ? 'Snowflake accepted the token and SQL context. '
                   : mapping.id === 's3'
                     ? 'AWS accepted the credentials. Send a test delivery to check write access. '
-                    : 'Credentials accepted. ') + 'This is a sink-only connection.',
+                    : mapping.id === 'google-sheets'
+                      ? 'Google credentials were not checked. Verify the destination to check access. '
+                      : 'Credentials accepted. ') + 'This is a sink-only connection.',
           details: {
             piece: mapping.piece.name,
             version: mapping.piece.version,

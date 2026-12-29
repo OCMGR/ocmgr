@@ -29,7 +29,7 @@ sink:
       - human_url: https://app.posthog.com
         what_to_say: "Choose the project region and store these keys in the vault."
     verify:
-      description: Checks the personal API key. The project API key is not checked.
+      description: Reads one person to check the personal API key. The project API key is not checked.
   key_property_check:
     action: posthog
     transport: http
