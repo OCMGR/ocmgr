@@ -86,7 +86,7 @@ function store(count = 1, existing = true, backlogAt: Date | null = at(-3_600_00
   const tx = {
     select: (columns?: { at?: unknown }) => ({
       from: (table: unknown) => {
-        const result =
+        let result: unknown[] =
           table === schema.destinationHolds
             ? existing
               ? [columns?.at ? { at: now.toISOString().replace('Z', '123Z') } : { ...window }]
@@ -97,7 +97,16 @@ function store(count = 1, existing = true, backlogAt: Date | null = at(-3_600_00
                 ? [row]
                 : [];
         const chain = {
-          where: () => chain,
+          where: (condition: SQL) => {
+            // Reads of skip decisions see this hold only once it is one.
+            if (
+              table === schema.destinationHolds &&
+              window.choice !== 'skip' &&
+              new PgDialect().sqlToQuery(condition).sql.includes('"choice" =')
+            )
+              result = [];
+            return chain;
+          },
           for: () => chain,
           limit: () => chain,
           orderBy: () => chain,
@@ -282,7 +291,7 @@ describe('held filter fence ordering and recovery', () => {
     expect(remote.fake.setDestinationEnabled).toHaveBeenCalledWith(ws, 'one', true);
   });
 
-  it('leaves the filter alone when enabling without a hold or choice', async () => {
+  it('keeps a window and delivers what it catches when nothing was held yet', async () => {
     const state = store(0, false),
       remote = client();
     remote.fake.destination.mockResolvedValue(destination());
@@ -296,8 +305,13 @@ describe('held filter fence ordering and recovery', () => {
       undefined,
       () => now,
     );
-    expect(remote.fake.setDestinationFence).not.toHaveBeenCalled();
+    // An event that commits after the count is still owed: never a silent skip.
+    expect(state.window.choice).toBe('deliver');
+    expect(remote.fake.setDestinationFence).toHaveBeenCalledWith(ws, 'one', null, []);
     expect(remote.fake.setDestinationEnabled).toHaveBeenCalledWith(ws, 'one', true);
+    expect(state.audits.map((a) => (a as { action: string }).action)).toEqual([
+      'destination.enabled',
+    ]);
   });
 
   it('does not recover an earlier choice over a newer remote disable', async () => {

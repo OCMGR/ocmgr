@@ -342,7 +342,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     ]);
     await t.superuser.query(
       'update outbound_publications set created_at = $1, published_at = $2, attempts = 1 where id = $3',
-      [fiveHoursAgo, now, id],
+      [fiveHoursAgo, new Date(now.getTime() - 16 * 60_000), id],
     );
     let d: DestinationView = {
       id: 'operator',
@@ -361,6 +361,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         d = { ...d, disabledAt: enabled ? null : now.toISOString() };
         return d;
       },
+      attempts: async () => ({ attempts: [] }),
     } as unknown as EventsClient;
     const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
     await setDestinationHeld(

@@ -2255,9 +2255,12 @@ Enabling a webhook or queue destination takes optional `held: "deliver" | "skip"
 It is required when the disabled destination's `held.count` is positive; omission
 returns `USAGE` with both choices and the oldest candidate age. Read `held.count`,
 `held.oldestAt` and `held.keepHours` (72) through destination list/show first.
-The count is an upper bound; catch-up excludes existing attempts, targets only
+The count is an upper bound; catch-up excludes delivered events, targets only
 that destination, and records skips and cancelled-by-disable deliveries in history.
-Events older than 72 hours are excluded from automatic catch-up.
+Catch-up also sends an event whose attempts all failed, when its next automatic
+retry came due before the destination was on again. A second disable passes
+the undelivered events to the new hold. `skip` is final: a later `deliver` never sends
+what it skipped. Events older than 72 hours are excluded from automatic catch-up.
 
 `get_usage` reports current and previous UTC calendar-month counts, four daily
 metrics and freshness, with backfill separate. It is a report: nothing is charged

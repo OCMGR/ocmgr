@@ -59,6 +59,11 @@ export const outboundPublications = pgTable(
       .where(sql`published_at is null and unpublished_at is null and publish_stopped_at is null
       and publish_job_id is null and attempts < 9
       and (attempts = 0 or publish_claimed_at is not null)`),
+    // Events published long after they were recorded, by when that happened: a
+    // disable must hold the ones the delivery service had not attempted yet.
+    index('outbound_publications_late_idx')
+      .on(t.workspaceId, t.publishedAt)
+      .where(sql`published_at - created_at > interval '15 minutes'`),
     index('outbound_publications_publish_owner_idx')
       .on(t.workspaceId, t.publishJobId, t.id)
       .where(sql`publish_job_id is not null and published_at is null
