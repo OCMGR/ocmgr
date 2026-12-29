@@ -13,7 +13,6 @@ import { createHash } from 'node:crypto';
 import type { ActivityAttribution, ActivityEvent, IdentityFragment } from '@ocmgr/core';
 import {
   ActivityContext,
-  ActivityTitle,
   attributionFrom,
   IngestValidationError,
   isRoleAddress,
@@ -23,6 +22,7 @@ import { MappingBudget } from './budget.js';
 import { foldHeader, type HeaderPlan, planHeaders } from './headers.js';
 import type { ColumnMapping, Mapping, StreamMapping } from './schema.js';
 import { isEmptyValue, TRANSFORMS } from './transforms.js';
+import { isShortMetadata, keepsUnknownColumn } from './unknown-columns.js';
 
 export interface ApplyContext {
   connectionId: string;
@@ -258,17 +258,6 @@ export function planFor(stream: StreamMapping, headers: readonly string[]): Head
   return planHeaders(headers, stream.columns);
 }
 
-/**
- * Whether a header no alias claims keeps its values. On an activity stream they
- * would land in the stored payload, where nobody has said what they hold: a
- * `message_text` column would keep what somebody wrote, permanently (ADR 0007).
- * So only a `title` stays, held to the length every other title is held to.
- */
-export function keepsUnknownColumn(stream: StreamMapping, header: string): boolean {
-  if (stream.unknown_columns !== 'custom') return false;
-  return stream.kind !== 'activity' || header.trim() === 'title';
-}
-
 export interface StreamDetection {
   name: string;
   stream: StreamMapping;
@@ -474,8 +463,11 @@ export function applyRecord(
       if (header.length === 0 || !keepsUnknownColumn(stream, header)) continue;
       const value = (row[match.index] ?? '').trim();
       if (value.length === 0 || isEmptyValue(value)) continue;
-      // A paragraph under `title` is a message body by another name.
-      if (stream.kind === 'activity' && !ActivityTitle.safeParse(value).success) continue;
+      if (stream.kind === 'activity' && !isShortMetadata(header, value)) {
+        // Counted, without carrying what the cell said.
+        rejected.push({ columnId: header, value: '', index: match.index });
+        continue;
+      }
       budget.text(header);
       budget.text(value, 1);
       custom.push({ kind: 'custom', key: header, value, header: match.header });

@@ -1045,8 +1045,10 @@ confidence and each column's `header`, catalogue `field`, `how` and `score`.
 rules and derived fields. A null field is unmapped. `files[].columns` reports
 the active assignments; `files[].unknown` names headers that no column claims.
 In a contacts file they remain custom values. In an activity file they can hold
-message text, so Datum does not keep them: `files[].leftOut` names them. The one
-exception is a `title` of at most 200 characters.
+message text, so Datum does not keep them: `files[].leftOut` names them. The
+exceptions are a `title` of at most 200 characters, and `thread_ref`, `thread`,
+`channel`, `repo`, `rsvpStatus`, `journeyId` and `milestoneId` when the value has
+no spaces.
 
 Existing exact-alias imports continue to work; fuzzy assignments stay
 inactive until accepted. If confidence is too low or no key can be placed,

@@ -56,7 +56,7 @@ import {
 } from './columns.js';
 import { CsvConfig, CsvCursor, serverPath } from './config.js';
 import { inputBinding } from './cursor.js';
-import { boundedHeaders, filesUnder, readHeader, readRows } from './read.js';
+import { boundedHeaders, filesUnder, MAX_REPORTED_HEADERS, readHeader, readRows } from './read.js';
 import { type CsvQuality, inspectRows, qualityHints } from './report.js';
 
 const EMPTY_QUALITY: CsvQuality = {
@@ -436,8 +436,18 @@ export function createCsvConnector(
         const unmatched = d.files.filter((f) => f.stream === null);
         const matched = d.files.filter((f) => f.stream !== null);
         const leftOut = boundedHeaders([...new Set(matched.flatMap((f) => f.leftOut))]);
+        const { byId } = catalogueFor(ctx.config, options);
+        const isActivity = (f: CsvFileReport): boolean =>
+          byId.get(f.mapping ?? '')?.streams[f.stream ?? '']?.kind === 'activity';
         const unknown = boundedHeaders([
-          ...new Set(matched.flatMap((f) => f.unknown.filter((h) => !f.leftOut.includes(h)))),
+          ...new Set(matched.filter((f) => !isActivity(f)).flatMap((f) => f.unknown)),
+        ]);
+        const kept = boundedHeaders([
+          ...new Set(
+            matched
+              .filter(isActivity)
+              .flatMap((f) => f.unknown.filter((h) => !f.leftOut.includes(h))),
+          ),
         ]);
         const ambiguous = matched.flatMap((f) =>
           f.ambiguous.map(
@@ -471,6 +481,9 @@ export function createCsvConnector(
             (unknown.length > 0
               ? `; ${unknown.length} unrecognised column${unknown.length === 1 ? '' : 's'} kept as custom values: ${unknown.join(', ')}`
               : '') +
+            (kept.length > 0
+              ? `; unrecognised activity columns kept only where the value is a short title or an ID: ${kept.join(', ')}`
+              : '') +
             (leftOut.length > 0 ? `; ${leftOutMessage(leftOut)}` : '') +
             (ambiguous.length > 0 ? `; AMBIGUOUS — ${ambiguous.join('; ')}` : ''),
           details: {
@@ -490,7 +503,7 @@ export function createCsvConnector(
             ].sort(),
             matchedFiles: matched.length,
             skippedFiles: unmatched.map((f) => f.file),
-            unknownColumns: unknown,
+            unknownColumns: boundedHeaders([...new Set(matched.flatMap((f) => f.unknown))]),
             ambiguousColumns: ambiguous,
             files: d.files,
           },
@@ -742,8 +755,9 @@ function leftOutHeaders({ stream, plan }: Pick<ResolvedFile, 'stream' | 'plan'>)
   return plan.unknown.filter((header) => !keepsUnknownColumn(stream, header));
 }
 
+/** `headers` come from `boundedHeaders`, so a full list may not be the whole of it. */
 const leftOutMessage = (headers: readonly string[]): string =>
-  `${headers.length} unrecognised activity column${headers.length === 1 ? '' : 's'} not kept, ` +
+  `${headers.length}${headers.length === MAX_REPORTED_HEADERS ? ' or more' : ''} unrecognised activity column${headers.length === 1 ? '' : 's'} not kept, ` +
   `because ${headers.length === 1 ? 'it' : 'they'} could hold message text: ${headers.join(', ')}`;
 
 /** What `mapCsvRows` made of one browser batch. */

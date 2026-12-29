@@ -73,7 +73,7 @@ describe('Import column proposal', () => {
     for (const header of ['title', 'message_text'])
       fireEvent.change(screen.getByLabelText(`Map ${header}`), { target: { value: '' } });
     expect(screen.getByLabelText('Map message_text')).toHaveDisplayValue('Unmapped (left out)');
-    expect(screen.getByLabelText('Map title')).toHaveDisplayValue('Unmapped (kept as title)');
+    expect(screen.getByLabelText('Map title')).toHaveDisplayValue('Unmapped (kept if short)');
     expect(screen.getByText(/they could hold message text/)).toBeVisible();
   });
   it('does not accept duplicate assignments', async () => {

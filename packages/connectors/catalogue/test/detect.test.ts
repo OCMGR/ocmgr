@@ -35,6 +35,13 @@ describe('column proposals', () => {
 });
 
 describe('a guess withheld is better than a guess that is wrong', () => {
+  it('never guesses a column of an activity file, where the cell could be message text', () => {
+    const headers = ['contact_token', 'activity_timestamp', 'activity_type', 'activity_body'];
+    const found = detect(headers);
+    expect(found?.name).toBe('activities');
+    expect(found?.columns.at(-1)).toMatchObject({ field: null, how: 'unmapped' });
+  });
+
   it('leaves a header that narrows an alias unmapped rather than guessing', () => {
     // `Company Size` scores 0.76 against `Company Name` — higher than the
     // misspelling `Full Nme` scores against `Full Name` — so a threshold alone

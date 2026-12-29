@@ -111,6 +111,10 @@ export function proposeColumns(
   const proposed = headers.map((header, index): ProposedColumn => {
     const direct = exact.matches[index]?.columnId;
     if (direct) return { header, field: direct, how: 'exact', score: 1 };
+    // A near spelling is never offered on an activity stream: `activity_body`
+    // resembles `activity_id`, and accepting that guess would store a message
+    // as the activity's ID.
+    const guesses = stream.kind !== 'activity';
     const candidates = Object.entries(stream.columns)
       .map(([field, column]) => {
         const aliases = [field, ...column.aliases];
@@ -120,7 +124,7 @@ export function proposeColumns(
           : Math.max(
               0,
               ...aliases
-                .filter((alias) => !narrows(header, alias))
+                .filter((alias) => guesses && !narrows(header, alias))
                 .map((alias) => similarity(foldHeader(header), foldHeader(alias))),
             );
         return { field, score, how: synonym ? ('synonym' as const) : ('fuzzy' as const) };

@@ -373,7 +373,65 @@ describe('the activities stream', () => {
 
       const verified = await connector.verify(context({ path }));
       expect(verified.message).toContain('not kept');
-      expect(verified.message).toContain('1 unrecognised column kept as custom values: title');
+      expect(verified.message).toContain(
+        'kept only where the value is a short title or an ID: title',
+      );
+      expect(verified.message).not.toContain('kept as custom values');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a file with activity headers as activities, however many person columns it has', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-wide-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      for (const mapping of ['commonroom-export', undefined]) {
+        for (const key of ['contact_token', 'Company']) {
+          await writeFile(
+            path,
+            `${key},full_name,email,emails,profiles,activity_timestamp,activity_type,message_text\n` +
+              'ct_1,Ada,ada@example.test,a@example.test,https://github.com/ada,2026-08-01T10:04:00.000Z,post,said in confidence',
+          );
+          const { activities, labels } = await page(path, { mapping });
+          expect(activities.map((a) => a.type)).toEqual(['post']);
+          expect(JSON.stringify([activities, labels])).not.toContain('said');
+        }
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the metadata the product reads, and nothing that reads like a sentence', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-keys-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const header = 'contact_token,activity_timestamp,activity_type,thread_ref,rsvpStatus,channel';
+      await writeFile(
+        path,
+        `${header}\nct_1,2026-08-01T10:04:00.000Z,event_rsvp,topic:7,yes,said in confidence`,
+      );
+      const { activities, stats } = await page(path);
+      expect(activities[0]?.payload).toEqual({ thread_ref: 'topic:7', rsvpStatus: 'yes' });
+      expect(stats?.rejectedValues).toBe(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not claim an exact count of left-out columns past the reporting limit', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-many-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const extra = Array.from({ length: 70 }, (_, i) => `extra_${i}`);
+      await writeFile(
+        path,
+        `contact_token,activity_timestamp,activity_type,${extra.join(',')}\n` +
+          `ct_1,2026-08-01T10:04:00.000Z,post,${extra.join(',')}`,
+      );
+      const { warnings } = await page(path);
+      expect(warnings?.join('\n')).toContain('64 or more unrecognised activity columns not kept');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

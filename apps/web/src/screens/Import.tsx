@@ -2,6 +2,7 @@
 
 import {
   type ColumnProposal,
+  keepsUnknownColumn,
   proposalFor,
   proposeColumns,
 } from '@ocmgr/connector-catalogue/browser';
@@ -209,8 +210,8 @@ function ImportForm() {
                       <option value="">
                         {stream?.kind !== 'activity'
                           ? 'Unmapped (custom value)'
-                          : column.header.trim() === 'title'
-                            ? 'Unmapped (kept as title)'
+                          : keepsUnknownColumn(stream, column.header)
+                            ? 'Unmapped (kept if short)'
                             : 'Unmapped (left out)'}
                       </option>
                       {proposal.fields.map((field) => (
@@ -256,7 +257,7 @@ function ImportForm() {
               <p className="text-fine text-muted">
                 You can edit any suggestion before accepting.{' '}
                 {stream?.kind === 'activity'
-                  ? 'Unmapped columns are left out, except a title of up to 200 characters, because they could hold message text.'
+                  ? 'Unmapped columns are left out because they could hold message text, except a short title and a few IDs.'
                   : 'Unmapped columns remain custom values.'}{' '}
                 Accepting does not import rows yet.
               </p>

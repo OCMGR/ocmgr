@@ -72,9 +72,11 @@ export async function filesUnder(path: string): Promise<string[]> {
     .sort();
 }
 
+export const MAX_REPORTED_HEADERS = 64;
+
 /** Diagnostics must not turn an arbitrary header row into an unbounded response. */
 export function boundedHeaders(headers: readonly string[]): string[] {
-  return headers.slice(0, 64).map((header) => header.slice(0, 200));
+  return headers.slice(0, MAX_REPORTED_HEADERS).map((header) => header.slice(0, 200));
 }
 
 export interface ReadOptions {
