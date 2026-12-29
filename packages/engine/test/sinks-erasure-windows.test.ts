@@ -29,7 +29,7 @@ import { createTag } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
 import { deliverSink } from '../src/sinks/delivery.js';
-import { rewriteEventId } from '../src/sinks/selection.js';
+import { rewriteEventId } from '../src/sinks/member-copies.js';
 import { createSink, enqueueSinkDeliveries, sweepSinkEvents, updateSink } from '../src/sinks.js';
 import { unmergeLink } from '../src/unmerge.js';
 

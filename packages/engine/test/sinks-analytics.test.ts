@@ -15,6 +15,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
+import { addIdentityFragments } from '../src/fragments.js';
 import { createTag, tagMember, untagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
@@ -45,7 +46,7 @@ import {
   updateSink,
   verifySink,
 } from '../src/sinks.js';
-import { splitMemberIdentity } from '../src/unmerge.js';
+import { splitMemberIdentity, unmergeLink } from '../src/unmerge.js';
 
 const connectorFor = () => amplitudeConnector as unknown as Connector;
 describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
@@ -809,6 +810,77 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(await t.db.tenant(f.ws, (tx) => sinkCounts(tx))).toMatchObject({
       heldForReconnect: { erasures: 1 },
     });
+  });
+
+  /*
+   * A name somebody typed on Ada, taken off her again and merged on to Bea,
+   * is Ada's and goes with her. Bea is not: at the vendor a deletion takes the
+   * user, their history and the ID for good.
+   */
+  it('clears an erased person’s name from somebody else without deleting them', async () => {
+    const f = await fixture();
+    const by = { type: 'user' as const, id: 'tester' };
+    const tick = () => new Promise((r) => setTimeout(r, 100));
+    await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
+    const bea = await member(f.ws, f.connection.id);
+    await activity({ ...f, ...bea }, '2020-01-02T00:00:00Z');
+    await t.db.tenant(f.ws, async (tx) => {
+      await addIdentityFragments(tx, [
+        { memberId: f.memberId, source: 'manual', field: 'name', value: 'Ada Typed', actor: by },
+      ]);
+    });
+    await tick();
+    const [carrier] = await t.db.tenant(
+      f.ws,
+      async (tx) =>
+        (
+          await tx.execute<{ id: string; link: string }>(sql`
+            select i.id, l.id as link from identities i
+            join connections c on c.id = i.connection_id and c.name = 'manual'
+            join links l on l.removed_at is null and i.id in (l.a_identity_id, l.b_identity_id)
+            where i.member_id = ${f.memberId}::uuid`)
+        ).rows,
+    );
+    if (!carrier) throw new Error('Missing carrier');
+    await t.db.tenant(f.ws, async (tx) => {
+      await unmergeLink(tx, carrier.link, { by, reason: 'wrong person', allowPinned: true });
+      const [held] = await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, carrier.id));
+      const merged = await mergeMembers(tx, {
+        memberId: held?.memberId as string,
+        otherMemberId: bea.memberId,
+        reason: 'the right person',
+        actor: by,
+      });
+      expect(merged.memberId).toBe(bea.memberId);
+    });
+    const theirs = { ...f, ...bea };
+    await identify(theirs);
+    expect(JSON.stringify(f.calls)).toContain('Ada Typed');
+    const mentioned = f.calls.length;
+
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+    const rows = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    expect(rows).toHaveLength(2);
+    for (const row of rows)
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    const after = f.calls.slice(mentioned);
+    expect(after.map((call) => call.path)).toEqual(['/identify', '/identify']);
+    expect(JSON.stringify(after[0]?.body)).toContain('"$unset":{"ocmgr_name"');
+    expect(JSON.stringify(after)).toContain(bea.memberId);
+    expect(JSON.stringify(after)).not.toContain('Ada Typed');
+    // Their ID still works.
+    const next = await activity(theirs, '2020-01-03T00:00:00Z');
+    const sent = await enqueue(theirs, 'activity.created', { activity_id: next });
+    for (const row of sent)
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls.some((call) => call.path.includes('/deletions/'))).toBe(false);
   });
 
   it('requests erasure from an archived sink, retaining the vendor day and forbidding later sends', async () => {

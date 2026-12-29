@@ -224,7 +224,7 @@ export async function closeHeldSinkErasure(
       'Only an analytics erasure awaiting admin confirmation can be confirmed.',
     );
   const subject =
-    row.action === 'dissolve'
+    row.action === 'dissolve' && row.organisationId !== null
       ? 'The organisation’s'
       : sink?.mapping.endsWith('-activities')
         ? 'The activity’s'

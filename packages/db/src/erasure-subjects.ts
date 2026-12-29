@@ -108,7 +108,7 @@
  * hold it, and while it still holds it the window is open.
  */
 import { type SQL, sql } from 'drizzle-orm';
-import { auditEvents, identities, members, observations } from './schema/index.js';
+import { auditEvents, identities, members } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
 
 /** A span during which a member id held one of the erased person's accounts. */
@@ -793,34 +793,51 @@ export async function identityWindows(
 
 /**
  * The spans a member's golden record may have been built from a provenance fact
- * an erasure emptied (`eraseWindowedProvenance`): from the earliest such fact on
- * each identity, wherever the identity went after. A fact that left the members
- * of the scope with a split is still the erased person's, and so is every copy
- * of the record built from it: a stored profile, an event carrying one, a CRM
- * or warehouse row. What was written about that member for any other reason is
- * its own, so these spans are for copies of the record only and never join
- * the scope's.
+ * this erasure emptied (`eraseWindowedProvenance`): from the earliest such fact
+ * on each identity (`since`), wherever the identity went after. A fact that
+ * left the members of the scope with a split is still the erased person's, and
+ * so is every copy of the record built from it: a stored profile, an event
+ * carrying one, a CRM or warehouse row. What was written about that member for
+ * any other reason is its own, so these spans are for copies of the record only
+ * and never join the scope's. The first fact *this* erasure emptied, not the
+ * first emptied one: an earlier erasure's says nothing about this person.
  */
 export async function emptiedFactWindows(
   tx: TenantTx,
-  identityIds: readonly string[],
+  since: ReadonlyMap<string, Date>,
 ): Promise<ErasureWindow[]> {
-  if (identityIds.length === 0) return [];
-  const since = new Map(
-    (
-      await tx.execute<{ id: string; since: string | Date }>(sql`
-        select o.identity_id as id, min(o.created_at) as since from ${observations} o
-        where o.identity_id = any(${idList(identityIds)}::uuid[]) and o.redacted_at is not null
-        group by o.identity_id`)
-    ).rows.map((row) => [row.id, new Date(row.since).getTime() - SKEW_MS]),
-  );
-  return (await identityWindows(tx, identityIds)).flatMap((w) => {
-    const from = since.get(w.identityId);
-    if (from === undefined || (w.to !== null && w.to.getTime() < from)) return [];
+  return (await identityWindows(tx, [...since.keys()])).flatMap((w) => {
+    const first = since.get(w.identityId);
+    if (first === undefined) return [];
+    const from = first.getTime() - SKEW_MS;
+    if (w.to !== null && w.to.getTime() < from) return [];
     return [
       { memberId: w.memberId, from: new Date(Math.max(from, w.from?.getTime() ?? from)), to: w.to },
     ];
   });
+}
+
+/** `after.factWindows` on an erasure's audit row: ids and times, never a value. */
+export interface StoredFactWindow {
+  memberId: string;
+  from: string | null;
+  to: string | null;
+}
+
+export function storedFactWindows(windows: readonly ErasureWindow[]): StoredFactWindow[] {
+  return windows.map((w) => ({
+    memberId: w.memberId,
+    from: w.from?.toISOString() ?? null,
+    to: w.to?.toISOString() ?? null,
+  }));
+}
+
+export function readFactWindows(stored: readonly StoredFactWindow[]): ErasureWindow[] {
+  return stored.map((w) => ({
+    memberId: w.memberId,
+    from: w.from === null ? null : new Date(w.from),
+    to: w.to === null ? null : new Date(w.to),
+  }));
 }
 
 /** `scope` with more spans: what a caller reads copies of a golden record by. */
@@ -843,11 +860,13 @@ export function widenScope(scope: ErasureScope, windows: readonly ErasureWindow[
  * slack as every other bound.
  */
 export function closeScopeAt(scope: ErasureScope, at: Date): ErasureScope {
+  return { ...scope, windows: closeWindowsAt(scope.windows, at) };
+}
+
+/** `windows` with every one still open closed at `at`, with the slack of every other bound. */
+export function closeWindowsAt(windows: readonly ErasureWindow[], at: Date): ErasureWindow[] {
   const until = new Date(at.getTime() + SKEW_MS);
-  return {
-    ...scope,
-    windows: scope.windows.map((w) => (w.to === null ? { ...w, to: until } : w)),
-  };
+  return windows.map((w) => (w.to === null ? { ...w, to: until } : w));
 }
 
 /** A scope in which every row on these member ids is a copy, whatever its date. */

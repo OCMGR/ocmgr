@@ -3,7 +3,7 @@ import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { sinkSelects } from './configuration.js';
 import { sinkHasCopy } from './delivery.js';
-import { memberCopyIds } from './member-copies.js';
+import { memberCopyIds, rewriteOtherCopy } from './member-copies.js';
 import {
   type EnqueuedSinkDelivery,
   insertSinkDeliveries,
@@ -63,26 +63,38 @@ export async function enqueueAnalyticsEvent(
   const id = event.payload.member_id;
   if (typeof id !== 'string') return [];
   if (event.topic === 'member.redacted') {
-    const scope = await memberCopyIds(
+    const copies = await memberCopyIds(
       tx,
       [id],
       Array.isArray(event.payload.identity_ids)
         ? (event.payload.identity_ids as string[])
         : undefined,
     );
+    const { own } = copies;
     const out: EnqueuedSinkDelivery[] = [];
     // Even an unattempted test contains personal data. Preserve copy evidence
     // (including timestamps and sent fields) until the separate check below.
     await tx.execute(sql`update sink_deliveries set analytics_event = analytics_event - '{caseId,result}'::text[]
-      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(scope.memberIds)}::uuid[])
+      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(own.memberIds)}::uuid[])
         and analytics_event ?| '{caseId,result}'::text[]`);
     await tx.execute(sql`update sink_deliveries d set analytics_event =
         ${strippedWorkflowEvent}, sent_fields='{}'
       where sink_id=${sink.id}::uuid and analytics_event ? 'workflow'
-        and member_id=any(${sql.param(scope.memberIds)}::uuid[])
-        and ${scopeOverlapsWhere(scope, sql`d.member_id`, sql`d.created_at`, sql`coalesce(d.sent_at,d.updated_at)`)}`);
-    for (const memberId of scope.memberIds) {
-      if (!(await sinkHasCopy(tx, sink.id, 'member', memberId, scope))) continue;
+        and member_id=any(${sql.param(own.memberIds)}::uuid[])
+        and ${scopeOverlapsWhere(own, sql`d.member_id`, sql`d.created_at`, sql`coalesce(d.sent_at,d.updated_at)`)}`);
+    for (const memberId of copies.all.memberIds) {
+      const theirs = await sinkHasCopy(tx, sink.id, 'member', memberId, own);
+      if (!theirs && !(await sinkHasCopy(tx, sink.id, 'member', memberId, copies.all))) continue;
+      /*
+       * A deletion at the vendor takes the user and their whole history, and
+       * the ID can never be sent again. That is owed when the person's own
+       * activity went out under it. A member who only carried a fact somebody
+       * typed about them is someone else: their name there is cleared, and
+       * their record written again. With any other user key the ID itself can
+       * be that fact (an address), so the deletion is queued as usual and
+       * waits for an owner to confirm it.
+       */
+      const clear = !theirs && config.user_key === 'member_id';
       await tx
         .update(schema.sinkDeliveries)
         .set({ sentFields: {} })
@@ -97,10 +109,12 @@ export async function enqueueAnalyticsEvent(
             subjectKind: 'member',
             subjectId: memberId,
             memberId,
-            action: 'redact',
+            action: clear ? 'dissolve' : 'redact',
           },
         ])),
       );
+      if (clear)
+        out.push(...(await rewriteOtherCopy(tx, sink, event.eventId, memberId, own, insert)));
     }
     return out;
   }

@@ -823,7 +823,8 @@ export async function deliverSink(
     // Render erasure before any credential check or privacy-budget reservation.
     // Any non-member_id key can be shared with the customer's product data.
     const analyticsErasure =
-      loaded.sink.kind === 'analytics' && row.action === 'redact'
+      loaded.sink.kind === 'analytics' &&
+      (row.action === 'redact' || (row.action === 'dissolve' && subject.kind === 'member'))
         ? await analyticsProperties(tx, loaded, row)
         : undefined;
     if (

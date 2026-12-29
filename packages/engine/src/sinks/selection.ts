@@ -26,9 +26,9 @@ import {
   sinkSelects,
 } from './configuration.js';
 import { possibleSinkCopy, warehouseMergeOwed } from './copy-evidence.js';
-import { memberWasErased, sinkHasCopy } from './delivery.js';
+import { sinkHasCopy } from './delivery.js';
 import { readWithReceiptProbePlan, underestimatedHistory } from './history-plan.js';
-import { memberCopyIds } from './member-copies.js';
+import { memberCopyIds, rewriteOtherCopy } from './member-copies.js';
 import { organisationCopyIsLive } from './organisation-cleanup.js';
 import {
   type EnqueuedSinkDelivery,
@@ -36,7 +36,6 @@ import {
   type PendingSinkDelivery,
 } from './queue.js';
 import {
-  deterministicId,
   members,
   mergeEventId,
   SINK_SWEEP_BATCH,
@@ -254,7 +253,7 @@ async function enqueueEventDeliveries(
           : ([event.payload.member_id].filter((v) => typeof v === 'string') as string[]);
   let scope: ErasureScope | undefined;
   if (action === 'redact') {
-    scope = await memberCopyIds(tx, targets, asIds(event.payload.identity_ids));
+    scope = (await memberCopyIds(tx, targets, asIds(event.payload.identity_ids))).all;
     targets = scope.memberIds;
   }
   targets = [...new Set(targets)];
@@ -403,57 +402,6 @@ async function enqueueEventDeliveries(
     }
   }
   return out;
-}
-
-/** The event id of the upsert that rewrites a windowed id's record after a redact. */
-export function rewriteEventId(eventId: string, memberId: string): string {
-  return deterministicId('erasure-rewrite', eventId, memberId);
-}
-
-/**
- * After a redaction blanks the record under an id that held the erased
- * person's accounts only for a while, write that id's own record back.
- *
- * The record is one record, so redacting it for the erased person blanks the
- * copy of the other person who holds that id now (ADR 0031). Waiting for their
- * next change would leave it blank until then — for somebody inactive, for
- * good. So an upsert delivery for the same member follows the redact: inserted
- * after it, it has the later `sequence`, and `deliverSink` delivers a
- * member's rows in sequence order, so the far side ends with the record as it
- * is now, which holds none of the erased person's data (their accounts are
- * all on the erased member, or are twins on a live member whose values the
- * erasure nulled where they sit). Keyed on the event and the member, so a replayed
- * event writes nothing new. Never for an erased member, a whole tombstone or
- * any id that is not active, and only to a live sink whose filter selects the
- * member now: a re-send is an ordinary write in every other respect, and a
- * sink switched off means "stop writing to my CRM".
- */
-async function rewriteOtherCopy(
-  tx: TenantTx,
-  sink: SinkRow,
-  eventId: string,
-  memberId: string,
-  scope: ErasureScope,
-  insert: typeof insertSinkDeliveries,
-): Promise<EnqueuedSinkDelivery[]> {
-  if (scope.erased.includes(memberId) || scope.whole.includes(memberId)) return [];
-  if (!sink.enabled || sink.deletedAt !== null) return [];
-  const [member] = await tx
-    .select({ status: members.status })
-    .from(members)
-    .where(eq(members.id, memberId));
-  if (member?.status !== 'active' || (await memberWasErased(tx, memberId))) return [];
-  if (!(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))) return [];
-  return insert(tx, [
-    {
-      sinkId: sink.id,
-      eventId: rewriteEventId(eventId, memberId),
-      subjectKind: 'member',
-      subjectId: memberId,
-      memberId,
-      action: 'upsert',
-    },
-  ]);
 }
 
 /**

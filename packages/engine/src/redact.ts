@@ -51,18 +51,23 @@ import {
   attributedLabels,
   clearMemberLabels,
   closeScopeAt,
+  closeWindowsAt,
   type ErasureScope,
+  type ErasureWindow,
   emptiedFactWindows,
   erasureSubjects,
   type LabelRestoration,
   labelMovesNaming,
   labelRestorations,
   lockWorkspace as lockGraph,
+  readFactWindows,
   rebaseAttributedLabels,
+  type StoredFactWindow,
   schema,
   scopeCovers,
   scopeOverlapsWhere,
   scopeWhere,
+  storedFactWindows,
   type TenantDb,
   type TenantTx,
   type UnattributableHistory,
@@ -394,6 +399,8 @@ interface UnfinishedErasure {
   tombstoned: Awaited<ReturnType<typeof twinOnlyHolders>>;
   /** Provenance identities it emptied, whose keys and holders still say so. */
   provenance: string[];
+  /** Where the facts it emptied had been, closed when it decided. */
+  factWindows: ErasureWindow[];
 }
 
 async function unfinishedErasure(
@@ -424,15 +431,18 @@ async function unfinishedErasure(
   const twins = new Map<string, SourceTwin>();
   const tombstoned = new Map<string, UnfinishedErasure['tombstoned'][number]>();
   const provenance = new Set<string>();
+  const factWindows: ErasureWindow[] = [];
   for (const row of rows) {
     const after = (row.after ?? {}) as {
       provenance?: string[];
+      factWindows?: StoredFactWindow[];
       twins?: SourceTwin[];
       tombstoned?: UnfinishedErasure['tombstoned'];
     };
     for (const twin of after.twins ?? []) twins.set(twin.identityId, twin);
     for (const holder of after.tombstoned ?? []) tombstoned.set(holder.memberId, holder);
     for (const id of after.provenance ?? []) provenance.add(id);
+    factWindows.push(...readFactWindows(after.factWindows ?? []));
   }
   const decidedAt = (first.after as { decidedAt?: unknown } | null)?.decidedAt;
   return {
@@ -441,6 +451,7 @@ async function unfinishedErasure(
     twins: [...twins.values()],
     tombstoned: [...tombstoned.values()],
     provenance: [...provenance],
+    factWindows,
   };
 }
 
@@ -542,6 +553,7 @@ async function erasurePlan(tx: TenantTx, memberId: string) {
     scope,
     alreadyErased,
     emptiedProvenance: unfinished?.provenance ?? [],
+    earlierFactWindows: unfinished?.factWindows ?? [],
     alreadyMarked: new Set(unfinished?.tombstoned.map((h) => h.memberId)),
   };
 }
@@ -922,14 +934,33 @@ export async function redactMember(
     const provenance = await eraseWindowedProvenance(tx, provenanceObservations, now);
     result.observations += provenance.observations;
     const windowedProvenance = [
-      ...new Set([...plan.emptiedProvenance, ...provenance.identityIds]),
+      ...new Set([...plan.emptiedProvenance, ...provenance.since.keys()]),
     ].sort();
     // Where those facts went after they were written: a correction can be split
     // off onto a member that never held one of the person's accounts, and a
     // fact written during a wrong merge can stay with, or leave with, the other
-    // person. Copies of the golden records built from them go too.
-    const factWindows = await emptiedFactWindows(tx, windowedProvenance);
+    // person. Copies of the golden records built from them go too. An earlier
+    // run that stopped halfway left its own spans on its audit row, ending when
+    // it decided: what those members have been given since is theirs.
+    const factWindows = [
+      ...plan.earlierFactWindows,
+      ...(await emptiedFactWindows(tx, provenance.since)),
+    ];
     const records = widenScope(scope, factWindows);
+    if (provenance.since.size > 0) await eraseCorrectedFrom(tx, records, provenance.fields);
+    // Who holds those identities now: their profile, keys and organisations are
+    // derived again in the second transaction, and held back until then.
+    const factHolders =
+      windowedProvenance.length === 0
+        ? []
+        : (
+            await tx
+              .selectDistinct({ id: identities.memberId })
+              .from(identities)
+              .where(sql`${identities.id} = any(${sql.param(windowedProvenance)}::uuid[])`)
+          )
+            .map((row) => row.id)
+            .filter((id) => id !== memberId && !tombstonedIds.includes(id));
     if (identityIds.length > 0) {
       // Bettermode hashes its external activity id: the root's postId lives
       // only in its payload, so resolve shared thread copies before clearing it.
@@ -1128,7 +1159,9 @@ export async function redactMember(
       .returning({ memberId: memberProfiles.memberId });
     result.profileCleared = profile.length > 0;
     // Ids rebuilt in the second transaction: never an erased or tombstoned one.
-    const others = records.memberIds.filter((id) => !erasedIds.includes(id));
+    const others = [...new Set([...records.memberIds, ...factHolders])].filter(
+      (id) => !erasedIds.includes(id),
+    );
     const activeOthers =
       others.length === 0
         ? []
@@ -1194,10 +1227,15 @@ export async function redactMember(
           memberId,
           identityIds: ownIds,
           // Ids only. `erasedTwinIdentities` reads `twinIdentityIds`.
-          ...(twins.length > 0
+          ...(twins.length > 0 ? { twinIdentityIds: twinIds } : {}),
+          // Members whose organisations are held until the second transaction
+          // derives them again (migration 0280): holders of a twin, and of a
+          // fact emptied above.
+          ...(twins.length > 0 || factHolders.length > 0
             ? {
-                twinIdentityIds: twinIds,
-                twinMemberIds: [...new Set(twins.map((t) => t.memberId))].sort(),
+                twinMemberIds: [
+                  ...new Set([...twins.map((t) => t.memberId), ...factHolders]),
+                ].sort(),
               }
             : {}),
           ...(tombstonedIds.length > 0 ? { tombstonedMemberIds: tombstonedIds } : {}),
@@ -1209,6 +1247,9 @@ export async function redactMember(
           ...(twins.length > 0 ? { twins } : {}),
           ...(tombstonedIds.length > 0 ? { tombstoned: tombstoned } : {}),
           ...(windowedProvenance.length > 0 ? { provenance: windowedProvenance } : {}),
+          ...(factWindows.length > 0
+            ? { factWindows: storedFactWindows(closeWindowsAt(factWindows, decidedAt)) }
+            : {}),
           notes: erasedNotes.length,
           observations: result.observations,
           activityEvents: result.activityEvents,
@@ -1253,7 +1294,7 @@ export async function redactMember(
         reason: input.reason,
         createdAt: now,
       });
-    const twinMembers = [...new Set(twins.map((t) => t.memberId))];
+    const twinMembers = [...new Set([...twins.map((t) => t.memberId), ...factHolders])];
     /*
      * What the second transaction checks its rows against: the label moves
      * known now for the members the rows on other ids are on, and
@@ -1631,6 +1672,23 @@ async function eraseOperatorReasons(
       and (a.before is not null or a.after is not null)
       and (${accounts}::jsonb ? (a.subjects ->> 'identityId')
         or ${scopeWhere(scope, sql`a.subjects ->> 'memberId'`, sql`a.created_at`)})`);
+}
+
+/**
+ * What a later correction says it replaced. A `profile.corrected` row keeps the
+ * golden record's value from before it, so one written while a member carried an
+ * emptied fact quotes the erased person, on a member that never held an account
+ * of theirs. The new value is that member's own and stays.
+ */
+async function eraseCorrectedFrom(
+  tx: TenantTx,
+  records: ErasureScope,
+  fields: readonly string[],
+): Promise<void> {
+  await tx.execute(sql`update ${auditEvents} a set before = null
+    where a.action = 'profile.corrected' and a.before is not null
+      and a.subjects ->> 'field' = any(${sql.param([...fields])}::text[])
+      and ${scopeWhere(records, sql`a.subjects ->> 'memberId'`, sql`a.created_at`)}`);
 }
 
 /**

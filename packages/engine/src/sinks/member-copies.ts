@@ -1,14 +1,19 @@
 import {
   type ErasureScope,
-  type ErasureWindow,
-  emptiedFactWindows,
   erasureSubjects,
-  SKEW_MS,
+  readFactWindows,
+  type StoredFactWindow,
   schema,
   type TenantTx,
   widenScope,
 } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { sinkSelects } from './configuration.js';
+import { memberWasErased } from './delivery.js';
+import type { EnqueuedSinkDelivery, insertSinkDeliveries } from './queue.js';
+import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
+
+const { members } = schema;
 
 /**
  * Every member id under which a sink may hold a copy of the erased person, and
@@ -27,28 +32,87 @@ import { sql } from 'drizzle-orm';
  * an upsert ordered after the redact writes it again (`rewriteOtherCopy`). `accounts` is the event's
  * `identity_ids`, the accounts the erasure was about, because the sweep may
  * run after a later merge has changed what the erased id holds.
+ *
+ * `own` is that. `all` adds the members that only ever carried a fact somebody
+ * typed about the person, which the erasure emptied: their record quotes the
+ * person, and nothing else over there is about them.
  */
+export interface MemberCopies {
+  own: ErasureScope;
+  all: ErasureScope;
+}
+
 export async function memberCopyIds(
   tx: TenantTx,
   ids: readonly string[],
   accounts?: readonly string[],
-): Promise<ErasureScope> {
-  const scope = await erasureSubjects(tx, ids, accounts === undefined ? {} : { accounts });
+): Promise<MemberCopies> {
+  const own = await erasureSubjects(tx, ids, accounts === undefined ? {} : { accounts });
   // The record of a member a fact of theirs was split off with is a copy too.
-  // The erasure's audit rows name the identities it emptied one on.
-  const erasures = await tx.execute<{ provenance: string[]; decided_at: string | Date }>(sql`
-    select e.after->'provenance' as provenance,
-      coalesce((e.after->>'decidedAt')::timestamptz, e.created_at) as decided_at
-    from ${schema.auditEvents} e
-    where e.action = 'member.redacted' and jsonb_typeof(e.after->'provenance') = 'array'
+  // The erasure's audit row says which members and when. It is read rather than
+  // worked out again: the graph can have moved since, and an earlier erasure's
+  // facts are nothing to do with this one.
+  const erasures = await tx.execute<{ windows: StoredFactWindow[] }>(sql`
+    select e.after->'factWindows' as windows from ${schema.auditEvents} e
+    where e.action = 'member.redacted' and jsonb_typeof(e.after->'factWindows') = 'array'
       and e.subjects->>'memberId' in (select jsonb_array_elements_text(${JSON.stringify([...ids])}::jsonb))
   `);
-  const windows: ErasureWindow[] = [];
-  for (const row of erasures.rows) {
-    const until = new Date(new Date(row.decided_at).getTime() + SKEW_MS);
-    for (const w of await emptiedFactWindows(tx, row.provenance))
-      if (w.from === null || w.from <= until)
-        windows.push(w.to === null || w.to > until ? { ...w, to: until } : w);
-  }
-  return widenScope(scope, windows);
+  return {
+    own,
+    all: widenScope(
+      own,
+      erasures.rows.flatMap((row) => readFactWindows(row.windows)),
+    ),
+  };
+}
+
+/** The event id of the upsert that rewrites a windowed id's record after a redact. */
+export function rewriteEventId(eventId: string, memberId: string): string {
+  return deterministicId('erasure-rewrite', eventId, memberId);
+}
+
+/**
+ * After a redaction blanks the record under an id that held the erased
+ * person's accounts only for a while, write that id's own record back.
+ *
+ * The record is one record, so redacting it for the erased person blanks the
+ * copy of the other person who holds that id now (ADR 0031). Waiting for their
+ * next change would leave it blank until then — for somebody inactive, for
+ * good. So an upsert delivery for the same member follows the redact: inserted
+ * after it, it has the later `sequence`, and `deliverSink` delivers a
+ * member's rows in sequence order, so the far side ends with the record as it
+ * is now, which holds none of the erased person's data (their accounts are
+ * all on the erased member, or are twins on a live member whose values the
+ * erasure nulled where they sit). Keyed on the event and the member, so a replayed
+ * event writes nothing new. Never for an erased member, a whole tombstone or
+ * any id that is not active, and only to a live sink whose filter selects the
+ * member now: a re-send is an ordinary write in every other respect, and a
+ * sink switched off means "stop writing to my CRM".
+ */
+export async function rewriteOtherCopy(
+  tx: TenantTx,
+  sink: SinkRow,
+  eventId: string,
+  memberId: string,
+  scope: ErasureScope,
+  insert: typeof insertSinkDeliveries,
+): Promise<EnqueuedSinkDelivery[]> {
+  if (scope.erased.includes(memberId) || scope.whole.includes(memberId)) return [];
+  if (!sink.enabled || sink.deletedAt !== null) return [];
+  const [member] = await tx
+    .select({ status: members.status })
+    .from(members)
+    .where(eq(members.id, memberId));
+  if (member?.status !== 'active' || (await memberWasErased(tx, memberId))) return [];
+  if (!(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))) return [];
+  return insert(tx, [
+    {
+      sinkId: sink.id,
+      eventId: rewriteEventId(eventId, memberId),
+      subjectKind: 'member',
+      subjectId: memberId,
+      memberId,
+      action: 'upsert',
+    },
+  ]);
 }

@@ -140,19 +140,29 @@ export async function windowedProvenanceObservations(
   return gone;
 }
 
+/** Empties the facts, and says from when each identity held one of them, and which fields. */
 export async function eraseWindowedProvenance(tx: TenantTx, gone: string[], now: Date) {
-  const touched = new Set<string>();
+  const since = new Map<string, Date>();
+  const fields = new Set<string>();
   let count = 0;
   for (const slice of chunk(gone)) {
     const rows = await tx
       .update(observations)
       .set({ value: null, valueNorm: null, redactedAt: now })
       .where(and(inArray(observations.id, slice), isNull(observations.redactedAt)))
-      .returning({ identityId: observations.identityId });
+      .returning({
+        identityId: observations.identityId,
+        field: observations.field,
+        createdAt: observations.createdAt,
+      });
     count += rows.length;
-    for (const r of rows) touched.add(r.identityId);
+    for (const r of rows) {
+      fields.add(r.field);
+      const first = since.get(r.identityId);
+      if (first === undefined || r.createdAt < first) since.set(r.identityId, r.createdAt);
+    }
   }
-  return { observations: count, identityIds: [...touched].sort() };
+  return { observations: count, since, fields: [...fields].sort() };
 }
 
 /**
