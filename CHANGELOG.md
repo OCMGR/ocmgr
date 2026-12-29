@@ -33,7 +33,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Show times in your own time zone and let you change the morning summary's ([#245](https://github.com/OCMGR/ocmgr/pull/245)). Vanilla, Gainsight, Tightknit, PostHog and connector-app imports now read a time that has no zone as UTC. This changes new imports only if your server isn't set to UTC.
 - Fix missing event and reply links, Slack imports, tone label parsing and routing card titles ([#246](https://github.com/OCMGR/ocmgr/pull/246))
 - Fix an empty strip on Destinations and a rule form that reopens on reload ([#247](https://github.com/OCMGR/ocmgr/pull/247))
-- Fix note recipients, tag archive warnings, outcome forecasts, CLI counts and routine labels ([#248](https://github.com/OCMGR/ocmgr/pull/248)). `--limit` and `--min-members` now take whole numbers only, so `1.5` and `1e2` are refused.
+- Fix note recipients, tag archive warnings, outcome forecasts, CLI counts and routine labels ([#248](https://github.com/OCMGR/ocmgr/pull/248)). `--limit` and `--min-members` now take plain whole numbers only, so `1e2` and `100.0` are refused.
 - Fix cancelled report edits, Circle settings, search selection and emoji in chart exports ([#251](https://github.com/OCMGR/ocmgr/pull/251))
 - Keep drafts and multiline custom fields intact, validate reminder times and accept spaces in network filters ([#252](https://github.com/OCMGR/ocmgr/pull/252)). In a custom field, Shift+Enter starts a new line.
 - Preserve tracked link drafts and avoid overwriting refreshed workspace and source settings ([#253](https://github.com/OCMGR/ocmgr/pull/253))
