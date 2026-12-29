@@ -1,10 +1,10 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, screen, within } from '@testing-library/react';
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it } from 'vitest';
 import { useTagOrganisation } from '../src/api/queries/organisations.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
 
 beforeEach(() => reset());
@@ -163,3 +163,52 @@ it.each(['Acme', undefined])(
     expect(screen.queryByRole('region', { name: 'Set membership' })).not.toBeInTheDocument();
   },
 );
+
+it('keeps the next set and its preview when an earlier save finishes', async () => {
+  const hold = deferredResponse();
+  const sets = ['North', 'South'].map((name, i) => ({
+    id: `018f0000-0000-7000-8000-00000000010${i}`,
+    name,
+    filter: { field: 'organisation.members', op: 'gte', value: 3 + i },
+    organisationCount: 2,
+  }));
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/organisation-sets', () => HttpResponse.json({ sets, nextCursor: null })),
+    http.post('/v1/organisation-sets/preview', () =>
+      HttpResponse.json({ count: 2, organisationIds: [], sampled: false }),
+    ),
+    http.patch('/v1/organisation-sets/:id', async ({ params, request }) => {
+      writes.push({ id: params.id, body: await request.json() });
+      await hold.promise;
+      return HttpResponse.json(sets.find((s) => s.id === params.id));
+    }),
+  );
+  const { user, queryClient } = mountAt('/organisations');
+  await user.click(await screen.findByRole('button', { name: 'Community' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Saved sets' }));
+  const region = within(await screen.findByRole('region', { name: 'Organization sets' }));
+  async function preview() {
+    await user.click(region.getByRole('button', { name: 'Preview set' }));
+    await region.findByText('2 organizations match.');
+  }
+  await user.click(await region.findByRole('button', { name: 'Edit North' }));
+  await preview();
+  const save = region.getByRole('button', { name: 'Save set' });
+  try {
+    await user.click(save);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await user.click(region.getByRole('button', { name: 'Edit South' }));
+    await user.type(region.getByLabelText('Set name'), ' East');
+    await preview();
+  } finally {
+    hold.resolve();
+  }
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  expect(region.getByLabelText('Set name')).toHaveValue('South East');
+  expect(region.queryByText('Organization set saved.')).toBeNull();
+  await user.click(save);
+  await waitFor(() =>
+    expect(writes[1]).toMatchObject({ id: sets[1]?.id, body: { name: 'South East' } }),
+  );
+});
