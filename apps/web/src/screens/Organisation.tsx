@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, type OrganisationDetail, type SinkList } from '../api/client.js';
-import { useCanWrite } from '../api/permissions.js';
+import { useCanTag, useCanWrite } from '../api/permissions.js';
 import {
   useOrganisationActivity,
   useOrganisationExclusion,
@@ -36,7 +36,7 @@ import { Field, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { viaLabel } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
-import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
+import { SelectionBar, useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -248,15 +248,17 @@ function OrganisationPage() {
               options={['community', 'everyone']}
               onChange={(v) => setEveryone(v === 'everyone')}
             />
-            <a
-              href={membersExportHref({
-                organisation: o?.key ?? key,
-                team: everyone ? undefined : false,
-              })}
-              className="pressable rounded-control border border-input-rule px-2.5 py-1.5 text-base"
-            >
-              Export CSV
-            </a>
+            {canWrite && (
+              <a
+                href={membersExportHref({
+                  organisation: o?.key ?? key,
+                  team: everyone ? undefined : false,
+                })}
+                className="pressable rounded-control border border-input-rule px-2.5 py-1.5 text-base"
+              >
+                Export CSV
+              </a>
+            )}
             {owner && (
               <Tooltip
                 content="Posts this organization's card to Slack or Teams, or sends it to an agent. Your own staff are left out; no emails, no message text."
@@ -318,7 +320,7 @@ function OrganisationPage() {
                   to="/organisations/$key"
                   params={{ key }}
                   search={teamSearch}
-                  className={actionLink}
+                  className="text-muted hover:text-ink"
                 >
                   Overview
                 </Link>
@@ -1080,6 +1082,7 @@ function LinksThatBroughtPeople({
 function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] }) {
   const phone = usePhone();
   const canWrite = useCanWrite();
+  const canTag = useCanTag();
   const tagging = useTagOrganisation();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
@@ -1097,7 +1100,7 @@ function OrganisationTags({ id, tags }: { id: string; tags: readonly string[] })
         <Tag
           key={t}
           onRemove={
-            canWrite
+            canTag(t)
               ? () =>
                   /*
                    * Use each call's promise: `mutate`'s per-call callbacks
@@ -1201,12 +1204,19 @@ function People({
     }),
     [organisationKey, withTeam],
   );
-  const query = useMembersTable(filter, memberInclude(columns));
+  const include = memberInclude(columns);
+  const query = useMembersTable(filter, include);
   const pages = query.data?.pages ?? [];
   const members = pages.flatMap((p) => p.members);
   const firstPage = pages[0];
   const totalLabel = firstPage?.total === undefined ? undefined : memberTotalLabel(firstPage);
   const selection = useMemberSelection();
+  useForgetDeparted(
+    selection,
+    JSON.stringify([filter, include]),
+    query.data && !query.isFetching ? members.map((m) => m.memberId) : undefined,
+  );
+  const canWrite = useCanWrite();
   const clearSelection = selection.clear;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new scope is a new list.
   useEffect(() => clearSelection(), [organisationKey, withTeam]);
@@ -1229,12 +1239,14 @@ function People({
           onChange={(v) => onTeamChange(v === 'everyone')}
         />
         <div className="grow" />
-        <a
-          href={membersExportHref(filter)}
-          className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
-        >
-          Export CSV
-        </a>
+        {canWrite && (
+          <a
+            href={membersExportHref(filter)}
+            className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
+          >
+            Export CSV
+          </a>
+        )}
         <Menu label="Columns">
           {() =>
             MEMBER_COLUMNS.map((c) => (
@@ -1256,7 +1268,7 @@ function People({
         pending={query.isPending}
         error={query.error}
         caption="The people in this organization."
-        selection={selection}
+        selection={canWrite ? selection : undefined}
         empty={withTeam ? 'Nobody in this organization.' : 'Nobody from the community here.'}
       />
       {query.hasNextPage && (

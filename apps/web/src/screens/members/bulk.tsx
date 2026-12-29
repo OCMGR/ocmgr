@@ -12,7 +12,7 @@ import {
   selectedExportHref,
   useConnections,
   useDiscoveredTargets,
-  useTags,
+  useTagChoices,
 } from '../../api/queries.js';
 import { useSegments } from '../../api/segments.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
@@ -232,7 +232,10 @@ export function MembersBulk({
                 {mutation.isPending && mutation.variables.kind === 'tag' ? 'Tagging…' : 'Tag'}
               </button>
             ) : (
-              <TagMenu onPick={(tag, remove) => apply('tag', tag, tag, remove)} />
+              <TagMenu
+                people={selection.ids}
+                onPick={(tag, remove) => apply('tag', tag, tag, remove)}
+              />
             )}
             {busy ? (
               <button type="button" disabled className={actionClass}>
@@ -341,11 +344,23 @@ export function MembersBulk({
     </>
   );
 }
-function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void }) {
+function TagMenu({
+  people,
+  onPick,
+}: {
+  people: ReadonlySet<string>;
+  onPick: (tag: string, remove: boolean) => void;
+}) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const tags = useTags(draft.trim());
-  const options = tags.data?.tags ?? [];
+  const {
+    matching: tags,
+    options,
+    typed,
+    canTag,
+    problem,
+    submit,
+  } = useTagChoices(draft, remove, people);
   return (
     <Menu
       label={
@@ -372,13 +387,17 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
             className="px-2 pb-1"
             onSubmit={(event) => {
               event.preventDefault();
-              if (draft.trim()) {
-                onPick(draft.trim(), remove);
+              const form = event.currentTarget;
+              void submit(form).then((tag) => {
+                // Closed while the search was still answering: nothing was asked for.
+                if (tag === undefined || !form.isConnected) return;
+                onPick(tag, remove);
                 close();
-              }
+              });
             }}
           >
             <TextInput
+              autoFocus
               aria-label={remove ? 'Tag to take off' : 'New tag'}
               placeholder={remove ? 'Find a tag to take off' : 'Find or create a tag'}
               value={draft}
@@ -399,17 +418,21 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
               {t.name}
             </MenuItem>
           ))}
-          {draft.trim() &&
-            !options.some((t) => t.name.toLowerCase() === draft.trim().toLowerCase()) && (
-              <MenuItem
-                onClick={() => {
-                  onPick(draft.trim(), remove);
-                  close();
-                }}
-              >
-                {remove ? 'Remove tag' : 'Create tag'} “{draft.trim()}”
-              </MenuItem>
-            )}
+          {problem && (
+            <p role="status" className="px-3 py-2 text-base text-muted">
+              {problem}
+            </p>
+          )}
+          {!remove && draft.trim() && canTag(draft) && !typed && (
+            <MenuItem
+              onClick={() => {
+                onPick(draft.trim(), remove);
+                close();
+              }}
+            >
+              Create tag “{draft.trim()}”
+            </MenuItem>
+          )}
         </>
       )}
     </Menu>

@@ -62,6 +62,6 @@ describe('phone bulk bars', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Select Priya Raghunathan' }));
     const bar = screen.getByRole('region', { name: 'Bulk actions' });
     expect(within(bar).getByTestId('selection-count')).toHaveTextContent('1 selected');
-    expect(bar).toHaveClass(ABOVE_PHONE_BARS, 'bottom-6');
+    expect(bar).toHaveClass(ABOVE_PHONE_BARS, 'bottom-[76px]');
   });
 });

@@ -503,8 +503,12 @@ it.each(['generic-users-activities', '"generic-users-activities"', '{"version":1
   },
 );
 
-it('does not count Manual as a connected Push API source', async () => {
+it.each([
+  ['the source for activity added by hand', { manual: true }, false],
+  ['a push source somebody named Manual', {}, true],
+])('shows whether Push API is connected through %s', async (_, config, connected) => {
   server.use(
+    http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'generic', config })),
     http.get('/v1/connections', () =>
       HttpResponse.json({
         connections: ['generic', 'slack'].map((kind) => ({
@@ -522,7 +526,7 @@ it('does not count Manual as a connected Push API source', async () => {
   );
   mountAt('/sources/connect');
   await screen.findAllByText('Connected');
-  expect(screen.getByRole('heading', { name: 'Generic' }).parentElement).not.toHaveTextContent(
-    'Connected',
-  );
+  const tile = () => screen.getByRole('heading', { name: 'Generic' }).parentElement;
+  if (connected) await waitFor(() => expect(tile()).toHaveTextContent('Connected'));
+  else expect(tile()).not.toHaveTextContent('Connected');
 });

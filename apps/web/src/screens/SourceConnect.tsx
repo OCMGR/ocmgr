@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
-import { useConnections } from '../api/queries.js';
+import { useConnections, useManualSource } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import {
   type ConnectorSetup,
@@ -19,6 +19,7 @@ import { ADD_SINK_PREFIX } from '../lib/sink-mappings.js';
 import { categoryLabel, groupsFor, sourceOptions, writesOnly } from '../lib/source-catalogue.js';
 import { isShownSource } from '../lib/source-health.js';
 import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
+import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import {
   CatalogueToolbar,
   IntegrationGrid,
@@ -131,6 +132,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
   const rows = (catalogue.data?.connectors ?? []).filter((r) => !writesOnly(r));
   const groups = groupsFor(rows);
   const connections = useConnections();
+  const manual = useManualSource(connections.data?.connections);
   const connected = new Set(
     (connections.data?.connections ?? [])
       .filter(
@@ -138,7 +140,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
           isShownSource(c) &&
           // Records added by hand, and a source nobody finished setting up, connect nothing.
           c.source !== 'self' &&
-          !((c.connector ?? c.kind) === 'generic' && c.name === 'Manual') &&
+          !manual(c) &&
           !['setup_incomplete', 'reconnect_required', 'disconnected'].includes(
             c.health?.reason ?? '',
           ),
@@ -921,7 +923,7 @@ function SetupForm({
   const renderInput = (input: ConnectorSetup['inputs'][number]) => (
     <Field
       key={input.name}
-      hint={input.description}
+      hint={input.description && <InlineMarkdown>{input.description}</InlineMarkdown>}
       label={
         <>
           {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'

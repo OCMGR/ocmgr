@@ -299,6 +299,13 @@ export const genericConnector: Connector<GenericConfig, null> = {
   async verify(ctx) {
     try {
       const mapping = genericMapping(ctx.config);
+      // Activity added by hand arrives through Datum itself: no vendor, no secret.
+      if (ctx.config.manual)
+        return {
+          ok: true,
+          message: 'Ready for activity added by hand.',
+          details: { mapping: mapping.id },
+        };
       // A source that cannot sign is proved by its URL alone.
       if (
         authenticatesByUrlSecret(genericConnector, ctx.config) &&

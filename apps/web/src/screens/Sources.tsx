@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type Connection, unwrap } from '../api/client.js';
-import { useConnections } from '../api/queries.js';
+import { useConnections, useManualSource } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useConnectors, useVerifyConnection } from '../api/sources.js';
 import { counted } from '../lib/counted.js';
@@ -217,6 +217,7 @@ export function Sources() {
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const connections = useConnections();
+  const manual = useManualSource(connections.data?.connections);
   const connectors = useConnectors();
   const verify = useVerifyConnection();
   const [kind, setKind] = useState('');
@@ -351,7 +352,7 @@ export function Sources() {
         }
       />
       {all.some((c) => c.issues?.length) && (
-        <Link className="px-6 py-2 text-accent" to="/attention" search={{ area: 'sources' }}>
+        <Link className="px-6 py-2 text-accent-text" to="/attention" search={{ area: 'sources' }}>
           All source issues →
         </Link>
       )}
@@ -601,7 +602,7 @@ export function Sources() {
                                     </Link>
                                     {!!c.issues?.length && (
                                       <Link
-                                        className="text-accent text-fine"
+                                        className="text-accent-text text-fine"
                                         to="/attention"
                                         search={{
                                           area: 'sources',
@@ -798,23 +799,24 @@ export function Sources() {
                                             Reconnect
                                           </a>
                                         )}
-                                        {connectors.data?.connectors.some(
-                                          (x) => x.kind === k && x.webhook,
-                                        ) && (
-                                          <MenuItem
-                                            onClick={() => {
-                                              void navigate({
-                                                to: '/sources/$id',
-                                                params: { id: c.id },
-                                                search: { tab: 'settings' },
-                                                state: { confirmWebhook: c.id },
-                                              });
-                                              close();
-                                            }}
-                                          >
-                                            Webhook URL
-                                          </MenuItem>
-                                        )}
+                                        {!manual(c) &&
+                                          connectors.data?.connectors.some(
+                                            (x) => x.kind === k && x.webhook,
+                                          ) && (
+                                            <MenuItem
+                                              onClick={() => {
+                                                void navigate({
+                                                  to: '/sources/$id',
+                                                  params: { id: c.id },
+                                                  search: { tab: 'settings' },
+                                                  state: { confirmWebhook: c.id },
+                                                });
+                                                close();
+                                              }}
+                                            >
+                                              Webhook URL
+                                            </MenuItem>
+                                          )}
                                         {['slack-export', 'csv'].includes(k) && (
                                           <MenuItem
                                             onClick={() => {

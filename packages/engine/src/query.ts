@@ -106,6 +106,7 @@ import {
   unansweredThreadSql,
 } from './thread-activity.js';
 import { titleWithFactSql } from './thread-facts.js';
+import { databaseTimeZone } from './time-zones.js';
 import { type ShownToneLabel, shownToneSql, type ToneLabel, toneSureSql } from './tone-state.js';
 
 const { activityEvents, identities, links, memberProfiles, members, reviewItems } = schema;
@@ -1159,7 +1160,7 @@ export async function activityDaily(
     excludeActivityTags: _excluded,
     ...base
   } = options;
-  const tz = options.tz ?? 'UTC';
+  const tz = databaseTimeZone(options.tz ?? 'UTC');
   const days = options.days ?? 30;
   const settings = await getWorkspaceSettings(tx);
   const where = await activityWhere(tx, base, settings);

@@ -40,9 +40,9 @@ auth:
 inputs:
   name                 kind    label                                             required
   ───────────────────  ──────  ────────────────────────────────────────────────  ────────
-  spreadsheet_id       string  Leave empty: \`ocmgr sink verify\` creates the sp…  false
+  spreadsheet_id       string  Leave empty: verifying the destination creates …  false
   sheet                string  Tab for members (default ocmgr_members)           false
-  organisations_sheet  string  Tab for organisations (default ocmgr_organisati…  false
+  organisations_sheet  string  Tab for organizations (default ocmgr_organisati…  false
   clientId             secret  OAuth client ID                                   true
   clientSecret         secret  OAuth client secret                               true
 instanceApp: false

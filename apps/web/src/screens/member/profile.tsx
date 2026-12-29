@@ -536,6 +536,7 @@ function CorrectValue({
         </Select>
       )}
       <TextInput
+        autoFocus
         aria-label={`New ${field}`}
         disabled={mutation.isPending}
         value={draft}

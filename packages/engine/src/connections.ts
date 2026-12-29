@@ -629,6 +629,16 @@ export async function updateConnection(
   const validated = parseConnectorConfig(connector, merged);
   const refusal = connector.configUpdateRefusal?.(baseConfig, validated);
   if (refusal) throw new RequestRefusedError('USAGE', refusal);
+  // Datum creates the source for activity added by hand. Turning a push source
+  // into it would close the push source's webhook and pass its Verify.
+  if (
+    connector.name === 'generic' &&
+    (baseConfig.manual === true) !== ((validated as { manual?: unknown }).manual === true)
+  )
+    throw new RequestRefusedError(
+      'USAGE',
+      'manual: a source cannot be switched between Push API and activity added by hand.',
+    );
   const urlSecretKey = connector.webhookUrlSecretKey ?? 'secret';
   assertUrlSecret(connector, validated, input.credentials?.[urlSecretKey]);
   // A config change that makes the stored secret the URL's only proof (a
