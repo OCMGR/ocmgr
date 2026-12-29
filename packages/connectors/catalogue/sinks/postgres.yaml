@@ -121,7 +121,7 @@ sink:
       - name: organisations_table
         kind: string
         required: false
-        label: Organisations table, for an organisation sink (default ocmgr_organisations)
+        label: Organizations table, for an organization sink (default ocmgr_organisations)
       - name: user
         kind: secret
         required: true

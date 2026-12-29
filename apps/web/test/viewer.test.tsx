@@ -219,16 +219,15 @@ it('keeps organization selection exports without bulk tagging', async () => {
   expect(within(bulk).queryByRole('button', { name: 'Tag' })).toBeNull();
   expect(within(bulk).getByRole('link', { name: 'Export CSV' })).toBeVisible();
 });
-it('blocks direct segment editing and member status writes while allowing selection exports', async () => {
-  const { user } = mountAt('/segments?open=seg-1&tab=filter');
+it('blocks direct segment editing and member status writes, and the selection a viewer has no use for', async () => {
+  mountAt('/segments?open=seg-1&tab=filter');
   await screen.findByRole('searchbox', { name: 'Search in this segment' });
+  await screen.findByRole('link', { name: /Priya Raghunathan/ });
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   expect(screen.queryByRole('button', { name: /^Status for / })).toBeNull();
-  await user.click(await screen.findByRole('checkbox', { name: 'Select everyone on this page' }));
-  const bulk = await screen.findByRole('region', { name: 'Bulk actions' });
-  expect(within(bulk).getByRole('link', { name: 'Export selected' })).toBeVisible();
-  expect(within(bulk).queryByRole('button', { name: 'Tag' })).toBeNull();
-  expect(within(bulk).queryByRole('button', { name: 'Remove from segment' })).toBeNull();
+  // Every bulk action writes, and a member export carries addresses: the server
+  // refuses both to a viewer, so there is nothing to select rows for.
+  expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull();
   expect(screen.queryByLabelText('Snooze until')).toBeNull();
 });
 it('shows presence cohorts without offering to create a segment', async () => {

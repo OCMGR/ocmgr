@@ -12,6 +12,7 @@ import { Confirm } from '../ui/Confirm.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx } from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, ScrollPage } from '../ui/Shell.js';
 import { Profile } from './account/Profile.js';
 import { BackupCodes, FactorError } from './two-factor/fields.js';
@@ -63,11 +64,11 @@ export function Account() {
         <div className="flex min-w-0 max-w-5xl flex-col gap-6 px-4 pb-6 pt-1 md:gap-9 md:p-10">
           <Profile />
           <section className="flex flex-col gap-2">
-            <h2>Needs attention</h2>
-            <Link className="text-accent" to="/attention" search={{ state: 'closed' }}>
+            <SectionHeading title="Needs attention" />
+            <Link className="text-accent-text" to="/attention" search={{ state: 'closed' }}>
               Resolved items →
             </Link>
-            <Link className="text-accent" to="/attention" search={{ preferences: true }}>
+            <Link className="text-accent-text" to="/attention" search={{ preferences: true }}>
               Notification preferences →
             </Link>
           </section>

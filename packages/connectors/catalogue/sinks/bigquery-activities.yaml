@@ -30,27 +30,27 @@ sink:
       - name: projectId
         kind: string
         required: true
-        label: projectId
+        label: Google Cloud project ID
       - name: dataset
         kind: string
         required: true
-        label: dataset
+        label: Dataset
       - name: location
         kind: string
         required: false
-        label: location
+        label: Dataset location, such as US or EU
       - name: table
         kind: string
         required: false
-        label: table
+        label: Members table (default ocmgr_members)
       - name: organisations_table
         kind: string
         required: false
-        label: organisations_table
+        label: Organizations table (default ocmgr_organisations)
       - name: activities_table
         kind: string
         required: false
-        label: activities_table
+        label: Activities table (default ocmgr_activities)
     humanSteps:
       - human_url: https://console.cloud.google.com/iam-admin/serviceaccounts
         what_to_say: Use a service account with roles/bigquery.dataEditor on the dataset

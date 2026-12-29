@@ -51,6 +51,24 @@ describe('routing source options', () => {
     ]);
   });
 
+  it('offers the Push API where only a kind stored as generic is connected', () => {
+    expect(
+      connectedSources([
+        conn('slack', 'Slack'),
+        conn('tightknit', 'Tightknit', { source: 'generic' }),
+      ]),
+    ).toEqual([
+      { value: 'slack', label: 'Slack' },
+      { value: 'generic', label: 'Push API (Tightknit)' },
+    ]);
+  });
+
+  it('counts the connections whose names would run past the select', () => {
+    const names = ['Customer community forum', 'Product feedback board', 'Docs comments'];
+    const [option] = connectedSources(names.map((name) => conn('discourse', name)));
+    expect(option?.label).toBe('Discourse (Customer community forum and 2 more)');
+  });
+
   it('marks a routing option paused only when all of its feeds are paused', () => {
     const paused = conn('luma', 'Events', { status: 'paused' });
     const other = conn('luma', 'Meetups');

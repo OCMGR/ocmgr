@@ -54,7 +54,7 @@ export function CommunityPulse() {
   const sourceKinds = [
     ...new Set([
       ...Object.keys(data?.identities.bySource ?? {}),
-      ...sourceConnections.map((c) => connectionActivitySource(c.kind)),
+      ...sourceConnections.map((c) => connectionActivitySource(c)),
       ...(pulse?.sources.map((s) => s.source) ?? []),
       ...(source ? [source] : []),
     ]),
@@ -63,7 +63,7 @@ export function CommunityPulse() {
     .filter((kind) => source === undefined || source === kind)
     .map((kind) => {
       const recent = pulse?.sources.find((s) => s.source === kind);
-      const configured = sourceConnections.filter((c) => connectionActivitySource(c.kind) === kind);
+      const configured = sourceConnections.filter((c) => connectionActivitySource(c) === kind);
       const lastRun = configured
         .flatMap((c) => (c.lastSuccessAt ? [c.lastSuccessAt] : []))
         .sort()

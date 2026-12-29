@@ -20,7 +20,7 @@
  * somebody from a segment closes their explicit membership, and the history
  * says they were there.
  */
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCanWrite } from '../api/permissions.js';
 import {
   collectMemberIds,
@@ -30,7 +30,7 @@ import {
   selectedExportHref,
   useBulkSegment,
   useBulkTag,
-  useTags,
+  useTagChoices,
 } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { Control, Menu, MenuItem } from './primitives.js';
@@ -57,21 +57,32 @@ export interface MemberSelection {
   clear(): void;
   /** Complete an action only if the selection it captured is still current. */
   clearIfUnchanged(): void;
+  /** Untick people the list no longer holds. Not a change of mind: an action under way still settles. */
+  forget(ids: readonly string[]): void;
 }
 
 export function useMemberSelection(): MemberSelection {
-  const [state, setState] = useState<{ ids: ReadonlySet<string>; all: boolean }>(() => ({
-    ids: new Set(),
-    all: false,
-  }));
+  // `choice` changes with every tick a person makes, and is what an action compares.
+  const [state, setState] = useState<{ ids: ReadonlySet<string>; all: boolean; choice: object }>(
+    () => ({ ids: new Set(), all: false, choice: {} }),
+  );
   return {
-    ...state,
+    ids: state.ids,
+    all: state.all,
+    forget: (gone) => {
+      setState((current) => {
+        if (current.all || !gone.some((id) => current.ids.has(id))) return current;
+        const next = new Set(current.ids);
+        for (const id of gone) next.delete(id);
+        return { ...current, ids: next };
+      });
+    },
     toggle: (id) => {
       setState((current) => {
         const next = new Set(current.ids);
         if (next.has(id)) next.delete(id);
         else next.add(id);
-        return { ids: next, all: false };
+        return { ids: next, all: false, choice: {} };
       });
     },
     setPage: (page, on) => {
@@ -81,29 +92,56 @@ export function useMemberSelection(): MemberSelection {
           if (on) next.add(id);
           else next.delete(id);
         }
-        return { ids: next, all: false };
+        return { ids: next, all: false, choice: {} };
       });
     },
     setPageIfUnchanged: (page, on) => {
       setState((current) => {
-        if (current !== state) return current;
+        if (current.choice !== state.choice) return current;
         const next = new Set(current.ids);
         for (const id of page) {
           if (on) next.add(id);
           else next.delete(id);
         }
-        return { ids: next, all: false };
+        return { ids: next, all: false, choice: {} };
       });
     },
     replace: (next, everything) => {
-      setState({ ids: new Set(next), all: everything });
+      setState({ ids: new Set(next), all: everything, choice: {} });
     },
     clear: () => {
-      setState({ ids: new Set(), all: false });
+      setState({ ids: new Set(), all: false, choice: {} });
     },
     clearIfUnchanged: () =>
-      setState((current) => (current === state ? { ids: new Set(), all: false } : current)),
+      setState((current) =>
+        current.choice === state.choice ? { ids: new Set(), all: false, choice: {} } : current,
+      ),
   };
+}
+
+/**
+ * Untick the rows a reload no longer returns, so that a bulk action never
+ * reaches somebody the screen has stopped showing. `scope` names the question
+ * the list answers: rows of another question are not rows that left this one.
+ * `rows` is undefined while the list is loading.
+ */
+export function useForgetDeparted(
+  selection: MemberSelection,
+  scope: string,
+  rows: readonly string[] | undefined,
+) {
+  const shown = useRef<{ scope: string; ids: readonly string[] }>({ scope, ids: [] });
+  const { forget } = selection;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the ids are the trigger, not the array holding them.
+  useEffect(() => {
+    if (rows === undefined) return;
+    const before = shown.current;
+    shown.current = { scope, ids: rows };
+    if (before.scope !== scope) return;
+    const now = new Set(rows);
+    const gone = before.ids.filter((id) => !now.has(id));
+    if (gone.length > 0) forget(gone);
+  }, [rows?.join(), scope]);
 }
 
 /**
@@ -185,7 +223,8 @@ export function SelectionBar({
   return (
     <section
       aria-label="Bulk actions"
-      className="surface-enter floating fixed inset-x-0 bottom-6 max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] z-30 mx-auto flex w-fit max-w-[calc(100vw-3rem)] flex-wrap items-center gap-2 rounded-panel border border-rule bg-ground px-4 py-2.5"
+      data-bulk-bar=""
+      className="surface-enter floating fixed inset-x-0 bottom-[76px] max-md:bottom-[calc(var(--mobile-bottom-bar-h,0px)+12px)] md:left-sidebar z-30 mx-auto flex w-fit max-w-[calc(100vw-3rem)] md:max-w-[calc(100vw-var(--spacing-sidebar)-3rem)] flex-wrap items-center gap-2 rounded-panel border border-rule bg-ground px-4 py-2.5"
     >
       {refused !== null && (
         <p role="alert" className="text-base text-ink" data-testid="select-all-refused">
@@ -219,6 +258,8 @@ export function SelectionBar({
               </label>
               <TagMenu
                 disabled={busy}
+                people={selection.ids}
+                preview={dryRun}
                 onPick={(tag, remove) =>
                   tagging.mutate(
                     { tag, memberIds: ids, remove, dryRun },
@@ -286,7 +327,7 @@ export function SelectionBar({
               {!dryRun && extra}
             </>
           )}
-          {exportHref === undefined ? (
+          {!canWrite ? null : exportHref === undefined ? (
             <span
               className="text-fine text-muted"
               title={`Export takes ${EXPORT_SELECTED_LIMIT} ticked rows; select all to export by the filter.`}
@@ -315,14 +356,18 @@ export function SelectionBar({
 /** A tag to put on the selection — one that exists, or a new name — or to take off. */
 function TagMenu({
   disabled,
+  people,
+  preview,
   onPick,
 }: {
   disabled: boolean;
+  people: ReadonlySet<string>;
+  preview: boolean;
   onPick: (tag: string, remove: boolean) => void;
 }) {
-  const tags = useTags();
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
+  const { options, problem, submit } = useTagChoices(draft, remove, people, preview);
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">
@@ -341,14 +386,19 @@ function TagMenu({
             className="px-2 pb-1"
             onSubmit={(e) => {
               e.preventDefault();
-              const tag = draft.trim();
-              if (tag === '') return;
-              onPick(tag, remove);
-              setDraft('');
-              close();
+              const form = e.currentTarget;
+              void submit(form).then((tag) => {
+                // Closed while the search was still answering: nothing was asked for.
+                if (tag === undefined || !form.isConnected) return;
+                onPick(tag, remove);
+                setDraft('');
+                close();
+              });
             }}
           >
             <input
+              // biome-ignore lint/a11y/noAutofocus: the menu was opened to name a tag
+              autoFocus
               aria-label={remove ? 'Tag to take off' : 'New tag'}
               placeholder={remove ? 'Tag to take off, then Enter' : 'New tag, then Enter'}
               value={draft}
@@ -356,7 +406,12 @@ function TagMenu({
               className="w-full rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink outline-none focus:border-accent"
             />
           </form>
-          {(tags.data?.tags ?? []).slice(0, 30).map((t) => (
+          {problem && (
+            <p role="status" className="px-3 py-2 text-base text-muted">
+              {problem}
+            </p>
+          )}
+          {options.slice(0, 30).map((t) => (
             <MenuItem
               key={t.id}
               onClick={() => {

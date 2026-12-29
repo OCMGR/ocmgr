@@ -2,18 +2,20 @@ import { filterText, text } from './search-text.js';
 
 const tones = ['positive', 'neutral', 'negative', 'mixed'] as const;
 export type Tone = (typeof tones)[number];
-const omitted = [
-  'tone',
-  'title',
-  'date',
-  'organisation',
-  'needs-a-reply',
-  'started-by-member',
-  'contribution-filter',
-  'first-contributions',
-  'activity-tag-exclusions',
-  'team-only',
-] as const;
+/** The Activity filters a rule cannot hold: the key in the URL, and what to call it. */
+export const OMITTED_FILTERS = {
+  tone: 'tone',
+  title: 'title',
+  date: 'dates',
+  organisation: 'organization',
+  'needs-a-reply': 'needs a reply',
+  'started-by-member': 'started by the member',
+  'contribution-filter': 'contributions only',
+  'other-events-filter': 'other events only',
+  'first-contributions': 'first contributions',
+  'activity-tag-exclusions': 'hidden activity tags',
+  'team-only': 'team only',
+} as const;
 
 function isDraftField(value: string | undefined): value is string {
   return value !== undefined && value.length <= 256;
@@ -58,7 +60,7 @@ export function routingDraftSearch(search: Record<string, unknown>) {
       ? {
           uncarried: search.uncarried
             .split(',')
-            .filter((v) => omitted.includes(v as (typeof omitted)[number]))
+            .filter((v) => Object.hasOwn(OMITTED_FILTERS, v))
             .join(','),
         }
       : {}),
@@ -74,7 +76,8 @@ export function activityRoutingDraft(search: Record<string, unknown>) {
     search.organisation && 'organisation',
     search.reply && 'needs-a-reply',
     search.started && 'started-by-member',
-    search.is_contribution !== undefined && 'contribution-filter',
+    search.is_contribution === true && 'contribution-filter',
+    search.is_contribution === false && 'other-events-filter',
     search.first && 'first-contributions',
     search.exclude_activity_tag && 'activity-tag-exclusions',
     search.team === 'only' && 'team-only',

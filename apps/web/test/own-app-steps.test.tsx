@@ -275,7 +275,7 @@ it('keeps the organization input on the GitHub instance path and saves the selec
   );
   vi.spyOn(window, 'open').mockReturnValue(null);
   const { user } = mountAt('/sources/connect/github');
-  await user.type(await screen.findByLabelText(/^GitHub organisation/), 'fixture-org');
+  await user.type(await screen.findByLabelText(/^GitHub organization/), 'fixture-org');
   await user.click(screen.getByRole('button', { name: 'Connect with GitHub' }));
   await waitFor(() =>
     expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
@@ -354,7 +354,7 @@ it('keeps a GitHub personal token out of the instance connection and waits for t
   );
   vi.spyOn(window, 'open').mockReturnValue(null);
   const { user } = mountAt('/sources/connect/github');
-  await user.type(await screen.findByLabelText(/^GitHub organisation/), 'fixture-org');
+  await user.type(await screen.findByLabelText(/^GitHub organization/), 'fixture-org');
   await user.click(screen.getByRole('button', { name: /Use your own GitHub app/ }));
   await user.click(screen.getByRole('button', { name: 'Advanced settings' }));
   await user.type(screen.getByLabelText(/^Personal access token/), 'private-pat');

@@ -1950,6 +1950,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
   const session = useSession();
   const connections = useConnections();
   const owner = activeWorkspace(session.data)?.role === 'owner';
+  const canWrite = useCanWrite();
   const [dialog, setDialog] = useState<'slack' | 'crm' | 'notify' | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const all = connections.data?.connections ?? [];
@@ -2039,14 +2040,16 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
               docsUrl('sinks/crm-and-warehouse', 'connect-a-sink'),
               close,
             )}
-            <Tooltip
-              content={`Downloads a CSV of the people in this view, including their email addresses.`}
-              list={menu}
-            >
-              <a role="menuitem" href={exportHref} className={menuItem} onClick={close}>
-                Export
-              </a>
-            </Tooltip>
+            {canWrite && (
+              <Tooltip
+                content={`Downloads a CSV of the people in this view, including their email addresses.`}
+                list={menu}
+              >
+                <a role="menuitem" href={exportHref} className={menuItem} onClick={close}>
+                  Export
+                </a>
+              </Tooltip>
+            )}
             <div className="my-1 border-t border-rule" />
             {item(
               'notify',

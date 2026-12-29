@@ -105,7 +105,7 @@ function Templates({ kind, id }: { kind: string; id?: string }) {
       {files.map(({ label, file, template }) => (
         <a
           key={file}
-          className="text-accent"
+          className="text-accent-text"
           download={file}
           href={
             'data:application/json;charset=utf-8,' +
@@ -136,7 +136,7 @@ export function AutomationLinks({ id, type, name }: { id: string; type: string; 
           before sending again.
         </p>
       )}
-      <Link className="text-accent" to="/automations" search={{ workflow: name }}>
+      <Link className="text-accent-text" to="/automations" search={{ workflow: name }}>
         View workflow runs →
       </Link>
     </Panel>
