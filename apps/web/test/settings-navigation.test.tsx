@@ -5,7 +5,7 @@ import { api } from '../src/api/client.js';
 import { SESSION_KEY } from '../src/api/session-cache.js';
 import { settingsSections } from '../src/lib/settings.js';
 import { mountAt } from './render.js';
-import { recorded, reset, server, setAuth, setHosting, WORKSPACES } from './server.js';
+import { recorded, reset, SETTINGS, server, setAuth, setHosting, WORKSPACES } from './server.js';
 
 beforeEach(reset);
 
@@ -14,6 +14,11 @@ const navigation = () => within(screen.getByRole('navigation', { name: 'Settings
 describe('Settings sections', () => {
   it.each(settingsSections)('redirects /settings/$id to its section', async ({ id, label }) => {
     setHosting();
+    if (id === 'agents')
+      server.use(
+        http.get('/v1/gateway-servers', () => HttpResponse.json({ servers: [], nextCursor: null })),
+        http.get('/v1/resolutions', () => HttpResponse.json({ resolutions: [], nextCursor: null })),
+      );
     const { router } = mountAt(`/settings/${id}?section=general#details`);
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
     expect(router.state.location.search).toMatchObject({ section: id });
@@ -294,4 +299,28 @@ describe('Settings review regressions', () => {
       finish?.();
     }
   });
+});
+
+it('releases reverted workspace fields before a refresh', async () => {
+  const { user, queryClient } = mountAt('/settings');
+  const domains = await screen.findByRole('textbox', { name: 'Team email domains' });
+  await waitFor(() => expect(domains).toHaveValue('lattice.dev'));
+  const hours = screen.getByRole('textbox', { name: /Flag unanswered questions after/ });
+  fireEvent.change(domains, { target: { value: 'temp.dev' } });
+  fireEvent.change(domains, { target: { value: 'lattice.dev' } });
+  fireEvent.change(hours, { target: { value: '54' } });
+  await act(async () => {
+    queryClient.setQueryData(['workspace-settings'], {
+      ...SETTINGS,
+      teamDomains: ['lattice.dev', 'team.dev'],
+    });
+  });
+  await waitFor(() => expect(domains).toHaveValue('lattice.dev\nteam.dev'));
+  expect(hours).toHaveValue('54');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/settings')?.body).toEqual({
+      reply_sla_hours: 54,
+    }),
+  );
 });

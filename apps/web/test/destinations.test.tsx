@@ -1149,9 +1149,125 @@ it('saves an existing automation with no event triggers', async () => {
   await user.click(await screen.findByRole('button', { name: 'Edit' }));
   await user.type(await screen.findByDisplayValue('Hello'), ' again');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() =>
-    expect(received).toMatchObject({ topics: [], config: { workflow: 'Hello again' } }),
+  await waitFor(() => expect(received).toEqual({ config: { workflow: 'Hello again' } }));
+});
+
+async function editAutomation() {
+  const initial = {
+    ...destination,
+    id: 'cr_edit',
+    type: 'n8n',
+    config: { workflow: 'Welcome' },
+    filters: { 'member.created': { source: 'github' } },
+  };
+  let current = initial;
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        types: [
+          {
+            type: 'n8n',
+            label: 'n8n',
+            credentialFields: [],
+            configFields: [
+              {
+                key: 'workflow',
+                label: 'Workflow',
+                type: 'text',
+                required: true,
+                sensitive: false,
+              },
+            ],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () =>
+      HttpResponse.json({
+        events: [
+          { name: 'member.created', inputSchema: { properties: { source: { type: 'string' } } } },
+        ],
+      }),
+    ),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.post('/v1/destinations/volume', () =>
+      HttpResponse.json({ eventsLast7Days: 6, highVolume: false }),
+    ),
+    http.get('/v1/destinations/cr_edit', () => HttpResponse.json(current)),
+    http.patch('/v1/destinations/cr_edit', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json(current);
+    }),
   );
+  const { user, queryClient } = mountAt('/settings?section=destinations&destination=cr_edit');
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  const title = await screen.findByDisplayValue('Welcome');
+  const source = await screen.findByLabelText('member.created source');
+  return {
+    user,
+    title,
+    source,
+    writes,
+    save: () => user.click(screen.getByRole('button', { name: 'Save changes' })),
+    refresh: async (changes: Partial<typeof initial>) => {
+      current = { ...initial, ...changes };
+      await act(() => queryClient.refetchQueries({ queryKey: ['destination', initial.id] }));
+    },
+  };
+}
+
+it('sends only the edited workflow name when a refresh changes triggers', async () => {
+  const { title, refresh, save, writes } = await editAutomation();
+  fireEvent.change(title, { target: { value: 'Follow up' } });
+  await refresh({
+    topics: ['member.created', 'activity.created'],
+    filters: { 'member.created': { source: 'slack' } },
+  });
+  await save();
+  await waitFor(() => expect(writes).toEqual([{ config: { workflow: 'Follow up' } }]));
+});
+
+it('sends an explicit empty topic list when the last trigger is removed', async () => {
+  const { user, save, writes } = await editAutomation();
+  await user.click(screen.getByRole('checkbox', { name: /member.created/ }));
+  await save();
+  await waitFor(() => expect(writes).toEqual([{ config: {}, topics: [] }]));
+});
+
+it('keeps a refreshed workflow name when clearing a trigger filter', async () => {
+  const { source, refresh, save, writes } = await editAutomation();
+  fireEvent.change(source, { target: { value: '' } });
+  await refresh({ config: { workflow: 'Follow up' } });
+  await save();
+  await waitFor(() => expect(writes).toEqual([{ config: {}, filters: { 'member.created': {} } }]));
+});
+
+it('does not overwrite a concurrent edit to the same destination field', async () => {
+  const { title, refresh, save, writes } = await editAutomation();
+  fireEvent.change(title, { target: { value: 'Local name' } });
+  await refresh({ config: { workflow: 'Other name' } });
+  await save();
+  expect(await screen.findByText(/This destination changed/)).toBeVisible();
+  expect(title).toHaveValue('Local name');
+  expect(writes).toEqual([]);
+});
+
+it('closes without prompting after restoring the workflow, source and selected topics', async () => {
+  const { user, title, source } = await editAutomation();
+  for (const [input, original] of [
+    [title, 'Welcome'],
+    [source, 'github'],
+  ] as const) {
+    fireEvent.change(input, { target: { value: 'other' } });
+    fireEvent.change(input, { target: { value: original } });
+  }
+  const topic = screen.getByRole('checkbox', { name: /activity.created/ });
+  await user.click(topic);
+  await user.click(topic);
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByText('Discard changes?')).toBeNull();
+  expect(title).not.toBeInTheDocument();
 });
 
 it('keeps the stored token when an owner types then clears it while editing instructions', async () => {

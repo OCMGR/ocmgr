@@ -36,6 +36,36 @@ it('shows notes as text and retries a failed save with the same request ID', asy
   await waitFor(() => expect(screen.queryByLabelText('Add a note')).toBeNull());
 });
 
+it.each([
+  ['Ask @Ada Lovelace, please.', ['u1']],
+  ['Use @Ada’s draft (ask @Ada Lovelace)', ['u0', 'u1']],
+])('sends only the selected teammates the note still names: %s', async (value, expected) => {
+  const members = ['Ada', 'Ada Lovelace'].map((name, i) => ({
+    userId: `u${i}`,
+    user: { id: `u${i}`, name, email: `ada${i}@example.test` },
+  }));
+  let recipients: string[] | undefined;
+  server.use(
+    http.get('/auth/organization/list-members', () => HttpResponse.json({ members })),
+    http.get('/v1/notes', () => HttpResponse.json({ notes: [] })),
+    http.post('/v1/notes', async ({ request }) => {
+      const note = (await request.json()) as { mentions: string[] };
+      recipients = note.mentions;
+      return HttpResponse.json(note);
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByRole('option', { name: 'Ada Lovelace' });
+  const picker = screen.getByLabelText('Mention a teammate');
+  await user.selectOptions(picker, 'u0');
+  await user.selectOptions(picker, 'u1');
+  fireEvent.change(screen.getByLabelText('Add a note'), {
+    target: { value },
+  });
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(recipients).toEqual(expected));
+});
+
 it('keeps an email-only teammate mention in the text sent on edit', async () => {
   const email = 'teammate@example.test';
   const teammate = { userId: 'user-2', user: { id: 'user-2', name: '', email } };

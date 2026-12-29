@@ -1,6 +1,7 @@
 import type { ConnectorSetup, Verification } from '../api/sources.js';
 import { webHref } from '../lib/href.js';
 import { cx } from '../ui/primitives.js';
+import { ResultDot } from '../ui/StatusDot.js';
 
 // These booleans describe a chosen configuration, not whether access worked.
 // Keep this explicit: an unknown false verification flag still needs attention.
@@ -32,17 +33,17 @@ export function VerifyFacts({ result }: { result: Verification }) {
       className="flex flex-col gap-3 rounded-panel border border-rule bg-panel p-3"
       role="status"
     >
-      <p className="flex items-start gap-2 text-base">
-        <span
-          className={cx(
-            'mt-1 inline-block size-[7px] shrink-0 rounded-[2px]',
-            result.ok ? 'bg-healthy' : 'bg-danger',
-          )}
-        />
-        <strong>{result.ok ? 'ok' : 'Needs attention'}</strong>
-        <span className="text-muted">{result.message}</span>
-      </p>
-      <dl className="flex flex-col gap-2">
+      {/* The status never wraps. A message too long to sit beside it goes under it. */}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 text-base">
+        <ResultDot
+          tone={result.ok ? 'healthy' : 'danger'}
+          className="shrink-0 whitespace-nowrap font-semibold"
+        >
+          {result.ok ? 'OK' : 'Needs attention'}
+        </ResultDot>
+        <span className="min-w-0 flex-[1_1_200px] wrap-anywhere text-muted">{result.message}</span>
+      </div>
+      <dl className="flex flex-col gap-2 empty:hidden">
         {entries.map(([key, value]) => (
           <div key={key} className="flex min-w-0 items-start gap-2 text-fine">
             <span
@@ -57,7 +58,7 @@ export function VerifyFacts({ result }: { result: Verification }) {
                       : 'bg-faint',
               )}
             />
-            <dt className="w-28 shrink-0 text-muted">
+            <dt className="w-28 shrink-0 wrap-anywhere text-muted">
               {isBooleanFact(key)
                 ? BOOLEAN_FACTS[key].label
                 : key === 'chatWrite'

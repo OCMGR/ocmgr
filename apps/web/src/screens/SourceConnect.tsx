@@ -379,7 +379,7 @@ export function DestinationConnect() {
       <PageHeader
         parent={{ label: 'Destinations', to: '/destinations' }}
         title={`Connect ${connector?.name ?? kind}`}
-        summary="Store the account a destination writes with. Nothing is read from it."
+        summary="Store the account a destination writes with. Nothing is imported from it."
       />
       <div className="min-h-0 grow overflow-y-auto">
         <div className="mx-auto max-w-[640px] px-6 py-5">

@@ -148,8 +148,8 @@ sink:
         what_to_say: Prepare separate member and organization tables using the setup SQL, grant a dedicated role access only to those tables, then create a role-restricted service-user PAT. Connection verification checks authentication; verify each destination to check its columns, and use a scratch live check to prove writes.
     verify:
       description: >-
-        Check the PAT and SQL context through the Snowflake SQL API without writing data.
-        Then verify the sink to check its target columns; a live check proves write access.
+        Checks the token and SQL context without writing data. Verify the
+        destination afterward to check its columns.
 
   key_property_hint: >-
     Set mark_merges to true to flag retired IDs and blank their profile fields. Add a nullable Boolean merged column before enabling this on an existing table.

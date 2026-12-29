@@ -6,6 +6,10 @@ import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
+function spaceIds(lines: string[]) {
+  return [...new Set(lines.map((id) => id.trim()).filter(Boolean))].sort();
+}
+
 export function BettermodeSettings({
   connectionId,
   config,
@@ -20,20 +24,13 @@ export function BettermodeSettings({
   const client = useQueryClient();
   const [saved, setSaved] = useState(() =>
     Array.isArray(config.spaceIds)
-      ? config.spaceIds.filter((id): id is string => typeof id === 'string').join('\n')
+      ? spaceIds(config.spaceIds.filter((id): id is string => typeof id === 'string')).join('\n')
       : '',
   );
   const [draft, setDraft] = useState(saved);
-  const ids = [
-    ...new Set(
-      draft
-        .split('\n')
-        .map((id) => id.trim())
-        .filter(Boolean),
-    ),
-  ].sort();
+  const ids = spaceIds(draft.split('\n'));
   const invalid = ids.length > 100 || ids.some((id) => /[\s,]/.test(id));
-  const dirty = draft !== saved;
+  const dirty = ids.join('\n') !== saved;
   const save = useMutation({
     mutationFn: async () => {
       try {

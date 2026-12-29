@@ -219,7 +219,7 @@ export function createGradualConnector(
       return {
         ok,
         message: ok
-          ? 'Gradual API feeds reachable; competitive parity still requires tenant validation.'
+          ? 'Gradual API feeds are reachable. Full coverage was not checked.'
           : verificationFailure('gradual', failure),
         details: {
           feeds,

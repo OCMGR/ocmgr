@@ -424,6 +424,50 @@ it('narrows a member’s history with one row of choices', async () => {
   expect(await screen.findByRole('link', { name: 'Activity filters' })).toBeInTheDocument();
 });
 
+it.each(['Workflow', 'Runs in'])(
+  'waits for composition to finish before applying the %s filter',
+  async (label) => {
+    setAuth({ workflows: true });
+    server.use(
+      http.get('/v1/automations', () =>
+        HttpResponse.json({
+          runs: [
+            {
+              id: '018f0000-0000-7000-8000-000000000101',
+              type: 'run',
+              origin: 'datum',
+              executor: 'Agent',
+              name: 'Welcome',
+              state: 'completed',
+              evidence: 'agent_report',
+              at,
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    const { user, router } = mountAt('/automations');
+    await screen.findByText('Welcome');
+    if (label === 'Runs in') await user.click(screen.getByRole('button', { name: 'More filters' }));
+    const field = screen.getByLabelText(label);
+    await user.click(field);
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: '招' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(field).toHaveFocus();
+    fireEvent.compositionEnd(field);
+    fireEvent.change(field, { target: { value: '招待' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() =>
+      expect(router.state.location.search).toHaveProperty(
+        label === 'Workflow' ? 'workflow' : 'executor',
+        '招待',
+      ),
+    );
+  },
+);
+
 it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
   setAuth({ workflows: true });
   const filters: (string | null)[] = [];
@@ -1095,6 +1139,13 @@ it.each([
 ])('keeps invalid routine target %s as a plain label', (target) => {
   expect(routinePage({ target })).toBeUndefined();
   expect(routineLabel({ target })).toBe('Claude routine');
+});
+
+it('keeps emoji intact when shortening a routine name', () => {
+  const prefix = 'a'.repeat(58);
+  const label = (instructions: string) => routineLabel({ target: null, config: { instructions } });
+  expect(label(`${prefix}🎯`)).toBe(`${prefix}🎯`);
+  expect(label(`${prefix}🎯 now`)).toBe(`${prefix}…`);
 });
 
 it('keeps a bad session and a lookalike Fire URL out of receipt links and send actions', async () => {

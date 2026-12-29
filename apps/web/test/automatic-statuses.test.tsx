@@ -36,7 +36,7 @@ it('saves a member filter on a status without changing the segment filter', asyn
       }),
     ]),
   );
-  expect(body.definition).toBeDefined();
+  expect(body).not.toHaveProperty('definition');
 });
 
 it('shows snoozed rows by request and snoozes the selection without overwriting status', async () => {

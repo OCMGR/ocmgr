@@ -80,8 +80,12 @@ export function outcomeClashes(
 const critical = [0, 0, 1.959964, 2.39398, 2.638257];
 const zFor = (groups: number) => critical[groups] ?? 1.959964;
 const power80 = 0.841621;
-/** People needed in total to notice `change` points from `baseline`, with 80% power. */
-export function peopleNeeded(baseline: number, change: number, groups: number) {
+/** Baseline and change are proportions. Returns the total across groups for 80% power. */
+export function peopleNeeded(observed: number | null, change: number, groups: number) {
+  // Both variance terms are largest when the two rates straddle 50% equally.
+  // Also use this bound if neither direction fits the observed rate.
+  const baseline =
+    observed === null || (observed + change > 1 && observed < change) ? (1 - change) / 2 : observed;
   const other = baseline + change <= 1 ? baseline + change : baseline - change;
   const mean = (baseline + other) / 2;
   const spread = (p: number) => p * (1 - p);
@@ -115,23 +119,27 @@ export function forecastGroups(
   q: { eligible: number; measured: number; met: number; days: number },
   groups: number,
   hours: number,
+  requestedChange?: number,
 ): Omit<z.infer<typeof outcomeForecast>, 'clashes'> {
   const baseline = q.measured >= 10 ? q.met / q.measured : null;
   const daily = q.eligible / q.days;
+  const changes = new Set([5, 10, 15, 20, 25, 30, 40]);
+  if (requestedChange !== undefined) changes.add(requestedChange);
   return {
     baseline,
     monthly: Math.round(daily * 30),
-    sizes: [5, 10, 15, 20, 25, 30, 40].map((change) => {
-      // Half is the rate that needs most people, so it never promises too much.
-      const people = peopleNeeded(baseline ?? 0.5, change / 100, groups);
-      const joinDays = daily ? Math.ceil(people / daily) : null;
-      return {
-        change,
-        people,
-        joinDays,
-        days: joinDays === null ? null : joinDays + Math.ceil(hours / 24),
-      };
-    }),
+    sizes: [...changes]
+      .sort((a, b) => a - b)
+      .map((change) => {
+        const people = peopleNeeded(baseline, change / 100, groups);
+        const joinDays = daily ? Math.ceil(people / daily) : null;
+        return {
+          change,
+          people,
+          joinDays,
+          days: joinDays === null ? null : joinDays + Math.ceil(hours / 24),
+        };
+      }),
   };
 }
 

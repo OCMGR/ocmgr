@@ -1013,6 +1013,63 @@ it('gives the winner of a test to everyone, once confirmed', async () => {
   expect(saved?.definition).toEqual({ ...definition, groups: [{ workflow: 'cr_hi' }] });
 });
 
+it.each([7, 20])('preserves the saved target on a draft at %i points', async (change) => {
+  const saved = { ...tested, change, people: 400 };
+  const plan = { ...options.plans[0], state: 'draft', definition: saved };
+  let previewed: Definition | undefined;
+  let written: Definition | undefined;
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json({ ...options, starts, plans: [plan] })),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({ revision: 1, definition: saved, counts, entries: [], next: null }),
+    ),
+    http.post('/v1/outcomes/preview', async ({ request }) => {
+      previewed = ((await request.json()) as { definition: Definition }).definition;
+      return HttpResponse.json({
+        candidates: 120,
+        eligible: 120,
+        breakdown: [],
+        examples: [],
+        note: '',
+        forecast: {
+          baseline: 0.5,
+          monthly: 60,
+          sizes: [{ change: 20, people: 186, joinDays: 93, days: 123 }],
+          clashes: [],
+        },
+      });
+    }),
+    http.post('/v1/outcomes', async ({ request }) => {
+      written = ((await request.json()) as { definition: Definition }).definition;
+      return HttpResponse.json(plan);
+    }),
+  );
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  await screen.findByText(/60 people a month qualify/);
+  expect(screen.queryByText(/Nobody has qualified/)).toBeNull();
+  expect(previewed?.change).toBe(change);
+  expect(screen.getByText(/Saved target of 400 people/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Start test' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(written).toEqual(saved));
+});
+
+it.each(['reply', 'contribution', 'activity'] as const)(
+  'distinguishes %s goals by source in the list',
+  (kind) => {
+    const d = {
+      ...blank,
+      goal: kind,
+      source: 'github',
+      ...(kind === 'activity' ? { goalActivity: 'issue' } : {}),
+    };
+    const o = named({ ...options, plans: [] });
+    expect(goal(d, o)).toContain(' on GitHub within');
+    expect(goal({ ...d, source: 'slack' }, o)).toContain(' on Slack within');
+  },
+);
+
 it('sets up a test from the builder', async () => {
   let previewed: Definition | undefined;
   let saved: { definition?: Definition; state?: string } | undefined;

@@ -541,8 +541,7 @@ export function createFlarumConnector(
         );
         return {
           ok: true,
-          message:
-            'Authenticated Flarum user list is accessible; reconcile private content coverage in a tenant pilot.',
+          message: 'Flarum user list is readable. Private content was not checked.',
           details: {
             version:
               reported ??

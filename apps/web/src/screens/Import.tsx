@@ -9,10 +9,11 @@ import {
 import { sendCsvUploadBatch } from '@ocmgr/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { useEffect, useRef, useState } from 'react';
+import { api, type Connection, type ConnectionList, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useConnections } from '../api/queries/connections.js';
+import { useScreenScope, useSessionScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { csvMappings, importCommands } from '../csv-import.js';
@@ -23,6 +24,7 @@ import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Panel } from '../ui/primitives.js';
 import { Page, PageHeader } from '../ui/Shell.js';
+import { useToast } from '../ui/Toast.js';
 
 export function Import() {
   return useCanWrite() ? (
@@ -37,23 +39,23 @@ function ImportForm() {
   const fileInput = useRef<HTMLInputElement>(null);
   const segments = useSegments();
   const [segment, setSegment] = useState('');
-  const [picked, setPicked] = useState<{ name: string; headers: string[] } | null>(null);
+  const [picked, setPicked] = useState<{ file: File; headers: string[] } | null>(null);
   const [proposal, setProposal] = useState<ColumnProposal | null>(null);
   const [path, setPath] = useState('');
-  const [accepted, setAccepted] = useState(false);
+  // A path change invalidates terminal commands only. Browser imports use the
+  // accepted file and columns, even when the terminal path is empty.
+  const [acceptedPath, setAcceptedPath] = useState<string>();
   const [failure, setFailure] = useState<string | null>(null);
-  const chosen = useRef<File | null>(null);
   const read = async (file: File) => {
     const current = ++selection.current;
-    chosen.current = file;
-    setAccepted(false);
+    setAcceptedPath(undefined);
     setFailure(null);
     setPicked(null);
     setProposal(null);
     try {
       const headers = await csvHeader(file);
       if (current !== selection.current) return;
-      setPicked({ name: file.name, headers });
+      setPicked({ file, headers });
       setPath(file.name);
       setProposal(proposalFor(csvMappings, headers));
     } catch (err) {
@@ -70,11 +72,11 @@ function ImportForm() {
   const usable =
     keys?.some((key) => assigned.has(key)) &&
     (stream?.kind !== 'activity' || assigned.has(stream.occurred_at ?? ''));
-  const canAccept = Boolean(
-    picked && proposal?.mapping && proposal.stream && path.trim() && usable && !duplicate,
-  );
+  const canAccept = Boolean(picked && proposal?.mapping && proposal.stream && usable && !duplicate);
   const commands =
-    accepted && picked && proposal ? importCommands(path, proposal, segment || undefined) : [];
+    acceptedPath === path && path.trim() && proposal
+      ? importCommands(path, proposal, segment || undefined)
+      : [];
   return (
     <>
       <PageHeader
@@ -136,7 +138,7 @@ function ImportForm() {
           <>
             <section className="flex min-w-0 flex-col gap-3">
               <h2 className="break-words text-nav font-semibold text-ink">
-                {picked.name} · {counted(picked.headers.length, 'column')}
+                {picked.file.name} · {counted(picked.headers.length, 'column')}
               </h2>
               <p>
                 {proposal.mapping
@@ -161,7 +163,7 @@ function ImportForm() {
                       fields: Object.keys(target.columns),
                       hint: 'Review the chosen mapping before accepting.',
                     });
-                    setAccepted(false);
+                    setAcceptedPath(undefined);
                   }}
                 >
                   <option value="" disabled>
@@ -204,7 +206,7 @@ function ImportForm() {
                               : c,
                           ),
                         });
-                        setAccepted(false);
+                        setAcceptedPath(undefined);
                       }}
                     >
                       <option value="">
@@ -240,16 +242,13 @@ function ImportForm() {
                   aria-label="CSV path on the machine running Datum"
                   className="w-full"
                   value={path}
-                  onChange={(e) => {
-                    setPath(e.target.value);
-                    setAccepted(false);
-                  }}
+                  onChange={(e) => setPath(e.target.value)}
                 />
               </Field>
               <Control
                 className="max-w-full text-left max-md:whitespace-normal md:w-max"
                 disabled={!canAccept}
-                onClick={() => setAccepted(true)}
+                onClick={() => setAcceptedPath(path)}
               >
                 {/* Once a column is edited it is not the suggestion any more. */}
                 {proposal?.columns.some((c) => c.edited)
@@ -264,10 +263,8 @@ function ImportForm() {
                 Accepting does not import rows yet.
               </p>
             </section>
-            {accepted && picked && proposal && chosen.current && (
-              <BrowserImport file={chosen.current} proposal={proposal} onFailure={setFailure} />
-            )}
-            {accepted && (
+            {acceptedPath !== undefined && <BrowserImport file={picked.file} proposal={proposal} />}
+            {commands.length > 0 && (
               <section aria-labelledby="terminal-import" className="flex min-w-0 flex-col gap-3">
                 <h2 id="terminal-import" className="break-words text-nav font-semibold text-ink">
                   Or import at a terminal
@@ -306,29 +303,39 @@ function ImportForm() {
 
 type Proposal = NonNullable<ReturnType<typeof proposalFor>>;
 
+const acceptsUpload = (c: Connection) =>
+  (c.connector ?? c.kind) === 'csv' && c.browserUpload === true;
+
 /**
  * Send the accepted file to a browser-upload CSV source in bounded batches, so
  * a hosted workspace can import a CSV without placing a file in the server's
  * import directory. A new source uses the accepted columns plan; an existing
  * source's plan is replaced by this file's before uploading.
  */
-function BrowserImport({
-  file,
-  proposal,
-  onFailure,
-}: {
-  file: File;
-  proposal: Proposal;
-  onFailure: (message: string | null) => void;
-}) {
+function BrowserImport({ file, proposal }: { file: File; proposal: Proposal }) {
   const session = useSession();
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const connections = useConnections();
   const client = useQueryClient();
-  const uploadable = (connections.data?.connections ?? []).filter(
-    (c) => (c.connector ?? c.kind) === 'csv' && c.browserUpload === true,
-  );
+  const currentScreen = useScreenScope();
+  const currentSession = useSessionScope();
+  const toast = useToast();
+  const uploadable = (connections.data?.connections ?? []).filter(acceptsUpload);
   const [target, setTarget] = useState('');
+  const [failure, setFailure] = useState<string | null>(null);
+  // Keep a source just created by this upload available for a batch retry
+  // while the list catches up. Once listed, normal availability rules apply.
+  const [createdId, setCreatedId] = useState<string>();
+  const sourceFor = (list: ConnectionList | undefined) =>
+    list?.connections.find((source) => source.id === target);
+  const unavailable = (source: Connection | undefined) =>
+    target !== '' && (source ? !acceptsUpload(source) : target !== createdId);
+  const selected = sourceFor(connections.data);
+  const missing = unavailable(selected);
+  useEffect(() => {
+    if (createdId && (selected || target !== createdId)) setCreatedId(undefined);
+  }, [selected, target, createdId]);
+  const sourceName = file.name.replace(/\.[^.]+$/, '') || 'CSV upload';
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [done, setDone] = useState<{ id: string; rows: number; dryRun: boolean } | null>(null);
@@ -340,13 +347,19 @@ function BrowserImport({
       </section>
     );
   async function upload(dryRun = false) {
-    if (!proposal.mapping || !proposal.stream) return;
+    if (busy || missing || !proposal.mapping || !proposal.stream) return;
     setBusy(true);
     setDone(null);
-    onFailure(null);
+    setFailure(null);
     try {
       setProgress('Reading the file…');
       const batches = await csvUploadBatches(file);
+      if (!currentScreen()) return;
+      // Reading a large file can outlast a refetch. Recheck the target before
+      // sending the first request, while no plan or rows have been written.
+      if (unavailable(sourceFor(client.getQueryData<ConnectionList>(['connections'])))) {
+        throw new Error('The selected CSV source is no longer available.');
+      }
       const plan = [
         {
           file: file.name,
@@ -372,12 +385,13 @@ function BrowserImport({
           await api.POST('/v1/connections', {
             body: {
               kind: 'csv',
-              name: file.name.replace(/\.[^.]+$/, '') || 'CSV upload',
+              name: sourceName,
               config: { browserUpload: true, columns: plan },
             },
           }),
         );
         id = created.id;
+        setCreatedId(id);
         setTarget(id);
         void client.invalidateQueries({ queryKey: ['connections'] });
       }
@@ -399,7 +413,12 @@ function BrowserImport({
       void client.invalidateQueries({ queryKey: ['connections'] });
     } catch (error) {
       setProgress('');
-      onFailure(error instanceof Error ? error.message : 'The file could not be imported.');
+      const message = error instanceof Error ? error.message : 'The file could not be imported.';
+      setFailure(message);
+      // Editing a column or picking another file closes this section while its
+      // batches are still going. Some rows may be in, so say which file stopped.
+      if (!dryRun && !currentScreen() && currentSession())
+        toast({ message: `${file.name} was not fully imported`, detail: message, tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -407,15 +426,24 @@ function BrowserImport({
   return (
     <section className="flex min-w-0 flex-col gap-3">
       <h2 className="break-words text-nav font-semibold text-ink">Import into Datum</h2>
-      {uploadable.length > 0 && (
+      {(uploadable.length > 0 || target) && (
         <Field label="Import into">
           <Select
             aria-label="Import into"
             value={target}
             disabled={busy}
-            onChange={(e) => setTarget(e.target.value)}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setDone(null);
+              setFailure(null);
+            }}
           >
             <option value="">A new CSV source</option>
+            {target && (missing || !selected) && (
+              <option value={target} disabled={missing}>
+                {missing ? 'Source unavailable. Choose another source.' : sourceName}
+              </option>
+            )}
             {uploadable.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -426,7 +454,7 @@ function BrowserImport({
       )}
       <Control
         className="max-w-full text-left max-md:whitespace-normal md:w-max"
-        disabled={busy}
+        disabled={busy || missing}
         onClick={() => void upload()}
       >
         {busy ? 'Importing…' : 'Import rows'}
@@ -434,14 +462,15 @@ function BrowserImport({
       {target && (
         <Control
           className="max-w-full text-left max-md:whitespace-normal md:w-max"
-          disabled={busy}
+          disabled={busy || missing}
           onClick={() => void upload(true)}
         >
           Validate rows with saved source mapping
         </Control>
       )}
       {progress && <p role="status">{progress}</p>}
-      {done && (
+      {failure && <ErrorLine>{failure}</ErrorLine>}
+      {done && !missing && (
         <p role="status">
           {done.dryRun
             ? `${counted(done.rows, 'row')} validated. Nothing saved.`

@@ -86,10 +86,10 @@ import { CircleAttendance } from './CircleAttendance.js';
 import { CircleChatCheck } from './CircleChatCheck.js';
 import { CircleCourses } from './CircleCourses.js';
 import { CircleRestartPrompt } from './CircleRestartPrompt.js';
+import { CollectionSettings } from './CollectionSettings.js';
 import { ConnectionReadiness, useSetupStatus } from './ConnectionReadiness.js';
 import { CrmFacts } from './CrmFacts.js';
 import { DevCollection } from './DevCollection.js';
-import { DiscordSettings } from './DiscordSettings.js';
 import { GenericSourceSettings } from './GenericSourceSettings.js';
 import { GithubRepositoryAccess } from './GithubRepositoryAccess.js';
 import { HubspotSettings } from './HubspotSettings.js';
@@ -101,7 +101,6 @@ import { SnowflakeSettings } from './SnowflakeSettings.js';
 import { checkRows, factRows, HumanSteps } from './SourceFacts.js';
 import { SourceIntake } from './SourceIntake.js';
 import { maskWebhookUrl, webhookUrlCarriesSecret } from './SourceWebhook.js';
-import { StackoverflowSettings } from './StackoverflowSettings.js';
 import { TypeformSettings } from './TypeformSettings.js';
 import { ZoomAppCredentials } from './ZoomAppCredentials.js';
 import { ZoomAttendanceSettings } from './ZoomAttendanceSettings.js';
@@ -1283,7 +1282,7 @@ function ConnectionScreen({
                 )}
                 {isOwner && kind === 'circle' && config.data && (
                   <CircleCourses
-                    key={`${c.id}:${JSON.stringify(config.data.config)}`}
+                    key={`courses:${c.id}:${JSON.stringify(config.data.config.courseIds ?? [])}`}
                     connectionId={c.id}
                     config={config.data.config}
                     onScopeChange={() => setCircleRestartFor(c.id)}
@@ -2504,8 +2503,10 @@ function ConnectorOptions({ connection: c, config, onImport, importing }: Connec
   const kind = kindOf(c);
   if (kind === 'piece:hubspot')
     return config ? <HubspotSettings connectionId={c.id} config={config} /> : null;
-  if (kind === 'discord')
-    return config ? <DiscordSettings connectionId={c.id} config={config} /> : null;
+  if (kind === 'discord' || kind === 'stackoverflow')
+    return config ? (
+      <CollectionSettings key={c.id} kind={kind} connectionId={c.id} config={config} />
+    ) : null;
   if (kind === 'bettermode')
     return config ? (
       <BettermodeSettings
@@ -2521,19 +2522,13 @@ function ConnectorOptions({ connection: c, config, onImport, importing }: Connec
     return (
       <>
         {config && config.product !== 'events' && (
-          <ZoomAttendanceSettings
-            key={`${c.id}:${String(config.webinar_attendance ?? 'latest')}`}
-            connectionId={c.id}
-            config={config}
-          />
+          <ZoomAttendanceSettings key={c.id} connectionId={c.id} config={config} />
         )}
         <ZoomAppCredentials connectionId={c.id} />
       </>
     );
   if (kind === 'piece:typeform')
     return config ? <TypeformSettings connectionId={c.id} config={config} /> : null;
-  if (kind === 'stackoverflow')
-    return config ? <StackoverflowSettings connectionId={c.id} config={config} /> : null;
   if (kind === 'luma')
     return (
       <Disclosure title="Replace calendar API key">

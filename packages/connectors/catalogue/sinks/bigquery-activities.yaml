@@ -57,10 +57,8 @@ sink:
           and roles/bigquery.jobUser on the project. Store its JSON key in the
           vault.
     verify:
-      description: Check the mapped table schema, creating a missing table. Refuse
-        schema differences without altering the table. Requires
-        roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on
-        the project.
+      description: Checks the table schema and creates the table if it is missing. An
+        existing table is not changed.
   key_property_hint: Check the mapped table schema, creating a missing table.
     Refuse schema differences without altering the table. Requires
     roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the

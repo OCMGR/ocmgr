@@ -47,7 +47,7 @@ inputs:
   clientSecret         secret  OAuth client secret                               true
 instanceApp: false
 verify:
-  description: Run the pinned piece in isolation and check the credentials are accepted. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
+  description: Loads the connector. Verify the destination to check Google Sheets access."
 `;
 
 exports[`snapshots the hubspot human setup with values on separate lines 1`] = `

@@ -450,6 +450,17 @@ it('adds a note in the rail, retains a refused draft and sends the organization 
   });
 });
 
+it.each(['Cancel', 'Escape'])('clears a discarded exclusion reason on %s', async (action) => {
+  const { user } = mountAt('/organisations/domain:acme.com');
+  const open = await screen.findByRole('button', { name: 'Not an organization…' });
+  await user.click(open);
+  await user.type(screen.getByRole('textbox', { name: 'Reason (optional)' }), 'Wrong company');
+  if (action === 'Cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  else await user.keyboard('{Escape}');
+  await user.click(open);
+  expect(screen.getByRole('textbox', { name: 'Reason (optional)' })).toHaveValue('');
+});
+
 it('confirms exclusion and downstream clearing, then confirms restoring the CRM record', async () => {
   let excluded = false;
   const writes: unknown[] = [];

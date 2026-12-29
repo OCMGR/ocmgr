@@ -75,6 +75,25 @@ it('renders a name and rows carrying XML-invalid control characters', async () =
 });
 
 describe('the header description', () => {
+  it('keeps complete characters at the title, word and ellipsis limits', async () => {
+    const title = 'a'.repeat(79);
+    const word = 'b'.repeat(109);
+    const svg = await renderChart({
+      chart: report('new-vs-returning').chart as Record<string, unknown>,
+      rows: [],
+      name: `${title}🎉`,
+      description: `${word}📈`,
+      id: 'abcdefgh-0000',
+      theme: 'light',
+      palette: 'categorical',
+      format: 'svg',
+    });
+    expect(svg).toContain(`>${title}</text>`);
+    expect(svg).toContain(`>${word}</text>`);
+    expect(wrapDescription('abc📈 more', 5, 1)).toEqual(['abc…']);
+    expect(wrapDescription('abc📈', 5, 1)).toEqual(['abc📈']);
+  });
+
   it('wraps between words, two lines at most, and loses no word of any default', () => {
     for (const { description } of DEFAULT_REPORTS) {
       const lines = wrapDescription(description);
