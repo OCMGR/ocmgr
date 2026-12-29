@@ -54,7 +54,7 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     await t.pool.query(
       `create table ${table} (${columns.join(', ')}, primary key(member_id), version text, redacted boolean${mark ? ', merged boolean' : ''})`,
     );
-    const { sink, a, b } = await t.db.tenant(ws, async (tx) => {
+    const { sink, a, b, connectionId } = await t.db.tenant(ws, async (tx) => {
       const connection = await createConnection(
         tx,
         {
@@ -75,7 +75,7 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
       await tx
         .insert(schema.memberProfiles)
         .values([a, b].map((x) => ({ memberId: x.memberId, attrs: { name: 'Member' } })));
-      return { sink, a, b };
+      return { sink, a, b, connectionId: connection.id };
     });
     const runtime: SinkRuntime = {
       connectorFor: () => connector,
@@ -135,6 +135,7 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
       survivor,
       loser,
       joined,
+      connectionId,
     };
   }
 
@@ -296,13 +297,28 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
   it('writes the survivor again when a merge changes nothing its profile says', async () => {
     const f = await fixture(true);
     const sweep = () => t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    for (const row of await sweep()) await f.send(row.deliveryId);
+    const third = await t.db.tenant(f.ws, async (tx) => {
+      const seeded = await seedIdentity(tx, f.connectionId, { activity: 1 });
+      await tx
+        .insert(schema.memberProfiles)
+        .values({ memberId: seeded.memberId, attrs: { name: 'Member' } });
+      return seeded;
+    });
+    await f.event('member.created', { member_id: third.memberId });
+    // Nothing older is left to write them for another reason.
+    expect(await sweep()).toEqual([]);
+    const joined = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: f.survivor, otherMemberId: third.memberId }),
+    );
+    expect(joined.memberId).toBe(f.survivor);
     const due = await sweep();
     expect(due.filter((row) => row.action === 'upsert').map((row) => row.subjectId)).toEqual([
       f.survivor,
     ]);
     for (const row of due) expect((await f.send(row.deliveryId)).status).toBe('sent');
-    expect(await f.read(f.survivor)).toMatchObject({ merged: false, activity_90d: '2' });
-    expect(await f.read(f.loser.memberId)).toMatchObject({ merged: true });
+    expect(await f.read(f.survivor)).toMatchObject({ merged: false, activity_90d: '3' });
+    expect(await f.read(third.memberId)).toMatchObject({ merged: true });
     expect(await sweep()).toEqual([]);
   });
 

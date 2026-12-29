@@ -564,7 +564,7 @@ export async function deliverSink(
               ? eq(sinkDeliveries.organisationId, subject.id)
               : eq(sinkDeliveries.memberId, subject.id),
             eq(sinkDeliveries.status, 'pending'),
-            inArray(sinkDeliveries.action, ['upsert', 'merge']),
+            inArray(sinkDeliveries.action, profileOnly ? ['upsert'] : ['upsert', 'merge']),
             warehouseActivity
               ? sql`(${sinkDeliveries.activityId} = ${warehouseActivity}::uuid or ${sinkDeliveries.farId} = ${warehouseActivity})`
               : profileOnly,

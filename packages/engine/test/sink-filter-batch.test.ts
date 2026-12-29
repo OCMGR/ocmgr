@@ -83,7 +83,7 @@ describe.skipIf(databaseUrl() === null)('bounded sink filter selection', () => {
           .filter((s) => s.text.startsWith('insert into "sink_deliveries"'))
           .map((s) => s.rows),
       ).toEqual([500, 1]);
-      expect(measure.statements.length).toBeLessThan(20);
+      expect(measure.statements.length).toBeLessThan(21);
       expect(await t.db.tenant(workspace, sweepSinkEvents)).toEqual([]);
     },
   );
@@ -170,7 +170,7 @@ describe.skipIf(databaseUrl() === null)('bounded sink filter selection', () => {
       expect(await tx.select().from(schema.sinkEventReceipts)).toEqual([]);
     });
   });
-  it('preserves filter name-resolution errors without recording receipts', async () => {
+  it('leaves the events of a filter that no longer resolves unread until it does', async () => {
     const { workspace, sink, ids } = await fixture('tag', 1);
     await t.db.tenant(workspace, async (tx) => {
       await tx
@@ -184,11 +184,15 @@ describe.skipIf(databaseUrl() === null)('bounded sink filter selection', () => {
         payload: { member_id: ids[0] },
       });
     });
-    await expect(t.db.tenant(workspace, sweepSinkEvents)).rejects.toThrow(/no custom field/);
+    expect(await t.db.tenant(workspace, sweepSinkEvents)).toEqual([]);
     await t.db.tenant(workspace, async (tx) => {
       expect(await tx.select().from(schema.sinkDeliveries)).toEqual([]);
       expect(await tx.select().from(schema.sinkEventReceipts)).toEqual([]);
     });
+    await t.db.tenant(workspace, (tx) =>
+      tx.update(schema.sinks).set({ filter: {} }).where(eq(schema.sinks.id, sink.id)),
+    );
+    expect((await t.db.tenant(workspace, sweepSinkEvents)).map((row) => row.memberId)).toEqual(ids);
   });
   it('keeps organisation tag filters tenant-scoped and correlates uppercase direct event IDs', async () => {
     const { workspace, sink } = await fixture('tag', 1);

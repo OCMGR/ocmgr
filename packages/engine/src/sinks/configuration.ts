@@ -1,4 +1,9 @@
-import { type Actor, type DeliveryStats, parseOrganisationFilter } from '@ocmgr/core';
+import {
+  type Actor,
+  type DeliveryStats,
+  parseOrganisationFilter,
+  SegmentFilterError,
+} from '@ocmgr/core';
 import { lockWorkspace as lockGraph, type TenantTx } from '@ocmgr/db';
 import { eventsIncludePersonalData } from '@ocmgr/events';
 import {
@@ -660,6 +665,27 @@ export async function sinkPredicate(tx: TenantTx, filter: SinkFilter) {
   }
   if (filter.filter === undefined) return null;
   return segmentPredicate(tx, { filter: filter.filter } as SegmentDefinition);
+}
+
+/**
+ * Does this sink's filter name something that is gone, such as a deleted tag?
+ * Nobody can say then who it selects. Its cleanup is still owed, and no other
+ * sink waits for it.
+ */
+export async function sinkFilterBroken(
+  tx: TenantTx,
+  sink: Pick<SinkRow, 'filter' | 'subject'>,
+): Promise<boolean> {
+  const filter = SinkFilter.parse(sink.filter ?? {});
+  if (filter.filter === undefined) return false;
+  try {
+    if (sink.subject === 'organisation') await organisationPredicate(tx, filter.filter);
+    else await sinkPredicate(tx, filter);
+    return false;
+  } catch (error) {
+    if (error instanceof SegmentFilterError) return true;
+    throw error;
+  }
 }
 
 export async function sinkSelects(

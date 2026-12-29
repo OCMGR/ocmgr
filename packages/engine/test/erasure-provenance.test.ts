@@ -393,12 +393,12 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
   /** The carrier of a split-off fact, moved on to somebody it was never about. */
   const movedOn = (ws: string, holder: string, to: string, wait = 0) =>
     t.db.tenant(ws, async (tx) => {
-      if (wait) await new Promise((r) => setTimeout(r, wait));
       return mergeMembers(tx, {
         memberId: holder,
         otherMemberId: to,
         reason: 'the same person',
         actor: by,
+        now: new Date(Date.now() - wait),
       });
     });
 
@@ -413,7 +413,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     });
     await tick();
     const bea = await person(ws, 5);
-    // The audit row is dated when this transaction began, the event when it is written.
+    // The audit row is dated when the merge began, the event when it is written.
     await movedOn(ws, holder, bea.memberId, 300);
     const left = await t.db.tenant(ws, (tx) =>
       tx

@@ -434,10 +434,13 @@ export async function analyticsProperties(
   if (row.action === 'merge')
     return { properties: { userId, insertId: row.eventId, time: row.createdAt.getTime() } };
   if (row.activityId || row.analyticsEvent) {
+    // Clearing their name replaces an identify that was still waiting, and is
+    // a profile call for the same user itself.
     const identified =
       (
         await tx.execute(sql`select id from sink_deliveries where sink_id = ${row.sinkId}::uuid and member_id = ${memberId}::uuid
-      and status = 'sent' and action = 'upsert' and activity_id is null and analytics_event is null limit 1`)
+      and (action = 'upsert' and status = 'sent' or action = 'dissolve' and status in ('sent', 'pending'))
+      and activity_id is null and analytics_event is null limit 1`)
       ).rows.length > 0;
     if (!identified)
       return { properties: {}, reason: 'member identify did not succeed before this event' };

@@ -13,11 +13,16 @@ import type { SinkEventInput } from './selection.js';
 import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
 import { strippedWorkflowEvent } from './workflow-events.js';
 
-/** Has this member gone out under an ID that is not Datum's own for them? */
-async function sentUnderAnotherId(tx: TenantTx, sinkId: string, memberId: string) {
-  const { rows } = await tx.execute(sql`select 1 from sink_deliveries
-    where sink_id = ${sinkId}::uuid and member_id = ${memberId}::uuid
-      and far_id is not null and far_id <> ${memberId} limit 1`);
+/**
+ * Has this member gone out under an address that is not theirs any more? Then it
+ * can be the erased person's. A product's own user ID is nobody's typed fact.
+ */
+async function sentUnderLostAddress(tx: TenantTx, sinkId: string, memberId: string) {
+  const { rows } = await tx.execute(sql`select 1 from sink_deliveries d
+    where d.sink_id = ${sinkId}::uuid and d.member_id = ${memberId}::uuid and d.far_id like '%@%'
+      and not exists (select 1 from observations o join identities i on i.id = o.identity_id
+        where i.member_id = ${memberId}::uuid and o.field = 'email' and o.redacted_at is null
+          and lower(o.value) = lower(d.far_id)) limit 1`);
   return rows.length > 0;
 }
 
@@ -77,6 +82,7 @@ export async function enqueueAnalyticsEvent(
       Array.isArray(event.payload.identity_ids)
         ? (event.payload.identity_ids as string[])
         : undefined,
+      event.eventId,
     );
     const { own } = copies;
     const out: EnqueuedSinkDelivery[] = [];
@@ -98,12 +104,12 @@ export async function enqueueAnalyticsEvent(
        * the ID can never be sent again. That is owed when the person's own
        * activity went out under it. A member who only carried a fact somebody
        * typed about them is someone else: their name there is cleared, and
-       * their record written again. An ID that is not the member's own can be
-       * that fact (an address), so its deletion is queued as usual and waits
-       * for an owner to confirm it. Decided from the IDs that were sent: the
-       * sink's user key can change before the delivery and after it.
+       * their record written again. The ID itself can be that fact when it is
+       * an address, so its deletion is queued as usual and waits for an owner
+       * to confirm it. Decided from the IDs that were sent: the sink's user
+       * key can change before the delivery and after it.
        */
-      const clear = !theirs && !(await sentUnderAnotherId(tx, sink.id, memberId));
+      const clear = !theirs && !(await sentUnderLostAddress(tx, sink.id, memberId));
       await tx
         .update(schema.sinkDeliveries)
         .set({ sentFields: {} })

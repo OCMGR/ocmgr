@@ -12,6 +12,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
+import { recordEvents } from '@ocmgr/events';
 import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ import {
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
 import { addIdentityFragment } from '../src/fragments.js';
-import { createTag } from '../src/labels.js';
+import { createTag, deleteTag } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
 import { deliverSink } from '../src/sinks/delivery.js';
@@ -317,8 +318,10 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
     expect(await redacted(f.ws, f.sink.id, f.bea)).toEqual([f.bea]);
   });
 
-  it('erasing A redacts and rewrites the record of a member A’s correction was split off to', async () => {
-    const f = await scenario({ pre: true, post: true });
+  type Scenario = Awaited<ReturnType<typeof scenario>>;
+
+  /** A title typed for A, split off to a member of its own. */
+  async function splitCorrection(f: Scenario) {
     const fact = await t.db.tenant(f.ws, (tx) =>
       addIdentityFragment(tx, {
         memberId: f.adaNow,
@@ -349,17 +352,26 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
     });
     expect(holder).not.toBe(f.adaNow);
     await tick();
-    await t.db.tenant(f.ws, (tx) =>
+    return holder;
+  }
+
+  const sent = (f: Scenario, memberId: string, title: string) =>
+    t.db.tenant(f.ws, (tx) =>
       tx.insert(schema.sinkDeliveries).values({
         sinkId: f.sink.id,
         eventId: crypto.randomUUID(),
-        memberId: holder,
+        memberId,
         status: 'sent',
         sentAt: new Date(),
-        farId: `far-${holder}`,
-        sentFields: { ocmgr_title: 'typed for A' },
+        farId: `far-${memberId}`,
+        sentFields: { ocmgr_title: title },
       }),
     );
+
+  it('erasing A redacts and rewrites the record of a member A’s correction was split off to', async () => {
+    const f = await scenario({ pre: true, post: true });
+    const holder = await splitCorrection(f);
+    await sent(f, holder, 'typed for A');
     await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
     expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow, holder].sort());
     const event = await erasureEvent(f.ws);
@@ -368,5 +380,102 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
         (r) => r.eventId === rewriteEventId(event, holder),
       ),
     ).toHaveLength(1);
+  });
+
+  it('leaves the record of that member alone when it was first sent after the erasure decided', async () => {
+    const f = await scenario({ pre: true, post: true });
+    const holder = await splitCorrection(f);
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    // Stopped between its two transactions, and run again later.
+    await expect(
+      redactMember(
+        {
+          ...t.db,
+          redactor: async (ws, run) => {
+            await t.db.redactor(ws, run);
+            throw new Error('stopped between the two');
+          },
+        },
+        f.ws,
+        { memberId: f.adaNow, reason: 'erasure request' },
+      ),
+    ).rejects.toThrow('stopped between the two');
+    await tick();
+    await sent(f, holder, 'their own title');
+    await tick();
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow].sort());
+  });
+
+  it('erasing A a second time leaves the record of that member alone', async () => {
+    const f = await scenario({ pre: true, post: true });
+    const holder = await splitCorrection(f);
+    await sent(f, holder, 'typed for A');
+    await redacted(f.ws, f.sink.id, f.adaNow);
+    const first = (await deliveries(f.ws, f.sink.id, holder)).filter((r) => r.action === 'redact');
+    expect(first).toHaveLength(1);
+    await tick();
+    await redacted(f.ws, f.sink.id, f.adaNow);
+    const events = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select({ id: schema.outboundEvents.id })
+        .from(schema.outboundEvents)
+        .where(eq(schema.outboundEvents.topic, 'member.redacted')),
+    );
+    expect(events).toHaveLength(2);
+    expect(
+      (await deliveries(f.ws, f.sink.id, holder)).filter((r) => r.action === 'redact'),
+    ).toEqual(first);
+  });
+
+  it('a filter naming a deleted tag holds up neither its own erasures nor another sink', async () => {
+    const f = await scenario({ pre: true, post: true });
+    const other = await t.db.tenant(f.ws, async (tx) => {
+      const [original] = await tx
+        .select({ connectionId: schema.sinks.connectionId })
+        .from(schema.sinks)
+        .where(eq(schema.sinks.id, f.sink.id));
+      await createTag(tx, { name: 'vip' });
+      const created = await createSink(tx, {
+        name: 'Second',
+        mapping: 'hubspot',
+        connectionId: original?.connectionId as string,
+        filter: { filter: { field: 'contact.tags', op: 'any_of', value: ['vip'] } },
+      });
+      await tx
+        .update(schema.sinks)
+        .set({ enabled: true, verifiedAt: new Date() })
+        .where(eq(schema.sinks.id, created.id));
+      return created.id;
+    });
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.sinkDeliveries).values({
+        sinkId: other,
+        eventId: crypto.randomUUID(),
+        memberId: f.adaNow,
+        status: 'sent',
+        sentAt: new Date(),
+        farId: 'far-second',
+      }),
+    );
+    await t.db.tenant(f.ws, (tx) => deleteTag(tx, { tag: 'vip', actor: by }));
+    const bea = async (sink: string) =>
+      (await deliveries(f.ws, sink, f.bea)).filter((r) => r.action === 'upsert').length;
+    const before = await bea(f.sink.id);
+    await t.db.tenant(f.ws, (tx) =>
+      recordEvents(tx, [
+        { topic: 'member.updated', data: { member_id: f.bea, changed: ['title'] } },
+      ]),
+    );
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow].sort());
+    expect(
+      (await deliveries(f.ws, other, f.adaNow)).filter((r) => r.action === 'redact'),
+    ).toHaveLength(1);
+    expect(await bea(f.sink.id)).toBeGreaterThan(before);
+    // What it missed is read once somebody mends the filter.
+    expect(await bea(other)).toBe(0);
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, other, { filter: {} }));
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    expect(await bea(other)).toBeGreaterThan(0);
   });
 });

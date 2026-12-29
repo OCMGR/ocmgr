@@ -22,6 +22,7 @@ import { enqueueAnalyticsEvent } from './analytics-selection.js';
 import {
   organisationSinkPredicate,
   organisationSinkSelects,
+  sinkFilterBroken,
   sinkPredicate,
   sinkSelects,
 } from './configuration.js';
@@ -285,7 +286,8 @@ async function enqueueEventDeliveries(
           : ([event.payload.member_id].filter((v) => typeof v === 'string') as string[]);
   let scope: ErasureScope | undefined;
   if (action === 'redact') {
-    scope = (await memberCopyIds(tx, targets, asIds(event.payload.identity_ids))).all;
+    scope = (await memberCopyIds(tx, targets, asIds(event.payload.identity_ids), event.eventId))
+      .all;
     targets = scope.memberIds;
   }
   targets = [...new Set(targets)];
@@ -716,6 +718,8 @@ export async function sweepSinkEventsPage(
   created: EnqueuedSinkDelivery[];
   more: boolean;
   fullSinkIds: string[];
+  /** Sinks whose filter no longer compiles: only their cleanup was read. */
+  brokenSinkIds?: string[];
   cursors: Map<string, SweepCursor>;
 }> {
   const limit = Math.min(Math.max(options.limit ?? SINK_SWEEP_BATCH, 1), SINK_SWEEP_BATCH);
@@ -726,6 +730,7 @@ export async function sweepSinkEventsPage(
     .orderBy(sinks.id);
   const out: EnqueuedSinkDelivery[] = [];
   const fullSinkIds: string[] = [];
+  const brokenSinkIds: string[] = [];
   const cursors = new Map<string, SweepCursor>();
   const pages: {
     sink: SinkRow;
@@ -741,18 +746,18 @@ export async function sweepSinkEventsPage(
   // No event is written while gathering pages. One workspace head covers all
   // acquired sinks. Later commits remain eligible on the next sweep.
   let frontier: { head: string | null; own: boolean } | undefined;
-  for (const sink of subscribers) {
+  for (const subscriber of subscribers) {
+    let sink = subscriber;
     // Serialize only competing scans, not settings edits or delivery claims.
     // Each event uses this already-read subscriber instead of fetching every sink.
     // The two-integer form, with a classid of its own: the one-argument namespace
     // is shared with pg-boss, `ocmgr migrate` and `ocmgr backup`, and a `try`
     // that lost to one of them would skip this sink in silence.
-    const { topics, predicate, activity } = sinkEventScan(
-      sink,
+    const active =
       sink.enabled &&
-        sink.deletedAt === null &&
-        !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt),
-    );
+      sink.deletedAt === null &&
+      !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt);
+    let { topics, predicate, activity } = sinkEventScan(sink, active);
     // Include the indexed expiry page in the lock read so idle sinks need no extra round trip.
     const expiry = activity.some((f) => f.source === 'activity_90d')
       ? expiryPage(sink, limit)
@@ -777,16 +782,22 @@ export async function sweepSinkEventsPage(
     // A caught-up sink has no candidate commits. In particular, don't hash its
     // receipt history just to prove that the page is empty. The current
     // transaction's events may still be waiting for their commit sequence.
-    const expired = lock.rows[0].due?.length
-      ? await expiredActivities(tx, sink, lock.rows[0].due)
-      : [];
+    const caughtUp = () =>
+      head !== null && !frontier?.own && sink.sweptThroughSeq === head && sweptFor(sink, topics);
+    let due = lock.rows[0].due ?? [];
+    // A filter that names a deleted tag selects nobody we can tell. Read that
+    // sink as if it were switched off: its erasures still go out, the other
+    // sinks carry on, and what it missed is read once the filter works again,
+    // because the watermark then speaks for other topics.
+    if (active && (due.length > 0 || !caughtUp()) && (await sinkFilterBroken(tx, sink))) {
+      brokenSinkIds.push(sink.id);
+      sink = { ...sink, enabled: false };
+      ({ topics, predicate, activity } = sinkEventScan(sink, false));
+      due = [];
+    }
+    const expired = due.length ? await expiredActivities(tx, sink, due) : [];
     if (expired.length === limit) fullSinkIds.push(sink.id);
-    if (
-      head !== null &&
-      !frontier?.own &&
-      sink.sweptThroughSeq === head &&
-      sweptFor(sink, topics)
-    ) {
+    if (caughtUp()) {
       if (expired.length)
         pages.push({
           sink,
@@ -913,7 +924,13 @@ export async function sweepSinkEventsPage(
     if (expired.length < limit && more && (advanced || events.length > 0))
       fullSinkIds.push(sink.id);
   }
-  return { created: out, more: fullSinkIds.length > 0, fullSinkIds, cursors };
+  return {
+    created: out,
+    more: fullSinkIds.length > 0,
+    fullSinkIds,
+    cursors,
+    ...(brokenSinkIds.length > 0 ? { brokenSinkIds } : {}),
+  };
 }
 
 /**

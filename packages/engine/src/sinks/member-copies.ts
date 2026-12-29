@@ -8,7 +8,7 @@ import {
   widenScope,
 } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
-import { sinkSelects } from './configuration.js';
+import { sinkFilterBroken, sinkSelects } from './configuration.js';
 import { memberWasErased } from './delivery.js';
 import type { EnqueuedSinkDelivery, insertSinkDeliveries } from './queue.js';
 import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
@@ -46,16 +46,23 @@ export async function memberCopyIds(
   tx: TenantTx,
   ids: readonly string[],
   accounts?: readonly string[],
+  eventId?: string,
 ): Promise<MemberCopies> {
   const own = await erasureSubjects(tx, ids, accounts === undefined ? {} : { accounts });
   // The record of a member a fact of theirs was split off with is a copy too.
   // The erasure's audit row says which members and when. It is read rather than
   // worked out again: the graph can have moved since, and an earlier erasure's
-  // facts are nothing to do with this one.
+  // facts are nothing to do with this one: once that one was announced, the
+  // copies it named were cleared, and what is there now is the holder's own.
   const erasures = await tx.execute<{ windows: StoredFactWindow[] }>(sql`
     select e.after->'factWindows' as windows from ${schema.auditEvents} e
     where e.action = 'member.redacted' and jsonb_typeof(e.after->'factWindows') = 'array'
       and e.subjects->>'memberId' in (select jsonb_array_elements_text(${JSON.stringify([...ids])}::jsonb))
+      and not exists (
+        select 1 from outbound_events this join outbound_events earlier
+          on earlier.topic = 'member.redacted' and earlier.created_at < this.created_at
+            and earlier.payload->>'member_id' = e.subjects->>'memberId'
+        where this.id = ${eventId ?? null}::uuid and earlier.created_at >= e.created_at)
   `);
   return {
     own,
@@ -86,7 +93,7 @@ export function rewriteEventId(eventId: string, memberId: string): string {
  * erasure nulled where they sit). Keyed on the event and the member, so a replayed
  * event writes nothing new. Never for an erased member, a whole tombstone or
  * any id that is not active, and only to a live sink whose filter selects the
- * member now: a re-send is an ordinary write in every other respect, and a
+ * member now (a filter that no longer compiles selects nobody): a re-send is an ordinary write in every other respect, and a
  * sink switched off means "stop writing to my CRM".
  */
 export async function rewriteOtherCopy(
@@ -104,6 +111,7 @@ export async function rewriteOtherCopy(
     .from(members)
     .where(eq(members.id, memberId));
   if (member?.status !== 'active' || (await memberWasErased(tx, memberId))) return [];
+  if (await sinkFilterBroken(tx, sink)) return [];
   if (!(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))) return [];
   return insert(tx, [
     {
