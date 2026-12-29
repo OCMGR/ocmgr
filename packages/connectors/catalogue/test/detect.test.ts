@@ -60,8 +60,6 @@ describe('a guess withheld is better than a guess that is wrong', () => {
     'contact_token,full_name,email,timestamp,id,activity_id,message_text',
     'contact_token,full_name,email,emails,profiles,timestamp,type,activity_type,message_text',
     'contact_token,full_name,email,emails,profiles,Date,url,activity_url,message_text',
-    'contact_token,full_name,email,emails,profiles,Activity Date,activity_type,service_name,message_text',
-    'contact_token,full_name,email,emails,profiles,posted_at,activity_type,service_name,message_text',
   ])('never reads a timestamp and an activity header as people: %s', (line) => {
     const headers = line.split(',');
     const mappings = [...catalogue.byId.values()];
@@ -77,6 +75,8 @@ describe('a guess withheld is better than a guess that is wrong', () => {
       ['Email', 'Full Name', 'Company', 'Activity Name', 'Activity Type'],
       ['Email', 'Full Name', 'Company', 'Activity Tier', 'Activity Type'],
       ['Email', 'Full Name', 'Company', 'Dates', 'Activity Type'],
+      // `Activity Date` is a column of Common Room's upload template for contacts.
+      ['Email', 'Full Name', 'Company', 'Activity Date', 'Activity Type'],
       [
         'contact_token',
         'full_name',

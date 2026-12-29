@@ -392,7 +392,7 @@ streams:
         transform: datetime
 
       activity_timestamp:
-        aliases: [activity_timestamp, Activity Timestamp, activityTimestamp, activity_time, activityTime, activity_date, activity_at, event_time, posted_at, timestamp, Timestamp, occurred_at, Date]
+        aliases: [activity_timestamp, Activity Timestamp, activityTimestamp, activity_time, activityTime, timestamp, Timestamp, occurred_at, Date]
         skip: true
         note: Read as the event's occurred_at, not as an observation about the person.
 
