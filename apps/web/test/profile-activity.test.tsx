@@ -187,6 +187,38 @@ it('edits only the selected observation in a composite location row', async () =
   await waitFor(() => expect(screen.getByLabelText('New location')).toHaveValue('Mumbai'));
 });
 
+it('keeps an unsaved correction when the profile refreshes while addresses are shown', async () => {
+  const reveals = vi.fn();
+  server.use(
+    http.get('/v1/members/mem-1', ({ request }) => {
+      const revealed = new URL(request.url).searchParams
+        .get('fields')
+        ?.split(',')
+        .includes('emails');
+      if (revealed) reveals();
+      return HttpResponse.json({
+        ...MEMBER,
+        ...(revealed ? { emails: ['ada@example.com'] } : { emailsMasked: ['a***@example.com'] }),
+        profile: { location_city: 'Bengaluru', location_country: 'IN' },
+        provenance: [{ field: 'location', value: ['Bengaluru', 'IN'], sentence: 'GitHub' }],
+      });
+    }),
+  );
+  const { user, queryClient } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Show addresses' }));
+  expect(await screen.findByText('ada@example.com')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+  await user.click(screen.getByRole('button', { name: 'Correct location' }));
+  fireEvent.change(screen.getByLabelText('New location'), { target: { value: 'Mumbai' } });
+  await act(() => queryClient.refetchQueries({ queryKey: ['member', 'mem-1'] }));
+  await waitFor(() => expect(reveals).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText('ada@example.com')).toBeVisible();
+  expect(screen.getByLabelText('New location')).toHaveValue('Mumbai');
+  // Hide still discards what was typed while addresses were visible.
+  await user.click(screen.getByRole('button', { name: 'Hide addresses' }));
+  expect(screen.queryByLabelText('New location')).toBeNull();
+});
+
 it('labels fallback profile fields with spaces while corrections retain the observation key', async () => {
   let body: unknown;
   server.use(

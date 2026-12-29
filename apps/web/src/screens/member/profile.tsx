@@ -224,9 +224,10 @@ export function Profile({
             member &&
             canCorrect(row) && (
               <WriteAccess>
-                {/* Reset sensitive drafts on Hide without replacing the focused reveal button. */}
+                {/* Reset sensitive drafts on Hide without replacing the focused reveal button. A
+                    refresh while addresses are shown reads them again and must keep the draft. */}
                 <CorrectValue
-                  key={String(addressesVisible)}
+                  key={String(revealed)}
                   memberId={member.memberId}
                   field={row.field}
                   value={row.value}
