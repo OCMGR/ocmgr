@@ -2764,7 +2764,10 @@ function PresenceSettings({
         />
         <EditConflicts
           conflicts={form.conflicts}
-          labels={{ host: 'Community hostname' }}
+          labels={{
+            host: 'Community hostname',
+            enabled: kindOf(c) === 'slack' ? 'Accept presence imports' : 'Collect presence',
+          }}
           disabled={save.isPending}
           reset={form.resetConflicts}
           overwrite

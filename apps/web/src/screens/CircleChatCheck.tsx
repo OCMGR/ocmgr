@@ -212,6 +212,8 @@ export function CircleChatCheck({
         <EditConflicts
           conflicts={form.conflicts}
           labels={{
+            enabled: 'Select a community chat space',
+            collect: 'Import message metadata from this space',
             member: 'Admin member ID',
             space: 'Chat space ID',
             room: 'Chat room UUID',

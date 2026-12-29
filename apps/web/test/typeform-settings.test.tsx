@@ -233,6 +233,47 @@ it('saves only the edited Typeform property across form refreshes', async () => 
     form_overrides: { OldForm1: { identity_field: 'mine' } },
   });
 });
+it('saves an unsaved override without a conflict after switching forms', async () => {
+  const config = { form_mode: 'all', form_overrides: {} };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  const { user } = mountAt('/sources/c1?tab=settings');
+  await screen.findByRole('option', { name: 'Previous survey' });
+  await user.selectOptions(screen.getByLabelText('Form'), 'OldForm1');
+  await user.type(screen.getByLabelText('Hidden member ID field'), 'mine');
+  await user.selectOptions(screen.getByLabelText('Form'), 'NewForm2');
+  expect(screen.queryByText('Reset conflicting edits')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText('Choices saved and form discovery verified.');
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expectedConfig: config,
+    config: { form_overrides: { OldForm1: { identity_field: 'mine' } } },
+  });
+});
+
+it('reports removal of a saved override while another form is selected', async () => {
+  const config = {
+    form_mode: 'all',
+    form_overrides: { OldForm1: { identity_field: 'before' } } as Record<
+      string,
+      { identity_field: string }
+    >,
+  };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  await screen.findByRole('option', { name: 'Previous survey' });
+  await user.selectOptions(screen.getByLabelText('Form'), 'OldForm1');
+  await user.type(screen.getByLabelText('Hidden member ID field'), '_mine');
+  await user.selectOptions(screen.getByLabelText('Form'), 'NewForm2');
+  config.form_overrides = {};
+  await act(async () => queryClient.refetchQueries({ queryKey: ['connection', 'c1'] }));
+  expect(
+    await screen.findByText(/changed while you were editing OldForm1 Hidden member ID field/),
+  ).toBeVisible();
+  await user.click(screen.getByText('Reset conflicting edits'));
+  await user.selectOptions(screen.getByLabelText('Form'), 'OldForm1');
+  expect(screen.getByLabelText('Hidden member ID field')).toHaveValue('');
+});
+
 it('leaves without a warning after undoing the first Typeform override', async () => {
   server.use(
     http.get('/v1/connections/:id', () =>

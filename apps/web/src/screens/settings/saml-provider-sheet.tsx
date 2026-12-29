@@ -46,6 +46,8 @@ export function SamlProviderSheet({
   });
   const { metadata, displayName, emailAttribute } = form.values;
   const { mode, metadataUrl, metadataXml, entryPoint, idpEntityId, certificate } = metadata;
+  const updateMetadata = (patch: Partial<typeof metadata>) =>
+    form.change('metadata', (current) => ({ ...current, ...patch }));
   const dirtyMetadata = form.field('metadata').dirty;
   const [step, setStep] = useState(1);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +134,7 @@ export function SamlProviderSheet({
           className="flex-wrap"
           value={mode}
           onChange={(value) => {
-            form.change('metadata', { ...metadata, mode: value });
+            updateMetadata({ mode: value });
           }}
           options={[
             { value: 'url', label: 'Metadata URL' },
@@ -147,7 +149,7 @@ export function SamlProviderSheet({
               type="url"
               value={metadataUrl}
               onChange={(e) => {
-                form.change('metadata', { ...metadata, metadataUrl: e.target.value });
+                updateMetadata({ metadataUrl: e.target.value });
               }}
               placeholder="https://idp.example.com/metadata"
             />
@@ -160,7 +162,7 @@ export function SamlProviderSheet({
               rows={6}
               value={metadataXml}
               onChange={(e) => {
-                form.change('metadata', { ...metadata, metadataXml: e.target.value });
+                updateMetadata({ metadataXml: e.target.value });
               }}
             />
           </Field>
@@ -172,7 +174,7 @@ export function SamlProviderSheet({
                 type="url"
                 value={entryPoint}
                 onChange={(e) => {
-                  form.change('metadata', { ...metadata, entryPoint: e.target.value });
+                  updateMetadata({ entryPoint: e.target.value });
                 }}
               />
             </Field>
@@ -181,7 +183,7 @@ export function SamlProviderSheet({
                 disabled={busy}
                 value={idpEntityId}
                 onChange={(e) => {
-                  form.change('metadata', { ...metadata, idpEntityId: e.target.value });
+                  updateMetadata({ idpEntityId: e.target.value });
                 }}
               />
             </Field>
@@ -192,7 +194,7 @@ export function SamlProviderSheet({
                 rows={6}
                 value={certificate}
                 onChange={(e) => {
-                  form.change('metadata', { ...metadata, certificate: e.target.value });
+                  updateMetadata({ certificate: e.target.value });
                 }}
               />
             </Field>

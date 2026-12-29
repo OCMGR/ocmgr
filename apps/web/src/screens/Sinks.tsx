@@ -1718,10 +1718,9 @@ export function SinkForm({
             label={topic.label}
             disabled={busy}
             checked={topics.includes(topic.id)}
-            onChange={(e) =>
-              form.change(
-                'topics',
-                e.target.checked ? [...topics, topic.id] : topics.filter((t) => t !== topic.id),
+            onChange={({ target: { checked } }) =>
+              form.change('topics', (current) =>
+                checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
               )
             }
           />
@@ -2079,6 +2078,11 @@ export function SinkForm({
               host: 'Project host',
               region: 'Project region',
               user_key: 'User ID',
+              lowercase_email: 'Lowercase email IDs',
+              groups: 'Send organization groups',
+              group_type: 'Group type',
+              segment_events: 'Track segment entries and departures',
+              outcome_tests: 'Send Outcomes test groups and results',
               missing_key: 'Missing user ID',
               event_format: 'Event format',
               workflow_events: 'Send workflow runs and outreach',

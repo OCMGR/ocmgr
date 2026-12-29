@@ -141,6 +141,19 @@ it('edits a sentence card and saves through the replacing phone action bar', asy
   expect(await screen.findByRole('navigation', { name: 'Phone navigation' })).toBeVisible();
 });
 
+it('shows the segment conflict beside the disabled Save rules button', async () => {
+  const { user, queryClient } = mountAt('/segments?open=seg-1&tab=filter');
+  await user.click(await screen.findByText('Name and description'));
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), ' edited');
+  queryClient.setQueryData(['segment', 'seg-1'], { ...SEGMENTS[0], name: 'Changed elsewhere' });
+  const reset = await screen.findByRole('button', { name: 'Reset conflicting edits' });
+  const save = screen.getByRole('button', { name: 'Save rules' });
+  expect(save).toBeDisabled();
+  expect(save.parentElement).toContainElement(reset);
+  await user.click(reset);
+  expect(save).toBeEnabled();
+});
+
 it('opens the discard confirmation on rules Cancel and keeps unsaved changes', async () => {
   const { user } = mountAt('/segments?open=seg-1&tab=filter');
   await user.click(await screen.findByText('Name and description'));

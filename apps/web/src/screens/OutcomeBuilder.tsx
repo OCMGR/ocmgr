@@ -271,6 +271,9 @@ function Estimate({
     </div>
   );
 }
+
+type DefinitionChange = Partial<Definition> | ((current: Definition) => Partial<Definition>);
+
 function Audience({
   d,
   o,
@@ -278,7 +281,7 @@ function Audience({
 }: {
   d: Definition;
   o: Options;
-  update: (change: Partial<Definition>) => void;
+  update: (change: DefinitionChange) => void;
 }) {
   const filters = [
     ...o.segments.map((v) => ({ ...v, type: 'segment' as const })),
@@ -320,7 +323,9 @@ function Audience({
             </div>
             {d.audience.map((a, i) => {
               const change = (v: Partial<typeof a>) =>
-                update({ audience: d.audience.map((c) => (c === a ? { ...c, ...v } : c)) });
+                update(({ audience }) => ({
+                  audience: audience.map((c) => (c.id === a.id ? { ...c, ...v } : c)),
+                }));
               return (
                 <div className="flex items-center gap-2" key={a.id}>
                   <Select
@@ -387,7 +392,11 @@ function Audience({
                     label={`Remove condition ${i + 1}`}
                     icon={<CrossIcon />}
                     variant="ghost"
-                    onClick={() => update({ audience: d.audience.filter((c) => c !== a) })}
+                    onClick={() =>
+                      update(({ audience }) => ({
+                        audience: audience.filter((c) => c.id !== a.id),
+                      }))
+                    }
                   />
                 </div>
               );
@@ -400,9 +409,9 @@ function Audience({
                 onChange={(e) => {
                   const f = filters.find((v) => v.id === e.target.value);
                   if (f)
-                    update({
-                      audience: [...d.audience, { id: f.id, type: f.type, exclude: false }],
-                    });
+                    update(({ audience }) => ({
+                      audience: [...audience, { id: f.id, type: f.type, exclude: false }],
+                    }));
                 }}
               >
                 <option value="">+ Add condition</option>
@@ -562,14 +571,17 @@ export function Builder({
       return done(result.id);
     },
   });
-  function update(change: Partial<Definition>, drop: (keyof Definition)[] = []) {
+  function update(change: DefinitionChange, drop: (keyof Definition)[] = []) {
     if (save.isPending) return;
-    const next = { ...d, ...change };
-    // Keep the saved sample on a rename or unchanged save. Recompute it for a new design.
-    delete next.people;
-    for (const k of drop) delete next[k];
-    if (draft) audienceEdit.change('definition', next);
-    else set(next);
+    const apply = (current: Definition) => {
+      const next = { ...current, ...(typeof change === 'function' ? change(current) : change) };
+      // Keep the saved sample on a rename or unchanged save. Recompute it for a new design.
+      delete next.people;
+      for (const k of drop) delete next[k];
+      return next;
+    };
+    if (draft) audienceEdit.change('definition', apply);
+    else set(apply);
     save.reset();
   }
   function pick(

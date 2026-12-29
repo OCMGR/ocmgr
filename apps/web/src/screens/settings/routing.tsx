@@ -2206,6 +2206,12 @@ function RuleSheet({
           conflicts={state.form.conflicts}
           labels={{
             name: 'Rule name',
+            trigger: 'Trigger',
+            source: 'Source',
+            segment: 'Segment',
+            member: 'Person',
+            tone: 'Tone',
+            dmMe: 'Message me',
             eventTypes: 'Event types',
             activityTag: 'Activity tag',
             actorTag: 'Person tag',
@@ -2298,7 +2304,13 @@ function RuleSheet({
             variant="solid"
             type="submit"
             form="routing-rule"
-            disabled={noDestination || unavailable || pending || invalidTrigger}
+            disabled={
+              noDestination ||
+              unavailable ||
+              pending ||
+              invalidTrigger ||
+              state.form.conflicts.length > 0
+            }
             aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
           >
             {pending

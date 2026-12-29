@@ -338,6 +338,8 @@ export function SsoProviderSheet({
       <EditConflicts
         conflicts={form.conflicts}
         labels={{
+          preset: 'Provider preset',
+          issuer: 'Issuer URL',
           displayName: 'Display name',
           tokenAuth: 'Token endpoint authentication',
           clientId: 'Client ID',
