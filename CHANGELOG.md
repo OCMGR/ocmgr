@@ -49,6 +49,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Say that live Slack messages still count when channel history is off ([#265](https://github.com/OCMGR/ocmgr/pull/265))
 - Stop Verify showing OK when PostHog, Segment or Mixpanel sends an unexpected response ([#266](https://github.com/OCMGR/ocmgr/pull/266))
 - Preserve profile links and signed CSV values, and correct source explanations, segment summaries and reactivation dates ([#270](https://github.com/OCMGR/ocmgr/pull/270)). Existing profiles pick up the link fix the next time that Datum recomputes them.
+- Fix Bevy and Luma imports, daily activity counts and campaign attribution ([#271](https://github.com/OCMGR/ocmgr/pull/271)). If a tracked link is set to `override` and has no campaign, it now removes a `utm_campaign` that its target URL already has. Before, it passed that value on.
 
 ### Security
 
