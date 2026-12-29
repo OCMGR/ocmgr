@@ -53,6 +53,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Fix Circle quiz results, Tightknit journey details, Slack workflow timing and Gradual registrations ([#272](https://github.com/OCMGR/ocmgr/pull/272))
 - Fix reply times, weekly post counts, Circle attendance and missing thread titles ([#273](https://github.com/OCMGR/ocmgr/pull/273)). Reactions from your team, and Discord threads that your team opens on a post, no longer count as the first reply. Signups and attendance alone no longer count as conversations. Reply times and post counts can change after the upgrade, also for past weeks. The upgrade reads past thread activity once, so a large instance takes longer to start.
 - Keep Circle RSVPs, points and levels accurate and restore tone report titles and Stack Overflow text ([#274](https://github.com/OCMGR/ocmgr/pull/274)). Activity that you already imported does not change.
+- Calculate presence stickiness before rounding daily visitor counts ([#275](https://github.com/OCMGR/ocmgr/pull/275)). The values of `stickiness` and `stickinessPrevious` can change slightly.
 
 ### Security
 
