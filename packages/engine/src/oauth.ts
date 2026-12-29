@@ -546,7 +546,7 @@ export async function resolveConnectionSetupCredentials(
  * The instance offers its own Slack app (ADR 0026 amendment) and connecting this
  * connection uses it: the same rule as `/connect/slack/start`.
  */
-function slackInstanceOffered(
+export function slackInstanceOffered(
   config: Record<string, unknown>,
   credentials: Record<string, string>,
 ): boolean {

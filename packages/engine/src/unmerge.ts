@@ -27,7 +27,6 @@ import { captureAccountCounts } from './segment-transition-details.js';
 
 import { randomUUID } from 'node:crypto';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
-import { slackInstanceApp } from '@ocmgr/connector-slack';
 import { type Actor, type ConnectionHealth, preciseIsoTimestamp, VerifyResult } from '@ocmgr/core';
 import { inSet, lockWorkspace, schema, splitIdentity, type TenantTx, unlink } from '@ocmgr/db';
 import { ProviderId } from '@ocmgr/enrichment-core';
@@ -58,6 +57,7 @@ import { captureSplitMembership, recordFinalSplits } from './graph-split-events.
 import { gatewayRotationStatus } from './hookdeck.js';
 import { parseInstantBound } from './instant.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
+import { slackInstanceOffered } from './oauth.js';
 import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
 import { clampLimit, decodeCursor, encodeCursor } from './query-helpers.js';
@@ -1542,13 +1542,13 @@ export async function listConnections(
       (stored.app_owner === 'instance' || row.config.app === 'instance');
     const sharedAppSignIn =
       kind === 'slack'
-        ? sharedAppOwner && slackInstanceApp() !== undefined
+        ? slackInstanceOffered(row.config, stored)
         : usesOAuthInstanceApp(kind, row.config, stored) &&
           (sharedAppOwner || !(stored.accessToken ?? stored.access_token ?? stored.token));
     const manualSlackToken =
       kind === 'slack' &&
       stored.token &&
-      !sharedAppOwner &&
+      !sharedAppSignIn &&
       !(stored.clientId && stored.clientSecret);
     const authKind = manualSlackToken
       ? 'secret'

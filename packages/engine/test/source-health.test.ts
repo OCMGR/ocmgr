@@ -203,7 +203,7 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
       { OCMGR_SLACK_APP_ID: 'A0FIXTURE', OCMGR_SLACK_APP_SIGNING_SECRET: 'fixture-signing' },
     ],
   ] as const)(
-    'offers reconnect for a %s connection that signed in with the shared app',
+    'offers reconnect for %s only when shared sign-in is available',
     async (connector, prefix, extra) => {
       const ws = await seedWorkspace(t.system);
       const kind = connector === 'slack' ? 'slack' : 'generic';
@@ -217,26 +217,49 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
           .values({ kind, name: connector, config: { connector }, status: 'needs_reauth' })
           .returning();
         const id = present(row).id;
-        // What Connect stores: the grant, never the shared app's own secrets.
+        const read = async () =>
+          present((await listConnections(tx, connectionHealthDescriptor, { now, setup, id }))[0]);
+        const setApp = (app: 'instance' | 'customer') =>
+          tx
+            .update(schema.connections)
+            .set({ config: { connector, app } })
+            .where(eq(schema.connections.id, id));
+        if (connector === 'slack') expect((await read()).health.fix?.action).toBe('reconnect');
+
+        // A pasted token has no shared grant.
         const token =
           connector === 'slack'
             ? { token: 'synthetic-token' }
             : { access_token: 'synthetic-access', refresh_token: 'synthetic-refresh' };
-        const shared = { ...token, app_owner: 'instance', instance_grant: 'synthetic-grant' };
+        await setCredentials(tx, id, token);
+        expect((await read()).health.fix?.action).toBe('replace_token');
+
+        const shared = {
+          ...(connector === 'slack' ? { access_token: 'synthetic-access' } : token),
+          app_owner: 'instance',
+          instance_grant: 'synthetic-grant',
+        };
+        if (connector === 'slack') await setApp('instance');
         await setCredentials(tx, id, shared);
-        const read = async () =>
-          present((await listConnections(tx, connectionHealthDescriptor, { now, setup, id }))[0]);
         expect(await read()).toMatchObject({
           authKind: 'oauth2',
           health: { reason: 'reconnect_required', fix: { action: 'reconnect' } },
         });
-        // A pasted token is replaced, whether or not the shared app is set up.
-        await setCredentials(tx, id, token);
-        expect((await read()).health).toMatchObject({ fix: { action: 'replace_token' } });
-        await setCredentials(tx, id, shared);
+        if (connector === 'slack' || connector === 'piece:hubspot') {
+          await setApp('customer');
+          expect((await read()).health.fix?.action).toBe('replace_token');
+          await setApp('instance');
+        }
         // Without the app there is no sign-in to offer.
         for (const name of names) vi.stubEnv(name, '');
-        expect((await read()).health).toMatchObject({ fix: { action: 'replace_token' } });
+        expect((await read()).health.fix?.action).toBe('replace_token');
+        if (connector === 'slack') {
+          await setCredentials(tx, id, { ...token, app_owner: 'instance' });
+          expect(await read()).toMatchObject({
+            authKind: 'secret',
+            health: { fix: { action: 'replace_token' } },
+          });
+        }
       });
     },
   );

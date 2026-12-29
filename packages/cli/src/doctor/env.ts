@@ -591,8 +591,11 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
     const inputs: readonly string[] = OAUTH_INSTANCE_APP_ENV[kind];
     if (!subject[grantKey] && !inputs.some((key) => subject[key] !== undefined)) continue;
     // A separate worker refreshes tokens. Only the API checks Calendly's signatures.
-    const worker = inputs.filter((key) => key !== 'OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY');
-    for (const key of subject[grantKey] ? worker : [...inputs, 'OCMGR_AUTH_SECRET'])
+    const required =
+      subject[grantKey] && !subject.OCMGR_AUTH_SECRET
+        ? inputs.filter((key) => key !== 'OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY')
+        : [...inputs, 'OCMGR_AUTH_SECRET'];
+    for (const key of required)
       if (!subject[key]?.trim() && !issues.some((issue) => issue.key === key))
         issues.push({ key, message: `is required for the ${name} instance app` });
   }
