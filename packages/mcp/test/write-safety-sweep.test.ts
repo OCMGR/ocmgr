@@ -739,11 +739,18 @@ describe.skipIf(databaseUrl() === null)('MCP write safety', () => {
     const { ws, ids } = await tools.fixture('standard');
     const inputs = writeInputs(ids);
     const ctx = tools.context(ws, false);
-    ctx.workspaceAccess = workspaceAccess(
+    // A live grant: a missing one would refuse the call before its blank selection counted.
+    const { access, userId, grant } = await accessFixture(h);
+    await h.auth.db
+      .update(schema.authEnterpriseGrant)
+      .set({ disconnectedAt: null, disconnectedBy: null })
+      .where(eq(schema.authEnterpriseGrant.id, grant.grant_id));
+    access.workspaceAccess = workspaceAccess(
       h.auth,
-      { workspaceId: ws, admin: true, operator: true },
+      { workspaceId: access.workspaceId, admin: true, operator: true },
       h.t.db,
     );
+    inputs.disconnect_agent = { client_id: grant.client_id, user_id: userId };
     const { makeSink } = await targets(tools, ctx, inputs);
     const organisationSink = await makeSink('s3-organisations');
     expect(await tools.call(ws, 'export_members', {}, false)).toMatchObject({ members: 2 });
@@ -760,7 +767,8 @@ describe.skipIf(databaseUrl() === null)('MCP write safety', () => {
       }
       const parsed = tool.input.safeParse(args);
       if (!parsed.success) continue;
-      const refusal = await invokeTool(tool, ctx, parsed.data).then(
+      const target = tool.name === 'disconnect_agent' ? access : ctx;
+      const refusal = await invokeTool(tool, target, parsed.data).then(
         () => undefined,
         (err) => engine.classifyError(err).code,
       );
@@ -769,6 +777,10 @@ describe.skipIf(databaseUrl() === null)('MCP write safety', () => {
     }
     expect([...pending.keys()], 'stale empty export filters').toEqual([]);
     expect(await changed()).toEqual([]);
+    const disconnect = TOOLS_BY_NAME.get('disconnect_agent');
+    if (!disconnect) throw new Error('disconnect_agent');
+    await invokeTool(disconnect, access, disconnect.input.parse(inputs.disconnect_agent));
+    expect(await changed()).toContain('public.auth_enterprise_grant');
   });
   it('previews first, then proves the same request would have an effect', async () => {
     const { inputs, context } = await setup(h, dir);

@@ -78,7 +78,7 @@ export async function accessFixture(h: AuthHarness) {
     .add({ issuer: 'https://existing.example.com', allowedGrants: ['jwt_bearer'], enabled: true });
   // Reconnect requires the grant owner's session, even for an operator.
   const userId = randomUUID();
-  const email = 'owner@sweep.test';
+  const email = `owner-${userId}@sweep.test`;
   await auth.db.insert(schema.authUser).values({ id: userId, name: 'Owner', email });
   await h.joinWorkspace(email, authWs);
   const grantId = randomUUID();
