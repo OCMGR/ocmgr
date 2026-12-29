@@ -365,9 +365,10 @@ function TagMenu({
   preview: boolean;
   onPick: (tag: string, remove: boolean) => void;
 }) {
-  const [draft, setDraft] = useState('');
-  const [remove, setRemove] = useState(false);
-  const { options, problem, submit } = useTagChoices(draft, remove, people, preview);
+  const { draft, setDraft, remove, setRemove, options, problem, submit } = useTagChoices(
+    people,
+    preview,
+  );
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">

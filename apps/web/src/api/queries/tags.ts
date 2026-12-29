@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, type TagPage, unwrap } from '../client.js';
 import { useCanTag } from '../permissions.js';
 import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
@@ -32,16 +32,21 @@ export function useTags(query = '', includeArchived = false) {
  * The tags a bulk Tag menu offers this person, and what the name typed in it
  * means for the people ticked.
  */
-export function useTagChoices(
-  draft: string,
-  remove: boolean,
-  people: ReadonlySet<string>,
-  preview = false,
-) {
+export function useTagChoices(people: ReadonlySet<string>, preview = false) {
+  const [draft, setDraft] = useState('');
+  const [remove, setRemove] = useState(false);
+  const [missing, setMissing] = useState<string>();
+  // Keep a draft when reopening for the same recipients. A new selection
+  // starts a new operation in both the Members and segment menus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selection identity is the reset boundary.
+  useLayoutEffect(() => {
+    setDraft('');
+    setRemove(false);
+    setMissing(undefined);
+  }, [people]);
   const all = useTags();
   const matching = useTags(draft.trim());
   const canTag = useCanTag();
-  const [missing, setMissing] = useState<string>();
   const name = draft.trim().toLowerCase();
   // What Enter asks for: this name, on or off, for these people, for real or not.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a change of any of them is a new question.
@@ -56,6 +61,10 @@ export function useTagChoices(
   const ownersOnly = name === 'team' && !canTag(name);
   const absent = missing === name || (matching.isSuccess && options.length === 0);
   return {
+    draft,
+    setDraft,
+    remove,
+    setRemove,
     matching,
     options,
     canTag,
